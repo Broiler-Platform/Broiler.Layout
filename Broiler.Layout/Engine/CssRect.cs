@@ -8,6 +8,9 @@ internal abstract class CssRect(CssBox owner)
 
     public CssBox OwnerBox { get; } = owner;
 
+    /// <summary>The line the flow last put this word on.</summary>
+    internal CssLineBox? Line { get; set; }
+
     public RectangleF Rectangle
     {
         get { return _rect; }

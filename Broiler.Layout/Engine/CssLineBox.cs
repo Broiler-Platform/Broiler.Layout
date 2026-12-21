@@ -140,10 +140,14 @@ internal sealed class CssLineBox
 
     internal void ReportExistanceOf(CssRect word)
     {
-        if (!Words.Contains(word))
+        if (word.Line != this)
+        {
+            word.Line = this;
             Words.Add(word);
+        }
 
-        if (!RelatedBoxes.Contains(word.OwnerBox))
+        // Words come box by box, so the last box is nearly always the one.
+        if ((RelatedBoxes.Count == 0 || RelatedBoxes[^1] != word.OwnerBox) && !RelatedBoxes.Contains(word.OwnerBox))
             RelatedBoxes.Add(word.OwnerBox);
     }
 
