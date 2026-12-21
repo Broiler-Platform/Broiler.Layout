@@ -260,6 +260,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     public List<CssBox> Boxes { get; } = [];
 
+    /// <summary>
+    /// Whether this box's subtree, itself included, is known to hold no float, so that the searches
+    /// for floats can pass it over.
+    /// </summary>
+    /// <remarks>
+    /// Found for the whole tree at the start of the root's layout. After that, until the next one,
+    /// no box in a marked subtree may become a float, and no float may move into one.
+    /// </remarks>
+    internal bool SubtreeIsFloatFree { get; set; }
+
     public override bool AvoidGeometryAntialias => LayoutEnvironment?.AvoidGeometryAntialias ?? false;
 
     protected override bool TryGetCustomPropertyValue(string propertyName, [NotNullWhen(true)] out string? value)
@@ -489,6 +499,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // inline-block or anywhere inside an inline-level box. Before anything is measured,
                 // so every intrinsic width sees the same tree; a no-op once they are there.
                 AnonymousBlockBoxes.Generate(this);
+
+                // Every block with lines looks for the floats before it. In most documents most
+                // subtrees have none, and marking those once saves walking them for each block.
+                CssBoxHelper.MarkFloatFreeSubtrees(this);
             }
 
             // PROTOTYPE (BROILER_VERTICAL_FLOW): a vertical-writing-mode rotation

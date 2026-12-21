@@ -817,7 +817,7 @@ internal static class CssBoxHelper
     /// </summary>
     private static void CollectMaxFloatBottom(CssBox box, string clearDir, ref double maxBottom, ref List<(string tag, double bottom)>? considered)
     {
-        if (box.Display == CssConstants.None)
+        if (IsFloatFree(box) || box.Display == CssConstants.None)
             return;
 
         if (box.Float != CssConstants.None)
@@ -1028,35 +1028,46 @@ internal static class CssBoxHelper
     /// </summary>
     internal static List<CssBox> CollectPrecedingFloatsInBfc(CssBox box)
     {
-        var result = new List<CssBox>();
-        if (box.ParentBox == null) return result;
+        List<CssBox>? result = null;
 
-        // Collect preceding sibling floats (and their non-BFC subtrees).
-        foreach (var sibling in box.ParentBox.Boxes)
+        // Out from the box to its formatting context's root, taking the siblings before the box, and
+        // before each ancestor on the way. A parent whose whole subtree is float-free has none.
+        for (var current = box; current.ParentBox is { } parent; current = parent)
         {
-            if (sibling == box) break;
-            CollectFloatsInSubtree(sibling, result);
-        }
-
-        // Walk up ancestor chain: collect floats from each ancestor's
-        // preceding siblings while the ancestor does not establish a BFC.
-        var current = box.ParentBox;
-        while (current != null && current.ParentBox != null)
-        {
-            if (EstablishesBfc(current))
-                break;
-
-            foreach (var sibling in current.ParentBox.Boxes)
+            if (!IsFloatFree(parent))
             {
-                if (sibling == current) break;
-                CollectFloatsInSubtree(sibling, result);
+                foreach (var sibling in parent.Boxes)
+                {
+                    if (sibling == current) break;
+                    CollectFloatsInSubtree(sibling, ref result);
+                }
             }
 
-            current = current.ParentBox;
+            if (EstablishesBfc(parent))
+                break;
         }
 
-        return result;
+        return result ?? NoFloats;
     }
+
+    private static readonly List<CssBox> NoFloats = [];
+
+    /// <summary>Marks every subtree under <paramref name="box"/> that holds no float.</summary>
+    internal static bool MarkFloatFreeSubtrees(CssBox box)
+    {
+        bool floatFree = box.Float == CssConstants.None;
+        foreach (var child in box.Boxes)
+            floatFree &= MarkFloatFreeSubtrees(child);
+        return box.SubtreeIsFloatFree = floatFree;
+    }
+
+    private static bool IsFloatFree(CssBox box)
+    {
+        Debug.Assert(!box.SubtreeIsFloatFree || !HoldsFloat(box), "A box became a float after the marks were made.");
+        return box.SubtreeIsFloatFree;
+    }
+
+    private static bool HoldsFloat(CssBox box) => box.Float != CssConstants.None || box.Boxes.Exists(HoldsFloat);
 
     /// <summary>
     /// Returns <c>true</c> if <paramref name="box"/> establishes a new
@@ -1113,12 +1124,15 @@ internal static class CssBoxHelper
         && box.Display != CssConstants.None
         && box.Position is not (CssConstants.Absolute or CssConstants.Fixed);
 
-    private static void CollectFloatsInSubtree(CssBox root, List<CssBox> result)
+    private static void CollectFloatsInSubtree(CssBox root, ref List<CssBox>? result)
     {
+        if (IsFloatFree(root))
+            return;
+
         if (root.Float != CssConstants.None && root.Display != CssConstants.None)
         {
             if (HasPlace(root))
-                result.Add(root);
+                (result ??= []).Add(root);
 
             // Float establishes a new BFC – don't recurse into descendants.
             return;
@@ -1131,7 +1145,7 @@ internal static class CssBoxHelper
             return;
 
         foreach (var child in root.Boxes)
-            CollectFloatsInSubtree(child, result);
+            CollectFloatsInSubtree(child, ref result);
     }
 
     /// <summary>
