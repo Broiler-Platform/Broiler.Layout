@@ -1317,7 +1317,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // LayoutBlockChildren moves it on down if the algorithm makes it wider than that.
                 double boxWidth = Display == CssConstants.Table ? 0 : Size.Width;
 
-                PlaceBesideFloats(boxWidth, Math.Max(Size.Height, GetEmHeight()),
+                // The height it is given, or a line's where its content will give it one.
+                if (!TryGetDefiniteSpecifiedBorderBoxHeight(out double boxHeight))
+                    boxHeight = Math.Max(Size.Height, GetEmHeight());
+
+                PlaceBesideFloats(boxWidth, boxHeight,
                     Width == CssConstants.Auto || string.IsNullOrEmpty(Width), ref left, ref top);
             }
 
