@@ -764,11 +764,12 @@ internal static class CssBoxHelper
     /// <summary>
     /// CSS2.1 §9.5.2: Returns the maximum bottom outer edge of preceding
     /// floats that the given box needs to clear, considering the box's
-    /// <c>clear</c> direction (<c>left</c>, <c>right</c>, or <c>both</c>).
+    /// <c>clear</c> direction (<c>left</c>, <c>right</c>, or <c>both</c>),
+    /// or negative infinity where there is no such float.
     /// </summary>
     public static double GetMaxFloatBottom(CssBox box)
     {
-        double maxBottom = 0;
+        double maxBottom = double.NegativeInfinity;
         List<(string tag, double bottom)>? considered = null;
 
         if (box.ParentBox == null)
@@ -845,7 +846,10 @@ internal static class CssBoxHelper
                 bottom = box.ActualBottom
                     + box.ActualMarginBottom;
 
-            maxBottom = Math.Max(maxBottom, bottom);
+            // One without a place is not there to clear, though the page's origin, where it stands,
+            // is below a box above the page's top.
+            if (bottom > 0 || HasPlace(box))
+                maxBottom = Math.Max(maxBottom, bottom);
 
             considered ??= [];
             considered.Add((box.HtmlTag?.Name ?? box.Display, bottom));
@@ -857,6 +861,12 @@ internal static class CssBoxHelper
         foreach (var child in box.Boxes)
             CollectMaxFloatBottom(child, clearDir, ref maxBottom, ref considered);
     }
+
+    /// <summary>
+    /// Whether <paramref name="floatBox"/> has been given a place. One that has not, as one left
+    /// inline-level where CSS2.1 §9.7 makes it a block, is at the page's origin without a size.
+    /// </summary>
+    private static bool HasPlace(CssBox floatBox) => !floatBox.Location.IsEmpty || !floatBox.Size.IsEmpty;
 
     /// <summary>
     /// Whether <paramref name="box"/> is the document's root element box — the

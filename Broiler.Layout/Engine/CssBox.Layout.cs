@@ -1241,7 +1241,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             {
                 double maxFloatBottom = CssBoxHelper.GetMaxFloatBottom(this);
 
-                if (maxFloatBottom > 0)
+                if (maxFloatBottom > double.NegativeInfinity)
                 {
                     ClearsFloats = ParentBox == null || maxFloatBottom > ParentBox.ClientTop;
                     double hypotheticalTop = top;
