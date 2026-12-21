@@ -817,6 +817,9 @@ internal static class CssBoxHelper
     /// </summary>
     private static void CollectMaxFloatBottom(CssBox box, string clearDir, ref double maxBottom, ref List<(string tag, double bottom)>? considered)
     {
+        if (box.Display == CssConstants.None)
+            return;
+
         if (box.Float != CssConstants.None)
         {
             // CSS2.1 §9.5.2: Only consider floats in the matching direction.
@@ -857,6 +860,10 @@ internal static class CssBoxHelper
             // Float establishes a new BFC – don't recurse into descendants.
             return;
         }
+
+        // The floats in a formatting context of its own are not in this one.
+        if (EstablishesBfc(box))
+            return;
 
         foreach (var child in box.Boxes)
             CollectMaxFloatBottom(child, clearDir, ref maxBottom, ref considered);
