@@ -1110,7 +1110,9 @@ internal static class CssBoxHelper
     {
         if (root.Float != CssConstants.None && root.Display != CssConstants.None)
         {
-            result.Add(root);
+            if (HasPlace(root))
+                result.Add(root);
+
             // Float establishes a new BFC – don't recurse into descendants.
             return;
         }
