@@ -185,6 +185,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (parentBox != null)
         {
             _parentBox = parentBox;
+            _siblingIndex = parentBox.Boxes.Count;
             parentBox.Boxes.Add(this);
         }
 
@@ -259,6 +260,37 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     public List<CssBox> Boxes { get; } = [];
+
+    private int _siblingIndex;
+
+    /// <summary>
+    /// This box's place among its parent's boxes, or -1. The place last found is tried first, and
+    /// searched for again only where the boxes have moved since.
+    /// </summary>
+    internal int SiblingIndex
+    {
+        get
+        {
+            if (_parentBox is not { } parent)
+                return -1;
+
+            var siblings = parent.Boxes;
+            if ((uint)_siblingIndex >= (uint)siblings.Count || !ReferenceEquals(siblings[_siblingIndex], this))
+                _siblingIndex = siblings.IndexOf(this);
+
+            return _siblingIndex;
+        }
+    }
+
+    /// <summary>
+    /// Whether this box's subtree, itself included, is known to hold no float, so that the searches
+    /// for floats can pass it over.
+    /// </summary>
+    /// <remarks>
+    /// Found for the whole tree at the start of the root's layout. After that, until the next one,
+    /// no box in a marked subtree may become a float, and no float may move into one.
+    /// </remarks>
+    internal bool SubtreeIsFloatFree { get; set; }
 
     public override bool AvoidGeometryAntialias => LayoutEnvironment?.AvoidGeometryAntialias ?? false;
 
@@ -489,6 +521,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // inline-block or anywhere inside an inline-level box. Before anything is measured,
                 // so every intrinsic width sees the same tree; a no-op once they are there.
                 AnonymousBlockBoxes.Generate(this);
+
+                // Every block with lines looks for the floats before it. In most documents most
+                // subtrees have none, and marking those once saves walking them for each block.
+                CssBoxHelper.MarkFloatFreeSubtrees(this);
             }
 
             // PROTOTYPE (BROILER_VERTICAL_FLOW): a vertical-writing-mode rotation

@@ -9,6 +9,9 @@ namespace Broiler.Layout.IR;
 /// </summary>
 public sealed class ComputedStyle
 {
+    /// <summary>Every property at its default, shared by whatever is given no style of its own.</summary>
+    internal static ComputedStyle Initial { get; } = new();
+
     /// <summary>Semantic role of the element, derived from tag name during style resolution.</summary>
     public BoxKind Kind { get; init; } = BoxKind.Anonymous;
 

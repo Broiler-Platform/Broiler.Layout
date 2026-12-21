@@ -31,11 +31,16 @@ internal sealed class LineFloatBands
 
     private readonly List<CssBox> _floats;
 
-    private LineFloatBands(List<CssBox> floats) => _floats = floats;
+    private LineFloatBands(List<CssBox> floats, bool anyAbove = false)
+    {
+        _floats = floats;
+        IsEmpty = floats.Count == 0 && !anyAbove;
+    }
 
     internal static LineFloatBands Empty => EmptyBands;
 
-    internal bool IsEmpty => _floats.Count == 0;
+    /// <summary>Whether there is no float before the block's lines at all, beside them or above.</summary>
+    internal bool IsEmpty { get; }
 
     /// <summary>
     /// The floats that shorten <paramref name="blockBox"/>'s lines: the ones earlier in its block
@@ -49,18 +54,23 @@ internal sealed class LineFloatBands
     /// </remarks>
     internal static LineFloatBands For(CssBox blockBox)
     {
-        List<CssBox>? floats = null;
-
-        foreach (var candidate in CssBoxHelper.CollectPrecedingFloatsInBfc(blockBox))
-            Add(ref floats, candidate);
+        // The block's lines start at its top and go down: a float that ends above it is beside none.
+        // Those outside a formatting context do not reach the lines of its root (CSS2.1 §9.4.1).
+        bool anyAbove = false;
+        var before = CssBoxHelper.EstablishesBfc(blockBox)
+            ? NoFloats
+            : CssBoxHelper.CollectPrecedingFloatsInBfc(blockBox, below: blockBox.Location.Y, sizedOnly: true, out anyAbove);
+        List<CssBox>? floats = before.Count > 0 ? before : null;
 
         // Its own floats include those inside the inline boxes it holds, which are placed in its
         // lines as the ones beside them are.
         foreach (var child in InlineFloats.Of(blockBox))
             Add(ref floats, child);
 
-        return floats == null ? EmptyBands : new LineFloatBands(floats);
+        return floats == null && !anyAbove ? EmptyBands : new LineFloatBands(floats ?? NoFloats, anyAbove);
     }
+
+    private static readonly List<CssBox> NoFloats = [];
 
     /// <summary>The bands <paramref name="floats"/> leave, those of them that have been placed.</summary>
     internal static LineFloatBands Of(IEnumerable<CssBox> floats)

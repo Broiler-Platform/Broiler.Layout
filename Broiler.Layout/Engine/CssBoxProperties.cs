@@ -2375,7 +2375,11 @@ internal abstract partial class CssBoxProperties
 
     internal static bool IsVerticalWritingMode(string? writingMode)
     {
-        var normalized = writingMode?.Trim().ToLowerInvariant();
+        // Nearly every box is horizontal, and the question is asked on every size read.
+        if (writingMode is null or "horizontal-tb")
+            return false;
+
+        var normalized = writingMode.Trim().ToLowerInvariant();
         return normalized is "vertical-rl" or "vertical-lr" or "sideways-rl" or "sideways-lr";
     }
 
@@ -2711,7 +2715,7 @@ internal abstract partial class CssBoxProperties
                 if (LineHeight == "normal" || string.IsNullOrEmpty(LineHeight))
                     _actualLineHeight = GetNormalLineHeight();
                 else
-                    _actualLineHeight = ParseLineHeightLength(LineHeight, Size.Height);
+                    _actualLineHeight = ParseLineHeightLength(LineHeight, GetEmHeight());
             }
 
             return _actualLineHeight;
@@ -2920,6 +2924,9 @@ internal abstract partial class CssBoxProperties
             finally { CssLengthParser.SetElementZoom(1.0, 1.0); }
         }
 
+        // The root's line height is a walk to the root, and nearly no length needs it.
+        bool usesLineHeight = MayBeInLineHeights(length);
+
         return ApplyZoomToLength(length, CssLengthParser.ParseLength(
             length,
             hundredPercent,
@@ -2927,9 +2934,14 @@ internal abstract partial class CssBoxProperties
             null,
             false,
             false,
-            ActualLineHeight,
-            GetRootLineHeight()), percentAgainstContainingBlock);
+            usesLineHeight ? ActualLineHeight : null,
+            usesLineHeight ? GetRootLineHeight() : null), percentAgainstContainingBlock);
     }
+
+    /// <summary>Whether a length may be in <c>lh</c> or <c>rlh</c>: ends in one, or is a function that may hold one.</summary>
+    private static bool MayBeInLineHeights(string? length) =>
+        length is not null
+        && (length.Contains('(') || length.AsSpan().TrimEnd().EndsWith("lh", StringComparison.OrdinalIgnoreCase));
 
     private double ParseLineHeightLength(string length, double hundredPercent)
     {
@@ -2987,7 +2999,7 @@ internal abstract partial class CssBoxProperties
 
         return CssLengthParser.ParseLength(
             LineHeight,
-            Size.Height,
+            GetEmHeight(),
             GetEmHeight(),
             null,
             false,

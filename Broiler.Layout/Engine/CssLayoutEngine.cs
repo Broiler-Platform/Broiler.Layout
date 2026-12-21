@@ -386,7 +386,7 @@ internal static class CssLayoutEngine
             SettleEmptyInlineBoxes(blockBox, linebox);
             ApplyHorizontalAlignment(linebox, lineRtl);
             ApplyRightToLeft(linebox, lineRtl);
-            BubbleRectangles(blockBox, linebox);
+            BubbleRectangles(linebox);
             ApplyVerticalAlignment(linebox);
             FitWordlessInlineBoxes(linebox);
             PlaceEmptyInlineBoxes(blockBox, linebox);
@@ -2813,26 +2813,31 @@ internal static class CssLayoutEngine
         }
     }
 
-    private static void BubbleRectangles(CssBox box, CssLineBox line)
+    /// <summary>
+    /// Gives each box with words on <paramref name="line"/> its rectangle there, and the inline boxes
+    /// around it theirs. One pass over the line's words: it walked every box in the block for every
+    /// line, and every word on the line for each, which grew with the square of the paragraph.
+    /// </summary>
+    private static void BubbleRectangles(CssLineBox line)
     {
-        if (box.Words.Count > 0)
+        var words = line.Words;
+
+        for (int i = 0; i < words.Count;)
         {
+            var box = words[i].OwnerBox;
             double x = float.MaxValue, y = float.MaxValue, r = float.MinValue, b = float.MinValue;
-            List<CssRect> words = line.WordsOf(box);
 
-            if (words.Count <= 0)
-                return;
-
-            foreach (CssRect word in words)
+            for (; i < words.Count && words[i].OwnerBox == box; i++)
             {
+                var word = words[i];
+
                 // handle if line is wrapped for the first text element where parent has left margin\padding
                 // (unless the parent starts on this line, where UpdateRectangle gives it that room)
                 var left = word.Left;
 
-                if (box.ParentBox is { } boxParent && box == boxParent.Boxes[0] && word == box.Words[0] && word == line.Words[0] && line != line.OwnerBox.LineBoxes[0] && !word.IsLineBreak
+                if (i == 0 && word == box.Words[0] && box.ParentBox is { } boxParent && box == boxParent.Boxes[0] && line != line.OwnerBox.LineBoxes[0] && !word.IsLineBreak
                     && boxParent.FirstHostingLineBox != line)
                     left -= boxParent.ActualMarginLeft + boxParent.ActualBorderLeftWidth + boxParent.ActualPaddingLeft;
-
 
                 x = Math.Min(x, left);
                 r = Math.Max(r, word.Right);
@@ -2841,11 +2846,6 @@ internal static class CssLayoutEngine
             }
 
             line.UpdateRectangle(box, x, y, r, b);
-        }
-        else
-        {
-            foreach (CssBox b in box.Boxes)
-                BubbleRectangles(b, line);
         }
     }
 
@@ -3022,7 +3022,7 @@ internal static class CssLayoutEngine
 
         if (parent != null)
         {
-            int index = parent.Boxes.IndexOf(blockBox);
+            int index = blockBox.SiblingIndex;
 
             for (int i = index - 1; i >= 0; i--)
             {
@@ -4230,6 +4230,10 @@ internal static class CssLayoutEngine
     private static List<CssBox> StrutOnlyInlineBoxes(CssLineBox lineBox)
     {
         var block = lineBox.OwnerBox;
+
+        if (!HoldsAtomicBox(lineBox, block))
+            return NoBoxes;
+
         var holdingText = new HashSet<CssBox>();
 
         foreach (var word in lineBox.Words)
@@ -4255,6 +4259,19 @@ internal static class CssLayoutEngine
         }
 
         return boxes;
+    }
+
+    private static readonly List<CssBox> NoBoxes = [];
+
+    private static bool HoldsAtomicBox(CssLineBox lineBox, CssBox block)
+    {
+        foreach (var box in lineBox.Rectangles.Keys)
+        {
+            if (!box.IsInlineNonReplaced && !box.IsBrElement && !IsInAbsposSubtree(box, block))
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>
