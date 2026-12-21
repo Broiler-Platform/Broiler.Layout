@@ -770,7 +770,6 @@ internal static class CssBoxHelper
     public static double GetMaxFloatBottom(CssBox box)
     {
         double maxBottom = double.NegativeInfinity;
-        List<(string tag, double bottom)>? considered = null;
 
         if (box.ParentBox == null)
             return maxBottom;
@@ -787,7 +786,7 @@ internal static class CssBoxHelper
             foreach (var sibling in current.ParentBox.Boxes)
             {
                 if (sibling == current) break;
-                CollectMaxFloatBottom(sibling, clearDir, ref maxBottom, ref considered);
+                CollectMaxFloatBottom(sibling, clearDir, ref maxBottom);
             }
 
             // Stop at BFC boundaries — floats in an outer BFC don't
@@ -796,14 +795,6 @@ internal static class CssBoxHelper
                 break;
 
             current = current.ParentBox;
-        }
-
-        if (considered != null && considered.Count > 0)
-        {
-            Debug.WriteLine($"[ClearFloat] Clearance for <{box.HtmlTag?.Name ?? "?"}> clear={box.Clear}: " +
-                $"considered {considered.Count} float(s), maxBottom={maxBottom:F1}");
-            foreach (var (tag, bottom) in considered)
-                Debug.WriteLine($"  - <{tag}> bottom={bottom:F1}");
         }
 
         return maxBottom;
@@ -815,7 +806,7 @@ internal static class CssBoxHelper
     /// direction.  Floated elements establish a new BFC, so their descendant
     /// floats are excluded from clearance calculations outside.
     /// </summary>
-    private static void CollectMaxFloatBottom(CssBox box, string clearDir, ref double maxBottom, ref List<(string tag, double bottom)>? considered)
+    private static void CollectMaxFloatBottom(CssBox box, string clearDir, ref double maxBottom)
     {
         if (IsFloatFree(box) || box.Display == CssConstants.None)
             return;
@@ -854,9 +845,6 @@ internal static class CssBoxHelper
             if (bottom > 0 || HasPlace(box))
                 maxBottom = Math.Max(maxBottom, bottom);
 
-            considered ??= [];
-            considered.Add((box.HtmlTag?.Name ?? box.Display, bottom));
-
             // Float establishes a new BFC – don't recurse into descendants.
             return;
         }
@@ -866,7 +854,7 @@ internal static class CssBoxHelper
             return;
 
         foreach (var child in box.Boxes)
-            CollectMaxFloatBottom(child, clearDir, ref maxBottom, ref considered);
+            CollectMaxFloatBottom(child, clearDir, ref maxBottom);
     }
 
     /// <summary>
@@ -1019,17 +1007,81 @@ internal static class CssBoxHelper
     internal static double GetRelativeOffsetX(CssBox box) => box.RelativePositionOffset().X;
 
     /// <summary>
-    /// Collects all float boxes in the same block formatting context that
-    /// precede <paramref name="box"/> in the DOM tree. This includes floats
+    /// Collects the float boxes in the same block formatting context that
+    /// precede <paramref name="box"/> in the DOM tree and end below
+    /// <paramref name="below"/>. This includes floats
     /// nested inside non-BFC siblings (e.g., floated <c>li</c> elements
     /// inside a non-floated <c>ul</c>) and floats that are siblings of
     /// ancestor elements when those ancestors do not establish a new BFC
     /// (CSS2.1 §9.4.1).
     /// </summary>
-    internal static List<CssBox> CollectPrecedingFloatsInBfc(CssBox box)
+    /// <param name="box">The box the floats come before.</param>
+    /// <param name="below">How far down a float has to reach, with its margin, to be collected: one
+    /// that ends above a box is not beside it.</param>
+    /// <param name="sizedOnly">Whether to leave out the floats without a size.</param>
+    /// <param name="any">Whether there is such a float at all, wherever it ends.</param>
+    /// <returns>The floats in document order. An empty list is shared, and not to be added to.</returns>
+    internal static List<CssBox> CollectPrecedingFloatsInBfc(CssBox box, double below, bool sizedOnly, out bool any)
     {
-        List<CssBox>? result = null;
+        var floats = new FloatCollector(below, dropPassed: false, sizedOnly);
+        CollectPrecedingFloats(box, ref floats);
+        any = floats.Any;
 
+        return floats.Result ?? NoFloats;
+    }
+
+    /// <summary>
+    /// The floats before the float <paramref name="box"/> that it can meet, which may not start
+    /// above any of them (CSS2.1 §9.5.1 rule 6): those that end below the lowest of their outer tops,
+    /// <paramref name="lowestTop"/>.
+    /// </summary>
+    internal static List<CssBox> CollectFloatsToPlaceBeside(CssBox box, out double lowestTop)
+    {
+        var floats = new FloatCollector(double.NegativeInfinity, dropPassed: true, sizedOnly: false);
+        CollectPrecedingFloats(box, ref floats);
+        lowestTop = floats.LowestTop;
+        return floats.Result ?? NoFloats;
+    }
+
+    /// <summary>
+    /// Takes floats in document order and keeps those that end below <paramref name="below"/>, or,
+    /// with <paramref name="dropPassed"/>, below the lowest outer top of those it was given. Of the
+    /// latter it may still hold some that only a later float has passed.
+    /// </summary>
+    private struct FloatCollector(double below, bool dropPassed, bool sizedOnly)
+    {
+        public List<CssBox>? Result;
+        public bool Any;
+        public double LowestTop = double.NegativeInfinity;
+
+        public void Add(CssBox floatBox)
+        {
+            if (sizedOnly && (floatBox.Size.Width <= 0 || floatBox.Size.Height <= 0))
+                return;
+
+            Any = true;
+            LowestTop = Math.Max(LowestTop, floatBox.Location.Y - floatBox.ActualMarginTop);
+            double limit = dropPassed ? LowestTop : below;
+
+            if (Bottom(floatBox) <= limit)
+                return;
+
+            Result ??= [];
+
+            // Before the list grows, drop what later floats have left behind.
+            if (dropPassed && Result.Count == Result.Capacity)
+                DropEndingAbove(Result, limit);
+
+            Result.Add(floatBox);
+        }
+
+        private static void DropEndingAbove(List<CssBox> floats, double limit) => floats.RemoveAll(f => Bottom(f) <= limit);
+
+        private static double Bottom(CssBox f) => f.ActualBottom + Math.Max(0, f.ActualMarginBottom);
+    }
+
+    private static void CollectPrecedingFloats(CssBox box, ref FloatCollector result)
+    {
         // Out from the box to its formatting context's root, taking the siblings before the box, and
         // before each ancestor on the way. A parent whose whole subtree is float-free has none.
         for (var current = box; current.ParentBox is { } parent; current = parent)
@@ -1046,8 +1098,6 @@ internal static class CssBoxHelper
             if (EstablishesBfc(parent))
                 break;
         }
-
-        return result ?? NoFloats;
     }
 
     private static readonly List<CssBox> NoFloats = [];
@@ -1124,7 +1174,7 @@ internal static class CssBoxHelper
         && box.Display != CssConstants.None
         && box.Position is not (CssConstants.Absolute or CssConstants.Fixed);
 
-    private static void CollectFloatsInSubtree(CssBox root, ref List<CssBox>? result)
+    private static void CollectFloatsInSubtree(CssBox root, ref FloatCollector result)
     {
         if (IsFloatFree(root))
             return;
@@ -1132,7 +1182,7 @@ internal static class CssBoxHelper
         if (root.Float != CssConstants.None && root.Display != CssConstants.None)
         {
             if (HasPlace(root))
-                (result ??= []).Add(root);
+                result.Add(root);
 
             // Float establishes a new BFC – don't recurse into descendants.
             return;

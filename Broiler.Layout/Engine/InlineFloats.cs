@@ -120,11 +120,15 @@ internal static class InlineFloats
     /// </summary>
     internal static double? TopFloor(CssBox floatBox)
     {
+        if (floatBox.InlineFloatPlacement is not { } placement)
+            return null;
+
         var block = floatBox.ContainingBlock;
         double contentLeft = block.Location.X + block.ActualPaddingLeft + block.ActualBorderLeftWidth;
         double contentRight = block.ClientLeft + block.AvailableWidth;
 
-        return TopFloor(floatBox, CssBoxHelper.CollectPrecedingFloatsInBfc(floatBox), contentLeft, contentRight);
+        double lineTop = placement.LineTop + placement.Line.RestackTop;
+        return TopFloor(floatBox, CssBoxHelper.CollectPrecedingFloatsInBfc(floatBox, below: lineTop, sizedOnly: true, out _), contentLeft, contentRight);
     }
 
     /// <summary>
