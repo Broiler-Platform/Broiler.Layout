@@ -5,34 +5,41 @@ Date: 2026-12-21
 ## Scope and conclusion
 
 This investigation looked for changes that would make `Broiler.Layout` simpler, cheaper
-to run, or better structured, at commit `1485245`. The performance changes and bug fixes
-below were prototyped as twelve commits outside this repository, where every commit builds
-and passes the tests. The library itself is unchanged. Source locations are relative to
-`Broiler.Layout/`.
+to run, or better structured. It describes the code at commit `1485245`, and source
+locations are relative to `Broiler.Layout/` there. The bug fixes and the performance
+changes have since been applied (see Progress).
 
 There is room to improve in all three areas:
 
-- **Resource usage.** Seven small changes (15 files, +239/−89 lines) make layout 1.4 to
+- **Resource usage.** Seven small changes (15 files, +265/−91 lines) make layout 1.4 to
   54 times faster on the larger benchmark documents, and the fragment tree 1.5 to 21
   times cheaper to allocate, with identical results. Most of the cost is one pattern: for
   each box, the engine looks again at everything before it, so time grows with the square
   of the document.
-- **Correctness.** The work turned up five layout bugs. On 8,600 random layouts with
+- **Correctness.** The work turned up six layout bugs. On 8,600 random layouts with
   floats, the engine placed something differently from Chromium in a third of them (2,890).
-  With small fixes (4 files, +69/−45 lines) that falls to 7. The fixes should go first.
+  With small fixes (4 files, +86/−50 lines) that falls to 7.
 - **Structure.** Two things are kept in several hand-written copies that have drifted
   apart: the float scans (six) and the CSS property lists. The float scans are behind
-  four of the five bugs.
+  five of the six bugs.
 - **Simplicity.** The best target is the test project, with about 160 copies of the same
   fake environment. Dead and duplicated code in the library is minor.
+
+## Progress
+
+| Step | State |
+|---|---|
+| 1. Layout bugs | Fixed in six commits, each with tests that fail without it. The WPT suite has not been run on them. |
+| 2. Performance changes | Applied in seven commits. |
+| 3–10 | Open. The new tests share `LayoutTestPage`, a first step for 7. |
 
 ## Ranked recommendations
 
 | | Change | Gain | Size | State |
 |---|---|---|---|---|
-| 1 | Fix the five layout bugs | Correct results, and a safe base for the performance changes | 4 files, +69/−45 | Prototyped, matches Chromium |
-| 2 | Apply the seven performance changes | See the results table | 15 files, +239/−89 | Prototyped, identical results |
-| 3 | One float context per block formatting context | Replaces six scans; removes the cause of four bugs | Medium | Design below |
+| 1 | Fix the six layout bugs | Correct results, and a safe base for the performance changes | 4 files, +86/−50 | Applied |
+| 2 | Apply the seven performance changes | See the results table | 15 files, +265/−91 | Applied |
+| 3 | One float context per block formatting context | Replaces six scans; removes the cause of five bugs | Medium | Design below |
 | 4 | One table of CSS properties | Setter, getter and style copy can no longer disagree | Medium; a test alone is a good start | Design below |
 | 5 | Check in the benchmark, the fuzzer and the Chromium comparison | A start on the baselines and fuzzing that the roadmap lists under "Resource hardening"; the comparison shows the bugs below, which the tests do not | About 600 lines, tests only | Written, not checked in |
 | 6 | Stop keeping sizes from their first read | Results no longer depend on which code asks first | Small; four properties | Cause known |
@@ -45,7 +52,7 @@ There is room to improve in all three areas:
 
 The engine was compared with Chromium on 8,600 random layouts and 15 hand-written cases:
 
-| Layouts | Compared | Different now | Different with the fixes |
+| Layouts | Compared | Different before | Different after the fixes |
 |---|---:|---:|---:|
 | Floats without margins | 800 | 222 | 0 |
 | Floats with margins, some negative | 1,600 | 1,094 | 0 |
@@ -56,10 +63,19 @@ The engine was compared with Chromium on 8,600 random layouts and 15 hand-writte
 | Hand-written cases, some with text and line heights | 15 | 11 | 0 |
 
 In each of the last 7, one `overflow: hidden` box is at the right height but in another gap
-that also fits. All 3,053 tests pass both before and after the fixes, so no test covers
-these cases. Some examples, the first seven in a container 200 px wide:
+that also fits. Placed 5,000 px above the page, the 1,500 mixed layouts differed in 901
+before, and in none after.
 
-| Case | Chromium | Engine now |
+To look for side effects, 12,000 random pages were compared as well: nested blocks with
+margins, padding and borders, and floats among inline content. Of these, 7,838 matched
+Chromium in every box before, and 9,934 after. None that matched stopped matching. The
+other 2,066 still differ for other reasons. In most of them, the first box to differ has
+another height or width.
+
+All 3,053 tests passed both before and after the fixes, so no test covered these cases. Some
+examples, the first eight in a container 200 px wide:
+
+| Case | Chromium | Engine before |
 |---|---|---|
 | Left floats 100×100, 100×50, 100×50: position of the third | (100, 50) | (0, 100) |
 | Float with `margin-bottom: 20px` beside a 60 px one: position of the third | (100, 60) | (0, 70) |
@@ -68,6 +84,7 @@ these cases. Some examples, the first seven in a container 200 px wide:
 | `overflow: hidden` box 30×60 after left floats 110×20, 110×50 and 80×30 | (110, 50) | (110, 0), over a float |
 | `clear: both` after a 10 px `overflow: hidden` box that holds a 100 px float | y = 10 | y = 100 |
 | `clear: both` after a `display: none` float | y = 0 | y = 100 |
+| `clear: both` after a 100 px float, in a box at `top: -500px` | y = −400 | y = −500 |
 | Text in an absolutely positioned box at `left: 0` that lies over a left float | x = 0 | x = 100 |
 | Text in a float pulled over an earlier float by a negative margin (the "holy grail" column layout) | y = 0 | y = 100 |
 | Three lines of 16 px text with `line-height: 150%`: position of the next block | y = 72 | y = 48 |
@@ -96,8 +113,12 @@ these cases. Some examples, the first seven in a container 200 px wide:
    `Size.Height` is still 0. `TryGetDefiniteSpecifiedBorderBoxHeight` already gives the
    right height. The search also stops after 100 steps (`:1530`), which leaves the box on
    top of a longer row of floats.
+6. **Above the top of the page, `clear` does nothing.** `GetMaxFloatBottom`
+   (`Engine/CssBoxHelper.cs:769`) returns 0 for "no float to clear", and 0 is the top of the
+   page. In content that a page hides above it, as with `top: -9999px`, a box with `clear`
+   stays beside the floats.
 
-The fixes change positions on purpose, so the WPT suite should run before they are merged.
+The fixes change positions on purpose, so the WPT suite should run on them before a release.
 
 ## Performance: seven verified changes
 
@@ -149,8 +170,7 @@ numbers.
    ```
 
    The mark cannot go stale today: no box becomes a float during layout, and the published
-   host only lays out the root. Should that change, the `Float` and `ParentBox` setters
-   would have to clear it.
+   host only lays out the root. In Debug builds, an assertion checks each mark that is used.
 
 2. **Build a line's rectangles from its words.** `BubbleRectangles`
    (`Engine/CssLayoutEngine.cs:2816`) walks every box of the block for each line, and
@@ -214,11 +234,12 @@ Six pieces of code answer the same question, which floats matter here:
 `ComputeStaticAndFloatPosition` (`Engine/CssBox.Layout.cs:1018`), `PlaceBesideFloats`,
 `LineFloatBands`, and `FindMaxDescendantFloatBottom` (`Engine/CssBox.Sizing.cs:1226`).
 They differ in which floats they count, in whether margins belong to a float, in the
-height they use, and in how far a box drops. Bugs 1, 2, 3 and 5 are such differences. The
-code's comments show the pattern. One in `PlaceBesideFloats` (`:1585`) describes the main
-mistake of bug 1 as found and fixed there, but the copy that places floats still has it.
-And the one on `EstablishesBfc` (`Engine/CssBoxHelper.cs:1058`) records that four copies
-of that test had drifted apart until they were merged.
+height they use, and in how far a box drops. Bugs 1, 2, 3, 5 and 6 are such differences.
+
+The code's comments show the pattern. One in `PlaceBesideFloats` (`:1585`) describes the
+main mistake of bug 1 as found and fixed there, but the copy that places floats still had
+it. And the one on `EstablishesBfc` (`Engine/CssBoxHelper.cs:1058`) records that four
+copies of that test had drifted apart until they were merged.
 
 One object, owned by the box that establishes the formatting context, could hold its
 floats in placement order and answer all of them: the free edges at a height, the next
@@ -253,7 +274,7 @@ of intended exceptions. It would have reported all of the above.
 `ActualHeight`, `ActualWidth`, `ActualLineHeight` and `ActualTextIndent`
 (`Engine/CssBoxProperties.cs:1843`, `:1858`, `:2714`, `:2726`) are computed when first
 read and then kept, although the box's `Size` they are resolved against still changes.
-The result depends on which code happens to ask first. That is bug 4. It also makes
+The result depends on which code happens to ask first. That was bug 4. It also makes
 harmless cleanups risky: with bug 4 fixed, dropping one unneeded read of `ActualHeight`
 still changed 3 of 4,000 random documents, because the early value had been kept.
 Percentage paddings had the same problem and now resolve on every read, as the comment on
@@ -323,7 +344,7 @@ create the collections on first use.
 
 The seven performance changes, compared with the bug fixes alone:
 
-- All 3,053 tests pass after every commit, with no build warnings.
+- All tests pass after every commit, 3,124 of them after the last, with no build warnings.
 - 24 benchmark documents at two sizes, each laid out twice: identical geometry and
   fragments.
 - 10,000 random documents with floats, tables, flex, grid, positioned and vertical
@@ -332,7 +353,7 @@ The seven performance changes, compared with the bug fixes alone:
 
 Without the bug fixes, change 5 alters a few documents with a percentage `line-height` (2
 of 3,000 at the first layout, 40 after a change), because the result of bug 4 depends on
-when the value is first read. That is one reason to apply the fixes first.
+when the value is first read. That is one reason the fixes went first.
 
 Not covered:
 
@@ -346,11 +367,11 @@ Cost that remains after the changes: nested column flex containers measure their
 again on every level (71 intrinsic visits per box at depth 20), and so do nested grids
 (50) and, less so, tables (17).
 
-## Suggested order
+## Suggested next steps
 
-1. Apply the five bug fixes, each with a test, and run the WPT suite.
-2. Check in the benchmark, the fuzzer and the Chromium comparison.
-3. Apply the seven performance changes as separate commits, starting with 1 and 4.
-4. Add the property round-trip test and the shared test environment.
-5. Introduce the float context, then the property table, with the fuzzer as a safety net.
-6. Move the document extent to one pass once the WPT suite can judge it.
+1. Run the WPT suite on the bug fixes.
+2. Check in the benchmark, the fuzzer and the Chromium comparison, and go on from the pages
+   that still differ.
+3. Add the property round-trip test, and move the other tests to the shared test page.
+4. Introduce the float context, then the property table, with the fuzzer as a safety net.
+5. Move the document extent to one pass once the WPT suite can judge it.
