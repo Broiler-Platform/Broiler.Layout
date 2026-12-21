@@ -51,8 +51,12 @@ internal sealed class LineFloatBands
     {
         List<CssBox>? floats = null;
 
-        foreach (var candidate in CssBoxHelper.CollectPrecedingFloatsInBfc(blockBox))
-            Add(ref floats, candidate);
+        // The floats outside a formatting context do not reach the lines of its root (CSS2.1 §9.4.1).
+        if (!CssBoxHelper.EstablishesBfc(blockBox))
+        {
+            foreach (var candidate in CssBoxHelper.CollectPrecedingFloatsInBfc(blockBox))
+                Add(ref floats, candidate);
+        }
 
         // Its own floats include those inside the inline boxes it holds, which are placed in its
         // lines as the ones beside them are.
