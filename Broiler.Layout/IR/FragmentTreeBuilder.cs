@@ -244,13 +244,14 @@ internal static class FragmentTreeBuilder
         if (!contentHidden && box.LineBoxes.Count > 0)
         {
             lines = new List<LineFragment>(box.LineBoxes.Count);
+            var ownerStyles = new OwnerStyle();
             foreach (var lineBox in box.LineBoxes)
             {
                 // Inline flow can leave an unused trailing line after a forced break. It has
                 // neither geometry nor paint content; projecting it at (0,0) invents a line
                 // before all preceding content. Keep empty lines that do have layout rectangles.
                 if (lineBox.Rectangles.Count > 0 || lineBox.Words.Count > 0)
-                    lines.Add(BuildLineFragment(lineBox));
+                    lines.Add(BuildLineFragment(lineBox, ref ownerStyles));
             }
         }
 
@@ -404,9 +405,30 @@ internal static class FragmentTreeBuilder
         };
     }
 
-    private static LineFragment BuildLineFragment(CssLineBox lineBox)
+    /// <summary>
+    /// The style of the box the last word was in. Words of one box follow each other, on one line and
+    /// on to the next, and a snapshot does not change, so they share one.
+    /// </summary>
+    private struct OwnerStyle
     {
-        var inlines = new List<InlineFragment>();
+        private CssBox? _box;
+        private ComputedStyle? _style;
+
+        public ComputedStyle Of(CssBox box)
+        {
+            if (_box != box || _style == null)
+            {
+                _box = box;
+                _style = ComputedStyleBuilder.FromBox(box);
+            }
+
+            return _style;
+        }
+    }
+
+    private static LineFragment BuildLineFragment(CssLineBox lineBox, ref OwnerStyle ownerStyles)
+    {
+        var inlines = new List<InlineFragment>(lineBox.Words.Count);
 
         // CSS2.1 Appendix E: within a stacking context, in-flow inline content
         // (step 5) paints beneath positioned descendants (steps 6–7).  An
@@ -420,7 +442,7 @@ internal static class FragmentTreeBuilder
 
         foreach (var word in lineBox.Words)
         {
-            var ownerStyle = ComputedStyleBuilder.FromBox(word.OwnerBox);
+            var ownerStyle = ownerStyles.Of(word.OwnerBox);
 
             // PROTOTYPE Stage 2 (BROILER_VERTICAL_FLOW): in a vertical writing
             // mode, text-orientation:mixed rotates the run 90° clockwise.  The

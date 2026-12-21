@@ -69,17 +69,17 @@ internal static class ComputedStyleBuilder
             ActualHeight = box.ActualHeight,
 
             // Spacing
-            Margin = new BoxEdges(
+            Margin = BoxEdges.Of(
                 box.ActualMarginTop,
                 box.ActualMarginRight,
                 box.ActualMarginBottom,
                 box.ActualMarginLeft),
-            Border = new BoxEdges(
+            Border = BoxEdges.Of(
                 box.ActualBorderTopWidth,
                 box.ActualBorderRightWidth,
                 box.ActualBorderBottomWidth,
                 box.ActualBorderLeftWidth),
-            Padding = new BoxEdges(
+            Padding = BoxEdges.Of(
                 box.ActualPaddingTop,
                 box.ActualPaddingRight,
                 box.ActualPaddingBottom,

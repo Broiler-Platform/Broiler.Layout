@@ -34,7 +34,7 @@ public sealed class Fragment
     public IReadOnlyList<Fragment> Children { get; init; } = [];
 
     /// <summary>Back-reference to the computed style (for paint to pick colors etc.).</summary>
-    public ComputedStyle Style { get; init; } = new();
+    public ComputedStyle Style { get; init; } = ComputedStyle.Initial;
 
     /// <summary>Whether this fragment creates a new stacking context.</summary>
     public bool CreatesStackingContext { get; init; }
@@ -135,7 +135,7 @@ public sealed class InlineFragment
     public float Width { get; init; }
     public float Height { get; init; }
     public string? Text { get; init; }
-    public ComputedStyle Style { get; init; } = new();
+    public ComputedStyle Style { get; init; } = ComputedStyle.Initial;
 
     /// <summary>
     /// PROTOTYPE (vertical writing-mode flow): clockwise rotation in degrees
