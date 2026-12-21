@@ -2711,7 +2711,7 @@ internal abstract partial class CssBoxProperties
                 if (LineHeight == "normal" || string.IsNullOrEmpty(LineHeight))
                     _actualLineHeight = GetNormalLineHeight();
                 else
-                    _actualLineHeight = ParseLineHeightLength(LineHeight, Size.Height);
+                    _actualLineHeight = ParseLineHeightLength(LineHeight, GetEmHeight());
             }
 
             return _actualLineHeight;
@@ -2987,7 +2987,7 @@ internal abstract partial class CssBoxProperties
 
         return CssLengthParser.ParseLength(
             LineHeight,
-            Size.Height,
+            GetEmHeight(),
             GetEmHeight(),
             null,
             false,
