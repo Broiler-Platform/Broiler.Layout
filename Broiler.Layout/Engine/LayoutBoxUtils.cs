@@ -76,7 +76,7 @@ internal static class LayoutBoxUtils
         if (b.ParentBox == null)
             return null;
 
-        int index = b.ParentBox.Boxes.IndexOf(b);
+        int index = b.SiblingIndex;
 
         if (index > 0)
         {
@@ -103,7 +103,7 @@ internal static class LayoutBoxUtils
         if (b.ParentBox == null)
             return null;
 
-        int index = b.ParentBox.Boxes.IndexOf(b);
+        int index = b.SiblingIndex;
 
         for (int i = index - 1; i >= 0; i--)
         {
@@ -122,12 +122,12 @@ internal static class LayoutBoxUtils
     public static CssBox? GetPreviousContainingBlockSibling(CssBox b)
     {
         var conBlock = b;
-        int index = conBlock.ParentBox?.Boxes.IndexOf(conBlock) ?? -1;
+        int index = conBlock.SiblingIndex;
 
         while (conBlock.ParentBox != null && index < 1 && conBlock.Display != CssConstants.Block && conBlock.Display != CssConstants.Table && conBlock.Display != CssConstants.TableCell && conBlock.Display != CssConstants.ListItem)
         {
             conBlock = conBlock.ParentBox;
-            index = conBlock.ParentBox != null ? conBlock.ParentBox.Boxes.IndexOf(conBlock) : -1;
+            index = conBlock.SiblingIndex;
         }
 
         conBlock = conBlock.ParentBox;

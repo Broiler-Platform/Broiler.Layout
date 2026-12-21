@@ -185,6 +185,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (parentBox != null)
         {
             _parentBox = parentBox;
+            _siblingIndex = parentBox.Boxes.Count;
             parentBox.Boxes.Add(this);
         }
 
@@ -259,6 +260,27 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     public List<CssBox> Boxes { get; } = [];
+
+    private int _siblingIndex;
+
+    /// <summary>
+    /// This box's place among its parent's boxes, or -1. The place last found is tried first, and
+    /// searched for again only where the boxes have moved since.
+    /// </summary>
+    internal int SiblingIndex
+    {
+        get
+        {
+            if (_parentBox is not { } parent)
+                return -1;
+
+            var siblings = parent.Boxes;
+            if ((uint)_siblingIndex >= (uint)siblings.Count || !ReferenceEquals(siblings[_siblingIndex], this))
+                _siblingIndex = siblings.IndexOf(this);
+
+            return _siblingIndex;
+        }
+    }
 
     /// <summary>
     /// Whether this box's subtree, itself included, is known to hold no float, so that the searches

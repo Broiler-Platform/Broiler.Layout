@@ -3022,7 +3022,7 @@ internal static class CssLayoutEngine
 
         if (parent != null)
         {
-            int index = parent.Boxes.IndexOf(blockBox);
+            int index = blockBox.SiblingIndex;
 
             for (int i = index - 1; i >= 0; i--)
             {
