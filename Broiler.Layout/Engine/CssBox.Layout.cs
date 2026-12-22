@@ -474,9 +474,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // the auto margins so the element is centered horizontally.
         // A ratio-derived width counts as a resolved one here: it leaves the same free space
         // for `margin: 0 auto` to split, and CSS Sizing 4 §4 does not exempt it.
+        // A flex item is not in normal flow. Its margins stay as they are specified, and its
+        // container gives its auto ones their share (CSS Flexbox §8.1). In a right-to-left container
+        // a percentage margin-left was rewritten below to the space left of the item, as a block's
+        // is, and the container then placed the item with that for a margin.
         if ((inlineSizeFromAspectRatio || (Width != CssConstants.Auto && !string.IsNullOrEmpty(Width)))
             && Float == CssConstants.None
-            && Position != CssConstants.Absolute && Position != CssConstants.Fixed)
+            && Position != CssConstants.Absolute && Position != CssConstants.Fixed
+            && !IsFlexItem())
         {
             double containingContentWidth = ContainingBlock.Size.Width
                 - ContainingBlock.ActualPaddingLeft - ContainingBlock.ActualPaddingRight
@@ -1134,6 +1139,20 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             {
                 left = inlineStatic.X + ActualMarginLeft;
                 top = inlineStatic.Y + ActualMarginTop;
+            }
+
+            // CSS Flexbox §4.1: a flex container gives an out-of-flow child its static position.
+            // Asked here, every layout of the child finds it there, and not only the container's own
+            // (LayoutOutOfFlowFlexChildren): the line an inline-flex container is on lays the
+            // container's out-of-flow children out again (LayoutOutOfFlowInlineDescendants), and put
+            // them after the items before them, as it would in a block.
+            if (Position is CssConstants.Absolute or CssConstants.Fixed
+                && ParentBox is { } flexContainer && flexContainer.IsFlexContainer())
+            {
+                left = flexContainer.OutOfFlowFlexChildLeft(this);
+
+                if (flexContainer.IsRowFlexContainer())
+                    top = flexContainer.ClientTop + ActualMarginTop;
             }
 
             // --- Float positioning ---
@@ -2534,6 +2553,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // and align-self (block).
                 bool cbVertical = cb.WritingMode == "vertical-rl" || cb.WritingMode == "vertical-lr";
 
+                // A flex container's child has its static position across the page from the container
+                // already (OutOfFlowFlexChildLeft), by its align-self in a column, and its justify-self
+                // says nothing (CSS Flexbox §4.1). Aligned here as a block's child is, one with
+                // `align-self: end` in a right-to-left column stood at the column's start.
+                bool hasFlexStaticLeft = ParentBox is { } flexContainer && flexContainer.IsFlexContainer();
+
                 float newX = Location.X, newY = Location.Y;
 
                 // When align-self resolves the block axis to a non-stretch value,
@@ -2632,7 +2657,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                         newY = (float)(imcbTop + dy + ActualMarginTop);
                     }
-                    else if (!cbVertical && !hasL && !hasR && ParentBox != null)
+                    else if (!cbVertical && !hasL && !hasR && ParentBox != null && !hasFlexStaticLeft)
                     {
                         // Inline insets are auto → the box is at its static
                         // position; justify-self aligns it within the
@@ -2652,7 +2677,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                         newX = (float)(rectStart + dx + ActualMarginLeft);
                     }
                 }
-                else if (!cbVertical && !hasL && !hasR && ParentBox != null
+                else if (!cbVertical && !hasL && !hasR && ParentBox != null && !hasFlexStaticLeft
                          && cb.Direction == "rtl")
                 {
                     // justify-self:auto (default) + auto inline insets → the box
@@ -3208,7 +3233,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <see cref="OffsetLeft"/> carries a shift into the box's own words, its line-box rectangles
+    /// <see cref="OffsetLeft(double)"/> carries a shift into the box's own words, its line-box rectangles
     /// and its descendants, so a relative box nested inside another moves by both — which is what
     /// compounding offsets means, and it comes out the same whichever end of the chain is offset
     /// first, translations being additive. Each box's own offset is applied exactly once, because
@@ -3221,7 +3246,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// inline-<em>level</em> but is laid out as a block, so including it applied the offset twice
     /// and moved it by double: <c>CSS2/margin-padding-clear/margin-collapse-001</c>'s reference
     /// stacks two <c>position: relative</c> inline-blocks and is what caught it. Such a box still
-    /// moves with a relative <em>ancestor</em>, because <see cref="OffsetLeft"/> carries the
+    /// moves with a relative <em>ancestor</em>, because <see cref="OffsetLeft(double)"/> carries the
     /// ancestor's shift into every descendant regardless of display.
     /// </para>
     /// <para>
