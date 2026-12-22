@@ -23,8 +23,9 @@ internal partial class CssBox
     /// <remarks>
     /// <para>
     /// Layout knew neither <c>stretch</c> nor <c>-webkit-fill-available</c>, and read both as 0, as it
-    /// does every size it doesn't know. A box with <c>width: stretch</c> had no width, and an image with
-    /// <c>max-width: -webkit-fill-available</c> was gone from the page.
+    /// does every size it doesn't know. A box with <c>width: stretch</c> had no width, and one with
+    /// <c>max-width: -webkit-fill-available</c> was gone from the page. An image, which passes over the
+    /// keywords it doesn't know, kept its natural size with either, and ran out of its block.
     /// </para>
     /// <para>
     /// It is a percentage because browsers treat the two alike where there is nothing to fill yet: in a
