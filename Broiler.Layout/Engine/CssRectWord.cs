@@ -2,6 +2,12 @@ namespace Broiler.Layout.Engine;
 
 internal sealed class CssRectWord(CssBox owner, string text, bool hasSpaceBefore, bool hasSpaceAfter) : CssRect(owner)
 {
+    /// <summary>
+    /// The pieces that the word is drawn in where its line is vertical (<see cref="VerticalText"/>). They stay the same
+    /// when the page is laid out again, and so does what is selected of them.
+    /// </summary>
+    internal CssRectWord[]? VerticalPieces { get; set; }
+
     public override bool HasSpaceBefore => hasSpaceBefore;
     public override bool HasSpaceAfter => hasSpaceAfter;
 

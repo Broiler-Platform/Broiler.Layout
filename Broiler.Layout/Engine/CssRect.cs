@@ -60,6 +60,22 @@ internal abstract class CssRect(CssBox owner)
         set { Height = value - Top; }
     }
 
+    /// <summary>
+    /// How the word stands in a vertical line, or null in a horizontal one. Its rectangle is its place on the page in both.
+    /// </summary>
+    internal VerticalPlacement? Vertical { get; set; }
+
+    /// <summary>How much of its line the word takes.</summary>
+    internal double Extent => Vertical is null ? Width : Height;
+
+    /// <summary>How far along its line a point is from the start of the word.</summary>
+    internal double OffsetOf(PointF location) => Vertical switch
+    {
+        null => location.X - Left,
+        { RotationDeg: < 0 } => Bottom - location.Y,
+        _ => location.Y - Top,
+    };
+
     public ISelectionHandler? Selection { get; set; }
 
     public virtual bool HasSpaceBefore => false;

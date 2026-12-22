@@ -138,11 +138,24 @@ public sealed class InlineFragment
     public ComputedStyle Style { get; init; } = ComputedStyle.Initial;
 
     /// <summary>
-    /// PROTOTYPE (vertical writing-mode flow): clockwise rotation in degrees
-    /// applied to this run's glyphs (Stage 2 — <c>text-orientation: mixed</c>
-    /// rotates Latin sideways).  0 for normal upright text.
+    /// Whether the run is in a vertical line. Its selection offsets count along the line then: downwards from its top, or
+    /// upwards from its bottom if <see cref="GlyphRotationDeg"/> is negative.
+    /// </summary>
+    public bool IsVertical { get; init; }
+
+    /// <summary>
+    /// How far the run is turned to the right, in degrees: 90 for letters on their side in a vertical line, -90 where the
+    /// line runs upwards (<c>sideways-lr</c>), and 0 for characters that stand upright. It is drawn as in a horizontal
+    /// line, from <see cref="GlyphOffset"/>, and turned about the middle of the square there that is as wide as its font
+    /// is high.
     /// </summary>
     public float GlyphRotationDeg { get; init; }
+
+    /// <summary>
+    /// Where the run is drawn, from the top left corner of this fragment. Only the characters of a vertical line have an
+    /// offset: it centres them on the line, and puts punctuation where vertical text has it.
+    /// </summary>
+    public PointF GlyphOffset { get; init; }
 
     /// <summary>Platform-specific font handle resolved during layout (Phase 3).</summary>
     public object? FontHandle { get; init; }
