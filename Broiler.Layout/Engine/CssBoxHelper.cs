@@ -348,9 +348,7 @@ internal static class CssBoxHelper
         // available width, ballooning a float/inline-block/abspos shrink-to-fit to
         // the container (e.g. a float wrapping a `width:100%` block, or an
         // auto-fill grid item sized 100%, pinned to the viewport not its content).
-        bool widthIsPercentage = !string.IsNullOrEmpty(box.Width)
-            && box.Width.EndsWith('%')
-            && !box.Width.Contains('(');
+        bool widthIsPercentage = CssBox.IsPercentageWidth(box.Width);
         bool useExplicitWidth = box != suppressExplicitWidthFor && !widthIsPercentage;
 
         // CSS2.1 §10.3.5/§10.3.7: When a floated child has an explicit width,

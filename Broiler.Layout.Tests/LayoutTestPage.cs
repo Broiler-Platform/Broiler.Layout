@@ -50,6 +50,22 @@ internal sealed class LayoutTestPage
         return box;
     }
 
+    /// <summary>
+    /// A block in <paramref name="parent"/>, after what it holds, with the declarations of
+    /// <paramref name="style"/>, as <c>float:left;width:10px</c>.
+    /// </summary>
+    internal static CssBox Styled(CssBox parent, string style) => Box(parent, box => Style(box, style));
+
+    /// <summary>Gives <paramref name="box"/> the declarations of <paramref name="style"/>.</summary>
+    internal static void Style(CssBox box, string style)
+    {
+        foreach (var declaration in style.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int colon = declaration.IndexOf(':');
+            CssUtils.SetPropertyValue(box, declaration[..colon], declaration[(colon + 1)..]);
+        }
+    }
+
     /// <summary>A float in <paramref name="parent"/>, after what it holds.</summary>
     internal static CssBox Float(CssBox parent, string side, int width, int height, Action<CssBox>? style = null) =>
         Box(parent, box =>

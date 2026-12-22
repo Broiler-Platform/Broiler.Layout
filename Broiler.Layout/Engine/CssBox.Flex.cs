@@ -444,7 +444,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         CssBox child, double containerContentWidth, double? definiteCrossContentHeight)
     {
         double borderBoxWidth;
-        string? basis = child.FlexBasis?.Trim();
+        string? basis = child.UsedFlexBasis(isWidth: true);
 
         if (!string.IsNullOrEmpty(basis)
             && !basis.Equals("auto", StringComparison.OrdinalIgnoreCase)
@@ -1287,7 +1287,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         double marginHeight = child.ActualMarginTop + child.ActualMarginBottom;
         double borderBoxHeight;
-        string? basis = child.FlexBasis?.Trim();
+        string? basis = child.UsedFlexBasis(isWidth: false);
 
         if (!string.IsNullOrEmpty(basis)
             && !basis.Equals("auto", StringComparison.OrdinalIgnoreCase)
@@ -1525,12 +1525,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         double Measured() => Math.Max(0, child.ActualBottom - child.Location.Y);
 
-        string savedHeight = child.Height;
+        string savedHeight = child.SpecifiedHeight;
 
         if (string.IsNullOrEmpty(savedHeight) || savedHeight == CssConstants.Auto)
             return Measured();
 
-        string savedWidth = child.Width;
+        string savedWidth = child.SpecifiedWidth;
         double borderBoxWidth = child.Size.Width;
         double cssWidth = child.UsesBorderBoxSizing
             ? borderBoxWidth
@@ -1801,12 +1801,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private bool ShouldStretchFlexColumnItemAcrossLine(CssBox child, double lineCrossSize)
     {
-        if (ResolveFlexItemAlignment(child) != "stretch")
-            return false;
-        if (!string.IsNullOrEmpty(child.Width) && child.Width != CssConstants.Auto)
-            return false;
-        if (child.IsSpecifiedMarginLeftAuto || child.IsSpecifiedMarginRightAuto)
-            return false;
+        // A `stretch` width fills the line too, whatever the alignment: see StretchFlexLineItems.
+        if (!child.StretchesWidth)
+        {
+            if (ResolveFlexItemAlignment(child) != "stretch")
+                return false;
+            if (!string.IsNullOrEmpty(child.Width) && child.Width != CssConstants.Auto)
+                return false;
+            if (child.IsSpecifiedMarginLeftAuto || child.IsSpecifiedMarginRightAuto)
+                return false;
+        }
 
         double outerWidth = child.Size.Width + child.ActualMarginLeft + child.ActualMarginRight;
         return lineCrossSize - outerWidth > 0.5;
@@ -1880,8 +1884,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     private static void LayoutFlexItemAtTargetSize(
         ILayoutEnvironment g, CssBox child, double? targetOuterWidth, double? targetOuterHeight)
     {
-        string savedWidth = child.Width;
-        string savedHeight = child.Height;
+        string savedWidth = child.SpecifiedWidth;
+        string savedHeight = child.SpecifiedHeight;
 
         if (targetOuterWidth is { } outerWidth)
         {
@@ -2054,7 +2058,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
               - child.ActualPaddingTop - child.ActualPaddingBottom
               - child.ActualBorderTopWidth - child.ActualBorderBottomWidth;
 
-        string savedHeight = child.Height;
+        string savedHeight = child.SpecifiedHeight;
 
         child.Height = FormatCssPx(Math.Max(0, cssHeight));
         child.PerformLayout(g);
@@ -2070,7 +2074,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
               - child.ActualPaddingLeft - child.ActualPaddingRight
               - child.ActualBorderLeftWidth - child.ActualBorderRightWidth;
 
-        string savedWidth = child.Width;
+        string savedWidth = child.SpecifiedWidth;
 
         child.Width = FormatCssPx(Math.Max(0, cssWidth));
         child.PerformLayout(g);
@@ -2281,12 +2285,17 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             var child = item.Box;
 
-            if (ResolveFlexItemAlignment(child) != "stretch")
-                continue;
-            if (!string.IsNullOrEmpty(child.Height) && child.Height != CssConstants.Auto)
-                continue;
-            if (child.IsSpecifiedMarginTopAuto || child.IsSpecifiedMarginBottomAuto)
-                continue;
+            // CSS Sizing 3 §4.2: a `stretch` height fills the line too, whatever the alignment. It has
+            // been worked out from the container, which may have no height, or lines taller than it is.
+            if (!child.StretchesHeight)
+            {
+                if (ResolveFlexItemAlignment(child) != "stretch")
+                    continue;
+                if (!string.IsNullOrEmpty(child.Height) && child.Height != CssConstants.Auto)
+                    continue;
+                if (child.IsSpecifiedMarginTopAuto || child.IsSpecifiedMarginBottomAuto)
+                    continue;
+            }
 
             double target = line.CrossSize - child.ActualMarginTop - child.ActualMarginBottom;
 
