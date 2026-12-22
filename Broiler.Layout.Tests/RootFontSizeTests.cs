@@ -353,6 +353,8 @@ public sealed class RootFontSizeTests
         body.PaddingLeft = length;
         body.CornerRadius = length;
         body.LineHeight = length;
+        body.BorderLeftStyle = body.OutlineStyle = "solid";
+        body.BorderLeftWidth = body.OutlineWidth = body.OutlineOffset = length;
 
         NativeZoom.Enabled = true;
         try
@@ -360,6 +362,9 @@ public sealed class RootFontSizeTests
             Assert.Equal(expected, body.ActualPaddingLeft, 3);
             Assert.Equal(expected, body.ActualCornerNw, 3);
             Assert.Equal(expected, body.ActualLineHeight, 3);
+            Assert.Equal(expected, body.ActualBorderLeftWidth, 3);
+            Assert.Equal(expected, body.ActualOutlineWidth, 3);
+            Assert.Equal(expected, body.ActualOutlineOffset, 3);
         }
         finally
         {
