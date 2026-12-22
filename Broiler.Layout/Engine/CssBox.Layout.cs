@@ -492,9 +492,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             containingContentWidth = ContainingBlock.Size.Width
                 - ContainingBlock.ActualPaddingLeft - ContainingBlock.ActualPaddingRight
                 - ContainingBlock.ActualBorderLeftWidth - ContainingBlock.ActualBorderRightWidth;
-
-            _usedMarginLeftWasAuto |= MarginLeft == CssConstants.Auto;
-            _usedMarginRightWasAuto |= MarginRight == CssConstants.Auto;
         }
 
         if (inlineSizeFromAspectRatio)
@@ -1550,18 +1547,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     internal double? LeftBesideFloats { get; private set; }
 
     /// <summary>
-    /// Whether this box's left margin was <c>auto</c> when <see cref="ResolveBlockUsedWidth"/>
-    /// resolved it against the containing block. The length it came to is no longer written over it,
-    /// so that <see cref="CssBoxProperties.IsSpecifiedMarginLeftAuto"/> says as much.
-    /// </summary>
-    private bool _usedMarginLeftWasAuto;
-
-    /// <summary>
-    /// Whether this box's right margin was <c>auto</c>; see <see cref="_usedMarginLeftWasAuto"/>.
-    /// </summary>
-    private bool _usedMarginRightWasAuto;
-
-    /// <summary>
     /// CSS2.1 §9.5: the border box of a box in normal flow that establishes a new block formatting
     /// context must not overlap the margin box of any floats in the same one, and if necessary it
     /// is placed below them. From <paramref name="top"/> down, places the border box,
@@ -1588,8 +1573,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // after a 100px left float, a 300px wide box with `margin: 0 auto` was centred in the
         // page, 362px in, where browsers centre it in the 924px beside the float, 412px in. A
         // table has no width yet; ResolveTableAutoMargins centres it once it has one.
-        bool autoLeft = IsSpecifiedMarginLeftAuto || _usedMarginLeftWasAuto;
-        bool autoRight = IsSpecifiedMarginRightAuto || _usedMarginRightWasAuto;
+        bool autoLeft = IsSpecifiedMarginLeftAuto;
+        bool autoRight = IsSpecifiedMarginRightAuto;
 
         // In right-to-left text the left margin of a box with a width of its own gives way to that
         // space as an auto one does, and the box goes against the right of it.
