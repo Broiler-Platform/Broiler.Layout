@@ -1,0 +1,317 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Broiler.CSS;
+using Broiler.Layout.Engine;
+
+namespace Broiler.Layout.Tests;
+
+/// <summary>
+/// A collapsible space takes no room after another one, whatever inline boxes the two are in, nor at
+/// the end of a line: not on the line, and not in the width of a box around it.
+/// </summary>
+/// <remarks>
+/// <para>
+/// CSS Text 3 §4.1.1: a collapsible space that follows another one collapses, also outside the inline
+/// box of the first. The flow kept both where an element's edge was between them: "b" stood 24px in
+/// after "a &lt;b&gt; b&lt;/b&gt;", "&lt;a&gt;a &lt;/a&gt; b" and "a &lt;i&gt;&lt;/i&gt; b", where
+/// browsers put it 16px in.
+/// </para>
+/// <para>
+/// Every character is 8px wide here, a space too, and a line is 16px tall. The positions are
+/// Chromium 159's in such a font, but where a test says otherwise. Words are written with how far
+/// they are from the left of their block, and "/" between two lines: "foo@0 / bar@0".
+/// </para>
+/// </remarks>
+public sealed class CollapsibleSpaceTests
+{
+    private const string InlineBlock = "<s style='display:inline-block;width:10px;height:10px'></s>";
+
+    [Theory]
+    [InlineData("left", "a <b> b</b>", "a@0 b@16")]
+    [InlineData("left", "<a>a </a> b", "a@0 b@16")]
+    [InlineData("left", "a <i></i> b", "a@0 b@16")]
+    [InlineData("right", "a <b> b</b>", "a@176 b@192")]
+    [InlineData("right", "<a>a </a> b", "a@176 b@192")]
+    [InlineData("right", "a <i></i> b", "a@176 b@192")]
+    [InlineData("center", "a <b> b</b>", "a@88 b@104")]
+    [InlineData("center", "<a>a </a> b", "a@88 b@104")]
+    [InlineData("center", "a <i></i> b", "a@88 b@104")]
+    public void A_Space_After_A_Space_Takes_No_Room(string align, string markup, string expected) =>
+        Assert.Equal(expected, Words(Layout($"width:200px;text-align:{align}", markup)));
+
+    /// <summary>
+    /// The same where the spaces are further apart, or there are more of them, or their boxes are
+    /// apart by padding, which stays, and whichever of the values that collapse spaces they have.
+    /// </summary>
+    [Theory]
+    [InlineData("a <i> </i> b", "a@0 b@16")]
+    [InlineData("a<i> </i> b", "a@0 b@16")]
+    [InlineData("<i>a </i> <i> b</i>", "a@0 b@16")]
+    [InlineData("a <i> <b> b</b></i>", "a@0 b@16")]
+    [InlineData("<i><b>a </b> </i> b", "a@0 b@16")]
+    [InlineData("a <i></i> <u></u> b", "a@0 b@16")]
+    [InlineData("a <wbr> b", "a@0 b@16")]
+    [InlineData("a <i style='display:none'>x</i> b", "a@0 b@16")]
+    [InlineData("a <i style='position:absolute'>x</i> b", "a@0 x@16 b@16")]
+    [InlineData("a <i style='float:right'>x</i> b", "a@0 x@192 b@16")]
+    [InlineData("a <i style='padding-left:2px;padding-right:2px'> b </i> c", "a@0 b@18 c@36")]
+    [InlineData("a <i style='white-space:nowrap'> b</i>", "a@0 b@16")]
+    [InlineData("<i style='white-space:nowrap'>a </i> b", "a@0 b@16")]
+    [InlineData("a <i style='white-space:pre-line'> b</i>", "a@0 b@16")]
+    [InlineData("<i style='white-space:pre-line'>a </i> b", "a@0 b@16")]
+    public void It_Takes_None_Whatever_Is_Between_The_Two(string markup, string expected) =>
+        Assert.Equal(expected, Words(Layout("width:200px", markup)));
+
+    /// <summary>
+    /// A space that <c>white-space</c> keeps does not collapse with one before it, and one after it
+    /// does not collapse with it, nor at the start of a line that it starts.
+    /// </summary>
+    [Theory]
+    [InlineData("pre")]
+    [InlineData("pre-wrap")]
+    [InlineData("break-spaces")]
+    public void A_Kept_Space_Does_Not_Collapse(string whiteSpace)
+    {
+        string kept = $"<i style='white-space:{whiteSpace}'>";
+
+        Assert.Equal("a@0 b@24", Words(Layout("width:200px", $"a {kept} b</i>")));
+        Assert.Equal("a@0 b@24", Words(Layout("width:200px", $"{kept}a </i> b")));
+        Assert.Equal("a@0 b@32", Words(Layout("width:200px", $"a {kept} </i> b")));
+        Assert.Equal("b@16", Words(Layout("width:200px", $"{kept} </i> b")));
+
+        Assert.Equal(32, Layout("display:inline-block", $"{kept}a </i> b").Size.Width);
+        Assert.Equal(40, Layout("display:inline-block", $"a {kept} </i> b").Size.Width);
+        Assert.Equal(24, Layout("display:inline-block", $"{kept} </i> b").Size.Width);
+    }
+
+    /// <summary>
+    /// A positioned box that holds words itself, as an image does, is put on the line and taken off
+    /// again. The line ends in the space it ended in before, if it did, and not in the box's own.
+    /// </summary>
+    [Theory]
+    [InlineData("a ")]
+    [InlineData("a")]
+    public void A_Positioned_Box_Leaves_The_Line_As_It_Was(string before)
+    {
+        var page = new LayoutTestPage("200px");
+        Text(page.Block, before);
+        Text(page.Block, "x ").Position = CssConstants.Absolute;
+        var after = Text(page.Block, " b");
+        page.Layout();
+
+        Assert.Equal(16, after.Words[0].Left - page.Block.Location.X);
+    }
+
+    /// <summary>Of two spaces with different widths, the first is the one that stays.</summary>
+    [Theory]
+    [InlineData("<i style='word-spacing:1.25rem'>a </i> b", "a@0 b@36")]
+    [InlineData("a <i style='word-spacing:1.25rem'> b</i>", "a@0 b@16")]
+    public void The_First_Space_Stays(string markup, string expected) =>
+        Assert.Equal(expected, Words(Layout("width:200px", markup)));
+
+    /// <summary>
+    /// With a <c>word-spacing</c> of -8px a space is 0px wide, and with one of -10px, -2px. It is a
+    /// space all the same: the one after it collapses, and the end of the line takes it away.
+    /// </summary>
+    [Theory]
+    [InlineData("-0.5rem", "aa <b> bb</b>", "aa@0 bb@16", 32)]
+    [InlineData("-0.5rem", "<a>aa </a> bb", "aa@0 bb@16", 32)]
+    [InlineData("-0.5rem", "aa <i></i> bb <u></u> ", "aa@0 bb@16", 32)]
+    [InlineData("-0.625rem", "aa <b> bb</b>", "aa@0 bb@14", 30)]
+    [InlineData("-0.625rem", "<a>aa </a> bb", "aa@0 bb@14", 30)]
+    [InlineData("-0.625rem", "aa <i></i> bb <u></u> ", "aa@0 bb@14", 30)]
+    public void A_Space_No_Wider_Than_Nothing_Is_A_Space(string wordSpacing, string markup, string expected, double width)
+    {
+        Assert.Equal(expected, Words(Layout($"width:200px;word-spacing:{wordSpacing}", markup)));
+
+        var box = Layout($"display:inline-block;word-spacing:{wordSpacing}", markup);
+        Assert.Equal(expected, Words(box));
+        Assert.Equal(width, box.Size.Width);
+    }
+
+    /// <summary>
+    /// An empty inline box stays between the spaces it was between: after the one that takes room, if
+    /// that is before it.
+    /// </summary>
+    [Theory]
+    [InlineData("text-align:left", "a <i></i> b", "16-16")]
+    [InlineData("text-align:left", "a<i></i> b", "8-8")]
+    [InlineData("text-align:left", "a<i></i> <u></u> b", "8-8")]
+    [InlineData("text-align:left", "a <u></u> <i></i> b", "16-16")]
+    [InlineData("text-align:left", "a <i style='padding-left:2px;padding-right:2px'></i> b", "16-20")]
+    [InlineData("text-align:right", "a <i></i> b", "192-192")]
+    [InlineData("text-align:center", "a <i></i> b", "104-104")]
+    [InlineData("direction:rtl", "\u05D0 <i></i> \u05D1", "184-184")]
+    [InlineData("text-align:justify;text-align-last:justify", "a <i></i> b", "192-192")]
+    [InlineData("text-align:right", "a <i></i> ", "200-200")]
+    public void An_Empty_Box_Keeps_Its_Place_Between_The_Spaces(string style, string markup, string expected)
+    {
+        var block = Layout("width:200px;" + style, markup);
+        var rectangle = Assert.Single(Descendants(block).Single(box => box.HtmlTag?.Name == "i").Rectangles.Values);
+
+        Assert.Equal(expected, $"{Number(rectangle.Left - block.Location.X)}-{Number(rectangle.Right - block.Location.X)}");
+    }
+
+    /// <summary>
+    /// "aaaa", a link that starts with an empty box, a space and "bbbb", in a 40px block: the line
+    /// breaks at the space in the link, whose empty box stays on the first line, whether the space is
+    /// 8px wide or 0px. With one before the link as well, the line breaks there, and the link goes to
+    /// the next line whole.
+    /// </summary>
+    [Theory]
+    [InlineData("0", "aaaa<a><i></i> bbbb</a>", 0)]
+    [InlineData("-0.5rem", "aaaa<a><i></i> bbbb</a>", 0)]
+    [InlineData("0", "aaaa <a><i></i> bbbb</a>", 16)]
+    [InlineData("-0.5rem", "aaaa <a><i></i> bbbb</a>", 16)]
+    public void An_Empty_Box_Stays_On_Its_Side_Of_A_Break(string wordSpacing, string markup, double expectedTop)
+    {
+        var block = Layout($"width:40px;word-spacing:{wordSpacing}", markup);
+        var rectangle = Assert.Single(Descendants(block).Single(box => box.HtmlTag?.Name == "i").Rectangles.Values);
+
+        Assert.Equal("aaaa@0 / bbbb@0", Words(block));
+        Assert.Equal(expectedTop, rectangle.Top - block.Location.Y);
+    }
+
+    /// <summary>
+    /// A box as wide as its content counts each space as the flow does, so what is in it stays on its
+    /// lines, and it is no wider than they are: a space that collapses is not in its width, nor one at
+    /// the end of a line, before a line break, a block, a float or the end of a box in it. Each of
+    /// these came out a space too wide, or too narrow, and what ended the line went to the next one.
+    /// </summary>
+    [Theory]
+    [InlineData("a <b> b</b>", 24, "a@0 b@16")]
+    [InlineData("<a>a </a> b", 24, "a@0 b@16")]
+    [InlineData("a <i></i> b", 24, "a@0 b@16")]
+    [InlineData("a <i> </i> ", 8, "a@0")]
+    [InlineData("<b>a</b> ", 8, "a@0")]
+    [InlineData("a " + InlineBlock, 26, "a@0")]
+    [InlineData("a <i></i> " + InlineBlock, 26, "a@0")]
+    [InlineData("<i style='display:inline-block'>a </i> b", 24, "a@0 b@16")]
+    [InlineData("a <i style='float:right'>x</i>", 16, "a@0 x@8")]
+    [InlineData("<i style='float:right'>x </i>a", 16, "x@8 a@0")]
+    [InlineData("aaa <br>b", 24, "aaa@0 / b@0")]
+    [InlineData("aaa aaa<br>b ", 56, "aaa@0 aaa@32 / b@0")]
+    [InlineData("<i>aaaaa<br>b </i> c", 40, "aaaaa@0 / b@0 c@16")]
+    [InlineData("<i style='white-space:pre-line'>a \n</i>", 8, "a@0")]
+    [InlineData("<p style='display:block'>aaa <i></i> </p><p style='display:block'>b</p>", 24, "aaa@0 / b@0")]
+    [InlineData("<i>aaa <p style='display:block'>b ccc</p></i>", 40, "aaa@0 / b@0 ccc@16")]
+    [InlineData("<i style='white-space:pre-line'><b>a</b> <b>b</b></i>", 24, "a@0 b@16")]
+    public void A_Box_As_Wide_As_Its_Content_Counts_Spaces_As_The_Flow_Does(string markup, double width, string expected)
+    {
+        var box = Layout("display:inline-block", markup);
+
+        Assert.Equal(width, box.Size.Width);
+        Assert.Equal(expected, Words(box));
+        Assert.Equal(expected.Contains('/') ? 32 : 16, box.Size.Height);
+    }
+
+    /// <summary>
+    /// An 8px float goes beside "foo bar " where it fits beside "foo bar", 56px wide: on the first line
+    /// of a 64px block, and below it in a 63px one, whether text follows the float or not.
+    /// </summary>
+    [Theory]
+    [InlineData("foo bar <i style='float:right;width:8px;height:8px'></i>")]
+    [InlineData("foo bar <i style='float:right;width:8px;height:8px'></i> baz")]
+    [InlineData("foo <b>bar </b> <i style='float:right;width:8px;height:8px'></i> baz")]
+    public void A_Float_Fits_Beside_A_Line_Without_The_Space_At_Its_End(string markup)
+    {
+        Assert.Equal(0, FloatTop(64));
+        Assert.Equal(16, FloatTop(63));
+
+        double FloatTop(int width)
+        {
+            var block = Layout($"width:{width}px", markup);
+            return Descendants(block).Single(box => box.Float == CssConstants.Right).Location.Y - block.Location.Y;
+        }
+    }
+
+    /// <summary>
+    /// Lays <paramref name="markup"/> out in a block with the declarations of
+    /// <paramref name="style"/>, and returns the block. Its elements are inline, unless their own
+    /// style says otherwise, and each run of text is in an anonymous inline box, as the parser has it.
+    /// </summary>
+    private static CssBox Layout(string style, string markup)
+    {
+        var page = new LayoutTestPage("1000px");
+        var block = LayoutTestPage.Styled(page.Block, style);
+        var open = new Stack<CssBox>([block]);
+
+        foreach (Match token in Regex.Matches(markup, "<(?<end>/)?(?<name>[a-z]+)( style='(?<style>[^']*)')?>|[^<]+"))
+        {
+            string name = token.Groups["name"].Value;
+
+            if (name.Length == 0)
+            {
+                Text(open.Peek(), token.Value);
+            }
+            else if (token.Groups["end"].Success)
+            {
+                open.Pop();
+            }
+            else
+            {
+                var box = Inline(open.Peek(), new HtmlTag(name, name is "br" or "wbr", null));
+                LayoutTestPage.Style(box, name == "br" ? "display:block" : token.Groups["style"].Value);
+
+                // CSS 2.1 §9.7: a float is block-level.
+                if (box.Float != CssConstants.None)
+                    box.Display = CssConstants.Block;
+
+                if (!box.HtmlTag!.IsSingle)
+                    open.Push(box);
+            }
+        }
+
+        page.Layout();
+        return block;
+    }
+
+    /// <summary>The box that a run of text in <paramref name="parent"/> makes.</summary>
+    private static CssBox Text(CssBox parent, string text)
+    {
+        var box = Inline(parent, null);
+        box.Text = text.AsMemory();
+        box.ParseToWords();
+        return box;
+    }
+
+    /// <summary>An inline box in <paramref name="parent"/> that inherits its style.</summary>
+    private static CssBox Inline(CssBox parent, HtmlTag? tag)
+    {
+        var box = new CssBox(parent, tag, new Uri("file:///collapsible-space.html"));
+        box.InheritStyle();
+        box.Display = CssConstants.Inline;
+
+        // Inherited too, which the box model leaves to the cascade.
+        box.WordSpacing = parent.WordSpacing;
+        return box;
+    }
+
+    /// <summary>
+    /// Where the words in <paramref name="block"/> are, but for those that are only a kept space, in
+    /// the order of its text.
+    /// </summary>
+    private static string Words(CssBox block)
+    {
+        var result = new List<string>();
+        double lineTop = block.Location.Y;
+
+        foreach (var word in Descendants(block).SelectMany(box => box.Words).Where(word => !word.IsSpaces))
+        {
+            if (word.Top > lineTop)
+                result.Add("/");
+
+            lineTop = word.Top;
+            result.Add($"{word.Text}@{Number(word.Left - block.Location.X)}");
+        }
+
+        return string.Join(' ', result);
+    }
+
+    private static string Number(double value) => Math.Round(value, 1).ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>The boxes in <paramref name="box"/> that are displayed, in the order of its content.</summary>
+    private static IEnumerable<CssBox> Descendants(CssBox box) =>
+        box.Boxes.Where(child => child.Display != CssConstants.None)
+            .SelectMany(child => Descendants(child).Prepend(child));
+}

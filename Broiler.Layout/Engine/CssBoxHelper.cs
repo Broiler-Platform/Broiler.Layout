@@ -138,15 +138,15 @@ internal static class CssBoxHelper
     /// A text box that held nothing but collapsible whitespace: its words were collapsed away, so
     /// it looks empty to the intrinsic passes even though it still separates its siblings on the
     /// line. Preserved whitespace (<c>pre</c>, <c>pre-wrap</c>, <c>break-spaces</c>) keeps its
-    /// words and is measured normally, so it is deliberately not matched here.
+    /// words and is measured normally, so it is deliberately not matched here, and so does a line
+    /// break that <c>pre-line</c> keeps, whose spaces collapse.
     /// </summary>
     private static bool IsCollapsedWhitespaceSeparator(CssBox box)
     {
         if (box.Words.Count > 0 || box.Boxes.Count > 0 || box.HtmlTag != null)
             return false;
 
-        if (box.WhiteSpace == CssConstants.Pre || box.WhiteSpace == CssConstants.PreWrap
-            || box.WhiteSpace == CssConstants.PreLine)
+        if (box.WhiteSpace == CssConstants.Pre || box.WhiteSpace == CssConstants.PreWrap)
             return false;
 
         var text = box.Text.Span;
@@ -284,26 +284,84 @@ internal static class CssBoxHelper
     public static void GetMinMaxSumWords(CssBox box, ref double min, ref double maxSum, ref double paddingSum, ref double marginSum, CssBox? suppressExplicitWidthFor = null)
     {
         // The box lays out lines of its own, and the first starts with nothing on it.
-        bool lineHoldsContent = false;
-        GetMinMaxSumWordsOnLine(box, ref min, ref maxSum, ref paddingSum, ref marginSum, ref lineHoldsContent, suppressExplicitWidthFor, rowMarginBase: 0);
+        var line = new RunningLine(box);
+        GetMinMaxSumWordsOnLine(box, ref min, ref maxSum, ref paddingSum, ref marginSum, ref line, suppressExplicitWidthFor, rowMarginBase: 0);
     }
 
     /// <summary>
-    /// <see cref="GetMinMaxSumWords"/>, on a line that holds content in the flow before
-    /// <paramref name="box"/> if <paramref name="lineHoldsContent"/>, which is left saying whether it
-    /// does after the box. <paramref name="rowMarginBase"/> is the part of <paramref name="marginSum"/>
-    /// outside the table cell the box is in, if any (see HoldToMinWidth).
+    /// The line <see cref="GetMinMaxSumWords"/> has come to, among those <paramref name="owner"/> lays
+    /// out: what decides how much room the white space on it takes, which the walk counts as the flow
+    /// does (CssLineBox.AddCollapsibleSpace).
     /// </summary>
     /// <remarks>
-    /// CSS Text 3 §4.1.3: collapsible white space at the start of a line is removed, before the
-    /// line's first word or box placed whole, whatever empty inline boxes and boxes out of the flow
-    /// come first, and the flow takes it away there (CssLayoutEngine.FlowBox). Measured with that
-    /// space all the same, a box laying out lines of its own came out a space wider than what the
-    /// flow puts in it: a flex item holding an empty span, a space and "abc" was 28px wide around
-    /// 24px of text, where browsers make it 24px wide, and at the end of its row, with the space
-    /// gone from its line, it ended "abc" a space short of the row's end.
+    /// CSS Text 3 §4.1: collapsible white space takes no room at the start of a line, before its first
+    /// word or box placed whole, whatever empty inline boxes and boxes out of the flow come first, nor
+    /// after more of it, nor at the end of the line. Counted there, it makes a box around the line a
+    /// space wider than what the flow puts in it, and left out where the flow keeps it, a space too
+    /// narrow, and the last thing on the line goes to the next one.
     /// </remarks>
-    private static void GetMinMaxSumWordsOnLine(CssBox box, ref double min, ref double maxSum, ref double paddingSum, ref double marginSum, ref bool lineHoldsContent, CssBox? suppressExplicitWidthFor, double rowMarginBase)
+    private struct RunningLine(CssBox owner)
+    {
+        private bool _holdsContent;
+        private bool _endsInCollapsibleSpace;
+        private double _spaceAtEnd;
+        private double _widest = double.NegativeInfinity;
+
+        /// <summary>The box whose lines these are.</summary>
+        internal readonly CssBox Owner => owner;
+
+        /// <summary>
+        /// A word goes on the line, with the space after it if there is one, or a box placed whole, or
+        /// a space on its own that its <c>white-space</c> keeps.
+        /// </summary>
+        internal void AddContent(CssRect? word = null)
+        {
+            _holdsContent = true;
+            _endsInCollapsibleSpace = word is { HasSpaceAfter: true } && CssLayoutEngine.CollapsesSpaces(word.OwnerBox);
+            _spaceAtEnd = word?.ActualWordSpacing ?? 0;
+        }
+
+        /// <summary>
+        /// A collapsible space <paramref name="width"/> wide goes on the line, and takes the room
+        /// returned.
+        /// </summary>
+        internal double AddCollapsibleSpace(double width)
+        {
+            if (!_holdsContent || _endsInCollapsibleSpace)
+                return 0;
+
+            _endsInCollapsibleSpace = true;
+            _spaceAtEnd = width;
+            return width;
+        }
+
+        /// <summary>
+        /// The next content starts a line. Returns how wide the space is that ended this one, which
+        /// takes no room there: the end of the line removes it. (The space after a word that
+        /// <c>break-spaces</c> keeps stays, but the flow does not count it there either.)
+        /// </summary>
+        internal double Restart()
+        {
+            double space = _spaceAtEnd;
+            _holdsContent = _endsInCollapsibleSpace = false;
+            _spaceAtEnd = 0;
+            return space;
+        }
+
+        /// <summary>
+        /// The line ends, <paramref name="width"/> wide with the space that ends it, and the next
+        /// content starts another. Returns how wide the widest of the box's lines is so far.
+        /// </summary>
+        internal double End(double width) => _widest = Math.Max(_widest, width - Restart());
+    }
+
+    /// <summary>
+    /// <see cref="GetMinMaxSumWords"/>, from where <paramref name="line"/> has come to before
+    /// <paramref name="box"/>, which is left where it comes to after the box.
+    /// <paramref name="rowMarginBase"/> is the part of <paramref name="marginSum"/> outside the table
+    /// cell the box is in, if any (see HoldToMinWidth).
+    /// </summary>
+    private static void GetMinMaxSumWordsOnLine(CssBox box, ref double min, ref double maxSum, ref double paddingSum, ref double marginSum, ref RunningLine line, CssBox? suppressExplicitWidthFor, double rowMarginBase)
     {
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.IntrinsicVisits);
 
@@ -428,18 +486,24 @@ internal static class CssBoxHelper
 
             maxSum += replacedContentWidth;
             min = Math.Max(min, paddingSum + replacedContentWidth);
-            lineHoldsContent = true;
+            line.AddContent();
         }
         else if (box.Words.Count > 0)
         {
-            // calculate the min and max sum for all the words in the box; the space before the
-            // first is left out at the start of a line (see above), unless break-spaces keeps it
-            // there, and a forced break starts a line with nothing on it
+            // calculate the min and max sum for all the words in the box; a forced break starts a
+            // line with nothing on it
             foreach (CssRect word in box.Words)
             {
-                maxSum += word.FullWidth + (word.HasSpaceBefore && (lineHoldsContent || word.OwnerBox.WhiteSpace == "break-spaces") ? word.OwnerBox.ActualWordSpacing : 0);
+                if (word.HasSpaceBefore)
+                    maxSum += CssLayoutEngine.CollapsesSpaces(box) ? line.AddCollapsibleSpace(box.ActualWordSpacing) : box.ActualWordSpacing;
+
+                maxSum += word.FullWidth;
                 min = Math.Max(min, paddingSum + word.Width);
-                lineHoldsContent = !word.IsLineBreak;
+
+                if (word.IsLineBreak)
+                    maxSum -= line.Restart();
+                else
+                    line.AddContent(word);
             }
 
             // CSS Text 3 §5.1: the edge of an element inside a word is no place to break a line
@@ -497,9 +561,8 @@ internal static class CssBoxHelper
                 // instead of max(A, B), doubling a multi-line item's width.
                 if (childBox.IsBrElement)
                 {
-                    oldSum = oldSum.HasValue ? Math.Max(oldSum.Value, maxSum) : maxSum;
+                    line.End(maxSum);
                     maxSum = marginSum + paddingSum;
-                    lineHoldsContent = false;
                     continue;
                 }
 
@@ -511,15 +574,25 @@ internal static class CssBoxHelper
                 // measured it as zero. The shrink-to-fit container then came out exactly one space
                 // too narrow and the last item wrapped — two 10px inline-blocks measured 20px and
                 // stacked, where they need 24px to sit side by side. Layout itself lays the space
-                // out; only the intrinsic measurement was missing it. One that starts a line is
-                // removed there (see above), and takes no room, unless break-spaces keeps it.
+                // out; only the intrinsic measurement was missing it.
                 if (IsCollapsedWhitespaceSeparator(childBox))
                 {
                     double space = childBox.ActualWordSpacing;
                     if (double.IsNaN(space))
                         space = box.ActualWordSpacing;
-                    if (!double.IsNaN(space) && (lineHoldsContent || childBox.WhiteSpace == "break-spaces"))
+                    if (double.IsNaN(space))
+                        space = 0;
+
+                    if (CssLayoutEngine.CollapsesSpaces(childBox))
+                    {
+                        maxSum += line.AddCollapsibleSpace(space);
+                    }
+                    else
+                    {
                         maxSum += space;
+                        line.AddContent();
+                    }
+
                     continue;
                 }
 
@@ -544,14 +617,17 @@ internal static class CssBoxHelper
                 // A box laying out lines of its own starts them with nothing on them. After it, the
                 // line it sits on holds it if it sits there whole, as an inline-block does, holds
                 // what it did before if it floats (or is a table cell), and starts again after a
-                // block.
+                // block, which ends the line before it.
                 bool floatsOrCell = childBox.Float != CssConstants.None || childBox.Display == CssConstants.TableCell;
+                bool startsNewLine = childBox.Display != CssConstants.None && StartsNewMaxContentLine(childBox);
                 bool ownLines = childBox.Display != CssConstants.None
-                    && (floatsOrCell || IsAtomicInlineLevel(childBox.Display) || StartsNewMaxContentLine(childBox));
-                bool contentBefore = lineHoldsContent;
+                    && (floatsOrCell || IsAtomicInlineLevel(childBox.Display) || startsNewLine);
 
-                if (ownLines)
-                    lineHoldsContent = false;
+                if (startsNewLine)
+                    maxSum -= line.Restart();
+
+                var ownLine = new RunningLine(childBox);
+                ref var childLine = ref (ownLines ? ref ownLine : ref line);
 
                 double lineBeforeChild = maxSum;
 
@@ -560,7 +636,7 @@ internal static class CssBoxHelper
                     // The cell's minimum is measured with this row's path; what the cell adds to it
                     // is its share of the row.
                     double childMin = 0;
-                    GetMinMaxSumWordsOnLine(childBox, ref childMin, ref maxSum, ref paddingSum, ref marginSum, ref lineHoldsContent, null, childRowMarginBase);
+                    GetMinMaxSumWordsOnLine(childBox, ref childMin, ref maxSum, ref paddingSum, ref marginSum, ref childLine, null, childRowMarginBase);
                     double cellMin = Math.Max(0, childMin - paddingSum);
                     rowMin += cellMin;
                     HoldToCellWidth(childBox, lineBeforeChild, cellMin, ref maxSum);
@@ -571,17 +647,17 @@ internal static class CssBoxHelper
                     // is in: its minimum is measured as any other child's, and kept apart only for
                     // HoldToCellWidth.
                     double childMin = 0;
-                    GetMinMaxSumWordsOnLine(childBox, ref childMin, ref maxSum, ref paddingSum, ref marginSum, ref lineHoldsContent, null, childRowMarginBase);
+                    GetMinMaxSumWordsOnLine(childBox, ref childMin, ref maxSum, ref paddingSum, ref marginSum, ref childLine, null, childRowMarginBase);
                     min = Math.Max(min, childMin);
                     HoldToCellWidth(childBox, lineBeforeChild, Math.Max(0, childMin - paddingSum), ref maxSum);
                 }
                 else
                 {
-                    GetMinMaxSumWordsOnLine(childBox, ref min, ref maxSum, ref paddingSum, ref marginSum, ref lineHoldsContent, null, childRowMarginBase);
+                    GetMinMaxSumWordsOnLine(childBox, ref min, ref maxSum, ref paddingSum, ref marginSum, ref childLine, null, childRowMarginBase);
                 }
 
-                if (ownLines)
-                    lineHoldsContent = floatsOrCell ? contentBefore : IsAtomicInlineLevel(childBox.Display);
+                if (ownLines && !floatsOrCell && !startsNewLine)
+                    line.AddContent();
 
                 marginSum -= childBox.ActualMarginLeft + childBox.ActualMarginRight;
             }
@@ -592,7 +668,10 @@ internal static class CssBoxHelper
 
         paddingSum -= edges;
 
-        // max sum is max of all the lines in the box
+        // the last of a box's own lines ends with it, and max sum is max of all the lines in the box
+        if (line.Owner == box)
+            maxSum = line.End(maxSum);
+
         if (oldSum.HasValue)
             maxSum = Math.Max(maxSum, oldSum.Value);
 
@@ -714,49 +793,6 @@ internal static class CssBoxHelper
             return;
 
         maxSum = lineBeforeCell + Math.Max(cell.ResolveSpecifiedWidthToBorderBox(width), cellMin);
-    }
-
-    /// <summary>
-    /// CSS Text 3 §4.1.1: collapsible white space at the very end of a
-    /// formatting context's last line is removed.  Broiler carries a collapsed
-    /// space as word-spacing on the neighbouring word (<c>HasSpaceAfter</c>),
-    /// so the preferred-width sum in <see cref="GetMinMaxSumWords"/> counts
-    /// the trailing space-after of <paramref name="box"/>'s last word.  Returns
-    /// that spacing (in CSS px) so the caller can subtract it from the
-    /// shrink-to-fit width; a box that ends on a real word (no edge space)
-    /// contributes nothing.  The walk itself leaves out the white space that
-    /// starts a line, the space before the first word among it.
-    /// </summary>
-    internal static double EdgeWhitespaceSpacing(CssBox box)
-    {
-        double sum = 0;
-
-        var last = LastContentWord(box);
-        if (last != null && last.HasSpaceAfter && !last.IsImage && last.OwnerBox != null)
-            sum += last.OwnerBox.ActualWordSpacing;
-
-        return sum > 0 ? sum : 0;
-    }
-
-    /// <summary>
-    /// Returns the last word in document order within <paramref name="box"/>'s
-    /// in-flow inline content, or <c>null</c> if it has none.
-    /// </summary>
-    private static CssRect? LastContentWord(CssBox box)
-    {
-        if (box.Words.Count > 0)
-            return box.Words[^1];
-
-        for (int i = box.Boxes.Count - 1; i >= 0; i--)
-        {
-            if (box.Boxes[i].Display == CssConstants.None)
-                continue;
-            var w = LastContentWord(box.Boxes[i]);
-            if (w != null)
-                return w;
-        }
-
-        return null;
     }
 
     /// <summary>

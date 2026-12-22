@@ -515,7 +515,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // The walk counts border and padding where they lie, on each line and each word's path.
         maxWidth = maxSum;
         minWidth = min < 90999 ? min : 0;
-        maxWidth -= CssBoxHelper.EdgeWhitespaceSpacing(this);
         if (maxWidth < minWidth)
             maxWidth = minWidth;
     }
@@ -557,22 +556,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         maxWidth = maxSum;
         minWidth = min < 90999 ? min : 0;
 
-        // CSS Text 3 §4.1.1 (phase II): a collapsible space sequence at the
-        // start of the first line / end of the last line of a formatting
-        // context is removed and contributes no width.  Broiler models a
-        // collapsed space as word-spacing carried on the neighbouring word
-        // (HasSpaceBefore / HasSpaceAfter); GetMinMaxSumWords leaves out the
-        // space that starts a line, but counts the space after every word, so
-        // the trailing space-after of the box's last word inflates the
-        // preferred width by one space.  This is the box's own
-        // formatting-context edge (GetMinMaxWidth is only queried for
-        // shrink-to-fit roots — table cells, floats, inline-blocks,
-        // abspos), and the paint path already drops that edge space, so
-        // the width must match.  Subtracting it makes a whitespace-padded
-        // table cell (e.g. <td> Cell </td>) shrink to the same width as the
-        // tight cell, so adjacent cells abut as in a real <table>
+        // It leaves out the white space at the edges of each line (CSS Text 3 §4.1.3), so a table
+        // cell whose text has white space around it, as <td> Cell </td>, is as wide as one whose
+        // text has none, and adjacent cells abut as in a real <table>
         // (CSS2 tables/table-anonymous-objects-*).
-        maxWidth -= CssBoxHelper.EdgeWhitespaceSpacing(this);
         if (maxWidth < minWidth)
             maxWidth = minWidth;
     }
