@@ -11,6 +11,7 @@ internal partial class CssBox
     internal void RestoreUnwrappedWords()
     {
         if (_unwrappedWords is null) return;
+        _unturnedWords = null;
         Words.Clear();
         Words.AddRange(_unwrappedWords);
         _unwrappedWords = null;
@@ -23,6 +24,7 @@ internal partial class CssBox
     {
         if (OverflowWrap is not ("break-word" or "anywhere") || WhiteSpace is "nowrap" or "pre"
             || available <= 0 || !double.IsFinite(available)) return;
+        var isVertical = HasVerticalLines();
         for (var i = 0; i < Words.Count; i++)
         {
             var word = Words[i];
@@ -38,14 +40,16 @@ internal partial class CssBox
                 {
                     var mid = (low + high + 1) / 2;
                     var end = mid == offsets.Length ? word.Text.Length : offsets[mid];
-                    if (environment.MeasureText(ActualFont, word.Text[offsets[start]..end]).Width <= available) low = mid;
+                    var probe = new CssRectWord(this, word.Text[offsets[start]..end], false, false);
+                    MeasureWord(environment, probe, isVertical);
+                    if (probe.Width <= available) low = mid;
                     else high = mid - 1;
                 }
                 var limit = low == offsets.Length ? word.Text.Length : offsets[low];
-                var text = word.Text[offsets[start]..limit];
-                var measured = environment.MeasureText(ActualFont, text);
-                pieces.Add(new CssRectWord(this, text, start == 0 && word.HasSpaceBefore,
-                    low == offsets.Length && word.HasSpaceAfter) { Width = measured.Width, Height = word.Height });
+                var piece = new CssRectWord(this, word.Text[offsets[start]..limit], start == 0 && word.HasSpaceBefore,
+                    low == offsets.Length && word.HasSpaceAfter);
+                MeasureWord(environment, piece, isVertical);
+                pieces.Add(piece);
                 start = low;
             }
             Words.RemoveAt(i);

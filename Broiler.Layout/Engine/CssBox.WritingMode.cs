@@ -36,6 +36,74 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return false;
     }
 
+    /// <summary>Whether this box, if it is vertical and the one around it is not, makes the whole page vertical.</summary>
+    private bool EstablishesPrincipalWritingMode => ParentBox == null
+        || (HtmlTag is { } tag
+            && (tag.Name.Equals("body", StringComparison.OrdinalIgnoreCase)
+                || tag.Name.Equals("html", StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>What a host gives as the height of a view that is as high as the page turns out to be.</summary>
+    private const float UnlimitedHeight = 99999;
+
+    /// <summary>
+    /// How long the lines of a page may be that is vertical as a whole, with the margins of this box: as long as the view
+    /// is high, less what the boxes around this one take of it (CSS Writing Modes 4 §7.3). Null for any other box, and in
+    /// a view without a height of its own.
+    /// </summary>
+    /// <remarks>
+    /// They were as long as the view is wide, and ran out of it at the bottom.
+    /// </remarks>
+    private double? PrincipalLineLength()
+    {
+        if (!HasVerticalLines() || !EstablishesPrincipalWritingMode || IsVerticalWritingMode(ParentBox?.WritingMode)
+            || LayoutEnvironment is not { ViewportSize.Height: > 0 and < UnlimitedHeight })
+        {
+            return null;
+        }
+
+        double length = LayoutEnvironment.ViewportSize.Height;
+        for (CssBox? outer = ParentBox; outer != null; outer = outer.ParentBox)
+        {
+            length -= outer.ActualMarginTop + outer.ActualBorderTopWidth + outer.ActualPaddingTop
+                + outer.ActualPaddingBottom + outer.ActualBorderBottomWidth + outer.ActualMarginBottom;
+        }
+
+        return length;
+    }
+
+    /// <summary>Whether the lines of this box's text are turned after they have been laid out.</summary>
+    private bool HasVerticalLines() => IsVerticalWritingMode(WritingMode) && WillBeVerticalTransposed();
+
+    private CssRect[]? _unturnedWords;
+
+    /// <summary>Puts the pieces that are drawn in the place of the words, which the next layout needs again.</summary>
+    private void ReplaceWordsByPieces()
+    {
+        if (_unturnedWords is not null)
+            return;
+
+        _unturnedWords = [.. Words];
+        Words.Clear();
+        foreach (CssRect word in _unturnedWords)
+        {
+            if (word is CssRectWord { VerticalPieces: { } pieces })
+                Words.AddRange(pieces);
+            else
+                Words.Add(word);
+        }
+    }
+
+    /// <summary>Puts the words back as they were before their lines were turned. Lines break between words, not between pieces.</summary>
+    private void RestoreUnturnedWords()
+    {
+        if (_unturnedWords is null)
+            return;
+
+        Words.Clear();
+        Words.AddRange(_unturnedWords);
+        _unturnedWords = null;
+    }
+
     /// <summary>
     /// PROTOTYPE (BROILER_VERTICAL_FLOW), Stage 1: rotate this vertical
     /// writing-mode root's subtree from the logical horizontal layout frame
@@ -43,9 +111,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// top→bottom; the block axis (laid out top→bottom) becomes left→right
     /// for <c>vertical-lr</c> or right→left for <c>vertical-rl</c>.
     ///
-    /// Positions and box/line rectangle extents are swapped; glyph runs keep
-    /// their horizontal size (no glyph rotation yet — Stage 2), so this is
-    /// positionally correct for square fonts and an approximation otherwise.
+    /// Positions and box/line rectangle extents are swapped, and the pieces
+    /// the words were cut into when they were measured (<see cref="VerticalText"/>)
+    /// take the place of the words.
     /// </summary>
     internal void ApplyVerticalWritingModeFlow(ILayoutEnvironment g)
     {
@@ -96,10 +164,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // the viewport — so "root element or body" is the principal-WM signal.
         // Out-of-flow and inline-level roots are positioned by their own machinery
         // (abspos self-alignment, the inline formatting context) and keep offset 0.
-        bool establishesPrincipalWm = ParentBox == null
-            || (HtmlTag is { } tag
-                && (tag.Name.Equals("body", StringComparison.OrdinalIgnoreCase)
-                    || tag.Name.Equals("html", StringComparison.OrdinalIgnoreCase)));
+        bool establishesPrincipalWm = EstablishesPrincipalWritingMode;
 
         // A right-floated orthogonal box is a second right-anchored case. Float
         // placement ran in the logical horizontal frame, where it pinned the box's
@@ -166,7 +231,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 ? blockExtent - logicalTop - logicalHeight
                 : logicalTop;
 
-            box.Location = new PointF(rootX + (float)(blockOffset + physLeft), rootY + (float)logicalLeft);
+            box.Location = new PointF(rootX + (float)(blockOffset + physLeft), (float)InlineTop(logicalLeft, logicalWidth));
         }
         else if (blockOffset != 0)
         {
@@ -180,28 +245,47 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         var boxRectKeys = new List<CssLineBox>(box.Rectangles.Keys);
 
         foreach (var k in boxRectKeys)
-            box.Rectangles[k] = RotateRect(box.Rectangles[k], rootX, rootY, blockExtent, mirror, blockOffset);
+            box.Rectangles[k] = RotateRect(box.Rectangles[k]);
 
         // --- Line boxes owned by this box: words + per-box rectangles ---
         //
-        // A run decomposed into per-glyph cells below replaces the original CssRect in the LINE's
-        // word list, but a word lives in two lists: CssLineBox.Words (what paint walks) and
-        // CssBox.Words (what OffsetTop/OffsetLeft walk). Leaving the box's copy behind desynchronises
-        // them, and every post-rotation pass that translates a subtree then moves the run nobody
-        // paints while the glyphs that are painted stay put. RunScrollSimulation is exactly such a
-        // pass and runs after this one (PerformLayout calls the rotation, then the scroll post-pass),
-        // so a scrolled vertical-writing-mode page painted its backgrounds at the scrolled offset and
+        // The pieces of a word (VerticalText) replace it in the LINE's word list, but a word lives
+        // in two lists: CssLineBox.Words (what paint walks) and CssBox.Words (what
+        // OffsetTop/OffsetLeft walk). Leaving the box's copy behind desynchronises them, and every
+        // post-rotation pass that translates a subtree then moves the run nobody paints while the
+        // glyphs that are painted stay put. RunScrollSimulation is exactly such a pass and runs
+        // after this one (PerformLayout calls the rotation, then the scroll post-pass), so a
+        // scrolled vertical-writing-mode page painted its backgrounds at the scrolled offset and
         // its text at the unscrolled one — visible on WPT massive-element-left-of-viewport-
-        // partially-onscreen-ref, whose green/blue bands scrolled while the Ahem glyphs stayed at the
-        // document origin. Substituting the glyphs into the owner box's list keeps the two views of
-        // the same run in agreement.
-        Dictionary<CssBox, Dictionary<CssRect, List<CssRect>>>? decomposedByOwner = null;
+        // partially-onscreen-ref, whose green/blue bands scrolled while the Ahem glyphs stayed at
+        // the document origin. So the boxes get the pieces as well, until the next layout
+        // (RestoreUnturnedWords).
+        var cutBoxes = new HashSet<CssBox>();
 
         foreach (var line in box.LineBoxes)
         {
-            var rotatedWords = new List<CssRect>(line.Words.Count);
+            List<CssRect> turned = Turn(line.Words);
+            line.Words.Clear();
+            line.Words.AddRange(turned);
 
-            foreach (var word in line.Words)
+            var keys = new List<CssBox>(line.Rectangles.Keys);
+
+            foreach (var k in keys)
+                line.Rectangles[k] = RotateRect(line.Rectangles[k]);
+        }
+
+        // The marker of a list item is laid out beside the box, not on one of its lines.
+        if (box._listItemBox is { } marker)
+            Turn(marker.Words);
+
+        foreach (CssBox cut in cutBoxes)
+            cut.ReplaceWordsByPieces();
+
+        List<CssRect> Turn(List<CssRect> words)
+        {
+            var turned = new List<CssRect>(words.Count);
+
+            foreach (var word in words)
             {
                 // Column X = the line's block offset (lines advance left→right
                 // for vertical-lr, right→left for vertical-rl).  Column Y top =
@@ -211,86 +295,49 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 double wTop = word.Top - rootY;
                 double colX = rootX + blockOffset + (mirror ? blockExtent - wTop - word.Height : wTop);
 
-                // Map an inline offset+size onto the physical Y of a cell's top.
-                // Normal vertical modes: inline runs top→bottom (Y = origin +
-                // offset). sideways-lr: inline runs bottom→top, so flip the cell
-                // about the box's inline extent.
-                double InlineTop(double inlineOffset, double inlineSize) => sidewaysLr
-                    ? rootY + inlineExtent - inlineOffset - inlineSize
-                    : rootY + inlineOffset;
-
-                // Stage 3: decompose a multi-glyph run into per-glyph cells
-                // stacked along the inline (vertical) axis.  Each glyph advances
-                // by its inline advance (≈ run width / glyph count — exact for
-                // monospace/square fonts, approximate otherwise).  This is what
-                // the position-only transform alone could not do: without it a
-                // run paints horizontally and overlaps the next column.
-                string? text = word.Text;
-                if (text != null && text.Length > 1 && !word.IsLineBreak)
+                if (word is CssRectWord { IsLineBreak: false } whole)
                 {
-                    double advance = word.Width / text.Length;
-                    var glyphs = new List<CssRect>(text.Length);
+                    // Text of a box with another writing mode, and the ellipsis of a clamped block,
+                    // have been measured as horizontal text.
+                    if (whole.VerticalPieces is null)
+                        VerticalText.Cut(box.LayoutEnvironment, whole);
 
-                    for (int i = 0; i < text.Length; i++)
+                    CssRectWord[] pieces = whole.VerticalPieces!;
+                    foreach (CssRectWord piece in pieces)
                     {
-                        var glyph = new CssRectWord(word.OwnerBox, text[i].ToString(), false, false)
-                        {
-                            Left = colX,
-                            Top = InlineTop(wLeft + i * advance, advance),
-                            Width = advance,
-                            Height = word.Height,
-                        };
-
-                        glyphs.Add(glyph);
-                        rotatedWords.Add(glyph);
+                        piece.Left = colX;
+                        piece.Top = InlineTop(wLeft, piece.Height);
+                        wLeft += piece.Height;
                     }
 
-                    if (word.OwnerBox is { } owner)
-                    {
-                        decomposedByOwner ??= [];
-                        if (!decomposedByOwner.TryGetValue(owner, out var map))
-                            decomposedByOwner[owner] = map = [];
-                        map[word] = glyphs;
-                    }
+                    turned.AddRange(pieces);
+                    cutBoxes.Add(word.OwnerBox);
+                    continue;
                 }
-                else
-                {
-                    word.Left = colX;
-                    word.Top = InlineTop(wLeft, word.Width);
-                    rotatedWords.Add(word);
-                }
+
+                word.Left = colX;
+                word.Top = InlineTop(wLeft, word.Width);
+                turned.Add(word);
             }
 
-            line.Words.Clear();
-            line.Words.AddRange(rotatedWords);
-
-            var keys = new List<CssBox>(line.Rectangles.Keys);
-
-            foreach (var k in keys)
-                line.Rectangles[k] = RotateRect(line.Rectangles[k], rootX, rootY, blockExtent, mirror, blockOffset);
+            return turned;
         }
 
-        // Mirror the line-level substitution onto each owner box's own word list, in place, so the
-        // two stay the same run in the same order. A word not decomposed above (a single glyph, a
-        // line break) was rotated by mutation and is already shared by both lists.
-        if (decomposedByOwner is not null)
+        RectangleF RotateRect(RectangleF r)
         {
-            foreach (var (owner, map) in decomposedByOwner)
-            {
-                var rebuilt = new List<CssRect>(owner.Words.Count);
+            double logicalTop = r.Y - rootY;
+            double physLeft = mirror ? blockExtent - logicalTop - r.Height : logicalTop;
 
-                foreach (var existing in owner.Words)
-                {
-                    if (map.TryGetValue(existing, out var glyphs))
-                        rebuilt.AddRange(glyphs);
-                    else
-                        rebuilt.Add(existing);
-                }
-
-                owner.Words.Clear();
-                owner.Words.AddRange(rebuilt);
-            }
+            return new RectangleF(rootX + (float)(blockOffset + physLeft), (float)InlineTop(r.X - rootX, r.Width), r.Height, r.Width);
         }
+
+        // Map an inline offset+size onto the physical Y of a cell's top.
+        // Normal vertical modes: inline runs top→bottom (Y = origin +
+        // offset). sideways-lr: inline runs bottom→top, so flip the cell
+        // about the box's inline extent.
+        double InlineTop(double inlineOffset, double inlineSize) => sidewaysLr
+            ? rootY + inlineExtent - inlineOffset - inlineSize
+            : rootY + inlineOffset;
 
         foreach (var child in box.Boxes)
         {
@@ -313,18 +360,4 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 sidewaysLr, inlineExtent, isRoot: false);
         }
     }
-
-    private static RectangleF RotateRect(RectangleF r, float rootX, float rootY, double blockExtent, bool mirror, double blockOffset)
-    {
-        double logicalLeft = r.X - rootX;
-        double logicalTop = r.Y - rootY;
-        double physLeft = mirror ? blockExtent - logicalTop - r.Height : logicalTop;
-
-        return new RectangleF(
-            rootX + (float)(blockOffset + physLeft),
-            rootY + (float)logicalLeft,
-            r.Height,
-            r.Width);
-    }
-
 }

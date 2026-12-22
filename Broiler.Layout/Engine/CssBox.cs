@@ -472,6 +472,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         set
         {
             _text = value;
+            _unturnedWords = null;
             Words.Clear();
         }
     }
@@ -835,6 +836,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             _listItemBox.Size = new SizeF((float)_listItemBox.Words[0].Width, (float)_listItemBox.Words[0].Height);
         }
 
+        _listItemBox.RestoreUnturnedWords();
         _listItemBox.Words[0].Left = Location.X - _listItemBox.Size.Width - 5;
 
         // Outside the item, on the side its text starts at.
