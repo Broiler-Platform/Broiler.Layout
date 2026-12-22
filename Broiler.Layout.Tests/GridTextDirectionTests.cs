@@ -1,0 +1,175 @@
+using Broiler.Layout.Engine;
+using static Broiler.Layout.Tests.MeasuredBoxes;
+
+namespace Broiler.Layout.Tests;
+
+/// <summary>
+/// The columns of a right-to-left grid go from its right (CSS Grid §9), and what is too wide, for the
+/// grid's container, for the grid or for its area, reaches out at the left.
+/// </summary>
+/// <remarks>
+/// The numbers are <c>left..right</c> on the page, measured in Chromium 159. The grids are in a block
+/// 300px wide, at the left of the page.
+/// </remarks>
+public sealed class GridTextDirectionTests
+{
+    /// <summary>
+    /// Control, which passes before and after: columns that fit, and ones too wide for the grid, in
+    /// either direction.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("rtl", "50px 60px 70px", "250..300 190..250 120..190")]
+    [InlineData("rtl", "200px 200px 200px", "100..300 -100..100 -300..-100")]
+    [InlineData("ltr", "50px 60px 70px", "0..50 50..110 110..180")]
+    [InlineData("ltr", "200px 200px 200px", "0..200 200..400 400..600")]
+    public void Control_Columns_Go_From_The_Start_Of_The_Text(string direction, string columns, string places) =>
+        Assert.Equal(places, Items(direction, $"grid-template-columns:{columns}", "", "", ""));
+
+    /// <summary>
+    /// CSS Box Alignment 3 §4.2: <c>left</c> and <c>right</c> are the same sides in either direction,
+    /// and <c>start</c> and <c>end</c> those of the text. Fixed columns too wide for the grid overflow it
+    /// where they are not aligned, which they did only at the end.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("start", "0..50 50..110", "250..300 190..250", "0..200 200..400", "100..300 -100..100")]
+    [InlineData("end", "190..240 240..300", "60..110 0..60", "-100..100 100..300", "200..400 0..200")]
+    [InlineData("left", "0..50 50..110", "60..110 0..60", "0..200 200..400", "200..400 0..200")]
+    [InlineData("right", "190..240 240..300", "250..300 190..250", "-100..100 100..300", "100..300 -100..100")]
+    [InlineData("center", "95..145 145..205", "155..205 95..155", "-50..150 150..350", "150..350 -50..150")]
+    [InlineData("safe center", "95..145 145..205", "155..205 95..155", "0..200 200..400", "100..300 -100..100")]
+    [InlineData("space-between", "0..50 240..300", "250..300 0..60", "0..200 200..400", "100..300 -100..100")]
+    public void Justify_Content_Aligns_The_Columns(string justifyContent, string ltr, string rtl, string tooWideLtr, string tooWideRtl)
+    {
+        Assert.Equal(ltr, Items("ltr", $"grid-template-columns:50px 60px;justify-content:{justifyContent}", "", ""));
+        Assert.Equal(rtl, Items("rtl", $"grid-template-columns:50px 60px;justify-content:{justifyContent}", "", ""));
+        Assert.Equal(tooWideLtr, Items("ltr", $"grid-template-columns:200px 200px;justify-content:{justifyContent}", "", ""));
+        Assert.Equal(tooWideRtl, Items("rtl", $"grid-template-columns:200px 200px;justify-content:{justifyContent}", "", ""));
+    }
+
+    /// <summary>
+    /// An item of 40px and one of 140px in columns of 100px. The one too wide for its column was at the
+    /// column's left whatever its alignment and the direction.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("normal", "0..40 100..240", "260..300 60..200")]
+    [InlineData("start", "0..40 100..240", "260..300 60..200")]
+    [InlineData("end", "60..100 60..200", "200..240 100..240")]
+    [InlineData("left", "0..40 100..240", "200..240 100..240")]
+    [InlineData("right", "60..100 60..200", "260..300 60..200")]
+    [InlineData("center", "30..70 80..220", "230..270 80..220")]
+    [InlineData("safe end", "60..100 100..240", "200..240 60..200")]
+    public void An_Item_Is_Aligned_In_Its_Column(string justifySelf, string ltr, string rtl)
+    {
+        foreach (var (direction, places) in ((string, string)[])[("ltr", ltr), ("rtl", rtl)])
+        {
+            Assert.Equal(places, Items(direction, "grid-template-columns:100px 100px;grid-template-rows:20px",
+                $"width:40px;justify-self:{justifySelf}", $"width:140px;justify-self:{justifySelf}"));
+        }
+    }
+
+    /// <summary>
+    /// <c>start</c> and <c>end</c> go by the direction of the grid, and <c>self-start</c> and
+    /// <c>self-end</c> by that of the item. All four went by the item's.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("ltr", "rtl", "start", "0..40")]
+    [InlineData("ltr", "rtl", "self-start", "60..100")]
+    [InlineData("rtl", "ltr", "end", "200..240")]
+    [InlineData("rtl", "ltr", "self-end", "260..300")]
+    [InlineData("rtl", "ltr", "normal", "260..300")]
+    public void An_Item_Of_The_Other_Direction_Is_Aligned_By_The_Grid(string direction, string own, string justifySelf, string places) =>
+        Assert.Equal(places, Items(direction, "grid-template-columns:100px 100px;grid-template-rows:20px",
+            $"width:40px;direction:{own};justify-self:{justifySelf}"));
+
+    /// <summary>
+    /// <c>auto</c> margins take the room beside the item, and where there is none the item is at the
+    /// start of its column, whatever its alignment.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("margin-left:auto;margin-right:auto", "30..70 100..240", "230..270 60..200")]
+    [InlineData("margin-left:auto", "60..100 100..240", "260..300 60..200")]
+    [InlineData("margin-right:auto", "0..40 100..240", "200..240 60..200")]
+    [InlineData("margin-left:7px;margin-right:5px", "55..95 55..195", "207..247 107..247")]
+    public void Margins_Come_Before_The_Alignment(string margins, string ltr, string rtl)
+    {
+        foreach (var (direction, places) in ((string, string)[])[("ltr", ltr), ("rtl", rtl)])
+        {
+            Assert.Equal(places, Items(direction, "grid-template-columns:100px 100px;grid-template-rows:20px;justify-items:end",
+                $"width:40px;{margins}", $"width:140px;{margins}"));
+        }
+    }
+
+    /// <summary>
+    /// An item that would fill its column is held to its own <c>min-width</c> and <c>max-width</c>, and
+    /// is then at the column's start, with its content at its own. It filled the column, and its content
+    /// was laid out in the width it should have had.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("ltr", "min-width:130px", "0..130 0..20")]
+    [InlineData("rtl", "min-width:130px", "170..300 280..300")]
+    [InlineData("ltr", "max-width:40px", "0..40 0..20")]
+    [InlineData("rtl", "max-width:40px", "260..300 280..300")]
+    [InlineData("rtl", "max-width:50%", "250..300 280..300")]
+    public void An_Item_Held_To_A_Width_Is_At_The_Start(string direction, string style, string places)
+    {
+        var (page, grid) = Grid(direction, "grid-template-columns:100px 100px;grid-template-rows:20px");
+        var item = Add(grid, style);
+        var inner = Add(item, "width:20px;height:10px");
+
+        page.Layout();
+
+        Assert.Equal(places, Across(item, inner));
+    }
+
+    /// <summary>
+    /// Control, which passes before and after: a grid without a template is one column, as wide as its
+    /// widest item, 400px here. Its items are at the right of it, too, and it reaches out at the left.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void Control_A_Grid_Of_One_Column_Has_Its_Items_At_The_Right()
+    {
+        Assert.Equal("250..300 233..293 -100..300 -100..300", Items("rtl", "", "width:50px", "width:60px;margin-right:7px", "", "width:400px"));
+        Assert.Equal("0..50 7..67 0..400 0..400", Items("ltr", "", "width:50px", "width:60px;margin-left:7px", "", "width:400px"));
+    }
+
+    /// <summary>
+    /// A positioned item is held by its grid area, and that goes with the grid when it is moved, as an
+    /// inline grid is to its place on a line. With both insets and a width it keeps to the right one.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("grid", "", "3..23 206..226 219..239 209..229")]
+    [InlineData("inline-grid", "width:300px", "3..23 206..226 219..239 209..229")]
+    [InlineData("inline-grid", "width:240px", "63..83 206..226 219..239 209..229")]
+    public void A_Positioned_Item_Is_Held_By_Its_Area(string display, string style, string places)
+    {
+        var page = new LayoutTestPage("1024px");
+        var block = Add(page.Block, "width:300px;direction:rtl");
+        var grid = Add(block, $"display:{display};vertical-align:top;position:relative;grid-template-columns:60px 80px;grid-template-rows:30px;{style}");
+        var inGrid = Add(grid, "position:absolute;left:3px;width:20px;height:5px");
+        var inColumn = Add(grid, "position:absolute;grid-column:2;right:14px;width:20px;height:5px");
+        var atRest = Add(grid, "position:absolute;grid-column:2;width:20px;height:5px;margin-right:1px");
+        var byBoth = Add(grid, "position:absolute;grid-column:2;left:5px;right:11px;width:20px;height:5px");
+
+        for (int i = 0; i < 2; i++)
+        {
+            page.Layout();
+            Assert.Equal(places, Across(inGrid, inColumn, atRest, byBoth));
+        }
+    }
+
+    private static string Items(string direction, string style, params string[] styles)
+    {
+        var (page, grid) = Grid(direction, style);
+        var items = styles.Select(item => Add(grid, "height:10px;" + item)).ToArray();
+
+        page.Layout();
+
+        return Across(items);
+    }
+
+    private static (LayoutTestPage Page, CssBox Grid) Grid(string direction, string style)
+    {
+        var page = new LayoutTestPage("1024px");
+        return (page, Add(Add(page.Block, $"width:300px;direction:{direction}"), "display:grid;" + style));
+    }
+}
