@@ -331,7 +331,7 @@ internal abstract partial class CssBoxProperties
                 else
                     // Paint-only used length: scale by zoom exactly like the border widths (absolute /
                     // thin·medium·thick keyword × EffectiveZoom, em rides the already-zoomed font).
-                    _actualOutlineWidth = ApplyZoomToLength(OutlineWidth, CssLengthParser.GetActualBorderWidth(OutlineWidth, GetEmHeight()));
+                    _actualOutlineWidth = ApplyZoomToLength(OutlineWidth, ParseBorderWidth(OutlineWidth));
             }
 
             return _actualOutlineWidth;
@@ -347,7 +347,7 @@ internal abstract partial class CssBoxProperties
                 _actualOutlineOffset = string.IsNullOrEmpty(OutlineOffset)
                     ? 0
                     // Paint-only used length (may be negative); absolute × EffectiveZoom, em rides the font.
-                    : ApplyZoomToLength(OutlineOffset, CssLengthParser.ParseLength(OutlineOffset, 0, GetEmHeight()));
+                    : ApplyZoomToLength(OutlineOffset, ParseLength(OutlineOffset, 0));
 
             return _actualOutlineOffset;
         }
@@ -388,7 +388,7 @@ internal abstract partial class CssBoxProperties
                 var px = string.IsNullOrEmpty(token)
                     ? 0
                     // Paint-only used length; absolute × EffectiveZoom, em rides the font. Clamp to ≥0 per grammar.
-                    : ApplyZoomToLength(token, CssLengthParser.ParseLength(token, 0, GetEmHeight()));
+                    : ApplyZoomToLength(token, ParseLength(token, 0));
                 _actualOverflowClipMargin = Math.Max(0, px);
             }
 
@@ -1047,26 +1047,29 @@ internal abstract partial class CssBoxProperties
     /// compounding through the font-size chain. Only consulted on the native-zoom path (parent
     /// EffectiveZoom ≠ 1); off it, the existing <c>ActualFont.Size</c>-based resolution is unchanged.
     /// </summary>
-    internal double ComputedFontSizePoints
+    internal double ComputedFontSizePoints =>
+        ResolveFontSizeToPoints(GetParent()?.ComputedFontSizePoints ?? CssConstants.FontSize);
+
+    /// <summary><see cref="FontSize"/> in points, for a parent of the given size, before <c>zoom</c>.</summary>
+    private double ResolveFontSizeToPoints(double parentSizePoints)
     {
-        get
-        {
-            if (string.IsNullOrEmpty(FontSize))
-                return CssConstants.FontSize;
+        if (string.IsNullOrEmpty(FontSize))
+            return CssConstants.FontSize;
 
-            double parentSize = GetParent() is { } p ? p.ComputedFontSizePoints : CssConstants.FontSize;
-            var fsize = KeywordFontSizePoints(FontSize) is { } keywordSize
-                ? keywordSize * MonospaceKeywordScale
-                : FontSize switch
-                {
-                    CssConstants.Smaller => parentSize - 2,
-                    CssConstants.Larger => parentSize + 2,
-                    _ when IsMathFontSize(FontSize) => parentSize,
-                    _ => ResolveFontSizeLengthToPoints(FontSize, parentSize),
-                };
+        double size = KeywordFontSizePoints(FontSize) is { } keywordSize
+            ? keywordSize * MonospaceKeywordScale
+            : FontSize switch
+            {
+                CssConstants.Smaller => parentSizePoints - 2,
+                CssConstants.Larger => parentSizePoints + 2,
+                _ when IsMathFontSize(FontSize) => parentSizePoints,
+                _ => ResolveFontSizeLengthToPoints(FontSize, parentSizePoints, RootEmHeightForFontSize()),
+            };
 
-            return fsize <= 0 ? 0.001 : fsize;
-        }
+        // CSS 2.1 §15.4: font-size: 0 results in a zero-size em box.
+        // Use a tiny positive value so the font object remains valid
+        // while producing near-zero word dimensions in the layout engine.
+        return size <= 0 ? 0.001 : size;
     }
 
     /// <summary>
@@ -1137,12 +1140,12 @@ internal abstract partial class CssBoxProperties
     /// basis is converted with them.
     /// </para>
     /// </remarks>
-    private static double ResolveFontSizeLengthToPoints(string fontSize, double parentSizePoints)
+    private static double ResolveFontSizeLengthToPoints(string fontSize, double parentSizePoints, double? rootEmHeight)
     {
         double parentSizePx = parentSizePoints * CssMetrics.PtToPx;
 
         double px = CssLengthParser.ParseLength(
-            fontSize, parentSizePx, parentSizePx, null, fontAdjust: false, returnPoints: false);
+            fontSize, parentSizePx, parentSizePx, null, fontAdjust: false, returnPoints: false, rootEmFactor: rootEmHeight);
 
         return px * CssMetrics.PxToPt;
     }
@@ -1683,11 +1686,19 @@ internal abstract partial class CssBoxProperties
         return tags.Length > 0 ? tags.ToString() : null;
     }
 
+    /// <summary>
+    /// Whether a declaration set this box's <c>font-size</c>, as opposed to the box taking its parent's through
+    /// <see cref="InheritStyle"/>, which assigns the field and not the property.
+    /// </summary>
+    private bool FontSizeSpecified { get; set; }
+
     public string FontSize
     {
         get { return _fontSize; }
         set
         {
+            FontSizeSpecified = true;
+
             // CSS2.1 §6.2.1: 'inherit' resolves to the parent's computed value.
             if (value != null && value.Equals("inherit", StringComparison.OrdinalIgnoreCase) && GetParent() is { } p)
             {
@@ -2083,7 +2094,7 @@ internal abstract partial class CssBoxProperties
         {
             if (double.IsNaN(_actualBorderTopWidth))
             {
-                _actualBorderTopWidth = SnapAsBorderWidth(ApplyZoomToLength(BorderTopWidth, CssLengthParser.GetActualBorderWidth(BorderTopWidth, GetEmHeight())));
+                _actualBorderTopWidth = SnapAsBorderWidth(ApplyZoomToLength(BorderTopWidth, ParseBorderWidth(BorderTopWidth)));
 
                 if (string.IsNullOrEmpty(_borderTopStyle) || _borderTopStyle == CssConstants.None)
                     _actualBorderTopWidth = 0f;
@@ -2114,7 +2125,7 @@ internal abstract partial class CssBoxProperties
         {
             if (double.IsNaN(_actualBorderLeftWidth))
             {
-                _actualBorderLeftWidth = SnapAsBorderWidth(ApplyZoomToLength(BorderLeftWidth, CssLengthParser.GetActualBorderWidth(BorderLeftWidth, GetEmHeight())));
+                _actualBorderLeftWidth = SnapAsBorderWidth(ApplyZoomToLength(BorderLeftWidth, ParseBorderWidth(BorderLeftWidth)));
 
                 if (string.IsNullOrEmpty(_borderLeftStyle) || _borderLeftStyle == CssConstants.None)
                     _actualBorderLeftWidth = 0f;
@@ -2145,7 +2156,7 @@ internal abstract partial class CssBoxProperties
         {
             if (double.IsNaN(_actualBorderBottomWidth))
             {
-                _actualBorderBottomWidth = SnapAsBorderWidth(ApplyZoomToLength(BorderBottomWidth, CssLengthParser.GetActualBorderWidth(BorderBottomWidth, GetEmHeight())));
+                _actualBorderBottomWidth = SnapAsBorderWidth(ApplyZoomToLength(BorderBottomWidth, ParseBorderWidth(BorderBottomWidth)));
 
                 if (string.IsNullOrEmpty(_borderBottomStyle) || _borderBottomStyle == CssConstants.None)
                     _actualBorderBottomWidth = 0f;
@@ -2176,7 +2187,7 @@ internal abstract partial class CssBoxProperties
         {
             if (double.IsNaN(_actualBorderRightWidth))
             {
-                _actualBorderRightWidth = SnapAsBorderWidth(ApplyZoomToLength(BorderRightWidth, CssLengthParser.GetActualBorderWidth(BorderRightWidth, GetEmHeight())));
+                _actualBorderRightWidth = SnapAsBorderWidth(ApplyZoomToLength(BorderRightWidth, ParseBorderWidth(BorderRightWidth)));
 
                 if (string.IsNullOrEmpty(_borderRightStyle) || _borderRightStyle == CssConstants.None)
                     _actualBorderRightWidth = 0f;
@@ -2431,7 +2442,7 @@ internal abstract partial class CssBoxProperties
     {
         if (string.IsNullOrEmpty(styleValue) || styleValue == CssConstants.None)
             return 0f;
-        return SnapAsBorderWidth(CssLengthParser.GetActualBorderWidth(widthValue, GetEmHeight()));
+        return SnapAsBorderWidth(ParseBorderWidth(widthValue));
     }
 
     /// <summary>
@@ -2664,27 +2675,8 @@ internal abstract partial class CssBoxProperties
             }
             else
             {
-                double parentSize = CssConstants.FontSize;
-
-                if (GetParent() is { } fontParent)
-                    parentSize = fontParent.ActualFont.Size;
-
-                fsize = KeywordFontSizePoints(FontSize) is { } keywordSize
-                    ? keywordSize * MonospaceKeywordScale
-                    : FontSize switch
-                    {
-                        CssConstants.Smaller => parentSize - 2,
-                        CssConstants.Larger => parentSize + 2,
-                        _ when IsMathFontSize(FontSize) => parentSize,
-                        _ => ResolveFontSizeLengthToPoints(FontSize, parentSize),
-                    };
+                fsize = ResolveFontSizeToPoints(GetParent()?.ActualFont.Size ?? CssConstants.FontSize);
             }
-
-            // CSS 2.1 §15.4: font-size: 0 results in a zero-size em box.
-            // Use a tiny positive value so the font object remains valid
-            // while producing near-zero word dimensions in the layout engine.
-            if (fsize <= 0)
-                fsize = 0.001;
 
             _actualFont = GetCachedFont(FontFamily, fsize, st, GetEnabledFontFeatureTags());
 
@@ -2777,6 +2769,42 @@ internal abstract partial class CssBoxProperties
     public double GetEmHeight() => ActualFont.Size * CssMetrics.PtToPx;
 
     /// <summary>
+    /// A length of this box in CSS pixels, before its <c>zoom</c>: <c>em</c> goes by the font size of the box,
+    /// and <c>rem</c> by that of the root.
+    /// </summary>
+    /// <remarks>
+    /// Every length of a box is resolved here, or in one of the methods below that add line heights and zoom.
+    /// Most were resolved by a call of <see cref="CssLengthParser"/> with the font size of the box alone, and
+    /// the parser takes 16px for a <c>rem</c> then: with <c>html { font-size: 62.5% }</c>, an inset of
+    /// <c>10rem</c> or a <c>width: calc(10rem + 4px)</c> was 60px too much.
+    /// </remarks>
+    internal double ParseLength(string? length, double hundredPercent, bool fontAdjust = false) =>
+        string.IsNullOrEmpty(length)
+            ? 0
+            : CssLengthParser.ParseLength(length, hundredPercent, GetEmHeight(), defaultUnit: null, fontAdjust,
+                returnPoints: false, rootEmFactor: RootEmHeightFor(length));
+
+    /// <summary>The width of a border or an outline of this box before its <c>zoom</c>: a keyword or a length.</summary>
+    private double ParseBorderWidth(string width) =>
+        CssLengthParser.GetActualBorderWidth(width, GetEmHeight(), RootEmHeightFor(width));
+
+    /// <summary>
+    /// The font size of the root for a length that may be in <c>rem</c>, and null for any other: it takes a walk
+    /// to the root to look it up.
+    /// </summary>
+    private double? RootEmHeightFor(string? length) => MayBeInRootEms(length) ? GetRootEmHeight() : null;
+
+    /// <summary>
+    /// The same for the font size of this box. On the root itself <c>rem</c> goes by the initial size there
+    /// (CSS Values 4 §6.1.1), which is what the parser takes for null.
+    /// </summary>
+    private double? RootEmHeightForFontSize() =>
+        MayBeInRootEms(FontSize) && !ReferenceEquals(GetEffectiveRootBoxProperties(), this) ? GetRootEmHeight() : null;
+
+    private static bool MayBeInRootEms(string? length) =>
+        length is not null && length.Contains(CssConstants.Rem, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// The width of the "0" (ZERO, U+0030) glyph in this box's font — the CSS
     /// definition of the <c>ch</c> unit (CSS Values 3 §5.1.1). Returns
     /// <see cref="double.NaN"/> when no measuring environment is available yet,
@@ -2831,7 +2859,7 @@ internal abstract partial class CssBoxProperties
 
     /// <summary>
     /// Resolves a used length (an inset, or an abspos/percentage block size / min-/max-size) against its
-    /// basis via the direct <see cref="Broiler.CSS.CssLengthParser.ParseLength(string,double,double)"/> —
+    /// basis via <see cref="ParseLength(string,double,bool)"/> —
     /// i.e. without the line-height context of <see cref="ParseLengthWithLineHeight(string,double,bool)"/> —
     /// and applies native <c>zoom</c> the same way <see cref="ApplyZoomToLength"/> does: absolute lengths
     /// scale by <see cref="EffectiveZoom"/>, <c>em</c>/<c>ch</c> ride the already-zoomed font, viewport units
@@ -2850,12 +2878,9 @@ internal abstract partial class CssBoxProperties
             return 0;
 
         if (NeedsCalcZoomScope(value))
-        {
-            CssLengthParser.SetElementZoom(EffectiveZoom, percentAgainstContainingBlock ? OwnZoom : 1.0);
-            try { return ApplyZoomToLength(value, CssLengthParser.ParseLength(value, basis, GetEmHeight()), percentAgainstContainingBlock); }
-            finally { CssLengthParser.SetElementZoom(1.0, 1.0); }
-        }
-        return ApplyZoomToLength(value, CssLengthParser.ParseLength(value, basis, GetEmHeight()), percentAgainstContainingBlock);
+            return ParseInZoomScope(value, basis, percentAgainstContainingBlock);
+
+        return ApplyZoomToLength(value, ParseLength(value, basis), percentAgainstContainingBlock);
     }
 
     /// <summary>
@@ -2873,6 +2898,23 @@ internal abstract partial class CssBoxProperties
            && !string.IsNullOrEmpty(length)
            && length.Contains('(');
 
+    /// <summary>Resolves a length for which <see cref="NeedsCalcZoomScope"/> holds, with its <c>zoom</c>.</summary>
+    private double ParseInZoomScope(string length, double hundredPercent, bool percentAgainstContainingBlock,
+        double? lineHeight = null, double? rootLineHeight = null)
+    {
+        // Font sizes are resolved by the same parser, and zoomed in the scope, so they are looked up before it.
+        double em = GetEmHeight();
+        double? rootEm = RootEmHeightFor(length);
+
+        CssLengthParser.SetElementZoom(EffectiveZoom, percentAgainstContainingBlock ? OwnZoom : 1.0);
+        try
+        {
+            return CssLengthParser.ParseLength(
+                length, hundredPercent, em, null, false, false, lineHeight, rootLineHeight, rootEm);
+        }
+        finally { CssLengthParser.SetElementZoom(1.0, 1.0); }
+    }
+
     /// <param name="percentAgainstContainingBlock">
     /// Set when <paramref name="hundredPercent"/> is the containing block's (ancestor-zoomed) size —
     /// e.g. resolving <c>width</c>/<c>height</c>/insets — so a <c>%</c> length picks up this box's own
@@ -2881,13 +2923,6 @@ internal abstract partial class CssBoxProperties
     /// </param>
     protected double ParseLengthWithLineHeight(string length, double hundredPercent, bool percentAgainstContainingBlock = false)
     {
-        if (!string.IsNullOrWhiteSpace(length) &&
-            length.EndsWith("rem", StringComparison.OrdinalIgnoreCase) &&
-            double.TryParse(length[..^3], NumberStyles.Float, CultureInfo.InvariantCulture, out var rem))
-        {
-            return ApplyZoomToLength(length, rem * GetRootEmHeight(), percentAgainstContainingBlock);
-        }
-
         // CSS Values 3 §5.1.1: 1ch is the advance measure of the "0" glyph in the
         // element's font. Resolve it from the real font metrics when a measuring
         // environment is available (e.g. Ahem's "0" is a full 1em, not the 0.5em
@@ -2904,16 +2939,7 @@ internal abstract partial class CssBoxProperties
         }
 
         if (NeedsCalcZoomScope(length))
-        {
-            CssLengthParser.SetElementZoom(EffectiveZoom, percentAgainstContainingBlock ? OwnZoom : 1.0);
-            try
-            {
-                return ApplyZoomToLength(length, CssLengthParser.ParseLength(
-                    length, hundredPercent, GetEmHeight(), null, false, false,
-                    ActualLineHeight, GetRootLineHeight()), percentAgainstContainingBlock);
-            }
-            finally { CssLengthParser.SetElementZoom(1.0, 1.0); }
-        }
+            return ParseInZoomScope(length, hundredPercent, percentAgainstContainingBlock, ActualLineHeight, GetRootLineHeight());
 
         // The root's line height is a walk to the root, and nearly no length needs it.
         bool usesLineHeight = MayBeInLineHeights(length);
@@ -2926,7 +2952,8 @@ internal abstract partial class CssBoxProperties
             false,
             false,
             usesLineHeight ? ActualLineHeight : null,
-            usesLineHeight ? GetRootLineHeight() : null), percentAgainstContainingBlock);
+            usesLineHeight ? GetRootLineHeight() : null,
+            RootEmHeightFor(length)), percentAgainstContainingBlock);
     }
 
     /// <summary>Whether a length may be in <c>lh</c> or <c>rlh</c>: ends in one, or is a function that may hold one.</summary>
@@ -2945,7 +2972,8 @@ internal abstract partial class CssBoxProperties
             false,
             false,
             parentLineHeight,
-            GetRootLineHeight());
+            GetRootLineHeight(),
+            RootEmHeightFor(length));
         return ApplyZoomToLineHeight(length, resolved);
     }
 
@@ -2996,7 +3024,8 @@ internal abstract partial class CssBoxProperties
             false,
             false,
             GetNormalLineHeight(),
-            GetNormalLineHeight());
+            GetNormalLineHeight(),
+            RootEmHeightFor(LineHeight));
     }
 
     private double GetNormalLineHeight()
@@ -3018,48 +3047,58 @@ internal abstract partial class CssBoxProperties
         return fontHeight > 0 ? Math.Ceiling(fontHeight) : GetEmHeight() * CssMetrics.NormalLineHeightFactor;
     }
 
-    private double GetRootEmHeight()
+    /// <summary>
+    /// The font size of the root element in CSS pixels, which <c>rem</c> goes by (CSS Values 4 §6.1.1), without
+    /// the <c>zoom</c> of the root: a length in <c>rem</c> gets that of the box it is for, like one in pixels.
+    /// </summary>
+    internal double GetRootEmHeight()
     {
-        var root = GetEffectiveRootBoxProperties();
+        var viewport = GetViewportBox();
+        var root = GetRootBox(viewport);
 
-        const double baseRootEmHeight = CssMetrics.DefaultFontSizePx;
-        if (!string.IsNullOrWhiteSpace(root.FontSize))
-        {
-            var resolved = CssLengthParser.ParseLength(
-                root.FontSize,
-                baseRootEmHeight,
-                baseRootEmHeight,
-                null,
-                false,
-                false,
-                baseRootEmHeight * CssMetrics.NormalLineHeightFactor,
-                baseRootEmHeight * CssMetrics.NormalLineHeightFactor);
+        // The boxes of a document in a frame inherit the font size of the frame. The document itself does not,
+        // and its root has the initial size if it declares none.
+        if (viewport is CssBox { IsNestedBrowsingContextRoot: true } && !root.FontSizeSpecified)
+            return CssMetrics.DefaultFontSizePx;
 
-            if (!double.IsNaN(resolved) && resolved > 0)
-                return resolved;
-        }
-
-        return root.GetEmHeight();
+        return root.ResolveFontSizeToPoints(CssConstants.FontSize) * CssMetrics.PtToPx;
     }
 
-    private CssBoxProperties GetEffectiveRootBoxProperties()
+    /// <summary>
+    /// The box of the root element of the document that this box is in, which in a frame is a document of its own.
+    /// </summary>
+    private CssBoxProperties GetEffectiveRootBoxProperties() => GetRootBox(GetViewportBox());
+
+    /// <summary>
+    /// The box that holds the document this box is in: the top of the tree or, in a frame, the
+    /// <see cref="CssBox.IsNestedBrowsingContextRoot"/> above it. That box itself is part of the page around it,
+    /// from which it inherits.
+    /// </summary>
+    private CssBoxProperties GetViewportBox()
     {
-        CssBoxProperties root = this;
-        while (root.GetParent() is { } next)
-            root = next;
-
-        if (root is CssBox cssRoot)
+        var box = this;
+        while ((box.GetParent() ?? (box as CssBox)?.MarkerOf) is { } next)
         {
-            while (cssRoot.HtmlTag == null && cssRoot.Boxes.Count == 1)
-            {
-                var child = cssRoot.Boxes[0];
-                if (ReferenceEquals(child, cssRoot))
-                    break;
+            box = next;
+            if (box is CssBox { IsNestedBrowsingContextRoot: true })
+                break;
+        }
 
-                cssRoot = child;
-            }
+        return box;
+    }
 
-            root = cssRoot;
+    private static CssBoxProperties GetRootBox(CssBoxProperties viewport)
+    {
+        if (viewport is not CssBox root)
+            return viewport;
+
+        while ((root.HtmlTag == null || root.IsNestedBrowsingContextRoot) && root.Boxes.Count == 1)
+        {
+            var child = root.Boxes[0];
+            if (ReferenceEquals(child, root))
+                break;
+
+            root = child;
         }
 
         return root;
@@ -3154,7 +3193,7 @@ internal abstract partial class CssBoxProperties
 
         if (RegexParserUtils.Search(RegexParserUtils.CssLengthRegex(), WordSpacing) is { } len)
         {
-            ActualWordSpacing += ApplyZoomToLength(len, CssLengthParser.ParseLength(len, 1, GetEmHeight()));
+            ActualWordSpacing += ApplyZoomToLength(len, ParseLength(len, 1));
         }
     }
 
@@ -3191,6 +3230,7 @@ internal abstract partial class CssBoxProperties
         FontFeatureSettings = p.FontFeatureSettings;
         FontVariantAlternates = p.FontVariantAlternates;
         _fontSize = p._fontSize;
+        FontSizeSpecified = false;
         FontStyle = p.FontStyle;
         FontVariant = p.FontVariant;
         FontWeight = p.FontWeight;

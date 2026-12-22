@@ -30,7 +30,7 @@ internal static class FragmentTreeBuilder
         // Publish the host's font services for the pass: SvgRenderer has no box to ask for a font,
         // and a DrawSvgTextItem without one is dropped by the raster backend (see SvgTextEnvironment).
         SvgTextEnvironment.Reset(root.LayoutEnvironment);
-        var tree = BuildFragment(root, parentHasTransform: false, isRoot: true,
+        var tree = BuildFragment(root, root.GetRootEmHeight(), parentHasTransform: false, isRoot: true,
             isolationObservable: DocumentHasBlending(root));
         CollectSvgDefinitions(tree);
         return tree;
@@ -132,7 +132,7 @@ internal static class FragmentTreeBuilder
     /// references state the same layout with one absolutely-positioned copy per page.
     /// </para>
     /// </remarks>
-    private static List<Fragment> RepeatedFixedFragments(CssBox root, bool hasTransformAncestor,
+    private static List<Fragment> RepeatedFixedFragments(CssBox root, double rootFontSize, bool hasTransformAncestor,
         bool isolationObservable)
     {
         var repeats = new List<Fragment>();
@@ -159,7 +159,7 @@ internal static class FragmentTreeBuilder
             for (int page = 1; page < pages; page++)
             {
                 box.OffsetTop(pageHeight);
-                repeats.Add(BuildFragment(box, hasTransformAncestor,
+                repeats.Add(BuildFragment(box, rootFontSize, hasTransformAncestor,
                     isolationObservable: isolationObservable));
             }
 
@@ -195,10 +195,10 @@ internal static class FragmentTreeBuilder
     /// </summary>
     private const double UnpaginatedPageExtent = 90000;
 
-    private static Fragment BuildFragment(CssBox box, bool parentHasTransform, bool isRoot = false,
+    private static Fragment BuildFragment(CssBox box, double rootFontSize, bool parentHasTransform, bool isRoot = false,
         bool isolationObservable = true)
     {
-        var style = ComputedStyleBuilder.FromBox(box, box.HtmlTag?.Name, isolationObservable);
+        var style = ComputedStyleBuilder.FromBox(box, box.HtmlTag?.Name, isolationObservable, rootFontSize);
         bool hasTransformAncestor = parentHasTransform
             || (!string.IsNullOrEmpty(style.Transform)
             && !style.Transform.Equals("none", StringComparison.OrdinalIgnoreCase));
@@ -211,6 +211,10 @@ internal static class FragmentTreeBuilder
         // (e.g. a modal <dialog> and its ::backdrop), is left unpainted.
         bool contentHidden = string.Equals(
             style.ContentVisibility, "hidden", StringComparison.OrdinalIgnoreCase);
+
+        // A document in a frame has a root of its own.
+        if (box.IsNestedBrowsingContextRoot && box.Boxes.Count > 0)
+            rootFontSize = box.Boxes[0].GetRootEmHeight();
 
         var children = new List<Fragment>(contentHidden ? 0 : box.Boxes.Count);
         if (!contentHidden)
@@ -228,7 +232,7 @@ internal static class FragmentTreeBuilder
                 // and not its own background or borders either.
                 if (child.ClampedAway)
                     continue;
-                children.Add(BuildFragment(child, hasTransformAncestor,
+                children.Add(BuildFragment(child, rootFontSize, hasTransformAncestor,
                     isolationObservable: isolationObservable));
             }
         }
@@ -238,13 +242,13 @@ internal static class FragmentTreeBuilder
         // where its containing block is; the rest of its appearances are copies of that subtree,
         // one page further down each time.
         if (isRoot && !contentHidden)
-            children.AddRange(RepeatedFixedFragments(box, hasTransformAncestor, isolationObservable));
+            children.AddRange(RepeatedFixedFragments(box, rootFontSize, hasTransformAncestor, isolationObservable));
 
         List<LineFragment>? lines = null;
         if (!contentHidden && box.LineBoxes.Count > 0)
         {
             lines = new List<LineFragment>(box.LineBoxes.Count);
-            var ownerStyles = new OwnerStyle();
+            var ownerStyles = new OwnerStyle(rootFontSize);
             foreach (var lineBox in box.LineBoxes)
             {
                 // Inline flow can leave an unused trailing line after a forced break. It has
@@ -262,7 +266,7 @@ internal static class FragmentTreeBuilder
         // other word). content-visibility:hidden suppresses generated content too.
         if (!contentHidden && box.ListItemMarkerBox is { } markerBox && markerBox.Words.Count > 0)
         {
-            var markerLine = BuildListMarkerLineFragment(markerBox);
+            var markerLine = BuildListMarkerLineFragment(markerBox, rootFontSize);
             if (markerLine != null)
                 (lines ??= []).Add(markerLine);
         }
@@ -409,7 +413,7 @@ internal static class FragmentTreeBuilder
     /// The style of the box the last word was in. Words of one box follow each other, on one line and
     /// on to the next, and a snapshot does not change, so they share one.
     /// </summary>
-    private struct OwnerStyle
+    private struct OwnerStyle(double rootFontSize)
     {
         private CssBox? _box;
         private ComputedStyle? _style;
@@ -419,7 +423,7 @@ internal static class FragmentTreeBuilder
             if (_box != box || _style == null)
             {
                 _box = box;
-                _style = ComputedStyleBuilder.FromBox(box);
+                _style = ComputedStyleBuilder.FromBox(box, rootFontSize: rootFontSize);
             }
 
             return _style;
@@ -526,10 +530,10 @@ internal static class FragmentTreeBuilder
     /// the list item; emit it exactly like a normal inline word so PaintWalker
     /// draws the bullet / number.
     /// </summary>
-    private static LineFragment? BuildListMarkerLineFragment(CssBox markerBox)
+    private static LineFragment? BuildListMarkerLineFragment(CssBox markerBox, double rootFontSize)
     {
         var word = markerBox.Words[0];
-        var markerStyle = ComputedStyleBuilder.FromBox(markerBox);
+        var markerStyle = ComputedStyleBuilder.FromBox(markerBox, rootFontSize: rootFontSize);
 
         var inline = new InlineFragment
         {

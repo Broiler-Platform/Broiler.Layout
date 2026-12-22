@@ -86,7 +86,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     internal ReplacedBoxSizing.Bounds ResolveInlineSizeBounds()
     {
         double cbWidth = ContainingBlock?.Size.Width ?? 0;
-        double em = GetEmHeight();
 
         // CSS Sizing 3 §5.1: an inline-axis percentage resolves against a containing block width
         // that is not known yet whenever this box is being measured to *decide* that width — a
@@ -107,7 +106,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double min = 0;
         if (IsSizeConstraintLength(MinWidth) && (inlineBasisIsDefinite || !MinWidth.Contains('%')))
         {
-            double v = CssLengthParser.ParseLength(MinWidth, cbWidth, em);
+            double v = ParseLength(MinWidth, cbWidth);
             if (v > 0 && !double.IsNaN(v))
                 min = v;
         }
@@ -115,7 +114,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double max = double.PositiveInfinity;
         if (IsSizeConstraintLength(MaxWidth) && (inlineBasisIsDefinite || !MaxWidth.Contains('%')))
         {
-            double v = CssLengthParser.ParseLength(MaxWidth, cbWidth, em);
+            double v = ParseLength(MaxWidth, cbWidth);
             if (v >= 0 && !double.IsNaN(v))
                 max = v;
         }
@@ -166,12 +165,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     internal ReplacedBoxSizing.Bounds ResolveBlockSizeBounds()
     {
-        double em = GetEmHeight();
         double? percentBasis = null;
 
         double min = 0;
         if (IsSizeConstraintLength(MinHeight)
-            && TryResolveBlockSizeLength(MinHeight, em, ref percentBasis, out double minLength)
+            && TryResolveBlockSizeLength(MinHeight, ref percentBasis, out double minLength)
             && minLength > 0)
         {
             min = minLength;
@@ -179,7 +177,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         double max = double.PositiveInfinity;
         if (IsSizeConstraintLength(MaxHeight)
-            && TryResolveBlockSizeLength(MaxHeight, em, ref percentBasis, out double maxLength)
+            && TryResolveBlockSizeLength(MaxHeight, ref percentBasis, out double maxLength)
             && maxLength >= 0)
         {
             max = maxLength;
@@ -191,7 +189,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>Resolves one block-axis length, looking the percentage basis up at most once (it
     /// walks the ancestor chain) and reporting <see langword="false"/> when a percentage has no
     /// definite basis to resolve against.</summary>
-    private bool TryResolveBlockSizeLength(string value, double em, ref double? percentBasis, out double length)
+    private bool TryResolveBlockSizeLength(string value, ref double? percentBasis, out double length)
     {
         length = 0;
 
@@ -204,7 +202,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 return false;
         }
 
-        length = CssLengthParser.ParseLength(value, percentBasis ?? 0, em);
+        length = ParseLength(value, percentBasis ?? 0);
         return !double.IsNaN(length) && !double.IsInfinity(length);
     }
 
@@ -233,7 +231,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (Width == CssConstants.Auto || string.IsNullOrEmpty(Width) || IsIntrinsicSizingWidthKeyword(Width))
             return false;
 
-        double specified = CssLengthParser.ParseLength(Width, availableInlineSize, GetEmHeight());
+        double specified = ParseLength(Width, availableInlineSize);
         if (double.IsNaN(specified) || double.IsInfinity(specified) || specified < 0)
             return false;
 
@@ -262,7 +260,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (Height.Contains('%') && !TryGetPercentageBlockSizeBasis(out basis))
             return false;
 
-        double specified = CssLengthParser.ParseLength(Height, basis, GetEmHeight());
+        double specified = ParseLength(Height, basis);
         if (double.IsNaN(specified) || double.IsInfinity(specified) || specified < 0)
             return false;
 

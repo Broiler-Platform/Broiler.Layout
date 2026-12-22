@@ -543,6 +543,8 @@ internal static class ResponsiveImageSourceSet
     {
         try
         {
+            // `rem` is 16px here on any page: a source size belongs to no element, as a media query does not, so
+            // it goes by the initial font size and not by that of the root.
             return CSS.CssLengthParser.ParseLength(text, 0, em);
         }
         catch

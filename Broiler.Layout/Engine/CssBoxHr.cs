@@ -37,7 +37,7 @@ internal sealed class CssBoxHr : CssBox
 
         //Check width if not auto
         if (Width != CssConstants.Auto && !string.IsNullOrEmpty(Width))
-            width = CssLengthParser.ParseLength(Width, width, GetEmHeight());
+            width = ParseLength(Width, width);
 
         if (width < minwidth || width >= 9999)
             width = minwidth;

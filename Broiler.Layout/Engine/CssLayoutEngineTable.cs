@@ -595,14 +595,13 @@ internal sealed class CssLayoutEngineTable
         if (string.IsNullOrEmpty(width) || width == CssConstants.Auto)
             return (double.NaN, double.NaN);
 
-        double em = box.GetEmHeight();
-        double length = CssLengthParser.ParseLength(width, 1, em);
+        double length = box.ParseLength(width, 1);
         if (!(length > 0))
             return (double.NaN, double.NaN);
 
         if (width.Contains('%'))
         {
-            bool mixed = width.Contains('(') && Math.Abs(CssLengthParser.ParseLength(width, 1000, em) - 1000 * length) > 0.01;
+            bool mixed = width.Contains('(') && Math.Abs(box.ParseLength(width, 1000) - 1000 * length) > 0.01;
             return (double.NaN, mixed ? double.NaN : length);
         }
 
@@ -725,7 +724,7 @@ internal sealed class CssLayoutEngineTable
         if (string.IsNullOrEmpty(box.Width) || box.Width == CssConstants.Auto)
             return 0;
 
-        double width = CssLengthParser.ParseLength(box.Width, availCellSpace, box.GetEmHeight());
+        double width = box.ParseLength(box.Width, availCellSpace);
         return double.IsNaN(width) ? 0 : width;
     }
 
@@ -1266,7 +1265,6 @@ internal sealed class CssLayoutEngineTable
         // `height: 100%` table in it stayed as short as their content; for a `height: 50%` one 50px
         // tall it is 25px, and they came to 25px.
         double cbHeight = _tableBox.TryGetPercentageBlockSizeBasis(out double basis) ? basis : 0;
-        double em = _tableBox.GetEmHeight();
 
         double target = naturalBottom;
 
@@ -1276,7 +1274,7 @@ internal sealed class CssLayoutEngineTable
         // bottom border/spacing is added by the caller).
         if (!string.IsNullOrEmpty(_tableBox.Height) && _tableBox.Height != CssConstants.Auto)
         {
-            double specHeight = CssLengthParser.ParseLength(_tableBox.Height, cbHeight, em);
+            double specHeight = _tableBox.ParseLength(_tableBox.Height, cbHeight);
             if (!double.IsNaN(specHeight) && specHeight > 0)
             {
                 double specBottom = _tableBox.Location.Y + specHeight
@@ -1295,7 +1293,7 @@ internal sealed class CssLayoutEngineTable
         // table has a tall min-height (WPT table-grid-item-dynamic-002).
         if (!string.IsNullOrEmpty(_tableBox.MinHeight) && _tableBox.MinHeight != "0")
         {
-            double minH = CssLengthParser.ParseLength(_tableBox.MinHeight, cbHeight, em);
+            double minH = _tableBox.ParseLength(_tableBox.MinHeight, cbHeight);
             if (!double.IsNaN(minH) && minH > 0)
             {
                 double minBottom = rowAreaTop + minH
@@ -1710,7 +1708,7 @@ internal sealed class CssLayoutEngineTable
             || h.EndsWith('%'))
             return 0;
 
-        double v = CssLengthParser.ParseLength(h, 0, row.GetEmHeight());
+        double v = row.ParseLength(h, 0);
         return double.IsNaN(v) || v < 0 ? 0 : v;
     }
 
@@ -1800,7 +1798,7 @@ internal sealed class CssLayoutEngineTable
         if (tblen.Number > 0)
         {
             _widthSpecified = true;
-            return CssLengthParser.ParseLength(_tableBox.Width, TableParent.AvailableWidth, _tableBox.GetEmHeight());
+            return _tableBox.ParseLength(_tableBox.Width, TableParent.AvailableWidth);
         }
         else
         {
@@ -1820,7 +1818,7 @@ internal sealed class CssLayoutEngineTable
         if (tblen.Number > 0)
         {
             _widthSpecified = true;
-            return CssLengthParser.ParseLength(_tableBox.MaxWidth, TableParent.AvailableWidth, _tableBox.GetEmHeight());
+            return _tableBox.ParseLength(_tableBox.MaxWidth, TableParent.AvailableWidth);
         }
         else
         {

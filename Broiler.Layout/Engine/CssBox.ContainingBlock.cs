@@ -431,7 +431,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (cbPadWidth <= 0
                 && cb.Height != CssConstants.Auto && !string.IsNullOrEmpty(cb.Height) && !cb.Height.Contains('%'))
             {
-                double cssPhysicalWidth = CssLengthParser.ParseLength(cb.Height, 0, cb.GetEmHeight());
+                double cssPhysicalWidth = cb.ParseLength(cb.Height, 0);
                 double candidate = cb.ResolveSpecifiedWidthToBorderBox(cssPhysicalWidth)
                     - cb.ActualBorderLeftWidth - cb.ActualBorderRightWidth;
                 if (candidate > cbPadWidth)
@@ -456,7 +456,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             && cb.Height != CssConstants.Auto && !string.IsNullOrEmpty(cb.Height)
             && !cb.Height.Contains('%'))
         {
-            double cssHeight = CssLengthParser.ParseLength(cb.Height, 0, cb.GetEmHeight());
+            double cssHeight = cb.ParseLength(cb.Height, 0);
             double borderBoxHeight = cb.ResolveSpecifiedHeightToBorderBox(cssHeight);
             double candidate = borderBoxHeight - cb.ActualBorderTopWidth - cb.ActualBorderBottomWidth;
 
@@ -802,15 +802,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private double ClampInsetDerivedContentHeight(double contentHeight, double cbHeight)
     {
-        double em = GetEmHeight();
-
         double? ToContentHeight(string declaration)
         {
             if (string.IsNullOrEmpty(declaration) || declaration == CssConstants.Auto
                 || declaration.Equals("none", StringComparison.OrdinalIgnoreCase))
                 return null;
 
-            double length = CssLengthParser.ParseLength(declaration, cbHeight, em);
+            double length = ParseLength(declaration, cbHeight);
             return double.IsNaN(length) || double.IsInfinity(length)
                 ? null
                 : ResolveSpecifiedHeightToContentBox(length);
@@ -888,7 +886,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (flowCb != null && flowCb.Height != CssConstants.Auto && !string.IsNullOrEmpty(flowCb.Height)
             && !flowCb.Height.Contains('%'))
         {
-            double cssHeight = CssLengthParser.ParseLength(flowCb.Height, 0, flowCb.GetEmHeight());
+            double cssHeight = flowCb.ParseLength(flowCb.Height, 0);
 
             // §10.5 resolves the percentage against the containing block's *content* box.
             // Normalising the specified height to a border box instead added the containing
@@ -967,7 +965,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             if (!heightIsAuto && !cb.Height.Contains('%'))
             {
-                double cssHeight = CssLengthParser.ParseLength(cb.Height, 0, cb.GetEmHeight());
+                double cssHeight = cb.ParseLength(cb.Height, 0);
                 if (cssHeight > 0)
                 {
                     basis = cb.ResolveSpecifiedHeightToContentBox(cssHeight);

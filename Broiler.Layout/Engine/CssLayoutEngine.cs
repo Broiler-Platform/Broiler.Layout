@@ -50,7 +50,7 @@ internal static class CssLayoutEngine
     /// excluded here because they resolve against the containing block, which the
     /// caller handles separately.
     /// </summary>
-    internal static bool TryResolveDefiniteImageLength(string value, double em, out double px)
+    internal static bool TryResolveDefiniteImageLength(CssBox box, string value, out double px)
     {
         px = 0;
 
@@ -72,7 +72,7 @@ internal static class CssLayoutEngine
         if (!(looksNumeric || isCalc) || t.EndsWith('%'))
             return false;
 
-        double v = CssLengthParser.ParseLength(t, 0, em);
+        double v = box.ParseLength(t, 0);
 
         if (double.IsNaN(v) || double.IsInfinity(v) || v < 0)
             return false;
@@ -141,16 +141,14 @@ internal static class CssLayoutEngine
         if (sizeContained)
             image = null;
 
-        double em = imageWord.OwnerBox.GetEmHeight();
-
         // A specified, non-percentage size counts as a "tag" size — but resolve it
         // through the length parser rather than only accepting raw pixels, so
         // font- and viewport-relative units (em/rem, vw/vh, …) that map onto an
         // image's width/height (including the logical block-size/inline-size, e.g.
         // `block-size: 55vw`) size the image instead of silently falling through to
         // its intrinsic size. (WPT css-grid/nested-grid-item-block-size-001.)
-        bool hasImageTagWidth = TryResolveDefiniteImageLength(imageWord.OwnerBox.Width, em, out double tagWidthPx);
-        bool hasImageTagHeight = TryResolveDefiniteImageLength(imageWord.OwnerBox.Height, em, out double tagHeightPx);
+        bool hasImageTagWidth = TryResolveDefiniteImageLength(imageWord.OwnerBox, imageWord.OwnerBox.Width, out double tagWidthPx);
+        bool hasImageTagHeight = TryResolveDefiniteImageLength(imageWord.OwnerBox, imageWord.OwnerBox.Height, out double tagHeightPx);
 
         // A percentage width is a stated width too — resolved against the containing block rather
         // than read off the declaration, which is the only reason it is not a "tag" width here.
@@ -2045,7 +2043,7 @@ internal static class CssLayoutEngine
         }
         else if (b.Width != CssConstants.Auto && !string.IsNullOrEmpty(b.Width))
         {
-            ibContentWidth = CssLengthParser.ParseLength(b.Width, containerWidth, b.GetEmHeight());
+            ibContentWidth = b.ParseLength(b.Width, containerWidth);
             if (b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase))
             {
                 ibContentWidth -= b.ActualBorderLeftWidth + b.ActualBorderRightWidth
@@ -2084,7 +2082,7 @@ internal static class CssLayoutEngine
         // shrink-to-fit for auto-width inline-blocks).
         if (!isReplaced && b.MinWidth != "0" && !string.IsNullOrEmpty(b.MinWidth))
         {
-            double minW = CssLengthParser.ParseLength(b.MinWidth, containerWidth, b.GetEmHeight());
+            double minW = b.ParseLength(b.MinWidth, containerWidth);
             double minContentW = b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase)
                 ? minW - b.ActualBorderLeftWidth - b.ActualBorderRightWidth
                     - b.ActualPaddingLeft - b.ActualPaddingRight
@@ -2100,7 +2098,7 @@ internal static class CssLayoutEngine
         // exceeds max-width (CSS2.1 §10.4).
         if (!isReplaced && b.MaxWidth != "none" && !string.IsNullOrEmpty(b.MaxWidth))
         {
-            double maxW = CssLengthParser.ParseLength(b.MaxWidth, containerWidth, b.GetEmHeight());
+            double maxW = b.ParseLength(b.MaxWidth, containerWidth);
             double maxContentW = b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase)
                 ? maxW - b.ActualBorderLeftWidth - b.ActualBorderRightWidth
                     - b.ActualPaddingLeft - b.ActualPaddingRight
@@ -2659,14 +2657,14 @@ internal static class CssLayoutEngine
 
         if (!b.Height.Contains('%'))
         {
-            cssHeight = CssLengthParser.ParseLength(b.Height, containerWidth, b.GetEmHeight());
+            cssHeight = b.ParseLength(b.Height, containerWidth);
             return true;
         }
 
         if (!b.TryGetPercentageBlockSizeBasis(out double basis))
             return false;
 
-        cssHeight = CssLengthParser.ParseLength(b.Height, basis, b.GetEmHeight());
+        cssHeight = b.ParseLength(b.Height, basis);
         return true;
     }
 
@@ -2784,7 +2782,7 @@ internal static class CssLayoutEngine
         // positioned elements.
         if (box.Top != CssConstants.Auto && !string.IsNullOrEmpty(box.Top))
         {
-            double topOffset = CssLengthParser.ParseLength(box.Top, box.Size.Height, box.GetEmHeight());
+            double topOffset = box.ParseLength(box.Top, box.Size.Height);
 
             if (!double.IsNaN(topOffset))
                 top += topOffset;
@@ -2792,7 +2790,7 @@ internal static class CssLayoutEngine
 
         if (box.Left != CssConstants.Auto && !string.IsNullOrEmpty(box.Left))
         {
-            double leftOffset = CssLengthParser.ParseLength(box.Left, box.Size.Width, box.GetEmHeight());
+            double leftOffset = box.ParseLength(box.Left, box.Size.Width);
 
             if (!double.IsNaN(leftOffset))
                 left += leftOffset;
@@ -4141,7 +4139,7 @@ internal static class CssLayoutEngine
             return 0;
 
         double lineHeight = box.ActualLineHeight > 0 ? box.ActualLineHeight : box.ActualFont.Height;
-        double offset = CssLengthParser.ParseLength(box.VerticalAlign, lineHeight, box.GetEmHeight());
+        double offset = box.ParseLength(box.VerticalAlign, lineHeight);
         return double.IsNaN(offset) ? 0 : offset;
     }
 

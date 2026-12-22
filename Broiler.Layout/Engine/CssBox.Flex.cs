@@ -1933,21 +1933,20 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
 
         double basis = PercentageHeightContainingBlockHeight();
-        double em = GetEmHeight();
 
         double ToContentHeight(double specified) =>
             ResolveSpecifiedHeightToBorderBox(specified)
             - ActualPaddingTop - ActualPaddingBottom
             - ActualBorderTopWidth - ActualBorderBottomWidth;
 
-        double height = ToContentHeight(CssLengthParser.ParseLength(Height, basis, em));
+        double height = ToContentHeight(ParseLength(Height, basis));
 
         if (double.IsNaN(height) || double.IsInfinity(height))
             return null;
 
         if (!string.IsNullOrEmpty(MinHeight) && MinHeight != CssConstants.Auto)
         {
-            double min = ToContentHeight(CssLengthParser.ParseLength(MinHeight, basis, em));
+            double min = ToContentHeight(ParseLength(MinHeight, basis));
             if (!double.IsNaN(min) && !double.IsInfinity(min) && min > height)
                 height = min;
         }
@@ -1955,7 +1954,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (!string.IsNullOrEmpty(MaxHeight) && MaxHeight != CssConstants.Auto
             && !MaxHeight.Equals("none", StringComparison.OrdinalIgnoreCase))
         {
-            double max = ToContentHeight(CssLengthParser.ParseLength(MaxHeight, basis, em));
+            double max = ToContentHeight(ParseLength(MaxHeight, basis));
             if (!double.IsNaN(max) && !double.IsInfinity(max) && max < height)
                 height = max;
         }
@@ -2115,7 +2114,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         try
         {
-            return CssLengthParser.ParseLength(value, percentBase, GetEmHeight());
+            return ParseLength(value, percentBase);
         }
         catch
         {
@@ -2204,7 +2203,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             : ContainingBlock?.ParentBox == null && LayoutEnvironment != null ? LayoutEnvironment.ViewportSize.Height
             : ContainingBlock?.Size.Height ?? 0;
 
-        double length = CssLengthParser.ParseLength(Height, containingBlockHeight, GetEmHeight());
+        double length = ParseLength(Height, containingBlockHeight);
         double contentHeight = ResolveSpecifiedHeightToBorderBox(length)
             - ActualPaddingTop - ActualPaddingBottom
             - ActualBorderTopWidth - ActualBorderBottomWidth;

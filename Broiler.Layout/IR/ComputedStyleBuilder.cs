@@ -40,7 +40,12 @@ internal static class ComputedStyleBuilder
     /// <c>isolation: auto</c> so paint does not open a compositing group whose only possible
     /// contribution is the one thing nothing in the document asks for.
     /// </param>
-    public static ComputedStyle FromBox(CssBoxProperties box, string? tagName = null, bool isolationObservable = true)
+    /// <param name="rootFontSize">
+    /// The root's font size (<see cref="CssBoxProperties.GetRootEmHeight"/>) where the caller has it already. It
+    /// is the same for every box of a document, and a walk to the root to find.
+    /// </param>
+    public static ComputedStyle FromBox(CssBoxProperties box, string? tagName = null, bool isolationObservable = true,
+        double? rootFontSize = null)
     {
         return new ComputedStyle
         {
@@ -98,6 +103,7 @@ internal static class ComputedStyleBuilder
             // Typography
             FontFamily = box.FontFamily ?? string.Empty,
             FontSize = box.FontSize ?? "medium",
+            RootFontSize = rootFontSize ?? box.GetRootEmHeight(),
             FontStyle = box.FontStyle,
             FontVariant = box.FontVariant,
             FontWeight = box.FontWeight,

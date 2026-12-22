@@ -16,7 +16,7 @@ internal static partial class CssUtils
 
         if (!(string.IsNullOrEmpty(box.WordSpacing) || box.WordSpacing == CssConstants.Normal))
             // word-spacing is a used length: scale by the box's zoom (inert while NativeZoom is off).
-            w += box.ApplyZoomToLength(box.WordSpacing, CssLengthParser.ParseLength(box.WordSpacing, 0, box.GetEmHeight(), true));
+            w += box.ApplyZoomToLength(box.WordSpacing, box.ParseLength(box.WordSpacing, 0, fontAdjust: true));
 
         return w;
     }

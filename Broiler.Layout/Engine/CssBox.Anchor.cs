@@ -264,7 +264,7 @@ partial class CssBox
     /// Font-free used border width for one side: <c>0</c> when the border style is
     /// absent/<c>none</c>; otherwise the CSS <c>thin</c>/<c>medium</c>/<c>thick</c>
     /// keywords are resolved through the canonical
-    /// <see cref="CssLengthParser.GetActualBorderWidth"/> (1/3/5 px, default <c>medium</c>)
+    /// <see cref="CssLengthParser.GetActualBorderWidth(string, double)"/> (1/3/5 px, default <c>medium</c>)
     /// and a pixel length is taken as-is. The keyword widths are the single source of
     /// truth shared with the bridge anchor resolver so the native and baked paths agree.
     /// </summary>
