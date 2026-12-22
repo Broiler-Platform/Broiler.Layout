@@ -116,17 +116,33 @@ partial class CssBox
         {
             ResolveTableSideMargins();
         }
-        else if (Float == CssConstants.None && (IsBlock || Display == CssConstants.ListItem) && LeftBesideFloats is null
+        else if (Float == CssConstants.None && (IsBlock || Display == CssConstants.ListItem)
             && ParentBox is { Display: not ("grid" or "inline-grid") } && !CssBoxHelper.IsRootElement(this) && !IsBodyElement)
         {
-            var block = ContainingBlock;
-            double marginBefore = ActualMarginLeft;
+            double left = Location.X - RelativePositionOffset().X, contentLeft = ContainingBlock.ClientLeft;
+            double contentWidth = ContainingBlock.AvailableWidth;
 
-            SetSolvedSideMargins(null, null);
-            SolveSideMargins(block.Size.Width
-                - block.ActualPaddingLeft - block.ActualPaddingRight - block.ActualBorderLeftWidth - block.ActualBorderRightWidth);
+            if (LeftBesideFloats is { } spaceLeft && WidthBesideFloats is { } spaceWidth)
+            {
+                // As PlaceBesideFloats does.
+                bool autoRight = IsSpecifiedMarginRightAuto;
 
-            OffsetLeftInFlow(ActualMarginLeft - marginBefore);
+                if (IsSpecifiedMarginLeftAuto || (!autoRight && LeftMarginGivesWay()))
+                {
+                    left = PlaceInSpaceByAutoMargins(spaceLeft, spaceWidth - Size.Width, autoLeft: true, autoRight,
+                        contentLeft, contentLeft + contentWidth, Size.Width);
+                }
+            }
+            else
+            {
+                double marginBefore = ActualMarginLeft;
+
+                SetSolvedSideMargins(null, null);
+                SolveSideMargins(contentWidth);
+                left += ActualMarginLeft - marginBefore;
+            }
+
+            OffsetLeftInFlow(left + RelativePositionOffset().X - Location.X);
         }
 
         static bool IsAligned(string? selfAlignment) =>

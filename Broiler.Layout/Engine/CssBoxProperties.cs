@@ -757,9 +757,15 @@ internal abstract partial class CssBoxProperties
     /// The height of its containing block's padding box this absolutely positioned box was last
     /// placed against, or null before it was. A containing block whose height comes from its content
     /// has none yet while the box is laid out, and lays the box out again once it has
-    /// (<c>CssBox.LayOutAbsposAgainstResolvedHeight</c>).
+    /// (<c>CssBox.LayOutAbsposAgainstResolvedSize</c>).
     /// </summary>
     internal double? AbsposContainingBlockHeight { get; set; }
+
+    /// <summary>
+    /// The width of that padding box, which a table has only once it has laid out its cells, with what
+    /// is in them.
+    /// </summary>
+    internal double? AbsposContainingBlockWidth { get; set; }
 
     /// <summary>
     /// The static position (CSS2.1 §10.3.7 / §10.6.4) an out-of-flow box would

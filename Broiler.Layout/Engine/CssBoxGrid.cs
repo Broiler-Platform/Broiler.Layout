@@ -430,8 +430,15 @@ internal partial class CssBox
             };
         }
 
-        double[] colStartEdge = BuildTrackEdgesAligned(colSizes, colGap, contentWidth, justifyContent, out double[] colEndEdge);
-        double[] rowStartEdge = BuildTrackEdgesAligned(rowSizes, rowGap, rowContainerSize, AlignContent, out double[] rowEndEdge);
+        // What is too large for its area or for the grid is only known to be so where the tracks are
+        // of a fixed size: any other is at least as large as what is in it, and this pass can have made
+        // it narrower than that, or wider than it is.
+        bool fixedColumns = HasOnlyFixedTracks(colSpecs), fixedRows = HasOnlyFixedTracks(rowSpecs);
+
+        double[] colStartEdge = BuildTrackEdgesAligned(
+            colSizes, colGap, contentWidth, justifyContent, fixedColumns, out double[] colEndEdge);
+        double[] rowStartEdge = BuildTrackEdgesAligned(
+            rowSizes, rowGap, rowContainerSize, AlignContent, fixedRows, out double[] rowEndEdge);
 
         double contentLeft = Location.X + ActualBorderLeftWidth + ActualPaddingLeft;
         double contentTop = Location.Y + ActualBorderTopWidth + ActualPaddingTop;
@@ -445,7 +452,7 @@ internal partial class CssBox
             double areaTop = contentTop + rowStartEdge[p.PlacedRow];
             double areaBottom = contentTop + rowEndEdge[p.PlacedRow + p.RowSpan - 1];
 
-            PlaceItemInArea(p.Item, areaLeft, areaTop, areaRight - areaLeft, areaBottom - areaTop);
+            PlaceItemInArea(p.Item, areaLeft, areaTop, areaRight - areaLeft, areaBottom - areaTop, fixedColumns);
 
             // CSS Grid L2 §7.3: a subgrid item, now sized to its grid area, takes
             // its tracks in the subgridded axis from this grid's tracks over the
@@ -528,10 +535,10 @@ internal partial class CssBox
             && Math.Abs(growBottom) < 0.01 && Math.Abs(growLeft) < 0.01)
             return;
 
-        // OffsetLeft and OffsetTop move the item with its content; only the content moves here.
+        // These move the item with its content; only the content moves here.
         var location = item.Location;
-        item.OffsetLeft(growLeft);
-        item.OffsetTop(growTop);
+        item.OffsetLeftInFlow(growLeft);
+        item.OffsetTopInFlow(growTop);
         item.Location = location;
 
         item.Size = new SizeF(
@@ -888,7 +895,8 @@ internal partial class CssBox
     /// items — the common check-layout case — carry no content to reflow, so the
     /// border box is set directly (mirroring <see cref="ApplyGridAutoPlacement"/>).
     /// </summary>
-    private void PlaceItemInArea(CssBox item, double areaLeft, double areaTop, double areaWidth, double areaHeight)
+    private void PlaceItemInArea(
+        CssBox item, double areaLeft, double areaTop, double areaWidth, double areaHeight, bool hasFixedWidth = false)
     {
         // An item laid out again at its area's width has margins solved for the whole grid again.
         item.SetSolvedSideMargins(null, null);
@@ -922,7 +930,8 @@ internal partial class CssBox
         if (widthFills)
         {
             double w = areaWidth - marginL - marginR;
-            if (w > 0) newWidth = w;
+
+            if (w > 0) newWidth = item.HoldToWidthLimits(w, areaWidth);
         }
         else
         {
@@ -965,14 +974,18 @@ internal partial class CssBox
             newWidth = ratioWidth;
         }
 
-        // Alignment of a non-filling item within its area (start by default).
-        if (!widthFills)
+        // Alignment of a non-filling item within its area (start by default), as is one that its
+        // max-width or min-width keeps from filling it.
+        if (!widthFills || newWidth != areaWidth - marginL - marginR)
         {
             double free = (areaWidth - marginL - marginR) - newWidth;
             bool autoLeft = item.IsSpecifiedMarginLeftAuto, autoRight = item.IsSpecifiedMarginRightAuto;
 
             // Auto margins take the free space before justify-self aligns anything (CSS Grid §10.2).
-            if (free > 0.5 && (autoLeft || autoRight))
+            // Where there is none, the item is at the start, whatever justify-self says.
+            if (free < 0 && (autoLeft || autoRight || !hasFixedWidth))
+                targetLeft += IsRightToLeft() ? free : 0;
+            else if (autoLeft || autoRight)
                 targetLeft += autoLeft && autoRight ? free / 2 : autoLeft ? free : 0;
             else
                 targetLeft += GridAxisAlignmentOffset(item.JustifySelf, JustifyItems, free, IsRightToLeft(), item.IsRightToLeft());
@@ -987,16 +1000,17 @@ internal partial class CssBox
 
         // CSS2.1 §9.4.3: a relatively positioned item takes up its area and is then shifted by its
         // offset, as its own layout shifted it. Moved into its area from where that layout left
-        // it, it lost the offset.
+        // it, it lost the offset. A box in it that is positioned against one around the grid stays
+        // where that has it.
         var (relativeX, relativeY) = item.RelativePositionOffset();
         double dx = targetLeft + relativeX - item.Location.X;
         double dy = targetTop + relativeY - item.Location.Y;
 
         if (Math.Abs(dx) > 0.01)
-            item.OffsetLeft(dx);
+            item.OffsetLeftInFlow(dx);
 
         if (Math.Abs(dy) > 0.01)
-            item.OffsetTop(dy);
+            item.OffsetTopInFlow(dy);
 
         item.Size = new SizeF((float)newWidth, (float)newHeight);
         item.ActualRight = item.Location.X + newWidth;
@@ -1070,8 +1084,9 @@ internal partial class CssBox
     /// </remarks>
     private void RelayoutItemAtAreaWidth(CssBox item, double borderBoxWidth)
     {
-        if (!ItemFillsAreaWidth(item))
-            borderBoxWidth = HoldToStretch(item.Size.Width, borderBoxWidth, item.SpecifiedMinWidth, item.SpecifiedMaxWidth);
+        borderBoxWidth = ItemFillsAreaWidth(item)
+            ? item.HoldToWidthLimits(borderBoxWidth, item.GridAreaWidth ?? borderBoxWidth)
+            : HoldToStretch(item.Size.Width, borderBoxWidth, item.SpecifiedMinWidth, item.SpecifiedMaxWidth);
 
         if (borderBoxWidth <= 0 || item.Boxes.Count == 0
             || Math.Abs(borderBoxWidth - item.Size.Width) < 0.5
@@ -1155,8 +1170,8 @@ internal partial class CssBox
         double dy = savedLocation.Y - item.Location.Y;
         if (Math.Abs(dx) > 0.01 || Math.Abs(dy) > 0.01)
         {
-            item.OffsetLeft(dx);
-            item.OffsetTop(dy);
+            item.OffsetLeftInFlow(dx);
+            item.OffsetTopInFlow(dy);
         }
 
         item.Size = new SizeF((float)borderBoxWidth, (float)(borderBoxHeight ?? item.Size.Height));
@@ -1296,11 +1311,12 @@ internal partial class CssBox
     /// (<see cref="GetAbsoluteContainingBlockPaddingBox"/>) uses it too.
     /// <para>
     /// With both inline insets <c>auto</c> the used value is the static position
-    /// (CSS2.1 §10.3.7), which for a grid item is its area's <em>inline-start</em>
-    /// corner — the area's right edge when <paramref name="rtl"/>, not its left.
+    /// (CSS2.1 §10.3.7), which for a grid item is where its alignment puts it in its area,
+    /// at its <em>inline-start</em> corner unless it says otherwise — the area's right edge
+    /// when <paramref name="rtl"/>, not its left.
     /// </para>
     /// </summary>
-    private static void PlaceAbsposItemInArea(CssBox item,
+    private void PlaceAbsposItemInArea(CssBox item,
         double areaLeft, double areaTop, double areaWidth, double areaHeight, bool rtl)
     {
         item.GridArea = new RectangleF((float)areaLeft, (float)areaTop, (float)areaWidth, (float)areaHeight);
@@ -1315,7 +1331,8 @@ internal partial class CssBox
         if (!widthAuto) width = item.ResolveSpecifiedWidthToBorderBox(width);
 
         double x = item.LeftByInsets(areaLeft, areaWidth, width)
-            ?? (rtl ? areaLeft + areaWidth - marginR - width : areaLeft + marginL);
+            ?? areaLeft + marginL + GridAxisAlignmentOffset(item.JustifySelf, JustifyItems,
+                areaWidth - marginL - marginR - width, rtl, item.IsRightToLeft());
 
         double marginT = item.ActualMarginTop, marginB = item.ActualMarginBottom;
         double? top = ParseAbsposInset(item.Top, areaHeight, em);
@@ -1329,13 +1346,17 @@ internal partial class CssBox
 
         if (top.HasValue) y = areaTop + top.Value + marginT;
         else if (bottom.HasValue) y = areaTop + areaHeight - bottom.Value - marginB - height;
-        else y = areaTop + marginT;
+        else
+        {
+            y = areaTop + marginT + GridAxisAlignmentOffset(item.AlignSelf, AlignItems,
+                areaHeight - marginT - marginB - height, startIsFar: false, selfStartIsFar: false);
+        }
 
         double dx = x - item.Location.X;
         double dy = y - item.Location.Y;
 
-        if (Math.Abs(dx) > 0.01) item.OffsetLeft(dx);
-        if (Math.Abs(dy) > 0.01) item.OffsetTop(dy);
+        if (Math.Abs(dx) > 0.01) item.OffsetLeftInFlow(dx);
+        if (Math.Abs(dy) > 0.01) item.OffsetTopInFlow(dy);
 
         item.Size = new SizeF((float)Math.Max(0, width), (float)Math.Max(0, height));
         item.ActualRight = item.Location.X + item.Size.Width;
@@ -1587,17 +1608,12 @@ internal partial class CssBox
     /// item measures can change a track size on it. <c>grid-auto-*</c> defaults to
     /// <c>auto</c>, so an axis that declares none is not fixed.
     /// </summary>
-    private static bool AllTrackSizesAreFixed(List<GridTrackSpec> specs, GridTrackSpec implicitSpec)
-    {
-        if (implicitSpec.Min.Kind != GridSizeKind.Fixed || implicitSpec.Max.Kind != GridSizeKind.Fixed)
-            return false;
+    private static bool AllTrackSizesAreFixed(List<GridTrackSpec> specs, GridTrackSpec implicitSpec) =>
+        implicitSpec.Min.Kind == GridSizeKind.Fixed && implicitSpec.Max.Kind == GridSizeKind.Fixed
+        && HasOnlyFixedTracks(specs);
 
-        foreach (var spec in specs)
-            if (spec.Min.Kind != GridSizeKind.Fixed || spec.Max.Kind != GridSizeKind.Fixed)
-                return false;
-
-        return true;
-    }
+    private static bool HasOnlyFixedTracks(List<GridTrackSpec> specs) =>
+        specs.TrueForAll(static spec => spec.Min.Kind == GridSizeKind.Fixed && spec.Max.Kind == GridSizeKind.Fixed);
 
     /// <summary>
     /// True when every in-flow item of this grid is a plain box whose used block
@@ -2895,10 +2911,12 @@ internal partial class CssBox
     /// value (<c>justify-content</c> for columns, <c>align-content</c> for rows) when
     /// the tracks leave free space. Positional values (start/center/end) offset the
     /// set; distribution values (space-between/around/evenly) also widen the spacing
-    /// between tracks. With no free space this matches <see cref="BuildTrackEdges"/>.
+    /// between tracks. With no free space this matches <see cref="BuildTrackEdges"/>,
+    /// unless the tracks are <paramref name="fixedTracks"/>, which overflow the container
+    /// where they are not aligned.
     /// </summary>
     private static double[] BuildTrackEdgesAligned(double[] sizes, double gap,
-        double containerSize, string contentAlign, out double[] endEdge)
+        double containerSize, string contentAlign, bool fixedTracks, out double[] endEdge)
     {
         int count = Math.Max(sizes.Length, 1);
         var startEdge = new double[count];
@@ -2909,7 +2927,7 @@ internal partial class CssBox
         double free = containerSize - sum - (count - 1) * gap;
 
         double leading = 0, between = gap;
-        if (free > 0.5)
+        if (free > 0.5 || (fixedTracks && free < -0.5))
             ResolveContentDistribution(contentAlign, free, count, gap, out leading, out between);
 
         double cursor = leading;
@@ -2943,7 +2961,9 @@ internal partial class CssBox
     /// (the base <paramref name="gap"/> plus any distributed free space). Only the
     /// physical (LTR / top-to-bottom) mapping is handled; <c>normal</c>/<c>stretch</c>
     /// and unrecognised values pack at the start (track growth for stretch is done
-    /// during sizing, not here).
+    /// during sizing, not here). Tracks that overflow the container do so where they are not
+    /// aligned: at the start under <c>end</c> and at both sides under <c>center</c>, unless
+    /// they are to be <c>safe</c>, and there is nothing to space them by (§5.3).
     /// </summary>
     private static void ResolveContentDistribution(string value, double free, int count,
         double gap, out double leading, out double between)
@@ -2952,6 +2972,9 @@ internal partial class CssBox
         between = gap;
 
         string v = (value ?? "").Trim().ToLowerInvariant();
+
+        if (free < 0 && (v.StartsWith("safe ") || v.StartsWith("space-")))
+            return;
 
         if (v.StartsWith("safe ")) v = v[5..].Trim();
         else if (v.StartsWith("unsafe ")) v = v[7..].Trim();

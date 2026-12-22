@@ -3230,25 +3230,26 @@ internal static class CssLayoutEngine
     /// <remarks>
     /// CSS 2.1 §10.3.7, §10.6.4: such a box stands where it would in the flow. An inline-level one
     /// stands on the line, where what is before it ends (<see cref="LineOrder"/>). A block-level one
-    /// begins a line of its own: at the start of the block, below what is on the line before it.
+    /// begins a line of its own: at the start of the block, below what is on the line before it, from
+    /// the line's start. In text that runs the other way than the line, that is what comes after it.
     /// </remarks>
     private static void SettleOutOfFlowBoxes(CssBox blockBox, CssLineBox line, double lineBottom)
     {
         double top = (line.FlowTop ?? blockBox.ClientTop) + line.RestackTop;
+        bool fromRight = blockBox.IsRightToLeft();
+        var inOrder = line.OutOfFlowInOrder;
         bool afterContent = false;
 
-        foreach (var item in line.Items!)
+        for (int i = 0; i < inOrder.Count; i++)
         {
-            afterContent |= item.Kind is LineItemKind.Word or LineItemKind.Box or LineItemKind.Replaced
-                && item.Word is not { IsLineBreak: true };
-
-            if (item.Kind != LineItemKind.OutOfFlow || item.Box.InlineStaticPosition is not { } position)
-                continue;
-
-            bool fromRight = blockBox.IsRightToLeft();
-            item.Box.InlineStaticPosition = item.Box.IsInline
-                ? position with { Y = top }
-                : new StaticPosition(fromRight ? blockBox.ClientRight : blockBox.ClientLeft, afterContent ? lineBottom : top, fromRight);
+            if (inOrder[fromRight ? ^(i + 1) : i] is not { } box)
+                afterContent = true;
+            else if (box.InlineStaticPosition is { } position)
+            {
+                box.InlineStaticPosition = box.IsInline
+                    ? position with { Y = top }
+                    : new StaticPosition(fromRight ? blockBox.ClientRight : blockBox.ClientLeft, afterContent ? lineBottom : top, fromRight);
+            }
         }
     }
 

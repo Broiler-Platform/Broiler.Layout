@@ -169,6 +169,7 @@ internal static class LineOrder
         }
 
         line.InlineBoxExtents = [];
+        line.OutOfFlowInOrder.Clear();
         content.PlaceAt(left + start, line);
     }
 
@@ -271,6 +272,9 @@ internal static class LineOrder
         /// </summary>
         public (double Left, double Right)? PlaceAt(double x, CssLineBox line)
         {
+            if (Kind is LineItemKind.OutOfFlow or LineItemKind.Box or LineItemKind.Replaced || Word is { IsLineBreak: false })
+                line.OutOfFlowInOrder.Add(Kind == LineItemKind.OutOfFlow ? Box : null);
+
             switch (Kind)
             {
                 case LineItemKind.Word:

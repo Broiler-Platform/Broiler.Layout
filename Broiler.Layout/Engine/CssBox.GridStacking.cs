@@ -84,10 +84,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             double dy = cellTop + child.ActualMarginTop - child.Location.Y;
 
             if (Math.Abs(dx) > 0.1)
-                child.OffsetLeft(dx);
+                child.OffsetLeftInFlow(dx);
 
             if (Math.Abs(dy) > 0.1)
-                child.OffsetTop(dy);
+                child.OffsetTopInFlow(dy);
 
             double childBottom = child.ActualBottom + child.ActualMarginBottom;
 
@@ -273,8 +273,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                     // PerformLayout may reposition the box; the caller offsets it
                     // into its cell next, so restore the pre-relayout origin.
-                    child.OffsetLeft(savedX - child.Location.X);
-                    child.OffsetTop(savedY - child.Location.Y);
+                    child.OffsetLeftInFlow(savedX - child.Location.X);
+                    child.OffsetTopInFlow(savedY - child.Location.Y);
                     child.Size = new SizeF((float)targetWidth, child.Size.Height);
                     child.ActualRight = child.Location.X + targetWidth;
                 }
@@ -361,10 +361,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             double dy = currentY + child.ActualMarginTop - child.Location.Y;
 
             if (Math.Abs(dx) > 0.1)
-                child.OffsetLeft(dx);
+                child.OffsetLeftInFlow(dx);
 
             if (Math.Abs(dy) > 0.1)
-                child.OffsetTop(dy);
+                child.OffsetTopInFlow(dy);
 
             // CSS Grid Level 1 §6.1: Apply justify-self to position the
             // item within its grid cell (column width).
@@ -374,7 +374,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             double justifyDx = GridAxisAlignmentOffset(js, "normal", freeSpace, IsRightToLeft(), child.IsRightToLeft());
 
             if (Math.Abs(justifyDx) > 0.5)
-                child.OffsetLeft(justifyDx);
+                child.OffsetLeftInFlow(justifyDx);
 
             currentY = child.ActualBottom + child.ActualMarginBottom;
         }

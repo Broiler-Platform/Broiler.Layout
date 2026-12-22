@@ -66,6 +66,12 @@ internal sealed class CssLineBox
     internal Dictionary<CssBox, (double Left, double Right)>? InlineBoxExtents { get; set; }
 
     /// <summary>
+    /// The boxes out of the flow of the line from left to right, as <see cref="LineOrder"/> placed what
+    /// is on it, with a null for each thing in the flow between them.
+    /// </summary>
+    internal List<CssBox?> OutOfFlowInOrder { get; } = [];
+
+    /// <summary>
     /// The content the flow comes to next begins <paramref name="next"/> instead of ending this line:
     /// hands on to it the inline boxes that opened here just before that content, and returns the room
     /// their start edges take.

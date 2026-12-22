@@ -284,7 +284,7 @@ partial class CssBox
 
         float dx = (float)(LeftByInsets(areaLeft, areaWidth, width) ?? AtStaticPosition(width, 0).Left) - Location.X;
         if (dx != 0)
-            OffsetLeft(dx);
+            OffsetLeftInFlow(dx);
     }
 
     /// <summary>
@@ -310,7 +310,7 @@ partial class CssBox
         // The bottom edge goes with it: ActualBottom is Location.Y and the height.
         float dy = (float)top - Location.Y;
         if (dy != 0)
-            OffsetTop(dy);
+            OffsetTopInFlow(dy);
     }
 
     /// <summary>

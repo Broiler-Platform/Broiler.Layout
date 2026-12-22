@@ -191,8 +191,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             // CSS2.1 §9.6.1: position:fixed elements are positioned relative
             // to the viewport and must not be shifted by ancestor offsets
-            // (e.g. a parent's position:relative visual offset).
-            if (b.Position != CssConstants.Fixed && !(movedInFlow != null && b.IsPlacedVerticallyOutside(movedInFlow)))
+            // (e.g. a parent's position:relative visual offset). One without
+            // `top` and `bottom` is where the flow has it, and goes where the
+            // flow puts the box it is in (§10.6.4).
+            if (movedInFlow != null ? !b.IsPlacedVerticallyOutside(movedInFlow) : b.Position != CssConstants.Fixed)
                 b.OffsetTop(amount, movedInFlow);
         }
 
@@ -239,10 +241,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         foreach (CssBox b in Boxes)
         {
-            // CSS2.1 §9.6.1: position:fixed elements are positioned relative
-            // to the viewport and must not be shifted by ancestor offsets.
-            // One without `left` and `right` is where the flow has it, and goes
-            // where the flow puts the box it is in (§10.3.7).
+            // As in OffsetTop, by `left` and `right` (§10.3.7).
             if (movedInFlow != null ? !b.IsPlacedHorizontallyOutside(movedInFlow) : b.Position != CssConstants.Fixed)
                 b.OffsetLeft(amount, movedInFlow);
         }

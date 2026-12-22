@@ -267,7 +267,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         ResolveUsedBlockHeight();
         ApplyMinMaxHeightConstraints();
         ApplyFloatExplicitHeight();
-        LayOutAbsposAgainstResolvedHeight(g);
+        LayOutAbsposAgainstResolvedSize(g);
         PositionAbsoluteBox();
         ApplyBlockAlignContent();
         ApplyBlockJustifySelf();
@@ -1036,7 +1036,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (delta < 0)
             return;
 
-        OffsetLeft(delta);
+        OffsetLeftInFlow(delta);
     }
 
     /// <summary>
@@ -1396,6 +1396,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                 GetAbsoluteContainingBlockPaddingBox(cb, out double cbPadLeft, out double cbPadTop, out double cbPadWidth, out double cbPadHeight);
                 AbsposContainingBlockHeight = cbPadHeight;
+                AbsposContainingBlockWidth = cbPadWidth;
 
                 ResolveOverconstrainedAutoMargins(cbPadWidth, cbPadHeight);
 
@@ -2451,7 +2452,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // shrink the box to fit-content size and align within the IMCB.
             // This must run after child layout so content dimensions are known.
             string jsPost = JustifySelf?.Trim().ToLowerInvariant() ?? "auto";
-            bool jsPostNonDefault = jsPost != "auto" && jsPost != "normal" && jsPost != "stretch";
+
+            // The static position a grid gives a child is that of an item of its own (CSS Grid §9.2), so
+            // its justify-items say where that is.
+            if (jsPost == "auto" && IsAuto(Left) && IsAuto(Right) && ParentBox is { Display: "grid" or "inline-grid" } grid)
+                jsPost = grid.JustifyItems?.Trim().ToLowerInvariant() ?? "auto";
+
+            bool jsPostNonDefault = jsPost is not ("" or "auto" or "normal" or "stretch" or "legacy");
             string asPost = AlignSelf?.Trim().ToLowerInvariant() ?? "auto";
             bool asPostNonDefault = asPost != "auto" && asPost != "normal" && asPost != "stretch";
 
@@ -2594,8 +2601,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                         // static-position rectangle, whose inline extent is the
                         // in-flow parent's content box (CSS Position 3
                         // §abspos-alignment). The box keeps its own inline size.
-                        double rectStart = ParentBox.ClientLeft;
-                        double rectWidth = ParentBox.ClientRight - ParentBox.ClientLeft;
+                        double rectStart = GridArea?.Left ?? ParentBox.ClientLeft;
+                        double rectWidth = (GridArea?.Right ?? ParentBox.ClientRight) - rectStart;
 
                         // A box the vertical-flow rotation will transpose is as wide then as it is
                         // high now.
@@ -3021,9 +3028,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     if (Math.Abs(d) > 0.5)
                     {
                         if (containerVertical)
-                            OffsetTop(d);
+                            OffsetTopInFlow(d);
                         else
-                            OffsetLeft(d);
+                            OffsetLeftInFlow(d);
                     }
                 }
 
@@ -3111,7 +3118,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 }
 
                 if (dx > 0.5)
-                    OffsetLeft(dx);
+                    OffsetLeftInFlow(dx);
             }
         }
     }

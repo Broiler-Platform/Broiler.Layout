@@ -105,14 +105,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // placement ran in the logical horizontal frame, where it pinned the box's
         // *logical* right (its physical bottom) to the container's content-right —
         // leaving the rotated border-box short of that edge by the difference
-        // between its logical and physical widths. Re-pin its physical right edge
-        // to the container's content-right so it renders flush against it, matching
-        // the block-start alignment the principal-WM shift performs. (Left floats
-        // and in-flow boxes are already at their correct physical left, offset 0.)
-        bool rightAnchored = establishesPrincipalWm || Float == CssConstants.Right;
-
+        // between its logical and physical widths. Keep its right edge where that
+        // one was, whichever way its lines go, so it renders flush against the
+        // edge, or against the float it is beside. (Left floats are already at
+        // their correct physical left, offset 0; PlaceTurnedBox sees to the others.)
         double blockOffset = 0;
-        if (mirror && rightAnchored
+        if (Float == CssConstants.Right && !CssBoxHelper.IsOutOfFlowPositioned(this))
+        {
+            blockOffset = logicalInlineExtent - logicalBlockExtent;
+        }
+        else if (mirror && establishesPrincipalWm
             && Position != CssConstants.Absolute && Position != CssConstants.Fixed
             && Display != CssConstants.InlineBlock
             && Display != "inline-flex" && Display != "inline-grid"

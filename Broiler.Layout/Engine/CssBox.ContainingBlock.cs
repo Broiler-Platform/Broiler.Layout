@@ -754,9 +754,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
-    /// Lays out again, once this box's height is known, the absolutely positioned boxes it is the
-    /// containing block of whose height or place depends on that height and that were placed against
-    /// another (CSS2.1 §10.6.4, §10.5, §9.3.2).
+    /// Lays out again, once this box's size is known, the absolutely positioned boxes it is the
+    /// containing block of whose size or place depends on its height or width and that were placed
+    /// against another (CSS2.1 §10.3.7, §10.6.4, §10.5, §9.3.2).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -770,6 +770,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// block's specified height or its own insets give it; this covers the rest.
     /// </para>
     /// <para>
+    /// A width is known before what is in the box is laid out, except a table's, which comes from its
+    /// cells. A box with <c>right: 10px</c> in a positioned table was 10px and its own width to the left
+    /// of the table, and one as wide as its content no wider than its longest word.
+    /// </para>
+    /// <para>
     /// The boxes are found by a walk that stops at every positioned box, the containing block of the
     /// absolutely positioned boxes inside it, so a layout walks each box once. Only a box whose
     /// <c>bottom</c> is set, or whose <c>top</c>, <c>height</c>, <c>min-height</c> or <c>max-height</c>
@@ -777,7 +782,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// again.
     /// </para>
     /// </remarks>
-    private void LayOutAbsposAgainstResolvedHeight(ILayoutEnvironment g)
+    private void LayOutAbsposAgainstResolvedSize(ILayoutEnvironment g)
     {
         // The initial containing block's height is the viewport's, known from the start.
         if (ParentBox is null)
@@ -790,7 +795,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return;
 
         List<CssBox>? stale = null;
-        CollectAbsposPlacedAgainstAnotherHeight(this, ref stale);
+        CollectAbsposPlacedAgainstAnotherSize(this, ref stale);
         if (stale is null)
             return;
 
@@ -798,18 +803,21 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             box.PerformLayout(g);
     }
 
-    private void CollectAbsposPlacedAgainstAnotherHeight(CssBox parent, ref List<CssBox>? stale)
+    private void CollectAbsposPlacedAgainstAnotherSize(CssBox parent, ref List<CssBox>? stale)
     {
         foreach (var child in parent.Boxes)
         {
             if (child.Position == CssConstants.Absolute)
             {
-                if (child.AbsposContainingBlockHeight is { } placedAgainst
-                    && child.DependsOnContainingBlockHeight()
+                bool byHeight = child.DependsOnContainingBlockHeight();
+                bool byWidth = Display == CssConstants.Table && child.DependsOnContainingBlockWidth();
+
+                if ((byHeight || byWidth)
+                    && child.AbsposContainingBlockHeight is { } oldHeight && child.AbsposContainingBlockWidth is { } oldWidth
                     && ReferenceEquals(child.FindPositionedContainingBlock(), this))
                 {
-                    child.GetAbsoluteContainingBlockPaddingBox(this, out _, out _, out _, out double height);
-                    if (Math.Abs(height - placedAgainst) > 0.01)
+                    child.GetAbsoluteContainingBlockPaddingBox(this, out _, out _, out double width, out double height);
+                    if (byHeight && Math.Abs(height - oldHeight) > 0.01 || byWidth && Math.Abs(width - oldWidth) > 0.01)
                         (stale ??= []).Add(child);
                 }
 
@@ -819,7 +827,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (child.Position is CssConstants.Relative or CssConstants.Fixed)
                 continue;
 
-            CollectAbsposPlacedAgainstAnotherHeight(child, ref stale);
+            CollectAbsposPlacedAgainstAnotherSize(child, ref stale);
         }
     }
 
@@ -834,6 +842,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         || Height is not null && Height.Contains('%')
         || MinHeight is not null && MinHeight.Contains('%')
         || MaxHeight is not null && MaxHeight.Contains('%');
+
+    /// <summary>
+    /// Whether its width or place depends on its containing block's width: its <c>right</c> is set, its
+    /// width comes from its content or its insets, or its <c>left</c> or one of its widths is a
+    /// percentage.
+    /// </summary>
+    private bool DependsOnContainingBlockWidth() =>
+        !IsAuto(Right)
+        || string.IsNullOrEmpty(Width) || Width == CssConstants.Auto || IsIntrinsicSizingWidthKeyword(Width) || Width.Contains('%')
+        || Left is not null && Left.Contains('%')
+        || MinWidth is not null && MinWidth.Contains('%')
+        || MaxWidth is not null && MaxWidth.Contains('%');
 
     /// <summary>
     /// CSS2.1 §10.7 over the §10.6.4 result: <c>min-height</c> and <c>max-height</c> clamp the
