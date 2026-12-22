@@ -91,6 +91,39 @@ public sealed class FlexColumnTextDirectionTests
         }, column => Assert.Equal([40f, 33f], column.Boxes.Select(item => item.Size.Width)));
 
     /// <summary>
+    /// A stretched item is as wide as its column whatever it holds: laid out again for its height, one
+    /// with margins of 9px and 5px that holds a 300px box is 186px wide, and the box overflows it.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void A_Stretched_Item_Is_Not_As_Wide_As_What_It_Holds() =>
+        AssertColumns("9", "9", column =>
+        {
+            column.Height = "100px";
+            var item = Item(column, "auto");
+            (item.MarginLeft, item.MarginRight, item.Height) = ("9px", "5px", CssConstants.Auto);
+            (item.FlexGrow, item.FlexBasis) = ("1", "0px");
+            Item(item, "300px");
+        }, column => Assert.Equal(186, column.Boxes[0].Size.Width, 1));
+
+    /// <summary>
+    /// In a wrapping column it is as wide as its line. The second item grows by the 10px the first line
+    /// has left, is laid out again for that, and stays as wide as the first, 40px.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void A_Stretched_Item_Is_As_Wide_As_Its_Line() =>
+        AssertColumns("0 0 40", "160 160 110", column =>
+        {
+            (column.FlexWrap, column.AlignContent, column.Height) = ("wrap", "flex-start", "100px");
+            foreach (var (width, height, grow) in ((string, string, string)[])
+                [("40px", "60px", "0"), ("30px", "30px", "1"), ("50px", "60px", "0")])
+            {
+                var item = Item(column, "auto");
+                (item.Height, item.FlexGrow) = (CssConstants.Auto, grow);
+                Item(item, width).Height = height;
+            }
+        }, column => Assert.Equal([40f, 40f, 50f], column.Boxes.Select(item => item.Size.Width)));
+
+    /// <summary>
     /// A relative offset is from the item's place, in <c>column-reverse</c>, too, which dropped it.
     /// </summary>
     [Fact(Timeout = 600000)]
@@ -99,6 +132,27 @@ public sealed class FlexColumnTextDirectionTests
         {
             var item = Item(column, "40px");
             (item.Position, item.Left) = (CssConstants.Relative, "5px");
+        });
+
+    /// <summary>
+    /// CSS Flexbox §4.1: an absolutely positioned child with no insets, 20px wide here, is across the
+    /// column where it would be as the only item, by its own <c>align-self</c>. <c>justify-self</c>
+    /// says nothing in a flex container.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("auto", "0", "180")]
+    [InlineData("flex-start", "0", "180")]
+    [InlineData("flex-end", "180", "0")]
+    [InlineData("start", "0", "180")]
+    [InlineData("end", "180", "0")]
+    [InlineData("self-end", "180", "0")]
+    [InlineData("center", "90", "90")]
+    public void A_Positioned_Child_Is_Where_A_Lone_Item_Would_Be(string alignSelf, string ltr, string rtl) =>
+        AssertColumns(ltr, rtl, column =>
+        {
+            (column.Position, column.Height) = (CssConstants.Relative, "60px");
+            var child = Item(column, "20px");
+            (child.Position, child.AlignSelf, child.JustifySelf) = (CssConstants.Absolute, alignSelf, "center");
         });
 
     /// <summary>

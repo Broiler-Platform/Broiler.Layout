@@ -507,8 +507,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // §4.1 again, for the axes no inset pinned: the static position is where the child
             // would sit "as if it were the sole flex item", at the content box's top and where
             // justify-content puts a lone item along it. PerformLayout starts the child from there
-            // (ComputeStaticAndFloatPosition), but then moves one with an align-self or a
-            // justify-self as it would a block container's child.
+            // (ComputeStaticAndFloatPosition), but can give it another width after that, a table for
+            // one, and moves it down by its align-self as it would a block container's child.
             bool hasLeft = IsSpecifiedInset(child.Left), hasRight = IsSpecifiedInset(child.Right);
             bool hasTop = IsSpecifiedInset(child.Top), hasBottom = IsSpecifiedInset(child.Bottom);
 
@@ -1155,6 +1155,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (items.Count == 0)
             return;
 
+        double contentWidth = Math.Max(0, Size.Width
+            - ActualBorderLeftWidth - ActualBorderRightWidth
+            - ActualPaddingLeft - ActualPaddingRight);
         double rowGap = ResolveFlexGap(RowGap, mainSize ?? 0);
         double[]? targets = null;
 
@@ -1173,7 +1176,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             if (flexes && Math.Abs(targets![i] - GetFlexItemOuterHeight(child)) > 0.5)
             {
-                LayoutFlexItemAtTargetHeight(g, child, Math.Max(0, targets[i]));
+                LayoutFlexItemAtTargetSize(
+                    g, child, StretchedOuterWidth(child, contentWidth), Math.Max(0, targets[i]));
                 moved = true;
             }
 
@@ -1941,6 +1945,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             if (ShouldStretchFlexColumnItemAcrossLine(child, line.CrossSize))
                 targetWidth = line.CrossSize;
+            else if (targetHeight is not null)
+                targetWidth = StretchedOuterWidth(child, line.CrossSize);
 
             if (targetHeight is not null || targetWidth is not null)
                 LayoutFlexItemAtTargetSize(g, child, targetWidth, targetHeight);
@@ -1957,16 +1963,28 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private bool ShouldStretchFlexColumnItemAcrossLine(CssBox child, double lineCrossSize)
     {
-        if (ResolveFlexItemAlignment(child) != "stretch")
-            return false;
-        if (!string.IsNullOrEmpty(child.Width) && child.Width != CssConstants.Auto)
-            return false;
-        if (child.IsSpecifiedMarginLeftAuto || child.IsSpecifiedMarginRightAuto)
+        if (!IsStretchedAcrossFlexColumn(child))
             return false;
 
         double outerWidth = child.Size.Width + child.ActualMarginLeft + child.ActualMarginRight;
         return lineCrossSize - outerWidth > 0.5;
     }
+
+    /// <summary>
+    /// Whether a column flex item's width is its line's (§9.4 step 11): it resolves to
+    /// <c>stretch</c>, its own width is <c>auto</c>, and neither of its side margins is.
+    /// </summary>
+    private bool IsStretchedAcrossFlexColumn(CssBox child) =>
+        ResolveFlexItemAlignment(child) == "stretch"
+        && (string.IsNullOrEmpty(child.Width) || child.Width == CssConstants.Auto)
+        && !child.IsSpecifiedMarginLeftAuto && !child.IsSpecifiedMarginRightAuto;
+
+    /// <summary>
+    /// The outer width to lay a column flex item out again at for a new height: its line's where it is
+    /// stretched, even if what it holds is wider, and null, for the width it has, where it is not.
+    /// </summary>
+    private double? StretchedOuterWidth(CssBox child, double lineCrossSize) =>
+        IsStretchedAcrossFlexColumn(child) && FillsItsContainerWhenLaidOutAsABlock(child) ? lineCrossSize : null;
 
     /// <summary>
     /// CSS Flexbox §9.5: places one column flex line's items along the main axis per
@@ -2213,9 +2231,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         return Math.Max(Math.Min(contentHeight, max), min);
     }
-
-    private static void LayoutFlexItemAtTargetHeight(ILayoutEnvironment g, CssBox child, double targetOuterHeight) =>
-        LayoutFlexItemAtTargetSize(g, child, targetOuterWidth: null, targetOuterHeight);
 
     private static void LayoutFlexItemAtTargetWidth(ILayoutEnvironment g, CssBox child, double targetOuterWidth)
     {
@@ -2745,6 +2760,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         else if (v.StartsWith("unsafe ", StringComparison.OrdinalIgnoreCase))
             v = v[7..].Trim();
 
-        return (v.ToLowerInvariant(), safe);
+        string keyword = v.ToLowerInvariant();
+
+        // CSS Box Alignment 3 §4.1: the ends the content flows from and to, which in a flex container
+        // are main-start and main-end, or cross-start and cross-end.
+        if (keyword == "flow-start")
+            keyword = "flex-start";
+        else if (keyword == "flow-end")
+            keyword = "flex-end";
+
+        return (keyword, safe);
     }
 }

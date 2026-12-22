@@ -2529,6 +2529,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // and align-self (block).
                 bool cbVertical = cb.WritingMode == "vertical-rl" || cb.WritingMode == "vertical-lr";
 
+                // A flex container's child has its static position across the page from the container
+                // already (OutOfFlowFlexChildLeft), by its align-self in a column, and its justify-self
+                // says nothing (CSS Flexbox §4.1). Aligned here as a block's child is, one with
+                // `align-self: end` in a right-to-left column stood at the column's start.
+                bool hasFlexStaticLeft = ParentBox is { } flexContainer && flexContainer.IsFlexContainer();
+
                 float newX = Location.X, newY = Location.Y;
 
                 // When align-self resolves the block axis to a non-stretch value,
@@ -2627,7 +2633,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                         newY = (float)(imcbTop + dy + ActualMarginTop);
                     }
-                    else if (!cbVertical && !hasL && !hasR && ParentBox != null)
+                    else if (!cbVertical && !hasL && !hasR && ParentBox != null && !hasFlexStaticLeft)
                     {
                         // Inline insets are auto → the box is at its static
                         // position; justify-self aligns it within the
@@ -2647,7 +2653,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                         newX = (float)(rectStart + dx + ActualMarginLeft);
                     }
                 }
-                else if (!cbVertical && !hasL && !hasR && ParentBox != null
+                else if (!cbVertical && !hasL && !hasR && ParentBox != null && !hasFlexStaticLeft
                          && cb.Direction == "rtl")
                 {
                     // justify-self:auto (default) + auto inline insets → the box

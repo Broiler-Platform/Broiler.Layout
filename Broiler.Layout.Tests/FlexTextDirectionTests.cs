@@ -49,15 +49,18 @@ public sealed class FlexTextDirectionTests
     }
 
     /// <summary>
-    /// <c>flex-start</c> and <c>flex-end</c> are the ends the items are laid out from and towards,
-    /// <c>start</c> and <c>end</c> those of the text, whatever <c>row-reverse</c> does, and
-    /// <c>left</c> and <c>right</c> those of the page. Items 40, 30 and 20px wide leave 110px.
+    /// <c>flex-start</c> and <c>flex-end</c>, and in a flex container <c>flow-start</c> and
+    /// <c>flow-end</c>, are the ends the items are laid out from and towards, <c>start</c> and
+    /// <c>end</c> those of the text, whatever <c>row-reverse</c> does, and <c>left</c> and
+    /// <c>right</c> those of the page. Items 40, 30 and 20px wide leave 110px.
     /// </summary>
     [Theory(Timeout = 600000)]
     [InlineData("normal", "0 40 70", "160 130 110", "160 130 110", "0 40 70")]
     [InlineData("stretch", "0 40 70", "160 130 110", "160 130 110", "0 40 70")]
     [InlineData("flex-start", "0 40 70", "160 130 110", "160 130 110", "0 40 70")]
     [InlineData("flex-end", "110 150 180", "50 20 0", "50 20 0", "110 150 180")]
+    [InlineData("flow-start", "0 40 70", "160 130 110", "160 130 110", "0 40 70")]
+    [InlineData("flow-end", "110 150 180", "50 20 0", "50 20 0", "110 150 180")]
     [InlineData("start", "0 40 70", "50 20 0", "160 130 110", "110 150 180")]
     [InlineData("end", "110 150 180", "160 130 110", "50 20 0", "0 40 70")]
     [InlineData("left", "0 40 70", "50 20 0", "50 20 0", "0 40 70")]
