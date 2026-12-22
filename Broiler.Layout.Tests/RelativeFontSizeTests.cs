@@ -131,7 +131,7 @@ public sealed class RelativeFontSizeTests
     }
 
     /// <summary>
-    /// A keyword is 13/16 of its size in the generic monospace family, and what is <c>smaller</c> than a keyword is, too,
+    /// <c>medium</c> is 13/16 of its size in the generic monospace family, and what is <c>smaller</c> than a keyword is, too,
     /// but not what is smaller than a length.
     /// </summary>
     [Theory(Timeout = 600000)]
