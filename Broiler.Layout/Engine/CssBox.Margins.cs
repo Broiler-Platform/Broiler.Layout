@@ -161,7 +161,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         var box = parent;
         yield return box;
 
-        while (box._marginTopCollapsesWithParent && box.ParentBox is { ParentBox.ParentBox: not null } next)
+        while (box._marginTopCollapsesWithParent && box.ParentBox is { MovesWithMarginThroughItsTop: true } next)
         {
             box = next;
             yield return box;
@@ -196,11 +196,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
-    /// Whether this box's parent moves for a margin that collapses through its top: every parent
-    /// but the root element's box and what is above it, which keep their established position.
+    /// Whether a margin that collapses through this box's top moves it: every box but the root
+    /// element's box and what is above it, which keep their established position. The document in a
+    /// frame has a root element of its own, in the box of its nested browsing context.
+    /// </summary>
+    private bool MovesWithMarginThroughItsTop =>
+        _parentBox is { ParentBox: not null, IsNestedBrowsingContextRoot: false };
+
+    /// <summary>
+    /// Whether this box's parent moves for a margin that collapses through its top; see <see
+    /// cref="MovesWithMarginThroughItsTop"/>.
     /// </summary>
     [MemberNotNullWhen(true, nameof(_parentBox))]
-    private bool ParentMovesWithItsMargin => _parentBox is { ParentBox.ParentBox: not null };
+    private bool ParentMovesWithItsMargin => _parentBox is { MovesWithMarginThroughItsTop: true };
 
     /// <summary>
     /// Whether this box follows <paramref name="sibling"/> among their parent's children with
