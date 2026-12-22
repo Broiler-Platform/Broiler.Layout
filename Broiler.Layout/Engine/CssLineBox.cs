@@ -57,6 +57,15 @@ internal sealed class CssLineBox
     internal List<InlineBoxOpening> Openings { get; } = [];
 
     /// <summary>
+    /// The absolutely and fixed positioned boxes the flow came to on the line, in that order, with their
+    /// places on it (<see cref="InlineStaticPositions"/>).
+    /// </summary>
+    internal List<OutOfFlowBox> OutOfFlowBoxes { get; } = [];
+
+    /// <summary>Whether the line runs from right to left; set once the line is flowed.</summary>
+    internal bool IsRightToLeft { get; set; }
+
+    /// <summary>
     /// Notes that the flow put a word or a box whole on the line, or a space its <c>white-space</c>
     /// keeps, and how wide the collapsible space after a word is, null for none.
     /// </summary>
