@@ -36,6 +36,9 @@ internal sealed class LayoutTestPage
 
     internal CssBox Block { get; }
 
+    /// <summary>The size of the view, 1024×768px unless this is set.</summary>
+    internal SizeF View { set => _environment.ViewportSize = value; }
+
     /// <summary>Where the font draws a text (<see cref="ILayoutEnvironment.MeasureInk"/>), which it cannot tell unless this is set.</summary>
     internal Func<string, RectangleF> Ink { set => _environment.Ink = value; }
 
@@ -91,7 +94,7 @@ internal sealed class LayoutTestPage
             charFitWidth = 8 * charFit;
         }
 
-        public SizeF ViewportSize => new(1024, 768);
+        public SizeF ViewportSize { get; set; } = new(1024, 768);
         public SizeF PageSize => ViewportSize;
         public PointF RootLocation => PointF.Empty;
         public SizeF ActualSize { get; set; }

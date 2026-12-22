@@ -36,6 +36,41 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return false;
     }
 
+    /// <summary>Whether this box, if it is vertical and the one around it is not, makes the whole page vertical.</summary>
+    private bool EstablishesPrincipalWritingMode => ParentBox == null
+        || (HtmlTag is { } tag
+            && (tag.Name.Equals("body", StringComparison.OrdinalIgnoreCase)
+                || tag.Name.Equals("html", StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>What a host gives as the height of a view that is as high as the page turns out to be.</summary>
+    private const float UnlimitedHeight = 99999;
+
+    /// <summary>
+    /// How long the lines of a page may be that is vertical as a whole, with the margins of this box: as long as the view
+    /// is high, less what the boxes around this one take of it (CSS Writing Modes 4 §7.3). Null for any other box, and in
+    /// a view without a height of its own.
+    /// </summary>
+    /// <remarks>
+    /// They were as long as the view is wide, and ran out of it at the bottom.
+    /// </remarks>
+    private double? PrincipalLineLength()
+    {
+        if (!HasVerticalLines() || !EstablishesPrincipalWritingMode || IsVerticalWritingMode(ParentBox?.WritingMode)
+            || LayoutEnvironment is not { ViewportSize.Height: > 0 and < UnlimitedHeight })
+        {
+            return null;
+        }
+
+        double length = LayoutEnvironment.ViewportSize.Height;
+        for (CssBox? outer = ParentBox; outer != null; outer = outer.ParentBox)
+        {
+            length -= outer.ActualMarginTop + outer.ActualBorderTopWidth + outer.ActualPaddingTop
+                + outer.ActualPaddingBottom + outer.ActualBorderBottomWidth + outer.ActualMarginBottom;
+        }
+
+        return length;
+    }
+
     /// <summary>Whether the lines of this box's text are turned after they have been laid out.</summary>
     private bool HasVerticalLines() => IsVerticalWritingMode(WritingMode) && WillBeVerticalTransposed();
 
@@ -129,10 +164,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // the viewport — so "root element or body" is the principal-WM signal.
         // Out-of-flow and inline-level roots are positioned by their own machinery
         // (abspos self-alignment, the inline formatting context) and keep offset 0.
-        bool establishesPrincipalWm = ParentBox == null
-            || (HtmlTag is { } tag
-                && (tag.Name.Equals("body", StringComparison.OrdinalIgnoreCase)
-                    || tag.Name.Equals("html", StringComparison.OrdinalIgnoreCase)));
+        bool establishesPrincipalWm = EstablishesPrincipalWritingMode;
 
         // A right-floated orthogonal box is a second right-anchored case. Float
         // placement ran in the logical horizontal frame, where it pinned the box's

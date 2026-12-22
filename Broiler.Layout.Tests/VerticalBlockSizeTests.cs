@@ -4,7 +4,7 @@ using Broiler.Layout.Engine;
 
 namespace Broiler.Layout.Tests;
 
-/// <summary>The sizes of blocks with vertical lines.</summary>
+/// <summary>The sizes of blocks with vertical lines, and how long the lines are on a page that is vertical as a whole.</summary>
 /// <remarks>
 /// A character is 8px wide on the test page, an em and a line are 16px. The text is two lines, of four and of two ideographs.
 /// </remarks>
@@ -37,6 +37,47 @@ public sealed class VerticalBlockSizeTests
 
             Assert.Equal((placement, new SizeF(expectedWidth, expectedHeight)), (placement, block.Size));
         }
+    }
+
+    /// <summary>The lines were as long as the view is wide, and ran out of it at the bottom.</summary>
+    [Theory]
+    [InlineData("html")]
+    [InlineData("body")]
+    public void The_Lines_Of_A_Vertical_Page_Go_Down_To_The_Bottom_Of_The_View(string vertical)
+    {
+        _page.View = new SizeF(1024, 160);
+        (CssBox html, CssBox body) = Page(vertical);
+        CssBox text = Text(body, "vertical-rl", new string('字', 12));
+        _page.Layout();
+
+        // 160px less the margins, the border and the padding at the top and the bottom.
+        Assert.Equal(vertical == "html" ? 160 : 160 - 20 - 30 - 2 - 8, vertical == "html" ? html.Size.Height : text.Size.Height);
+        Assert.Equal(160 - 20 - 30, body.Size.Height);
+        Assert.Equal(6 * 16, text.Boxes[0].Words.Where(word => word.Left == text.Boxes[0].Words[0].Left).Sum(word => word.Height));
+    }
+
+    /// <summary>Where a host lets the page be as high as it likes, its lines stay as long as the view is wide.</summary>
+    [Fact]
+    public void Without_A_Height_The_Lines_Are_As_Long_As_The_View_Is_Wide()
+    {
+        _page.View = new SizeF(1024, 99999);
+        (CssBox html, _) = Page("html");
+        _page.Layout();
+
+        Assert.Equal(1024, html.Size.Height);
+    }
+
+    /// <summary>The boxes of a page, of which <c>html</c> or <c>body</c> makes it vertical, with insets on <c>body</c>.</summary>
+    private (CssBox Html, CssBox Body) Page(string vertical)
+    {
+        CssBox html = Element(_page.Root, "html", box => box.WritingMode = vertical == "html" ? "vertical-rl" : "horizontal-tb");
+        return (html, Element(html, "body", box =>
+        {
+            box.WritingMode = "vertical-rl";
+            (box.MarginTop, box.MarginBottom) = vertical == "html" ? ("0", "0") : ("20px", "30px");
+            (box.MarginLeft, box.MarginRight) = vertical == "html" ? ("20px", "30px") : ("0", "0");
+            (box.BorderTopStyle, box.BorderTopWidth, box.PaddingBottom) = (CssConstants.Solid, "2px", "8px");
+        }));
     }
 
     private static CssBox Element(CssBox parent, string name, Action<CssBox> style)

@@ -338,6 +338,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     - ContainingBlock.ActualBorderLeftWidth - ContainingBlock.ActualBorderRightWidth;
         }
 
+        double? principalLineLength = Position is CssConstants.Absolute or CssConstants.Fixed ? null : PrincipalLineLength();
+        width = principalLineLength ?? width;
+
         // The containing block's width stays the basis of a percentage max-/min-width (CSS2.1 §10.4)
         // whatever `width` below resolves to. It used to be that resolved width: `width: 500px;
         // max-width: 50%` was clamped to 250px of 500 rather than to 50% of the containing block.
@@ -778,6 +781,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             && VerticalFlowPrototype.Enabled
             && IsVerticalWritingMode(WritingMode)
             && (ParentBox == null || !IsVerticalWritingMode(ParentBox.WritingMode))
+            && principalLineLength is null
             && ContainingBlock is { ParentBox: not null } orthoCb
             && (string.IsNullOrEmpty(orthoCb.Height) || orthoCb.Height == CssConstants.Auto))
         {
@@ -894,7 +898,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             // Margins reduce the box width only for auto-width elements.
             // For explicit widths, margins affect position only (CSS1 box model).
-            Size = new SizeF((float)(width - ActualMarginLeft - ActualMarginRight), Size.Height);
+            // The margins at the ends of the lines, which are at the top and the bottom of a vertical page.
+            double margins = principalLineLength is null ? ActualMarginLeft + ActualMarginRight : ActualMarginTop + ActualMarginBottom;
+            Size = new SizeF((float)(width - margins), Size.Height);
         }
     }
 
