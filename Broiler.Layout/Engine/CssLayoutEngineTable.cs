@@ -49,40 +49,84 @@ internal sealed class CssLayoutEngineTable
 
     private CssLayoutEngineTable(CssBox tableBox) => _tableBox = tableBox;
 
-    public static double GetTableSpacing(CssBox tableBox)
+    /// <summary>
+    /// The border spacing <paramref name="box"/> has in it, which the width of its content is measured
+    /// with (CSS 2.1 §17.6.1): a table on both sides of its columns, and a row between its cells.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A cell spanning columns covers what lies between them, so each row has what its own cells need.
+    /// Chromium measures a table without cells with the spacing on both sides as well.
+    /// </para>
+    /// <para>
+    /// The table had it all, for as many cells as its longest row has, and looked for the rows of a row
+    /// group among its own children. So it found none in a table with a <c>&lt;tbody&gt;</c>, as every one
+    /// in HTML has: with the default <c>border-spacing: 2px</c>, a cell, a float or an inline-block around
+    /// a table of five columns was 10px too narrow, and the table ran over its edge.
+    /// </para>
+    /// </remarks>
+    internal static double GetSpacingInside(CssBox box)
     {
-        int count = 0;
-        int columns = 0;
+        if (box.Display is CssConstants.Table or CssConstants.InlineTable)
+            return (2 + CountGaps(box)) * GetHorizontalSpacing(box);
 
-        foreach (var box in tableBox.Boxes)
+        if (box.Display != CssConstants.TableRow && !IsRowGroup(box.Display))
+            return 0;
+
+        CssBox? table = box.ParentBox;
+        if (table != null && IsRowGroup(table.Display))
+            table = table.ParentBox;
+
+        return table is { Display: CssConstants.Table or CssConstants.InlineTable }
+            ? CountGaps(box) * GetHorizontalSpacing(table)
+            : 0;
+    }
+
+    /// <summary>
+    /// The gaps between the cells right in <paramref name="parent"/>: a row, or a table or a row group
+    /// that has cells and no rows yet.
+    /// </summary>
+    /// <remarks>
+    /// What is in no cell counts as in the anonymous ones that <see cref="AssignBoxKinds"/> makes: one for
+    /// each box that is in no row either, and one for those next to each other in a row, displayed or not.
+    /// Measured otherwise, a box around the table would not fit it until both are laid out again.
+    /// </remarks>
+    private static int CountGaps(CssBox parent)
+    {
+        bool isRow = parent.Display == CssConstants.TableRow;
+        bool afterCell = true;
+        int cells = 0;
+
+        foreach (CssBox box in parent.Boxes)
         {
-            if (box.Display == CssConstants.TableColumn)
+            if (isRow)
             {
-                columns += GetSpan(box);
-            }
-            else if (box.Display == CssConstants.TableRowGroup)
-            {
-                foreach (CssBox cr in tableBox.Boxes)
-                {
-                    count++;
-                    if (cr.Display == CssConstants.TableRow)
-                        columns = Math.Max(columns, cr.Boxes.Count);
-                }
-            }
-            else if (box.Display == CssConstants.TableRow)
-            {
-                count++;
-                columns = Math.Max(columns, box.Boxes.Count);
-            }
+                // The room a cell spanning rows takes in the rows below is only there after a layout.
+                if (box is CssSpacingBox)
+                    continue;
 
-            // limit the amount of rows to process for performance
-            if (count > 30)
-                break;
+                bool isCell = box.Display == CssConstants.TableCell;
+
+                if (isCell || afterCell)
+                    cells++;
+
+                afterCell = isCell;
+            }
+            else if (box.Display == CssConstants.TableRow || IsRowGroup(box.Display))
+            {
+                return 0;
+            }
+            else if (!IsProperTableChild(box.Display))
+            {
+                cells++;
+            }
         }
 
-        // +1 columns because padding is between the cell and table borders
-        return (columns + 1) * GetHorizontalSpacing(tableBox);
+        return Math.Max(cells - 1, 0);
     }
+
+    private static bool IsRowGroup(string display) =>
+        display is CssConstants.TableRowGroup or CssConstants.TableHeaderGroup or CssConstants.TableFooterGroup;
 
     /// <summary>
     /// Resolves the collapsed borders of a table in the collapsing border model that has not been
