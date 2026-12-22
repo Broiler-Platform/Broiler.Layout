@@ -641,7 +641,7 @@ internal sealed class CssLayoutEngineTable
     /// </summary>
     private bool IsFixedLayout =>
         string.Equals(_tableBox.TableLayout, "fixed", StringComparison.OrdinalIgnoreCase)
-        && new CssLength(_tableBox.Width).Number > 0;
+        && TryGetTableWidth(_tableBox.Width, out _);
 
     /// <summary>
     /// CSS 2.1 §17.5.2.1, the fixed table layout algorithm: a column whose column element has a
@@ -1155,8 +1155,8 @@ internal sealed class CssLayoutEngineTable
         // until LayoutCells completes — so pin an explicit content-box width here
         // (only when the author left it auto) to avoid the caption shrinking to a
         // stale/zero container width and wrapping every word onto its own line.
-        string savedWidth = caption.Width;
-        bool pinWidth = string.IsNullOrEmpty(caption.Width) || caption.Width == CssConstants.Auto;
+        string savedWidth = caption.SpecifiedWidth;
+        bool pinWidth = string.IsNullOrEmpty(savedWidth) || savedWidth == CssConstants.Auto || caption.StretchesWidth;
 
         if (pinWidth)
             caption.Width = contentWidth.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "px";
@@ -1367,7 +1367,7 @@ internal sealed class CssLayoutEngineTable
             ? finalBorderBoxHeight
             : Math.Max(0, finalBorderBoxHeight - edges);
 
-        string savedHeight = cell.Height;
+        string savedHeight = cell.SpecifiedHeight;
         var savedLocation = cell.Location;
         cell.Height = cssHeight.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "px";
         cell.PerformLayout(g);
@@ -1389,7 +1389,7 @@ internal sealed class CssLayoutEngineTable
             if (child.Display == CssConstants.None)
                 continue;
             var h = child.Height;
-            if (!string.IsNullOrEmpty(h) && h.EndsWith("%", StringComparison.Ordinal))
+            if (!string.IsNullOrEmpty(h) && h.Contains('%'))
                 return true;
         }
 
@@ -1793,14 +1793,33 @@ internal sealed class CssLayoutEngineTable
     // A table box is always laid out inside its containing box.
     private CssBox TableParent => _tableBox.ParentBox ?? throw new InvalidOperationException("Table box has no parent box.");
 
+    /// <summary>
+    /// What <paramref name="size"/>, the table's <c>width</c> or <c>max-width</c>, comes to, where it is
+    /// a length or a percentage above 0, or a function that comes to one.
+    /// </summary>
+    /// <remarks>
+    /// A function was taken for <c>auto</c>: a table with <c>width: calc(100% - 40px)</c> and a 60px
+    /// word was 60px wide in a 400px block, where browsers make it 360px wide.
+    /// </remarks>
+    private bool TryGetTableWidth(string size, out double width)
+    {
+        width = 0;
+        bool isLength = new CssLength(size).Number > 0;
+        if (!isLength && size?.Contains('(') != true)
+            return false;
+
+        width = CssLengthParser.ParseLength(size, TableParent.AvailableWidth, _tableBox.GetEmHeight());
+        return isLength || width > 0;
+    }
+
     private double GetAvailableTableWidth()
     {
-        CssLength tblen = new(_tableBox.Width);
-
-        if (tblen.Number > 0)
+        if (TryGetTableWidth(_tableBox.Width, out double width))
         {
             _widthSpecified = true;
-            return CssLengthParser.ParseLength(_tableBox.Width, TableParent.AvailableWidth, _tableBox.GetEmHeight());
+
+            // Browsers narrow a table that stretches beside floats, as they do one with an auto width.
+            return _tableBox.StretchesWidth && _tableBox.WidthBesideFloats is double room ? Math.Min(width, room) : width;
         }
         else
         {
@@ -1816,11 +1835,10 @@ internal sealed class CssLayoutEngineTable
 
     private double GetMaxTableWidth()
     {
-        var tblen = new CssLength(_tableBox.MaxWidth);
-        if (tblen.Number > 0)
+        if (TryGetTableWidth(_tableBox.MaxWidth, out double width))
         {
             _widthSpecified = true;
-            return CssLengthParser.ParseLength(_tableBox.MaxWidth, TableParent.AvailableWidth, _tableBox.GetEmHeight());
+            return width;
         }
         else
         {

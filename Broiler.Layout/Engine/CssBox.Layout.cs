@@ -890,12 +890,36 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             resolved += ownPadBorder;
             Size = new SizeF((float)resolved, Size.Height);
         }
-        else if ((Width == CssConstants.Auto || string.IsNullOrEmpty(Width)) && !widthFromInsets)
+        else if ((Width == CssConstants.Auto || string.IsNullOrEmpty(Width)) && !widthFromInsets && !replacedSizeSettled)
         {
             // Margins reduce the box width only for auto-width elements.
-            // For explicit widths, margins affect position only (CSS1 box model).
-            Size = new SizeF((float)(width - ActualMarginLeft - ActualMarginRight), Size.Height);
+            // For explicit widths, margins affect position only (CSS1 box model), and so they do for a
+            // replaced box, whose auto width is its natural one.
+            //
+            // They come off the containing block's width before max-width and min-width hold the box
+            // to theirs (CSS2.1 §10.3.3, §10.4). They came off the limit: in 400px, a box with
+            // `max-width: 300px` and `margin: 0 20px` was 260px wide, where browsers make it 300px
+            // wide, and with `max-width: stretch` 320px, where they make it 360px wide.
+            double filled = basisWidth - ActualMarginLeft - ActualMarginRight;
+
+            Size = new SizeF((float)HoldToWidthLimits(filled, basisWidth), Size.Height);
         }
+    }
+
+    /// <summary>
+    /// <paramref name="borderBoxWidth"/> held to this box's <c>max-width</c> and <c>min-width</c>,
+    /// percentages of <paramref name="containingWidth"/> (CSS2.1 §10.4); <c>min-width</c> wins where they
+    /// conflict.
+    /// </summary>
+    private double HoldToWidthLimits(double borderBoxWidth, double containingWidth)
+    {
+        if (MaxWidth != "none" && !string.IsNullOrEmpty(MaxWidth))
+            borderBoxWidth = Math.Min(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(ResolveMaxWidthLength(containingWidth)));
+
+        if (MinWidth != "0" && !string.IsNullOrEmpty(MinWidth))
+            borderBoxWidth = Math.Max(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(ResolveMinWidthLength(containingWidth)));
+
+        return borderBoxWidth;
     }
 
     /// <summary>
@@ -1324,7 +1348,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     boxHeight = Math.Max(Size.Height, GetEmHeight());
 
                 PlaceBesideFloats(boxWidth, boxHeight,
-                    Width == CssConstants.Auto || string.IsNullOrEmpty(Width), ref left, ref top);
+                    Width == CssConstants.Auto || string.IsNullOrEmpty(Width) || StretchesAcross, ref left, ref top);
             }
 
             Location = new PointF((float)left, (float)top);
@@ -2271,8 +2295,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     internal void ResolveOverconstrainedAutoMargins(double cbWidth, double cbHeight)
     {
-        bool changed = false;
-
         bool hasLeft = Left != null && Left != CssConstants.Auto;
         bool hasRight = Right != null && Right != CssConstants.Auto;
         if (hasLeft && hasRight && IsSpecifiedMarginLeftAuto && IsSpecifiedMarginRightAuto
@@ -2286,9 +2308,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // read-back restores the used margin rather than double-counting the zoom.
             var m = (Math.Max(0, cbWidth - l - r - Size.Width) / 2 / EffectiveZoom)
                 .ToString("F4", CultureInfo.InvariantCulture) + "px";
-            MarginLeft = m;
-            MarginRight = m;
-            changed = true;
+            SetUsedAutoMargins(isWidth: true, m);
         }
 
         bool hasTop = Top != null && Top != CssConstants.Auto;
@@ -2301,13 +2321,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // Pre-zoom the stored margin (÷ EffectiveZoom) for the same reason as the inline axis above.
             var m = (Math.Max(0, cbHeight - t - b - boxHeight) / 2 / EffectiveZoom)
                 .ToString("F4", CultureInfo.InvariantCulture) + "px";
-            MarginTop = m;
-            MarginBottom = m;
-            changed = true;
+            SetUsedAutoMargins(isWidth: false, m);
         }
-
-        if (changed)
-            InvalidateActualMargins();
     }
 
     /// <summary>

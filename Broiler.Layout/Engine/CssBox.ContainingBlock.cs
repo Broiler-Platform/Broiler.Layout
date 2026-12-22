@@ -626,7 +626,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (ContainingBlock.TryGetInsetDerivedContentHeight(out _))
             return false;
 
-        return ContainingBlock.Height == CssConstants.Auto || string.IsNullOrEmpty(ContainingBlock.Height);
+        // One with `height: max-content` is as tall as its content too, and one whose own percentage
+        // comes to auto has an auto height. The box was 0px tall in both: in a block with an auto
+        // height, one with `height: 100%` around another left the inner one without a height, where
+        // browsers make both as tall as what is in them.
+        return ContainingBlock.Height == CssConstants.Auto || string.IsNullOrEmpty(ContainingBlock.Height)
+            || IsIntrinsicSizingHeightKeyword(ContainingBlock.Height)
+            || ContainingBlock.HeightPercentageResolvesToAuto();
     }
 
     /// <summary>

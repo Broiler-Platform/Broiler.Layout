@@ -114,6 +114,30 @@ public sealed class BlockLevelImageHorizontalTests
     }
 
     /// <summary>
+    /// A <c>stretch</c> height fills the 200px of the container (see <see cref="StretchSizeTests"/>). A
+    /// block's margins take something off it only where the container has padding or a border to keep them
+    /// from its own, and a block-level image is a block there, though it is laid out inline in an anonymous
+    /// one. An inline image leaves out its 10px at both ends.
+    /// </summary>
+    [Theory]
+    [InlineData(CssConstants.Block, "0", 400, 200)]
+    [InlineData(CssConstants.Block, "1px", 380, 190)]
+    [InlineData(CssConstants.Inline, "0", 360, 180)]
+    public void A_Block_Level_Image_Stretches_As_A_Block(string display, string paddingTop, double width, double height)
+    {
+        var (_, image) = Lay(container => (container.Height, container.PaddingTop) = ("200px", paddingTop), image =>
+        {
+            image.Display = display;
+            image.Height = "stretch";
+            image.MarginTop = image.MarginBottom = "10px";
+        });
+
+        var word = Assert.Single(image.Words);
+        Assert.Equal(width, word.Width, 1);
+        Assert.Equal(height, word.Height, 1);
+    }
+
+    /// <summary>
     /// An image that is a column flex item with <c>margin: 0 auto</c> is centred on the column, at
     /// 10, as CSS Flexbox §8.1 centres an item with <c>auto</c> margins. The fix-up does not stretch
     /// such an image, and it was at 0 in the stretched item wrapping it.
