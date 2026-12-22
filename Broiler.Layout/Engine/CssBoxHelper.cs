@@ -575,6 +575,18 @@ internal static class CssBoxHelper
                     min = Math.Max(min, childMin);
                     HoldToCellWidth(childBox, lineBeforeChild, Math.Max(0, childMin - paddingSum), ref maxSum);
                 }
+                else if (childBox.HasWidthLimits)
+                {
+                    // Its limits hold the child itself, so it is measured by itself, from where it starts on
+                    // a line of its own, before it counts on this one (see CssBox.HoldContribution).
+                    double lineStart = marginSum + paddingSum, pathStart = lineStart - childRowMarginBase;
+                    double childMin = 0, childSum = lineStart;
+                    GetMinMaxSumWordsOnLine(childBox, ref childMin, ref childSum, ref paddingSum, ref marginSum, ref lineHoldsContent, null, childRowMarginBase);
+
+                    double childWidth = childBox.HoldContribution(childSum - lineStart);
+                    maxSum = StartsNewMaxContentLine(childBox) ? Math.Max(maxSum, lineStart + childWidth) : maxSum + childWidth;
+                    min = Math.Max(min, pathStart + childBox.HoldContribution(childMin - pathStart));
+                }
                 else
                 {
                     GetMinMaxSumWordsOnLine(childBox, ref min, ref maxSum, ref paddingSum, ref marginSum, ref lineHoldsContent, null, childRowMarginBase);
@@ -644,7 +656,7 @@ internal static class CssBoxHelper
     /// <c>&lt;textarea&gt;</c>, the form controls that the default style gives a placeholder
     /// minimum width (see <see cref="AtomicInlineMinWidth"/>).
     /// </summary>
-    private static bool IsFormControlWithDefaultMinWidth(CssBox box)
+    internal static bool IsFormControlWithDefaultMinWidth(CssBox box)
     {
         string? name = box.HtmlTag?.Name;
         return name != null
