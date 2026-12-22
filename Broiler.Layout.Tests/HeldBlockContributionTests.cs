@@ -119,6 +119,31 @@ public sealed class HeldBlockContributionTests
     }
 
     /// <summary>
+    /// The lines of a column that wraps are as wide as the widest item on them, and not as the 100px of the
+    /// column. That item keeps its width, and what it lays out in a column of its own stays 10px apart.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("min-width:150px", 150)]
+    [InlineData("width:150px", 150)]
+    [InlineData("min-width:60px", 60)]
+    [InlineData("width:60px", 60)]
+    public void In_A_Column_That_Wraps_It_Is_As_Wide_As_What_It_Holds(string style, int width)
+    {
+        foreach (string wrap in (string[])["wrap", "wrap-reverse"])
+        {
+            var page = new LayoutTestPage("400px");
+            var column = Styled(page.Block, $"display:flex;flex-direction:column;flex-wrap:{wrap};align-content:flex-start;width:100px");
+            var item = Styled(column, "display:flex;flex-direction:column;row-gap:10px");
+            Styled(item, style + ";height:20px");
+            Styled(item, "height:20px");
+
+            page.Layout();
+            Assert.Equal((wrap, width), (wrap, (int)item.Size.Width));
+            Assert.Equal([(0, width), (30, width)], item.Boxes.Select(box => ((int)box.Location.Y, (int)box.Size.Width)));
+        }
+    }
+
+    /// <summary>
     /// One wider than a grid's column runs out of that, and the grid keeps its columns, 100px and the 300px
     /// left of 400px. It gave them up around content that is wider, for want of its height in a narrower
     /// column, which this has anyway.

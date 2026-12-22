@@ -775,6 +775,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if (useAutomaticMinWidth)
         {
+            // CSS Flexbox §4.5: an item that scrolls has an automatic minimum of zero. A pane with
+            // `flex: 1; overflow: auto` was as wide as the widest thing in it.
+            if (!IsVisibleOverflow(child.Overflow))
+                return Math.Max(0, borderBoxWidth);
+
             // CSS Flexbox §4.5 automatic minimum size. The content-based minimum is the *content
             // size suggestion* — the item's min-content size — and, when the item has a definite
             // specified main size, no larger than that *specified size suggestion* either.
@@ -788,6 +793,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // which is the suggestion §4.5 actually asks for. `min-width: 0` was the workaround
             // that worked, because it takes the branch below instead of this one.
             child.GetContentMinMaxWidth(out double contentSuggestion, out _);
+
+            // A grid whose columns have fixed minimums is no wider than those at the least, and what it
+            // holds runs out of them. The measurement above takes the grid's items for blocks.
+            if (child.TryComputeGridIntrinsicContentWidth(useMax: false, out double columns))
+            {
+                contentSuggestion = columns
+                    + child.ActualBorderLeftWidth + child.ActualBorderRightWidth
+                    + child.ActualPaddingLeft + child.ActualPaddingRight;
+            }
 
             // §4.5 *content size suggestion*: the item's min-content main size. For a replaced item
             // that is its NATURAL inline size — the bitmap's width — not the width the author
@@ -1996,16 +2010,23 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// CSS Flexbox §9.4 step 11 on the axis a column container crosses: whether an item's
-    /// <c>auto</c> cross size should be stretched to its line, or narrowed to it where what the item
-    /// holds is wider and runs out of it.
+    /// <c>auto</c> cross size should be stretched to its line.
     /// </summary>
+    /// <remarks>
+    /// The one line of a container that does not wrap is as wide as the container, whatever is in it
+    /// (step 15), and so is an item stretched across it, whose content overflows it where that is
+    /// wider. Line layout makes an item no narrower than its content, and it stayed that wide. In a
+    /// container with vertical text it still does: its width is not the one its items are laid out in.
+    /// </remarks>
     private bool ShouldStretchFlexColumnItemAcrossLine(CssBox child, double lineCrossSize)
     {
         if (!IsStretchedAcrossFlexColumn(child))
             return false;
 
-        double outerWidth = child.Size.Width + child.ActualMarginLeft + child.ActualMarginRight;
-        return Math.Abs(lineCrossSize - outerWidth) > 0.5;
+        double room = lineCrossSize - child.Size.Width - child.ActualMarginLeft - child.ActualMarginRight;
+        bool narrows = FlexWrap is not ("wrap" or "wrap-reverse") && !IsVerticalWritingMode(WritingMode);
+
+        return room > 0.5 || (narrows && room < -0.5);
     }
 
     /// <summary>
@@ -2508,28 +2529,21 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     /// <remarks>
     /// These are the conditions that pass stretches an item on, asked as soon as the item has its
-    /// shrink-to-fit width: it resolves to <c>stretch</c>, its width is <c>auto</c>, neither side
-    /// margin is <c>auto</c>, and its margin box is narrower than this container's content box, or
-    /// wider for what it holds, by more than half a pixel. The two have to agree: an item this
-    /// answers yes for has its own column passes left to that layout.
+    /// shrink-to-fit width (<see cref="ShouldStretchFlexColumnItemAcrossLine"/>). The two have to
+    /// agree: an item this answers yes for has its own column passes left to that layout. Of a
+    /// container that wraps nothing can be said yet: its lines are as wide as what is in them, and
+    /// an item that is the widest on its line is not stretched. A column that was had no row gaps.
     /// </remarks>
     internal bool WillStretchColumnItem(CssBox item)
     {
-        if (!IsColumnFlexContainer() || !IsInFlowFlexItem(item) || ResolveFlexItemAlignment(item) != "stretch")
-            return false;
-
-        if (!string.IsNullOrEmpty(item.Width) && item.Width != CssConstants.Auto)
-            return false;
-
-        if (item.IsSpecifiedMarginLeftAuto || item.IsSpecifiedMarginRightAuto)
+        if (!IsColumnFlexContainer() || FlexWrap is "wrap" or "wrap-reverse" || !IsInFlowFlexItem(item))
             return false;
 
         double contentWidth = Math.Max(0, Size.Width
             - ActualBorderLeftWidth - ActualBorderRightWidth
             - ActualPaddingLeft - ActualPaddingRight);
 
-        return contentWidth > 0
-            && Math.Abs(contentWidth - (item.Size.Width + item.ActualMarginLeft + item.ActualMarginRight)) > 0.5;
+        return contentWidth > 0 && ShouldStretchFlexColumnItemAcrossLine(item, contentWidth);
     }
 
     /// <summary>
