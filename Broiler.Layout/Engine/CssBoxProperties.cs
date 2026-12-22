@@ -1448,6 +1448,7 @@ internal abstract partial class CssBoxProperties
     public string WordBreak { get; set; } = "normal";
     public string OverflowWrap { get; set; } = "normal";
     public string LineBreak { get; set; } = "auto";
+    public string TextOrientation { get; set; } = "mixed";
     public string Opacity { get; set; } = "1";
     public string ZIndex { get; set; } = CssConstants.Auto;
 
@@ -2458,8 +2459,9 @@ internal abstract partial class CssBoxProperties
             string logical = isWidth ? InlineSize : BlockSize;
             if (HasExplicitSize(logical))
                 return logical;
-            string swappedPhysical = isWidth ? _height : _width;
-            return HasExplicitSize(swappedPhysical) ? swappedPhysical : explicitPhysicalValue;
+
+            // Also where that is auto: a box with a height alone is as wide as its lines need, not as wide as it is high.
+            return isWidth ? _height : _width;
         }
 
         if (HasExplicitSize(explicitPhysicalValue))
@@ -3415,6 +3417,7 @@ internal abstract partial class CssBoxProperties
         LineBreak = p.LineBreak;
         Direction = p.Direction;
         WritingMode = p.WritingMode;
+        TextOrientation = p.TextOrientation;
         TextShadow = p.TextShadow;
         // CSS Overflow 4 §4: block-ellipsis is inherited, so the string a clamp
         // places is the one in force at the clamped container. -webkit-box-orient

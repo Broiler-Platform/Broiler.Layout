@@ -36,6 +36,12 @@ internal sealed class LayoutTestPage
 
     internal CssBox Block { get; }
 
+    /// <summary>The size of the view, 1024×768px unless this is set.</summary>
+    internal SizeF View { set => _environment.ViewportSize = value; }
+
+    /// <summary>Where the font draws a text (<see cref="ILayoutEnvironment.MeasureInk"/>), which it cannot tell unless this is set.</summary>
+    internal Func<string, RectangleF> Ink { set => _environment.Ink = value; }
+
     /// <summary>A block in <paramref name="parent"/>, after what it holds.</summary>
     internal static CssBox Box(CssBox parent, Action<CssBox>? style = null)
     {
@@ -91,8 +97,11 @@ internal sealed class LayoutTestPage
 
         internal List<string> Errors { get; } = [];
 
+        internal Func<string, RectangleF> Ink { get; set; } = static _ => RectangleF.Empty;
+
         public ILayoutFont GetFont(string family, double size, LayoutFontStyle style, string? fontFeatures = null) => TheFont;
         public SizeF MeasureText(ILayoutFont font, string text) => new(8 * text.Length, 16);
+        public RectangleF MeasureInk(ILayoutFont font, string text) => Ink(text);
         public double GetWhitespaceWidth(ILayoutFont font) => 8;
 
         public void MeasureText(ILayoutFont font, string text, double maxWidth, out int charFit, out double charFitWidth)
@@ -101,7 +110,7 @@ internal sealed class LayoutTestPage
             charFitWidth = 8 * charFit;
         }
 
-        public SizeF ViewportSize => new(1024, 768);
+        public SizeF ViewportSize { get; set; } = new(1024, 768);
         public SizeF PageSize => ViewportSize;
         public PointF RootLocation => PointF.Empty;
         public SizeF ActualSize { get; set; }

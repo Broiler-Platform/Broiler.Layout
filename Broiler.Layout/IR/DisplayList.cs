@@ -92,8 +92,8 @@ public sealed class DrawTextItem : DisplayItem
     public bool IsRtl { get; init; }
 
     /// <summary>
-    /// PROTOTYPE (vertical writing-mode flow): clockwise glyph rotation in
-    /// degrees (Stage 2).  0 = upright.
+    /// How far the run is turned to the right, in degrees, about the middle of the square at <see cref="Origin"/> that is
+    /// as wide as its font is high. 0 for upright text.
     /// </summary>
     public float GlyphRotationDeg { get; init; }
 
