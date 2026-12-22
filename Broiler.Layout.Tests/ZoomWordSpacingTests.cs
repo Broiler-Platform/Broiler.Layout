@@ -8,10 +8,10 @@ namespace Broiler.Layout.Tests;
 /// <summary>
 /// Pins the native CSS <c>zoom</c> behaviour of <c>word-spacing</c> (increment 5's bounded text-measurement
 /// follow-up). <c>word-spacing</c> is a used length that feeds the per-word-gap advance
-/// (<see cref="CssBoxProperties.ActualWordSpacing"/>, built from <c>CssUtils.WhiteSpace</c> +
-/// <c>MeasureWordSpacing</c>), so it scales by the box's <see cref="CssBoxProperties.EffectiveZoom"/> — the
-/// whitespace-glyph part already rides the zoomed font. Both contributing terms route through
-/// <c>ApplyZoomToLength</c>, so the whole value scales proportionally, and is byte-identical while
+/// (<see cref="CssBoxProperties.ActualWordSpacing"/>, built in <c>MeasureWordSpacing</c>), so it scales by
+/// the box's <see cref="CssBoxProperties.EffectiveZoom"/> — the whitespace-glyph part already rides the
+/// zoomed font. The length routes through <c>ApplyZoomToLength</c>, so the whole value scales
+/// proportionally, and is byte-identical while
 /// <see cref="NativeZoom"/> is off. (<c>letter-spacing</c> is not laid out by the engine at all, so there is
 /// nothing to scale for it.)
 /// </summary>

@@ -10,17 +10,6 @@ internal static partial class CssUtils
 {
     private static readonly Regex LengthAttrFunctionPattern = LengthAttrRegex();
 
-    public static double WhiteSpace(ILayoutEnvironment g, CssBoxProperties box)
-    {
-        double w = g.GetWhitespaceWidth(box.ActualFont);
-
-        if (!(string.IsNullOrEmpty(box.WordSpacing) || box.WordSpacing == CssConstants.Normal))
-            // word-spacing is a used length: scale by the box's zoom (inert while NativeZoom is off).
-            w += box.ApplyZoomToLength(box.WordSpacing, CssLengthParser.ParseLength(box.WordSpacing, 0, box.GetEmHeight(), true));
-
-        return w;
-    }
-
     public static string? GetPropertyValue(CssBox cssBox, string propName)
     {
         return propName switch
