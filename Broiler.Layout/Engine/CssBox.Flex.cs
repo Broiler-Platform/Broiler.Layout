@@ -67,7 +67,69 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         public double CrossSize { get; set; }
     }
 
+    /// <summary>
+    /// The main or the cross axis of a flex container, along or across its content box:
+    /// <paramref name="Length"/> long from <paramref name="Near"/>, its left or its top edge. The far
+    /// edge is the right or the bottom one.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The alignment keywords name an axis' ends in two ways (CSS Box Alignment 3 §4.1).
+    /// <c>start</c> and <c>end</c> go by the text: across the page, right-to-left text starts at the
+    /// right. <c>flex-start</c> and <c>flex-end</c> go by the flex layout, whose main-start and
+    /// cross-start the items and the lines are laid out from (CSS Flexbox §5.1, §5.2). Those are the
+    /// text's ends, too, unless <c>row-reverse</c>, <c>column-reverse</c> or <c>wrap-reverse</c>
+    /// swaps them.
+    /// </para>
+    /// <para>
+    /// The direction of the text used to go unread, and <c>row-reverse</c> packed the items to the
+    /// other end without turning their order round: two items in a right-to-left row stood at its
+    /// left end, the first left of the second, and those of a <c>row-reverse</c> one at its right
+    /// end, in the same order. Browsers put the first at the right end in both.
+    /// </para>
+    /// </remarks>
+    /// <param name="StartIsFar">Whether the text starts at the far edge.</param>
+    /// <param name="Reversed">Whether the items, or the lines, are laid out against the text.</param>
+    private readonly record struct FlexAxis(double Near, double Length, bool StartIsFar, bool Reversed)
+    {
+        /// <summary>Whether main-start, or cross-start, is the far edge.</summary>
+        public bool FlexStartIsFar => StartIsFar != Reversed;
+
+        /// <summary>
+        /// The near edge of what is <paramref name="size"/> long and begins <paramref name="offset"/>
+        /// from main-start or cross-start.
+        /// </summary>
+        public double NearEdge(double offset, double size) =>
+            FlexStartIsFar ? Near + Length - offset - size : Near + offset;
+    }
+
     private bool IsFlexContainer() => Display is "flex" or "inline-flex";
+
+    /// <summary>
+    /// The item whose baseline this flex container's is (CSS Flexbox §8.5): on the line nearest the
+    /// start of its text, or of the page, the item nearest that start. Null when that is its first
+    /// item (<see cref="CssLayoutEngine.FirstFlexOrGridItem"/>), or before it was laid out.
+    /// </summary>
+    /// <remarks>
+    /// The items of a <c>row-reverse</c> container run against its text, so it is the last on their
+    /// line, and the lines of a <c>wrap-reverse</c> one against the page, so it is on the last. An
+    /// <c>inline-flex</c> container with <c>row-reverse</c> and a 2px and then a 12px item stands on
+    /// the bottom of the 12px one, as browsers have it.
+    /// </remarks>
+    internal CssBox? FlexBaselineItem { get; private set; }
+
+    /// <summary>
+    /// Whether this box is a flex item: a child of a flex container, and not out of its flow
+    /// (CSS Flexbox §4).
+    /// </summary>
+    private bool IsFlexItem() => ParentBox is { } parent && parent.IsFlexContainer() && IsInFlowFlexItem(this);
+
+    /// <summary>
+    /// Whether this box's text runs from right to left, and with it its inline axis (CSS Writing
+    /// Modes 4 §2.1).
+    /// </summary>
+    private bool IsRightToLeft() =>
+        string.Equals(Direction?.Trim(), CssConstants.Rtl, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// CSS Flexbox §5.4 / CSS Display §3: reorders this container's children into <em>order-modified
@@ -264,8 +326,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             item.TargetOuterWidth = item.HypotheticalOuterWidth;
 
+            // §9.3 step 5, with a gap between each two items (CSS Box Alignment 3 §8.1), and not only
+            // before this one: with the others left out, nine of ten 30px items 20px apart went on a
+            // 300px line, where browsers put six.
             double candidateWidth = currentLine.HypotheticalOuterWidth + item.HypotheticalOuterWidth
-                + (currentLine.Items.Count > 0 ? columnGap : 0);
+                + currentLine.Items.Count * columnGap;
 
             if (wrap && currentLine.Items.Count > 0 && candidateWidth > contentWidth + 0.5)
             {
@@ -279,8 +344,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if (currentLine.Items.Count > 0 || lines.Count == 0)
             lines.Add(currentLine);
-
-        bool reverse = FlexDirection?.Trim().Equals("row-reverse", StringComparison.OrdinalIgnoreCase) == true;
 
         foreach (var line in lines)
         {
@@ -297,66 +360,65 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             }
         }
 
-        ResolveFlexRowLineCrossSizes(lines, wrap, definiteContentHeight, rowGap, out double linesStart, out double lineGap);
+        var mainAxis = FlexRowMainAxis(contentWidth);
+        var crossAxis = ResolveFlexRowLineCrossSizes(
+            lines, wrap, definiteContentHeight, contentTop, rowGap, out double lineOffset, out double lineGap);
 
-        double cursorY = contentTop + linesStart;
+        var startLine = lines[crossAxis.Reversed ? ^1 : 0].Items;
+        FlexBaselineItem = startLine.Count > 0 ? startLine[mainAxis.Reversed ? ^1 : 0].Box : null;
+
         double contentExtent = 0;
 
         foreach (var line in lines)
         {
             StretchFlexLineItems(line);
 
+            double lineTop = crossAxis.NearEdge(lineOffset, line.CrossSize);
             double usedWidth = 0;
+            int autoMargins = 0;
 
             foreach (var item in line.Items)
+            {
                 usedWidth += item.TargetOuterWidth;
+                autoMargins += (item.Box.IsSpecifiedMarginLeftAuto ? 1 : 0) + (item.Box.IsSpecifiedMarginRightAuto ? 1 : 0);
+            }
 
             int itemCount = line.Items.Count;
             double freeSpace = contentWidth - usedWidth - Math.Max(0, itemCount - 1) * columnGap;
 
-            if (freeSpace < 0)
-                freeSpace = 0;
+            // §9.5 step 12: auto margins share the free space the items have left, and justify-content
+            // has none to hand out then. They counted as nothing: `margin-left: auto` on the last item
+            // of a row, the usual way to push it to the end, left it beside the one before.
+            double autoMargin = 0;
 
-            ResolveJustifyContent(itemCount, freeSpace, columnGap, out double lineOffset, out double itemGap);
-
-            double cursorX = contentLeft + lineOffset;
-
-            if (reverse)
-                cursorX = contentLeft + contentWidth - lineOffset;
-
-            for (int i = 0; i < itemCount; i++)
+            if (autoMargins > 0 && freeSpace > 0)
             {
-                int itemIndex = reverse ? itemCount - i - 1 : i;
-                var item = line.Items[itemIndex];
+                autoMargin = freeSpace / autoMargins;
+                freeSpace = 0;
+            }
+
+            ResolveJustifyContent(itemCount, freeSpace, columnGap, mainAxis, out double itemOffset, out double itemGap);
+
+            // In order from main-start, wherever that is.
+            foreach (var item in line.Items)
+            {
                 var child = item.Box;
 
-                double marginBoxWidth = item.TargetOuterWidth;
-                double borderBoxWidth = Math.Max(0, marginBoxWidth
+                double borderBoxWidth = Math.Max(0, item.TargetOuterWidth
                     - child.ActualMarginLeft - child.ActualMarginRight);
-                double itemLeft = reverse
-                    ? cursorX - marginBoxWidth + child.ActualMarginLeft
-                    : cursorX + child.ActualMarginLeft;
+                double marginLeft = child.ActualMarginLeft + (child.IsSpecifiedMarginLeftAuto ? autoMargin : 0);
+                double marginRight = child.ActualMarginRight + (child.IsSpecifiedMarginRightAuto ? autoMargin : 0);
+                double marginBoxWidth = marginLeft + borderBoxWidth + marginRight;
+                double itemLeft = mainAxis.NearEdge(itemOffset, marginBoxWidth) + marginLeft;
 
-                double crossOffset = ResolveFlexCrossOffset(child, line.CrossSize);
-                double itemTop = cursorY + crossOffset + child.ActualMarginTop;
+                double crossOffset = ResolveFlexCrossOffset(
+                    child, line.CrossSize - GetFlexItemOuterHeight(child), crossAxis, selfStartIsFar: false,
+                    child.IsSpecifiedMarginTopAuto, child.IsSpecifiedMarginBottomAuto);
+                double itemTop = lineTop + crossOffset + child.ActualMarginTop;
 
-                // CSS2.1 §9.4.3: a relatively positioned item takes up the room the flex layout
-                // gives it and is then shifted by its offset, as its own layout shifted it. Moved
-                // to its place from where that layout left it, it lost the offset.
-                var (relativeX, relativeY) = child.RelativePositionOffset();
-                double dx = itemLeft + relativeX - child.Location.X;
-                double dy = itemTop + relativeY - child.Location.Y;
+                MoveFlexItemTo(child, itemLeft, itemTop);
 
-                if (Math.Abs(dx) > 0.1)
-                    child.OffsetLeft(dx);
-
-                if (Math.Abs(dy) > 0.1)
-                    child.OffsetTop(dy);
-
-                if (reverse)
-                    cursorX -= marginBoxWidth + itemGap;
-                else
-                    cursorX += marginBoxWidth + itemGap;
+                itemOffset += marginBoxWidth + itemGap;
 
                 // The temporary width is restored after child layout; keep
                 // the used border-box width in Size for painting/layout dumps.
@@ -364,7 +426,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     child.Size = new SizeF((float)borderBoxWidth, child.Size.Height);
             }
 
-            cursorY += line.CrossSize + lineGap;
+            lineOffset += line.CrossSize + lineGap;
             contentExtent += line.CrossSize + rowGap;
         }
 
@@ -381,9 +443,46 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
+    /// A row flex container's main axis: across its content box as its text runs, from the right in
+    /// right-to-left text, or against it under <c>row-reverse</c> (CSS Flexbox §5.1).
+    /// </summary>
+    private FlexAxis FlexRowMainAxis(double contentWidth) =>
+        new(ClientLeft, contentWidth, IsRightToLeft(), Reversed:
+            string.Equals(FlexDirection?.Trim(), "row-reverse", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Moves a flex item to where the flex layout places its border box, from where the item's own
+    /// layout left it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// CSS2.1 §9.4.3: a relatively positioned item takes up the room the flex layout gives it and is
+    /// then shifted by its offset, as its own layout shifted it. Moved to its place from where that
+    /// layout left it, it lost the offset.
+    /// </para>
+    /// <para>
+    /// The item takes what it holds with it, except a box that is positioned against something
+    /// outside the item (see <see cref="OffsetLeftInFlow"/>): a menu with <c>left: 0</c> in the
+    /// first item of a right-to-left bar, positioned against the bar, stays at the bar's left.
+    /// </para>
+    /// </remarks>
+    private static void MoveFlexItemTo(CssBox child, double left, double top)
+    {
+        var (relativeX, relativeY) = child.RelativePositionOffset();
+        double dx = left + relativeX - child.Location.X;
+        double dy = top + relativeY - child.Location.Y;
+
+        if (Math.Abs(dx) > 0.1)
+            child.OffsetLeftInFlow(dx);
+
+        if (Math.Abs(dy) > 0.1)
+            child.OffsetTopInFlow(dy);
+    }
+
+    /// <summary>
     /// CSS Flexbox §4.1: an absolutely-positioned child of a flex container takes no part in
-    /// flex layout, but it is still laid out — and painted — with the container's content-box
-    /// start corner as its static position.
+    /// flex layout, but it is still laid out — and painted — at a static position the container
+    /// gives it (<see cref="OutOfFlowFlexChildLeft"/>).
     /// </summary>
     /// <remarks>
     /// This path replaces the ordinary block-flow child loop wholesale, and that loop is what
@@ -406,16 +505,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             child.PerformLayout(g);
 
             // §4.1 again, for the axes no inset pinned: the static position is where the child
-            // would sit "as if it were the sole flex item", which is the container's content-box
-            // start corner. PerformLayout derives a *block container's* static position instead —
-            // the in-flow advance past the preceding sibling — so without this an all-`auto`
-            // child of a flex container holding one 10px-tall item landed 10px too low.
+            // would sit "as if it were the sole flex item", at the content box's top and where
+            // justify-content puts a lone item along it. PerformLayout starts the child from there
+            // (ComputeStaticAndFloatPosition), but can give it another width after that, a table for
+            // one, and moves it down by its align-self as it would a block container's child.
             bool hasLeft = IsSpecifiedInset(child.Left), hasRight = IsSpecifiedInset(child.Right);
             bool hasTop = IsSpecifiedInset(child.Top), hasBottom = IsSpecifiedInset(child.Bottom);
 
             if (!hasLeft && !hasRight)
             {
-                double dx = contentLeft + child.ActualMarginLeft - child.Location.X;
+                double dx = OutOfFlowFlexChildLeft(child) - child.Location.X;
                 if (Math.Abs(dx) > 0.1)
                     child.OffsetLeft(dx);
             }
@@ -427,6 +526,48 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     child.OffsetTop(dy);
             }
         }
+    }
+
+    /// <summary>
+    /// CSS Flexbox §4.1: the left edge of an out-of-flow child of this flex container at its static
+    /// position, which is where it would sit if it were the container's only item: along a row where
+    /// <c>justify-content</c> would put it, and across a column where its alignment would. Its
+    /// <c>auto</c> margins count as nothing.
+    /// </summary>
+    /// <remarks>
+    /// It was the content box's left edge, where a lone item of a left-to-right container stands
+    /// unless it is aligned. In a right-to-left one it stands at the right edge.
+    /// </remarks>
+    private double OutOfFlowFlexChildLeft(CssBox child)
+    {
+        // The rotation of vertical text leaves an out-of-flow box where it is on the page
+        // (TransformVerticalSubtree), so the axes of the layout before it are not the box's.
+        if (IsVerticalWritingMode(WritingMode))
+            return ClientLeft + child.ActualMarginLeft;
+
+        double contentWidth = Math.Max(0, Size.Width
+            - ActualBorderLeftWidth - ActualBorderRightWidth
+            - ActualPaddingLeft - ActualPaddingRight);
+        double outerWidth = child.Size.Width + child.ActualMarginLeft + child.ActualMarginRight;
+
+        if (IsRowFlexContainer())
+        {
+            var mainAxis = FlexRowMainAxis(contentWidth);
+            var (align, safe) = ParseJustifyContent(mainAxis);
+
+            // These centre a lone item, and one in the flow only as long as it does not overflow the
+            // start. Browsers do not ask that of a static position.
+            if (align is "space-around" or "space-evenly")
+                align = "center";
+
+            ResolveContentDistribution(
+                align, safe, 1, contentWidth - outerWidth, 0, mainAxis, out double offset, out _);
+            return mainAxis.NearEdge(offset, outerWidth) + child.ActualMarginLeft;
+        }
+
+        return ClientLeft + child.ActualMarginLeft + ResolveFlexCrossOffset(
+            child, contentWidth - outerWidth, FlexColumnCrossAxis(contentWidth), child.IsRightToLeft(),
+            nearMarginAuto: false, farMarginAuto: false);
     }
 
     private static bool IsSpecifiedInset(string value) =>
@@ -936,10 +1077,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </remarks>
     internal void FinishFlexColumnLayout(ILayoutEnvironment g)
     {
+        FlexBaselineItem = null;
+
         if (!PerformFlexColumnLineLayout(g))
         {
-            bool stretchChangedHeights = ApplyFlexColumnInlineAxisAlignment(g);
+            bool stretchChangedHeights = StretchFlexColumnItems(g);
             ApplyFlexColumnMainAxisSizing(g, stretchChangedHeights);
+            AlignFlexColumnItems();
         }
     }
 
@@ -980,7 +1124,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </para>
     /// <para>
     /// The stack is rebuilt, too, when <paramref name="itemHeightsChanged"/> says the cross-axis
-    /// stretch changed an item's height (see <see cref="ApplyFlexColumnInlineAxisAlignment"/>).
+    /// stretch changed an item's height (see <see cref="StretchFlexColumnItems"/>).
     /// Line layout stacked the items at the heights they had before it, and nothing moved the
     /// items after a taller one or grew the container around it, so they overlapped: an image a
     /// 320px column stretches is 0px tall while the column stacks it and 160px once stretched, and
@@ -1019,11 +1163,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (items.Count == 0)
             return;
 
+        double contentWidth = Math.Max(0, Size.Width
+            - ActualBorderLeftWidth - ActualBorderRightWidth
+            - ActualPaddingLeft - ActualPaddingRight);
         double rowGap = ResolveFlexGap(RowGap, mainSize ?? 0);
         double[]? targets = null;
 
         bool flexes = mainSize is { } definiteMainSize
-            && ResolveFlexColumnMainSizes(g, items, definiteMainSize, rowGap, out targets);
+            && ResolveFlexColumnMainSizes(g, items, definiteMainSize, definiteMainSize, rowGap, out targets);
 
         if (!flexes && !itemHeightsChanged && (rowGap <= 0 || items.Count < 2))
             return;
@@ -1037,7 +1184,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             if (flexes && Math.Abs(targets![i] - GetFlexItemOuterHeight(child)) > 0.5)
             {
-                LayoutFlexItemAtTargetHeight(g, child, Math.Max(0, targets[i]));
+                LayoutFlexItemAtTargetSize(
+                    g, child, StretchedOuterWidth(child, contentWidth), Math.Max(0, targets[i]));
                 moved = true;
             }
 
@@ -1054,7 +1202,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             if (Math.Abs(dy) > 0.1)
             {
-                child.OffsetTop(dy);
+                child.OffsetTopInFlow(dy);
                 moved = true;
             }
 
@@ -1124,8 +1272,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// browsers give 90, 30 and 30.
     /// </para>
     /// </remarks>
+    /// <param name="mainSize">The height the items share.</param>
+    /// <param name="percentageBase">The container's height, which percentages refer to, or null where it
+    /// has none of its own and <paramref name="mainSize"/> is only what the items come to.</param>
     private bool ResolveFlexColumnMainSizes(
-        ILayoutEnvironment g, List<CssBox> items, double mainSize, double rowGap, out double[] targets)
+        ILayoutEnvironment g, List<CssBox> items, double mainSize, double? percentageBase, double rowGap,
+        out double[] targets)
     {
         int count = items.Count;
         targets = new double[count];
@@ -1150,9 +1302,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         for (int i = 0; i < count; i++)
         {
-            flexBases[i] = ResolveFlexItemBaseOuterHeight(items[i], mainSize);
+            flexBases[i] = ResolveFlexItemBaseOuterHeight(g, items[i], percentageBase, ref contentHeights[i]);
             hypothetical[i] = ClampFlexColumnItemOuterHeight(
-                g, items[i], flexBases[i], mainSize, ref contentHeights[i]);
+                g, items[i], flexBases[i], percentageBase, ref contentHeights[i]);
 
             targets[i] = hypothetical[i];
             usedOuterHeight += hypothetical[i];
@@ -1229,7 +1381,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     double target = flexBases[i] + remaining * (weights[i] / weightTotal);
 
                     targets[i] = ClampFlexColumnItemOuterHeight(
-                        g, items[i], target, mainSize, ref contentHeights[i]);
+                        g, items[i], target, percentageBase, ref contentHeights[i]);
                     violations[i] = targets[i] - target;
                     totalViolation += violations[i];
                 }
@@ -1268,12 +1420,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// is the currency §9.7 distributes free space in.
     /// </summary>
     private static double ClampFlexColumnItemOuterHeight(
-        ILayoutEnvironment g, CssBox child, double outerHeight, double containerContentHeight,
+        ILayoutEnvironment g, CssBox child, double outerHeight, double? percentageBase,
         ref double? contentHeight)
     {
         double marginHeight = child.ActualMarginTop + child.ActualMarginBottom;
         double borderBoxHeight = ClampFlexColumnItemBorderBoxHeight(
-            g, child, Math.Max(0, outerHeight - marginHeight), containerContentHeight, ref contentHeight);
+            g, child, Math.Max(0, outerHeight - marginHeight), percentageBase, ref contentHeight);
 
         return borderBoxHeight + marginHeight;
     }
@@ -1283,11 +1435,24 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <c>flex-basis</c> when it names a length, the item's own definite <c>height</c> when it does
     /// not, and the block size its content produced when neither does.
     /// </summary>
-    private static double ResolveFlexItemBaseOuterHeight(CssBox child, double containerContentHeight)
+    /// <remarks>
+    /// A percentage of a container whose height comes from its items is <c>content</c> (CSS Flexbox
+    /// §7.2.3). In a <c>column-reverse</c> it was taken of what the items came to: with
+    /// <c>flex: 0 0 100%</c>, as the full-width columns of a grid framework have it, each of two
+    /// items was as tall as both.
+    /// </remarks>
+    private static double ResolveFlexItemBaseOuterHeight(
+        ILayoutEnvironment g, CssBox child, double? percentageBase, ref double? contentHeight)
     {
         double marginHeight = child.ActualMarginTop + child.ActualMarginBottom;
         double borderBoxHeight;
         string? basis = child.UsedFlexBasis(isWidth: false);
+
+        if (IsPercentageOfNothing(basis, percentageBase))
+        {
+            contentHeight ??= MeasureFlexColumnItemContentBorderBoxHeight(g, child);
+            return contentHeight.Value + marginHeight;
+        }
 
         if (!string.IsNullOrEmpty(basis)
             && !basis.Equals("auto", StringComparison.OrdinalIgnoreCase)
@@ -1295,7 +1460,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             && !IsIntrinsicSizingHeightKeyword(basis))
         {
             borderBoxHeight = child.ResolveSpecifiedHeightToBorderBox(
-                ParseFlexLengthOrZero(child, basis, containerContentHeight));
+                ParseFlexLengthOrZero(child, basis, percentageBase ?? 0));
         }
         else if (!string.IsNullOrEmpty(child.Height)
             && child.Height != CssConstants.Auto
@@ -1303,7 +1468,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             && !child.HeightPercentageResolvesToAuto())
         {
             borderBoxHeight = child.ResolveSpecifiedHeightToBorderBox(
-                ParseFlexLengthOrZero(child, child.Height, containerContentHeight));
+                ParseFlexLengthOrZero(child, child.Height, percentageBase ?? 0));
         }
         else
         {
@@ -1314,6 +1479,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         return Math.Max(0, borderBoxHeight) + marginHeight;
     }
+
+    /// <summary>
+    /// Whether <paramref name="size"/> is a percentage, or a function of one, of a height the container
+    /// does not have.
+    /// </summary>
+    private static bool IsPercentageOfNothing(string? size, double? percentageBase) =>
+        percentageBase is null && size is not null && size.Contains('%');
 
     /// <summary>
     /// CSS Flexbox §4.5 and §9.7 step 4 in the block axis: clamps an item's target border-box
@@ -1344,8 +1516,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// item takes (base size, then distributed target), because taking it re-lays the item out.
     /// </para>
     /// </remarks>
+    /// <param name="percentageBase">The container's height, or null where it has none of its own: a
+    /// <c>min-height</c> or <c>max-height</c> in percent is no limit then (CSS2.1 §10.7).</param>
     private static double ClampFlexColumnItemBorderBoxHeight(
-        ILayoutEnvironment g, CssBox child, double borderBoxHeight, double containerContentHeight,
+        ILayoutEnvironment g, CssBox child, double borderBoxHeight, double? percentageBase,
         ref double? contentHeight)
     {
         double? measured = contentHeight;
@@ -1355,14 +1529,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // The maximum, which caps the automatic minimum below too.
         double? maxBorderBoxHeight = null;
 
-        if (!string.IsNullOrEmpty(child.MaxHeight) && !child.MaxHeight.Equals("none", StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrEmpty(child.MaxHeight) && !child.MaxHeight.Equals("none", StringComparison.OrdinalIgnoreCase)
+            && !IsPercentageOfNothing(child.MaxHeight, percentageBase))
         {
             // An intrinsic `max-height` is a content measurement, not a length: parsing it as one
             // yields 0 and caps the item at nothing.
             double maxHeight = IsIntrinsicSizingHeightKeyword(child.MaxHeight)
                 ? ContentHeight()
                 : child.ResolveSpecifiedHeightToBorderBox(
-                    ParseFlexLengthOrZero(child, child.MaxHeight, containerContentHeight));
+                    ParseFlexLengthOrZero(child, child.MaxHeight, percentageBase ?? 0));
 
             if (borderBoxHeight > maxHeight)
                 borderBoxHeight = maxHeight;
@@ -1397,7 +1572,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 minBorderBoxHeight = transferred;
             }
 
-            if (TryGetSpecifiedBlockSizeSuggestion(child, containerContentHeight, out double specified)
+            if (TryGetSpecifiedBlockSizeSuggestion(child, percentageBase ?? 0, out double specified)
                 && specified < minBorderBoxHeight)
             {
                 minBorderBoxHeight = specified;
@@ -1414,12 +1589,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 borderBoxHeight = minBorderBoxHeight;
         }
         else if (!string.IsNullOrEmpty(child.MinHeight)
-            && !child.MinHeight.Equals("0", StringComparison.OrdinalIgnoreCase))
+            && !child.MinHeight.Equals("0", StringComparison.OrdinalIgnoreCase)
+            && !IsPercentageOfNothing(child.MinHeight, percentageBase))
         {
             double minHeight = IsIntrinsicSizingHeightKeyword(child.MinHeight)
                 ? ContentHeight()
                 : child.ResolveSpecifiedHeightToBorderBox(
-                    ParseFlexLengthOrZero(child, child.MinHeight, containerContentHeight));
+                    ParseFlexLengthOrZero(child, child.MinHeight, percentageBase ?? 0));
 
             if (borderBoxHeight < minHeight)
                 borderBoxHeight = minHeight;
@@ -1580,8 +1756,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </para>
     /// <para>
     /// Returns <see langword="false"/> — leaving the existing single-line passes to run — for the
-    /// case they already handle: one line in ordinary <c>column</c> order. So this changes nothing
-    /// about a container that does not wrap and does not reverse, which is nearly all of them.
+    /// case they already handle: one line in ordinary <c>column</c> order, as wide as the container.
+    /// So this changes nothing about a container that does not wrap and does not reverse, which is
+    /// nearly all of them. The one line of a container that wraps is as wide as its widest item
+    /// instead where that is wider, or where <c>align-content</c> places the line and does not
+    /// stretch it.
     /// </para>
     /// <para>
     /// Line breaking needs a definite main size to break against (§9.3), so a column container
@@ -1605,10 +1784,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double contentWidth = Math.Max(0, Size.Width
             - ActualBorderLeftWidth - ActualBorderRightWidth
             - ActualPaddingLeft - ActualPaddingRight);
-
-        if (contentWidth <= 0)
-            return false;
-
         var items = new List<CssBox>();
 
         foreach (var child in Boxes)
@@ -1630,18 +1805,20 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         var lines = CollectFlexColumnLines(items, wrap ? definiteMain : null, rowGap);
 
-        if (lines.Count == 1 && !reverse)
+        bool lineFillsContainer = !wrap
+            || (NormalizeBoxAlignment(AlignContent) is "" or "auto" or "normal" or "stretch"
+                && !items.Exists(child =>
+                    child.Size.Width + child.ActualMarginLeft + child.ActualMarginRight > contentWidth));
+
+        if (lines.Count == 1 && !reverse && lineFillsContainer)
             return false;
 
         using var trace = LayoutWorkTrace.Measure(LayoutWorkTrace.Ops.Flex);
 
-        ResolveFlexColumnLineCrossSizes(lines, contentWidth, columnGap, out double lineOffset, out double lineGap);
+        var crossAxis = FlexColumnCrossAxis(contentWidth);
+        ResolveFlexColumnLineCrossSizes(lines, wrap, crossAxis, columnGap, out double lineOffset, out double lineGap);
+        FlexBaselineItem = lines[crossAxis.Reversed ? ^1 : 0].Items[reverse ? ^1 : 0];
 
-        // `wrap-reverse` flips the cross axis, so the first line is placed at the cross-end.
-        if (FlexWrap == "wrap-reverse")
-            lines.Reverse();
-
-        double cursorX = ClientLeft + lineOffset;
         double usedMain = 0;
 
         foreach (var line in lines)
@@ -1651,11 +1828,17 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // and `justify-content`'s free space are measured from.
             double lineMain = definiteMain ?? line.MainSize;
 
-            ResolveFlexColumnLineItemSizes(g, line, lineMain, rowGap);
-            PlaceFlexColumnLineItems(line, lineMain, rowGap, cursorX, reverse);
+            ResolveFlexColumnLineItemSizes(g, line, lineMain, definiteMain, rowGap);
+
+            // A line that is as long as its items is as long as they are now: stretching them can
+            // have changed their heights.
+            lineMain = definiteMain ?? line.MainSize;
+
+            var mainAxis = new FlexAxis(ClientTop, lineMain, StartIsFar: false, reverse);
+            PlaceFlexColumnLineItems(line, rowGap, mainAxis, crossAxis, crossAxis.NearEdge(lineOffset, line.CrossSize));
 
             usedMain = Math.Max(usedMain, Math.Min(lineMain, line.MainSize));
-            cursorX += line.CrossSize + lineGap;
+            lineOffset += line.CrossSize + lineGap;
         }
 
         // This pass owns the container's in-flow content extent now: without this the block flow's
@@ -1664,6 +1847,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         ActualBottom = ClientTop + usedMain + ActualPaddingBottom + ActualBorderBottomWidth;
         return true;
     }
+
+    /// <summary>
+    /// A column flex container's cross axis: across its content box as its text runs, from the
+    /// right in right-to-left text, or against it under <c>wrap-reverse</c> (CSS Flexbox §5.2).
+    /// </summary>
+    private FlexAxis FlexColumnCrossAxis(double contentWidth) =>
+        new(ClientLeft, contentWidth, IsRightToLeft(), Reversed: FlexWrap == "wrap-reverse");
 
     /// <summary>
     /// CSS Flexbox §9.3 step 5: collects the items into flex lines, breaking before an item that
@@ -1703,11 +1893,22 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>
     /// CSS Flexbox §9.4 step 8 and §9.6 step 15/16: sizes each line across the cross (inline) axis
     /// — the widest item's margin box — and then distributes the container's leftover cross space
-    /// per <c>align-content</c>.
+    /// per <c>align-content</c>. The one line of a container that does not wrap is as wide as the
+    /// container, whatever is in it (step 15).
     /// </summary>
     private void ResolveFlexColumnLineCrossSizes(
-        List<FlexColumnLine> lines, double contentWidth, double columnGap, out double lineOffset, out double lineGap)
+        List<FlexColumnLine> lines, bool wrap, FlexAxis crossAxis, double columnGap,
+        out double lineOffset, out double lineGap)
     {
+        lineOffset = 0;
+        lineGap = columnGap;
+
+        if (!wrap)
+        {
+            lines[0].CrossSize = crossAxis.Length;
+            return;
+        }
+
         double usedCross = 0;
 
         foreach (var line in lines)
@@ -1721,18 +1922,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             usedCross += cross;
         }
 
-        double freeCross = contentWidth - usedCross - Math.Max(0, lines.Count - 1) * columnGap;
-        string align = NormalizeBoxAlignment(AlignContent);
+        double freeCross = crossAxis.Length - usedCross - Math.Max(0, lines.Count - 1) * columnGap;
+        var (align, safe) = ParseBoxAlignment(AlignContent);
 
         // `normal` behaves as `stretch` for a flex container, and it is what an unstyled one has.
-        if (align is "" or "auto" or "normal")
-            align = "stretch";
-
-        if (align == "stretch")
+        if (align is "" or "auto" or "normal" or "stretch")
         {
-            lineOffset = 0;
-            lineGap = columnGap;
-
             if (freeCross > 0.5)
             {
                 double share = freeCross / lines.Count;
@@ -1744,7 +1939,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return;
         }
 
-        ResolveContentDistribution(align, lines.Count, Math.Max(0, freeCross), columnGap, out lineOffset, out lineGap);
+        ResolveContentDistribution(
+            align, safe, lines.Count, freeCross, columnGap, crossAxis, out lineOffset, out lineGap);
     }
 
     /// <summary>
@@ -1758,7 +1954,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// the stretch. The main-axis half is <see cref="ResolveFlexColumnMainSizes"/>, shared with the
     /// single-line pass so a wrapped container flexes by the same rules an unwrapped one does.
     /// </remarks>
-    private void ResolveFlexColumnLineItemSizes(ILayoutEnvironment g, FlexColumnLine line, double lineMain, double rowGap)
+    private void ResolveFlexColumnLineItemSizes(
+        ILayoutEnvironment g, FlexColumnLine line, double lineMain, double? definiteMain, double rowGap)
     {
         // The heights block flow gave the items, which is what a re-layout without a pinned height
         // gives them again. Measuring an item's content lays it out at its content height, so an
@@ -1768,7 +1965,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         for (int i = 0; i < line.Items.Count; i++)
             laidOutHeights[i] = GetFlexItemOuterHeight(line.Items[i]);
 
-        bool flexes = ResolveFlexColumnMainSizes(g, line.Items, lineMain, rowGap, out double[] targets);
+        bool flexes = ResolveFlexColumnMainSizes(g, line.Items, lineMain, definiteMain, rowGap, out double[] targets);
         double mainSize = 0;
 
         for (int i = 0; i < line.Items.Count; i++)
@@ -1785,6 +1982,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             if (ShouldStretchFlexColumnItemAcrossLine(child, line.CrossSize))
                 targetWidth = line.CrossSize;
+            else if (targetHeight is not null)
+                targetWidth = StretchedOuterWidth(child, line.CrossSize);
 
             if (targetHeight is not null || targetWidth is not null)
                 LayoutFlexItemAtTargetSize(g, child, targetWidth, targetHeight);
@@ -1801,20 +2000,31 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private bool ShouldStretchFlexColumnItemAcrossLine(CssBox child, double lineCrossSize)
     {
-        // A `stretch` width fills the line too, whatever the alignment: see StretchFlexLineItems.
-        if (!child.StretchesWidth)
-        {
-            if (ResolveFlexItemAlignment(child) != "stretch")
-                return false;
-            if (!string.IsNullOrEmpty(child.Width) && child.Width != CssConstants.Auto)
-                return false;
-            if (child.IsSpecifiedMarginLeftAuto || child.IsSpecifiedMarginRightAuto)
-                return false;
-        }
+        if (!IsStretchedAcrossFlexColumn(child))
+            return false;
 
         double outerWidth = child.Size.Width + child.ActualMarginLeft + child.ActualMarginRight;
         return lineCrossSize - outerWidth > 0.5;
     }
+
+    /// <summary>
+    /// Whether a column flex item's width is its line's (§9.4 step 11): it resolves to
+    /// <c>stretch</c>, its own width is <c>auto</c>, and neither of its side margins is. A
+    /// <c>stretch</c> width fills the line too, whatever the alignment: see
+    /// <see cref="StretchFlexLineItems"/>.
+    /// </summary>
+    private bool IsStretchedAcrossFlexColumn(CssBox child) =>
+        child.StretchesWidth
+        || ResolveFlexItemAlignment(child) == "stretch"
+        && (string.IsNullOrEmpty(child.Width) || child.Width == CssConstants.Auto)
+        && !child.IsSpecifiedMarginLeftAuto && !child.IsSpecifiedMarginRightAuto;
+
+    /// <summary>
+    /// The outer width to lay a column flex item out again at for a new height: its line's where it is
+    /// stretched, even if what it holds is wider, and null, for the width it has, where it is not.
+    /// </summary>
+    private double? StretchedOuterWidth(CssBox child, double lineCrossSize) =>
+        IsStretchedAcrossFlexColumn(child) && FillsItsContainerWhenLaidOutAsABlock(child) ? lineCrossSize : null;
 
     /// <summary>
     /// CSS Flexbox §9.5: places one column flex line's items along the main axis per
@@ -1824,63 +2034,48 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// For <c>column-reverse</c> the main-start is the line's block-end edge, so the items run
     /// bottom-to-top from there: the first item in order-modified document order sits lowest.
     /// </remarks>
+    /// <param name="lineLeft">The line's left edge.</param>
     private void PlaceFlexColumnLineItems(
-        FlexColumnLine line, double lineMain, double rowGap, double lineLeft, bool reverse)
+        FlexColumnLine line, double rowGap, FlexAxis mainAxis, FlexAxis crossAxis, double lineLeft)
     {
-        double freeMain = Math.Max(0, lineMain - line.MainSize);
-        ResolveJustifyContent(line.Items.Count, freeMain, rowGap, out double mainOffset, out double itemGap);
-
-        double cursorY = reverse
-            ? ClientTop + lineMain - mainOffset
-            : ClientTop + mainOffset;
+        ResolveJustifyContent(line.Items.Count, mainAxis.Length - line.MainSize, rowGap, mainAxis,
+            out double itemOffset, out double itemGap);
 
         foreach (var child in line.Items)
         {
             double outerHeight = GetFlexItemOuterHeight(child);
-            double outerWidth = child.Size.Width + child.ActualMarginLeft + child.ActualMarginRight;
-            double crossOffset = ResolveFlexColumnCrossOffset(child, line.CrossSize, outerWidth);
 
-            double top = reverse ? cursorY - outerHeight : cursorY;
-            double targetTop = top + child.ActualMarginTop;
-            double targetLeft = lineLeft + crossOffset + child.ActualMarginLeft;
+            MoveFlexItemTo(child,
+                lineLeft + ResolveFlexColumnItemLeft(child, line.CrossSize, crossAxis),
+                mainAxis.NearEdge(itemOffset, outerHeight) + child.ActualMarginTop);
 
-            double dy = targetTop - child.Location.Y;
-            double dx = targetLeft - child.Location.X;
-
-            if (Math.Abs(dy) > 0.1)
-                child.OffsetTop(dy);
-
-            if (Math.Abs(dx) > 0.1)
-                child.OffsetLeft(dx);
-
-            cursorY += reverse ? -(outerHeight + itemGap) : outerHeight + itemGap;
+            itemOffset += outerHeight + itemGap;
         }
     }
 
     /// <summary>
-    /// Where an item sits across its column flex line, per the cross-axis alignment that
-    /// <c>align-self</c>/<c>align-items</c> resolve to. A stretched item has already been sized to
-    /// the line and lands at 0.
+    /// How far a column flex item's border box is from the left edge of its line, which is
+    /// <paramref name="lineCrossSize"/> wide.
     /// </summary>
-    private double ResolveFlexColumnCrossOffset(CssBox child, double lineCrossSize, double itemOuterWidth)
+    private double ResolveFlexColumnItemLeft(CssBox child, double lineCrossSize, FlexAxis crossAxis)
     {
-        double freeSpace = lineCrossSize - itemOuterWidth;
+        double outerWidth = child.Size.Width + child.ActualMarginLeft + child.ActualMarginRight;
 
-        if (freeSpace <= 0)
-            return 0;
-
-        return ResolveFlexItemAlignment(child) switch
-        {
-            "center" => freeSpace / 2,
-            "end" or "flex-end" or "self-end" or "right" => freeSpace,
-            _ => 0
-        };
+        return child.ActualMarginLeft + ResolveFlexCrossOffset(
+            child, lineCrossSize - outerWidth, crossAxis, child.IsRightToLeft(),
+            child.IsSpecifiedMarginLeftAuto, child.IsSpecifiedMarginRightAuto);
     }
 
     /// <summary>
     /// Lays a flex item out again at a target outer width, a target outer height, or both — one
     /// layout, so neither axis re-derives from the declaration the other one is overriding.
     /// </summary>
+    /// <remarks>
+    /// Without a target width, an item with an <c>auto</c> one keeps the width it has. Laid out as a
+    /// block, it filled its container: an item with <c>flex: 1</c> in a column with
+    /// <c>align-items: center</c>, 33px wide by its content, came out as wide as the column, with
+    /// nothing left to centre.
+    /// </remarks>
     private static void LayoutFlexItemAtTargetSize(
         ILayoutEnvironment g, CssBox child, double? targetOuterWidth, double? targetOuterHeight)
     {
@@ -1897,6 +2092,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                   - child.ActualBorderLeftWidth - child.ActualBorderRightWidth;
 
             child.Width = FormatCssPx(Math.Max(0, cssWidth));
+        }
+        else if (FillsItsContainerWhenLaidOutAsABlock(child))
+        {
+            child.Width = FormatCssPx(Math.Max(0, child.UsesBorderBoxSizing
+                ? child.Size.Width
+                : child.Size.Width
+                  - child.ActualPaddingLeft - child.ActualPaddingRight
+                  - child.ActualBorderLeftWidth - child.ActualBorderRightWidth));
         }
 
         if (targetOuterHeight is { } outerHeight)
@@ -1916,6 +2119,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         child.Width = savedWidth;
         child.Height = savedHeight;
     }
+
+    /// <summary>
+    /// Whether <paramref name="child"/> has an <c>auto</c> width that block layout would make its
+    /// container's: not a table's or a replaced element's, nor one an aspect ratio gives it from
+    /// its height. That of an item with vertical text is not the width it is laid out at
+    /// (<see cref="ApplyVerticalWritingModeFlow"/>).
+    /// </summary>
+    private static bool FillsItsContainerWhenLaidOutAsABlock(CssBox child) =>
+        (string.IsNullOrEmpty(child.Width) || child.Width == CssConstants.Auto)
+        && child.Display is not (CssConstants.Table or CssConstants.InlineTable)
+        && !IsVerticalWritingMode(child.WritingMode)
+        && !child.TryGetNaturalReplacedSize(out _)
+        && !(TryParseAspectRatio(child.AspectRatio, out double ratio) && ratio > 0);
 
     /// <summary>
     /// The column flex container's definite main-axis content height — its specified
@@ -1969,8 +2185,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// Sizes a row flex container's lines across the cross axis, once each is as tall as its
-    /// tallest item, and returns where the first goes and the gap between them.
+    /// tallest item, and finds how far the first is from cross-start and the gap between them.
     /// </summary>
+    /// <returns>The cross axis: down the container's content box from
+    /// <paramref name="contentTop"/>, or up it under <c>wrap-reverse</c>.</returns>
     /// <remarks>
     /// <para>
     /// CSS Flexbox §9.4 step 15: a single-line container's line is the container's inner cross
@@ -1988,9 +2206,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// wrapping container grew to a definite height whatever <c>align-content</c> said, and was
     /// clamped to the min and max heights as if the container did not wrap.
     /// </para>
+    /// <para>
+    /// §5.2: <c>wrap-reverse</c> stacks the lines from the bottom up, and
+    /// <c>align-items: flex-start</c> goes by the bottom with them. It wrapped the items and
+    /// stacked their lines from the top down, as <c>wrap</c> does.
+    /// </para>
     /// </remarks>
-    private void ResolveFlexRowLineCrossSizes(
-        List<FlexLineLayout> lines, bool wrap, double? definiteContentHeight, double rowGap,
+    private FlexAxis ResolveFlexRowLineCrossSizes(
+        List<FlexLineLayout> lines, bool wrap, double? definiteContentHeight, double contentTop, double rowGap,
         out double lineOffset, out double lineGap)
     {
         lineOffset = 0;
@@ -2000,7 +2223,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             var line = lines[0];
             line.CrossSize = ClampToContentHeightBounds(definiteContentHeight ?? line.CrossSize);
-            return;
+            return new FlexAxis(contentTop, line.CrossSize, StartIsFar: false, Reversed: false);
         }
 
         double used = Math.Max(0, lines.Count - 1) * rowGap;
@@ -2008,13 +2231,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         foreach (var line in lines)
             used += line.CrossSize;
 
-        double free = ClampToContentHeightBounds(definiteContentHeight ?? used) - used;
-        string align = NormalizeBoxAlignment(AlignContent);
+        double crossSize = ClampToContentHeightBounds(definiteContentHeight ?? used);
+        double free = crossSize - used;
+        var axis = new FlexAxis(contentTop, crossSize, StartIsFar: false, Reversed: FlexWrap == "wrap-reverse");
+        var (align, safe) = ParseBoxAlignment(AlignContent);
 
-        if (align is "" or "auto" or "normal")
-            align = "stretch";
-
-        if (align == "stretch")
+        if (align is "" or "auto" or "normal" or "stretch")
         {
             if (free > 0.5)
             {
@@ -2024,10 +2246,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     line.CrossSize += share;
             }
 
-            return;
+            return axis;
         }
 
-        ResolveContentDistribution(align, lines.Count, Math.Max(0, free), rowGap, out lineOffset, out lineGap);
+        ResolveContentDistribution(align, safe, lines.Count, free, rowGap, axis, out lineOffset, out lineGap);
+        return axis;
     }
 
     /// <summary>
@@ -2047,22 +2270,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double max = double.IsPositiveInfinity(bounds.Max) ? double.PositiveInfinity : Math.Max(0, bounds.Max - edges);
 
         return Math.Max(Math.Min(contentHeight, max), min);
-    }
-
-    private static void LayoutFlexItemAtTargetHeight(ILayoutEnvironment g, CssBox child, double targetOuterHeight)
-    {
-        double targetBorderBoxHeight = Math.Max(0, targetOuterHeight - child.ActualMarginTop - child.ActualMarginBottom);
-        double cssHeight = child.UsesBorderBoxSizing
-            ? targetBorderBoxHeight
-            : targetBorderBoxHeight
-              - child.ActualPaddingTop - child.ActualPaddingBottom
-              - child.ActualBorderTopWidth - child.ActualBorderBottomWidth;
-
-        string savedHeight = child.SpecifiedHeight;
-
-        child.Height = FormatCssPx(Math.Max(0, cssHeight));
-        child.PerformLayout(g);
-        child.Height = savedHeight;
     }
 
     private static void LayoutFlexItemAtTargetWidth(ILayoutEnvironment g, CssBox child, double targetOuterWidth)
@@ -2127,60 +2334,119 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
     }
 
-    private void ResolveJustifyContent(int itemCount, double freeSpace, double baseGap, out double lineOffset, out double itemGap) =>
-        ResolveContentDistribution(NormalizeBoxAlignment(JustifyContent), itemCount, freeSpace, baseGap,
-            out lineOffset, out itemGap);
+    /// <summary>
+    /// CSS Flexbox §8.2: how far from main-start <c>justify-content</c> puts the first of a line's
+    /// items, and the gap between each two.
+    /// </summary>
+    private void ResolveJustifyContent(
+        int itemCount, double freeSpace, double baseGap, FlexAxis axis, out double itemOffset, out double itemGap)
+    {
+        var (align, safe) = ParseJustifyContent(axis);
+        ResolveContentDistribution(align, safe, itemCount, freeSpace, baseGap, axis, out itemOffset, out itemGap);
+    }
+
+    /// <summary>
+    /// <c>justify-content</c> along this container's main axis, and whether it is <c>safe</c>.
+    /// </summary>
+    /// <remarks>
+    /// <c>left</c> and <c>right</c> name the ends of a row's line, whichever way its text runs. A
+    /// column has no such ends, and they are <c>start</c> there (CSS Box Alignment 3 §4.1).
+    /// </remarks>
+    private (string Keyword, bool Safe) ParseJustifyContent(FlexAxis axis)
+    {
+        var (align, safe) = ParseBoxAlignment(JustifyContent);
+
+        if (align is "left" or "right")
+            align = IsRowFlexContainer() && (align == "right") != axis.StartIsFar ? "end" : "start";
+
+        return (align, safe);
+    }
 
     /// <summary>
     /// CSS Box Alignment 3 §5: turns a content-distribution keyword and the free space on one
-    /// axis into the offset before the first subject and the gap between subjects.
+    /// axis into the offset of the first subject from main-start or cross-start and the gap between
+    /// subjects.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Shared by <c>justify-content</c> along a flex line's main axis and by
     /// <c>align-content</c> across a multi-line container's lines, which distribute the same way.
     /// <c>stretch</c> is not handled here — it resizes the subjects rather than spacing them, so
     /// each caller applies it to whatever it is distributing.
+    /// </para>
+    /// <para>
+    /// Without free space to share, or with one subject to give it to, the distributed values fall
+    /// back (§5.3): <c>space-between</c> to <c>flex-start</c>, and <c>space-around</c> and
+    /// <c>space-evenly</c> to a centre that is <c>safe</c>.
+    /// </para>
     /// </remarks>
     private static void ResolveContentDistribution(
-        string keyword, int itemCount, double freeSpace, double baseGap, out double lineOffset, out double itemGap)
+        string keyword, bool safe, int count, double freeSpace, double baseGap, FlexAxis axis,
+        out double offset, out double gap)
     {
-        lineOffset = 0;
-        itemGap = baseGap;
+        offset = 0;
+        gap = baseGap;
 
         switch (keyword)
         {
-            case "center":
-                lineOffset = freeSpace / 2;
-                break;
-
-            case "end":
-            case "flex-end":
-            case "right":
-                lineOffset = freeSpace;
-                break;
-
             case "space-between":
-                if (itemCount > 1)
-                    itemGap = baseGap + freeSpace / (itemCount - 1);
-                break;
+                if (count > 1 && freeSpace > 0)
+                    gap += freeSpace / (count - 1);
+                return;
 
-            case "space-around":
-                if (itemCount > 0)
-                {
-                    itemGap = baseGap + freeSpace / itemCount;
-                    lineOffset = (itemGap - baseGap) / 2;
-                }
-                break;
+            case "space-around" when count > 0 && freeSpace > 0:
+                gap += freeSpace / count;
+                offset = freeSpace / count / 2;
+                return;
 
-            case "space-evenly":
-                if (itemCount > 0)
-                {
-                    double extraGap = freeSpace / (itemCount + 1);
-                    itemGap = baseGap + extraGap;
-                    lineOffset = extraGap;
-                }
+            case "space-evenly" when count > 0 && freeSpace > 0:
+                gap += freeSpace / (count + 1);
+                offset = freeSpace / (count + 1);
+                return;
+
+            case "space-around" or "space-evenly":
+                keyword = "center";
+                safe = true;
                 break;
         }
+
+        double near = ResolveAlignmentOffset(keyword, safe, freeSpace, axis, selfStartIsFar: axis.StartIsFar);
+        offset = axis.FlexStartIsFar ? freeSpace - near : near;
+    }
+
+    /// <summary>
+    /// CSS Box Alignment 3 §4.1: how far a positional keyword puts something from the near edge of
+    /// the room it is aligned in, with <paramref name="freeSpace"/> of that room left over.
+    /// </summary>
+    /// <remarks>
+    /// §4.4: what is larger than that room overflows it on the side the keyword leaves open, on both
+    /// when centred and at the start when put at the end. Only <c>safe</c> keeps it at the start, so
+    /// that a reader can scroll to all of it.
+    /// </remarks>
+    /// <param name="selfStartIsFar">Whether the text of what is aligned starts at the far edge.</param>
+    private static double ResolveAlignmentOffset(
+        string keyword, bool safe, double freeSpace, FlexAxis axis, bool selfStartIsFar)
+    {
+        if (safe && freeSpace < 0)
+            keyword = "start";
+
+        if (keyword == "center")
+            return freeSpace / 2;
+
+        bool atFarEdge = keyword switch
+        {
+            "start" => axis.StartIsFar,
+            "end" => !axis.StartIsFar,
+            "self-start" => selfStartIsFar,
+            "self-end" => !selfStartIsFar,
+            "flex-end" => !axis.FlexStartIsFar,
+
+            // flex-start, and what is at it for want of anything else: normal, an item that
+            // stretch cannot make as large as its line, and lines aligned by their baselines.
+            _ => axis.FlexStartIsFar,
+        };
+
+        return atFarEdge ? freeSpace : 0;
     }
 
     /// <summary>
@@ -2220,11 +2486,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// How a flex item is sized across its line, resolving <c>align-self: auto</c> against the
     /// container's <c>align-items</c> the way CSS Box Alignment 3 §6.2 does.
     /// </summary>
-    private string ResolveFlexItemAlignment(CssBox child)
+    private string ResolveFlexItemAlignment(CssBox child) => ResolveFlexItemAlignment(child, out _);
+
+    /// <inheritdoc cref="ResolveFlexItemAlignment(CssBox)"/>
+    /// <param name="safe">Whether the alignment is declared <c>safe</c>.</param>
+    private string ResolveFlexItemAlignment(CssBox child, out bool safe)
     {
-        string align = NormalizeBoxAlignment(child.AlignSelf);
+        (string align, safe) = ParseBoxAlignment(child.AlignSelf);
         if (align is "" or "auto" or "normal")
-            align = NormalizeBoxAlignment(AlignItems);
+            (align, safe) = ParseBoxAlignment(AlignItems);
 
         // `normal` behaves as `stretch` for a flex item, and it is what an unstyled container has.
         return align is "" or "auto" or "normal" ? "stretch" : align;
@@ -2232,7 +2502,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// Whether this column flex container will lay <paramref name="item"/> out again at its
-    /// stretched width in <see cref="ApplyFlexColumnInlineAxisAlignment"/>, and so through block
+    /// stretched width in <see cref="StretchFlexColumnItems"/>, and so through block
     /// layout.
     /// </summary>
     /// <remarks>
@@ -2318,25 +2588,51 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
     }
 
-    private double ResolveFlexCrossOffset(CssBox child, double lineCrossSize)
+    /// <summary>
+    /// Where a flex item sits across its line: how far its margin box is from the line's near edge,
+    /// its top or, in a column, its left, with <paramref name="freeSpace"/> of the line left over
+    /// beside the item. A stretched item has been sized to the line already.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// CSS Flexbox §9.6 step 13: auto margins across the line take its free space, and there is
+    /// nothing left for <c>align-self</c> to do. An item larger than its line has none to give them,
+    /// and overflows the line at its end. They counted as nothing, and <c>margin: auto</c> centred
+    /// no item.
+    /// </para>
+    /// <para>
+    /// An alignment is unsafe unless it says otherwise (<see cref="ResolveAlignmentOffset"/>), so an
+    /// item taller than its line, as one is in a line its container's max-height clamps (§9.4
+    /// step 8), overflows it on both sides when centred and above it when aligned to the end.
+    /// </para>
+    /// </remarks>
+    /// <param name="selfStartIsFar">Whether the item's own text starts at the line's far edge, which
+    /// <c>self-start</c> and <c>self-end</c> go by.</param>
+    private double ResolveFlexCrossOffset(
+        CssBox child, double freeSpace, FlexAxis axis, bool selfStartIsFar, bool nearMarginAuto, bool farMarginAuto)
     {
-        string align = NormalizeBoxAlignment(child.AlignSelf);
-        if (align is "" or "auto" or "normal")
-            align = NormalizeBoxAlignment(AlignItems);
-
-        // CSS Box Alignment 3 §4.4: a flex item's alignment is unsafe unless it says otherwise, so
-        // an item taller than its line, as one is in a line its container's max-height clamps
-        // (§9.4 step 8), overflows it on both sides when centred and above it when aligned to
-        // the end.
-        double itemOuterHeight = GetFlexItemOuterHeight(child);
-        double freeSpace = lineCrossSize - itemOuterHeight;
-
-        return align switch
+        if (nearMarginAuto || farMarginAuto)
         {
-            "center" => freeSpace / 2,
-            "end" or "flex-end" or "self-end" => freeSpace,
-            _ => 0
+            if (freeSpace <= 0)
+                return axis.StartIsFar ? freeSpace : 0;
+
+            return !farMarginAuto ? freeSpace : nearMarginAuto ? freeSpace / 2 : 0;
+        }
+
+        string align = ResolveFlexItemAlignment(child, out bool safe);
+
+        // §8.3: items aligned by their baselines stand at cross-start, and by their last ones at
+        // cross-end, which wrap-reverse swaps. The baselines themselves are not compared yet. A
+        // positioned child has none to share, and stands at its start or end instead.
+        bool inFlow = IsInFlowFlexItem(child);
+        align = align switch
+        {
+            "baseline" or "first baseline" => inFlow ? "flex-start" : "start",
+            "last baseline" => inFlow ? "flex-end" : "end",
+            _ => align,
         };
+
+        return ResolveAlignmentOffset(align, safe, freeSpace, axis, selfStartIsFar);
     }
 
     private static double GetFlexItemOuterHeight(CssBox child) =>
@@ -2344,21 +2640,17 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         + child.ActualMarginTop + child.ActualMarginBottom;
 
     /// <summary>
-    /// CSS Flexbox §8.3 and §9.4 step 11 on a column container's cross (inline) axis: stretches
-    /// each item that asks for it to the container's width and aligns the others.
+    /// CSS Flexbox §9.4 step 11 on a column container's cross (inline) axis: stretches each item
+    /// that asks for it to the container's width.
     /// </summary>
     /// <returns>
     /// Whether stretching changed an item's height, which leaves the items after it where line
     /// layout stacked them at the old height; <see cref="ApplyFlexColumnMainAxisSizing"/> then
     /// rebuilds the stack.
     /// </returns>
-    private bool ApplyFlexColumnInlineAxisAlignment(ILayoutEnvironment g)
+    private bool StretchFlexColumnItems(ILayoutEnvironment g)
     {
-        if (!IsFlexContainer())
-            return false;
-
-        string direction = FlexDirection?.Trim().ToLowerInvariant() ?? "row";
-        if (direction is not ("column" or "column-reverse"))
+        if (!IsColumnFlexContainer())
             return false;
 
         double contentWidth = Math.Max(0, Size.Width
@@ -2372,71 +2664,66 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         foreach (var child in Boxes)
         {
-            if (!IsInFlowFlexItem(child))
-                continue;
-
-            string align = ResolveFlexItemAlignment(child);
-
-            double marginBoxWidth = child.Size.Width + child.ActualMarginLeft + child.ActualMarginRight;
-            double freeSpace = contentWidth - marginBoxWidth;
-
-            if (freeSpace <= 0.5)
-                continue;
-
-            // CSS Flexbox §9.4 step 11 again, on the axis a column container crosses. A column
-            // item reaches here shrink-wrapped — the column path lays items out as inline-blocks —
-            // so an empty one is zero wide and paints nothing until it is stretched.
-            if (align == "stretch")
+            // A column item reaches here shrink-wrapped — the column path lays items out as
+            // inline-blocks — so an empty one is zero wide and paints nothing until it is stretched.
+            if (!IsInFlowFlexItem(child) || IsCollapsibleWhitespaceItem(child)
+                || !ShouldStretchFlexColumnItemAcrossLine(child, contentWidth))
             {
-                if (!string.IsNullOrEmpty(child.Width) && child.Width != CssConstants.Auto)
-                    continue;
-                if (child.IsSpecifiedMarginLeftAuto || child.IsSpecifiedMarginRightAuto)
-                    continue;
-
-                // Laid out again at the stretched width rather than resized in place. A column
-                // item reaches here through the inline path, where its used width has already been
-                // written into the line box it sits in and into its own descendants; poking the
-                // box's size alone leaves both saying the old one.
-                double stretchedOuterWidth = contentWidth;
-                double left = child.Location.X;
-                double top = child.Location.Y;
-                double outerHeight = GetFlexItemOuterHeight(child);
-
-                LayoutFlexItemAtTargetWidth(g, child, stretchedOuterWidth);
-
-                double dxBack = left - child.Location.X;
-                double dyBack = top - child.Location.Y;
-                if (Math.Abs(dxBack) > 0.1)
-                    child.OffsetLeft(dxBack);
-                if (Math.Abs(dyBack) > 0.1)
-                    child.OffsetTop(dyBack);
-
-                // Its height can change with its width: an image given `width: 100%` of the
-                // anonymous block wrapping it, or a box with an `aspect-ratio`, is as tall as its
-                // width allows, and it had none while line layout stacked it.
-                heightsChanged |= Math.Abs(GetFlexItemOuterHeight(child) - outerHeight) > 0.5;
-
                 continue;
             }
 
-            double offset = align switch
-            {
-                "center" => freeSpace / 2,
-                "end" or "flex-end" or "self-end" or "right" => freeSpace,
-                _ => 0
-            };
+            // Laid out again at the stretched width rather than resized in place. A column
+            // item reaches here through the inline path, where its used width has already been
+            // written into the line box it sits in and into its own descendants; poking the
+            // box's size alone leaves both saying the old one.
+            double top = child.Location.Y;
+            double outerHeight = GetFlexItemOuterHeight(child);
 
-            if (offset <= 0.5)
-                continue;
+            LayoutFlexItemAtTargetWidth(g, child, contentWidth);
 
-            double targetLeft = ClientLeft + offset + child.ActualMarginLeft;
-            double dx = targetLeft - child.Location.X;
+            double dyBack = top - child.Location.Y;
+            if (Math.Abs(dyBack) > 0.1)
+                child.OffsetTopInFlow(dyBack);
 
-            if (Math.Abs(dx) > 0.5)
-                child.OffsetLeft(dx);
+            // Its height can change with its width: an image given `width: 100%` of the
+            // anonymous block wrapping it, or a box with an `aspect-ratio`, is as tall as its
+            // width allows, and it had none while line layout stacked it.
+            heightsChanged |= Math.Abs(GetFlexItemOuterHeight(child) - outerHeight) > 0.5;
         }
 
         return heightsChanged;
+    }
+
+    /// <summary>
+    /// CSS Flexbox §8.1 and §8.3 on a column container's cross (inline) axis: puts each item where
+    /// its auto margins or its alignment have it across the container.
+    /// </summary>
+    /// <remarks>
+    /// After every pass that lays an item out again. Each of those layouts places the item as a
+    /// block, at its container's left edge, and an item that had been aligned before it stayed there:
+    /// an item centred in a column with a <c>height</c> stood at its left. In right-to-left text an
+    /// item starts at the right, and none stood there, aligned or not.
+    /// </remarks>
+    private void AlignFlexColumnItems()
+    {
+        if (!IsColumnFlexContainer())
+            return;
+
+        double contentWidth = Math.Max(0, Size.Width
+            - ActualBorderLeftWidth - ActualBorderRightWidth
+            - ActualPaddingLeft - ActualPaddingRight);
+        var crossAxis = FlexColumnCrossAxis(contentWidth);
+
+        foreach (var child in Boxes)
+        {
+            if (!IsInFlowFlexItem(child) || IsCollapsibleWhitespaceItem(child))
+                continue;
+
+            double left = ClientLeft + ResolveFlexColumnItemLeft(child, contentWidth, crossAxis);
+            double top = child.Location.Y - child.RelativePositionOffset().Y;
+
+            MoveFlexItemTo(child, left, top);
+        }
     }
 
     /// <summary>
@@ -2520,18 +2807,34 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// Normalises a CSS Box Alignment keyword: trims, strips a leading
     /// <c>safe</c>/<c>unsafe</c> overflow-alignment qualifier, and lower-cases.
     /// </summary>
-    private static string NormalizeBoxAlignment(string value)
+    private static string NormalizeBoxAlignment(string value) => ParseBoxAlignment(value).Keyword;
+
+    /// <summary>
+    /// The keyword of a CSS Box Alignment value (see <see cref="NormalizeBoxAlignment"/>), and
+    /// whether it is qualified as <c>safe</c>.
+    /// </summary>
+    private static (string Keyword, bool Safe) ParseBoxAlignment(string value)
     {
         if (string.IsNullOrEmpty(value))
-            return "";
+            return ("", false);
 
         string v = value.Trim();
+        bool safe = v.StartsWith("safe ", StringComparison.OrdinalIgnoreCase);
 
-        if (v.StartsWith("safe ", StringComparison.OrdinalIgnoreCase))
+        if (safe)
             v = v[5..].Trim();
         else if (v.StartsWith("unsafe ", StringComparison.OrdinalIgnoreCase))
             v = v[7..].Trim();
 
-        return v.ToLowerInvariant();
+        string keyword = v.ToLowerInvariant();
+
+        // CSS Box Alignment 3 §4.1: the ends the content flows from and to, which in a flex container
+        // are main-start and main-end, or cross-start and cross-end.
+        if (keyword == "flow-start")
+            keyword = "flex-start";
+        else if (keyword == "flow-end")
+            keyword = "flex-end";
+
+        return (keyword, safe);
     }
 }

@@ -387,8 +387,19 @@ internal static class CssLayoutEngine
             }
 
             SettleEmptyInlineBoxes(blockBox, linebox);
-            ApplyHorizontalAlignment(linebox, lineRtl);
-            ApplyRightToLeft(linebox, lineRtl);
+
+            // A flex column's lines hold its items, one to a line, and neither `text-align` nor the
+            // direction of the text moves an item along its line: the column's own passes put it where
+            // align-items has it (CssBox.FinishFlexColumnLayout). Aligning the line moved an item's
+            // rectangle on it, which the item is painted at, and not the item: with
+            // `text-align: center`, or in right-to-left text, an item with a width was painted in the
+            // middle of its column or at its right, away from its own content.
+            if (!blockBox.IsColumnFlexContainer())
+            {
+                ApplyHorizontalAlignment(linebox, lineRtl);
+                ApplyRightToLeft(linebox, lineRtl);
+            }
+
             BubbleRectangles(linebox);
             ApplyVerticalAlignment(linebox);
             FitWordlessInlineBoxes(linebox);
@@ -3639,9 +3650,10 @@ internal static class CssLayoutEngine
 
     /// <summary>
     /// Where the baseline of an inline flex or grid container lies: its first item's first
-    /// baseline, or, where the item has no line of text in it, the item's bottom border edge. Null
-    /// for any other box, and for a container with no item, whose baseline is its bottom margin
-    /// edge (<see cref="CssBox.UsesBottomMarginEdgeBaseline"/>).
+    /// baseline, or that of the item its reversed order puts first
+    /// (<see cref="CssBox.FlexBaselineItem"/>); or, where the item has no line of text in it, the
+    /// item's bottom border edge. Null for any other box, and for a container with no item, whose
+    /// baseline is its bottom margin edge (<see cref="CssBox.UsesBottomMarginEdgeBaseline"/>).
     /// </summary>
     /// <remarks>
     /// CSS Flexbox §8.5: a flex container's first baseline is that of its first item, or, where
@@ -3658,7 +3670,7 @@ internal static class CssLayoutEngine
         if (box.Display is not ("inline-flex" or "inline-grid"))
             return null;
 
-        if (FirstFlexOrGridItem(box) is not { } item)
+        if ((box.FlexBaselineItem ?? FirstFlexOrGridItem(box)) is not { } item)
             return null;
 
         return FirstLineBaseline(item) ?? item.ActualBottom;
