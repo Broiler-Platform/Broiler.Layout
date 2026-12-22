@@ -1170,7 +1170,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double[]? targets = null;
 
         bool flexes = mainSize is { } definiteMainSize
-            && ResolveFlexColumnMainSizes(g, items, definiteMainSize, rowGap, out targets);
+            && ResolveFlexColumnMainSizes(g, items, definiteMainSize, definiteMainSize, rowGap, out targets);
 
         if (!flexes && !itemHeightsChanged && (rowGap <= 0 || items.Count < 2))
             return;
@@ -1272,8 +1272,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// browsers give 90, 30 and 30.
     /// </para>
     /// </remarks>
+    /// <param name="mainSize">The height the items share.</param>
+    /// <param name="percentageBase">The container's height, which percentages refer to, or null where it
+    /// has none of its own and <paramref name="mainSize"/> is only what the items come to.</param>
     private bool ResolveFlexColumnMainSizes(
-        ILayoutEnvironment g, List<CssBox> items, double mainSize, double rowGap, out double[] targets)
+        ILayoutEnvironment g, List<CssBox> items, double mainSize, double? percentageBase, double rowGap,
+        out double[] targets)
     {
         int count = items.Count;
         targets = new double[count];
@@ -1298,9 +1302,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         for (int i = 0; i < count; i++)
         {
-            flexBases[i] = ResolveFlexItemBaseOuterHeight(items[i], mainSize);
+            flexBases[i] = ResolveFlexItemBaseOuterHeight(g, items[i], percentageBase, ref contentHeights[i]);
             hypothetical[i] = ClampFlexColumnItemOuterHeight(
-                g, items[i], flexBases[i], mainSize, ref contentHeights[i]);
+                g, items[i], flexBases[i], percentageBase, ref contentHeights[i]);
 
             targets[i] = hypothetical[i];
             usedOuterHeight += hypothetical[i];
@@ -1377,7 +1381,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     double target = flexBases[i] + remaining * (weights[i] / weightTotal);
 
                     targets[i] = ClampFlexColumnItemOuterHeight(
-                        g, items[i], target, mainSize, ref contentHeights[i]);
+                        g, items[i], target, percentageBase, ref contentHeights[i]);
                     violations[i] = targets[i] - target;
                     totalViolation += violations[i];
                 }
@@ -1416,12 +1420,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// is the currency §9.7 distributes free space in.
     /// </summary>
     private static double ClampFlexColumnItemOuterHeight(
-        ILayoutEnvironment g, CssBox child, double outerHeight, double containerContentHeight,
+        ILayoutEnvironment g, CssBox child, double outerHeight, double? percentageBase,
         ref double? contentHeight)
     {
         double marginHeight = child.ActualMarginTop + child.ActualMarginBottom;
         double borderBoxHeight = ClampFlexColumnItemBorderBoxHeight(
-            g, child, Math.Max(0, outerHeight - marginHeight), containerContentHeight, ref contentHeight);
+            g, child, Math.Max(0, outerHeight - marginHeight), percentageBase, ref contentHeight);
 
         return borderBoxHeight + marginHeight;
     }
@@ -1431,11 +1435,24 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <c>flex-basis</c> when it names a length, the item's own definite <c>height</c> when it does
     /// not, and the block size its content produced when neither does.
     /// </summary>
-    private static double ResolveFlexItemBaseOuterHeight(CssBox child, double containerContentHeight)
+    /// <remarks>
+    /// A percentage of a container whose height comes from its items is <c>content</c> (CSS Flexbox
+    /// §7.2.3). In a <c>column-reverse</c> it was taken of what the items came to: with
+    /// <c>flex: 0 0 100%</c>, as the full-width columns of a grid framework have it, each of two
+    /// items was as tall as both.
+    /// </remarks>
+    private static double ResolveFlexItemBaseOuterHeight(
+        ILayoutEnvironment g, CssBox child, double? percentageBase, ref double? contentHeight)
     {
         double marginHeight = child.ActualMarginTop + child.ActualMarginBottom;
         double borderBoxHeight;
         string? basis = child.UsedFlexBasis(isWidth: false);
+
+        if (IsPercentageOfNothing(basis, percentageBase))
+        {
+            contentHeight ??= MeasureFlexColumnItemContentBorderBoxHeight(g, child);
+            return contentHeight.Value + marginHeight;
+        }
 
         if (!string.IsNullOrEmpty(basis)
             && !basis.Equals("auto", StringComparison.OrdinalIgnoreCase)
@@ -1443,7 +1460,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             && !IsIntrinsicSizingHeightKeyword(basis))
         {
             borderBoxHeight = child.ResolveSpecifiedHeightToBorderBox(
-                ParseFlexLengthOrZero(child, basis, containerContentHeight));
+                ParseFlexLengthOrZero(child, basis, percentageBase ?? 0));
         }
         else if (!string.IsNullOrEmpty(child.Height)
             && child.Height != CssConstants.Auto
@@ -1451,7 +1468,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             && !child.HeightPercentageResolvesToAuto())
         {
             borderBoxHeight = child.ResolveSpecifiedHeightToBorderBox(
-                ParseFlexLengthOrZero(child, child.Height, containerContentHeight));
+                ParseFlexLengthOrZero(child, child.Height, percentageBase ?? 0));
         }
         else
         {
@@ -1462,6 +1479,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         return Math.Max(0, borderBoxHeight) + marginHeight;
     }
+
+    /// <summary>
+    /// Whether <paramref name="size"/> is a percentage, or a function of one, of a height the container
+    /// does not have.
+    /// </summary>
+    private static bool IsPercentageOfNothing(string? size, double? percentageBase) =>
+        percentageBase is null && size is not null && size.Contains('%');
 
     /// <summary>
     /// CSS Flexbox §4.5 and §9.7 step 4 in the block axis: clamps an item's target border-box
@@ -1492,8 +1516,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// item takes (base size, then distributed target), because taking it re-lays the item out.
     /// </para>
     /// </remarks>
+    /// <param name="percentageBase">The container's height, or null where it has none of its own: a
+    /// <c>min-height</c> or <c>max-height</c> in percent is no limit then (CSS2.1 §10.7).</param>
     private static double ClampFlexColumnItemBorderBoxHeight(
-        ILayoutEnvironment g, CssBox child, double borderBoxHeight, double containerContentHeight,
+        ILayoutEnvironment g, CssBox child, double borderBoxHeight, double? percentageBase,
         ref double? contentHeight)
     {
         double? measured = contentHeight;
@@ -1503,14 +1529,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // The maximum, which caps the automatic minimum below too.
         double? maxBorderBoxHeight = null;
 
-        if (!string.IsNullOrEmpty(child.MaxHeight) && !child.MaxHeight.Equals("none", StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrEmpty(child.MaxHeight) && !child.MaxHeight.Equals("none", StringComparison.OrdinalIgnoreCase)
+            && !IsPercentageOfNothing(child.MaxHeight, percentageBase))
         {
             // An intrinsic `max-height` is a content measurement, not a length: parsing it as one
             // yields 0 and caps the item at nothing.
             double maxHeight = IsIntrinsicSizingHeightKeyword(child.MaxHeight)
                 ? ContentHeight()
                 : child.ResolveSpecifiedHeightToBorderBox(
-                    ParseFlexLengthOrZero(child, child.MaxHeight, containerContentHeight));
+                    ParseFlexLengthOrZero(child, child.MaxHeight, percentageBase ?? 0));
 
             if (borderBoxHeight > maxHeight)
                 borderBoxHeight = maxHeight;
@@ -1545,7 +1572,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 minBorderBoxHeight = transferred;
             }
 
-            if (TryGetSpecifiedBlockSizeSuggestion(child, containerContentHeight, out double specified)
+            if (TryGetSpecifiedBlockSizeSuggestion(child, percentageBase ?? 0, out double specified)
                 && specified < minBorderBoxHeight)
             {
                 minBorderBoxHeight = specified;
@@ -1562,12 +1589,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 borderBoxHeight = minBorderBoxHeight;
         }
         else if (!string.IsNullOrEmpty(child.MinHeight)
-            && !child.MinHeight.Equals("0", StringComparison.OrdinalIgnoreCase))
+            && !child.MinHeight.Equals("0", StringComparison.OrdinalIgnoreCase)
+            && !IsPercentageOfNothing(child.MinHeight, percentageBase))
         {
             double minHeight = IsIntrinsicSizingHeightKeyword(child.MinHeight)
                 ? ContentHeight()
                 : child.ResolveSpecifiedHeightToBorderBox(
-                    ParseFlexLengthOrZero(child, child.MinHeight, containerContentHeight));
+                    ParseFlexLengthOrZero(child, child.MinHeight, percentageBase ?? 0));
 
             if (borderBoxHeight < minHeight)
                 borderBoxHeight = minHeight;
@@ -1800,7 +1828,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // and `justify-content`'s free space are measured from.
             double lineMain = definiteMain ?? line.MainSize;
 
-            ResolveFlexColumnLineItemSizes(g, line, lineMain, rowGap);
+            ResolveFlexColumnLineItemSizes(g, line, lineMain, definiteMain, rowGap);
 
             // A line that is as long as its items is as long as they are now: stretching them can
             // have changed their heights.
@@ -1926,7 +1954,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// the stretch. The main-axis half is <see cref="ResolveFlexColumnMainSizes"/>, shared with the
     /// single-line pass so a wrapped container flexes by the same rules an unwrapped one does.
     /// </remarks>
-    private void ResolveFlexColumnLineItemSizes(ILayoutEnvironment g, FlexColumnLine line, double lineMain, double rowGap)
+    private void ResolveFlexColumnLineItemSizes(
+        ILayoutEnvironment g, FlexColumnLine line, double lineMain, double? definiteMain, double rowGap)
     {
         // The heights block flow gave the items, which is what a re-layout without a pinned height
         // gives them again. Measuring an item's content lays it out at its content height, so an
@@ -1936,7 +1965,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         for (int i = 0; i < line.Items.Count; i++)
             laidOutHeights[i] = GetFlexItemOuterHeight(line.Items[i]);
 
-        bool flexes = ResolveFlexColumnMainSizes(g, line.Items, lineMain, rowGap, out double[] targets);
+        bool flexes = ResolveFlexColumnMainSizes(g, line.Items, lineMain, definiteMain, rowGap, out double[] targets);
         double mainSize = 0;
 
         for (int i = 0; i < line.Items.Count; i++)
