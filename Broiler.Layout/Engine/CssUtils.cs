@@ -10,6 +10,10 @@ internal static partial class CssUtils
 {
     private static readonly Regex LengthAttrFunctionPattern = LengthAttrRegex();
 
+    /// <summary>How wide a space in the text of <paramref name="box"/> is, with its <c>word-spacing</c>.</summary>
+    public static double WhiteSpace(ILayoutEnvironment g, CssBoxProperties box) =>
+        g.GetWhitespaceWidth(box.ActualFont) + box.UsedWordSpacing();
+
     public static string? GetPropertyValue(CssBox cssBox, string propName)
     {
         return propName switch

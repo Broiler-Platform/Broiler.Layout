@@ -202,6 +202,11 @@ internal abstract partial class CssBoxProperties
     /// </summary>
     private CssBoxProperties? _fontSizeBasis;
 
+    /// <summary>
+    /// The box that declares the <see cref="WordSpacing"/> which this one inherited, or null where it is its own.
+    /// </summary>
+    private CssBoxProperties? _wordSpacingDeclarer;
+
     #endregion
 
 
@@ -1489,7 +1494,11 @@ internal abstract partial class CssBoxProperties
     public string WordSpacing
     {
         get { return _wordSpacing; }
-        set { _wordSpacing = value; }
+        set
+        {
+            _wordSpacing = value;
+            _wordSpacingDeclarer = null;
+        }
     }
 
     public string WordBreak { get; set; } = "normal";
@@ -3375,39 +3384,41 @@ internal abstract partial class CssBoxProperties
         if (!double.IsNaN(ActualWordSpacing))
             return;
 
-        // CSS Text 3 §8.1: word-spacing is added to the width of the space, and a negative one taken off
-        // it. It was added twice, once as if its pixels were points and once without its sign: with
-        // `word-spacing: 10px` an 8px space was 25.5px wide, and with `-4px` 9px. A percentage is of the
-        // font size, as in browsers (CSS Text 4).
-        ActualWordSpacing = g.GetWhitespaceWidth(ActualFont);
-
-        if (!IsNormalWordSpacing)
-            ActualWordSpacing += ParseLengthWithLineHeight(WordSpacing, GetEmHeight());
+        ActualWordSpacing = CssUtils.WhiteSpace(g, this);
     }
-
-    private bool IsNormalWordSpacing => string.IsNullOrEmpty(_wordSpacing) || _wordSpacing == CssConstants.Normal;
 
     /// <summary>
-    /// The <c>word-spacing</c> the boxes in this one inherit: the length it comes to, for one in units of
-    /// this box's font, which theirs may differ from.
+    /// What <c>word-spacing</c> adds to each space in the text of this box, with the box's zoom.
     /// </summary>
-    private string InheritedWordSpacing
+    /// <remarks>
+    /// A percentage is one of the font size of this box, but an <c>em</c> is that of the box that declares it (CSS Text 4
+    /// §8.1): below <c>word-spacing: 1em</c> in 16px text, the words of a 32px heading are 16px further apart, too.
+    /// <para>
+    /// It is resolved here and not when it is inherited, because the viewport is not known by then, and the font size can
+    /// go by that. It goes by the computed font size and not by the font: an inline element that holds a block is taken
+    /// out of the tree and replaced by copies, and has no parent to get a font from.
+    /// </para>
+    /// </remarks>
+    internal double UsedWordSpacing()
     {
-        get
+        // Nearly every box has the initial value.
+        if (WordSpacing == CssConstants.Normal)
+            return 0;
+
+        string spacing = WordSpacing;
+
+        if (_wordSpacingDeclarer is { } declarer)
         {
-            // A percentage is inherited as it is, and is of the font size of the box it comes to.
-            bool isInFontUnits = !IsNormalWordSpacing && !_wordSpacing.Contains('%')
-                && (_wordSpacing.Contains('(') || FontRelativeUnits().IsMatch(_wordSpacing));
-
-            // A length in pixels is zoomed by the box that uses it, so the zoom of this one comes off.
-            return isInFontUnits
-                ? (ParseLengthWithLineHeight(_wordSpacing, 0) / EffectiveZoom).ToString("R", CultureInfo.InvariantCulture) + "px"
-                : _wordSpacing;
+            spacing = EmLengthRegex().Replace(spacing, length =>
+            {
+                double number = double.Parse(length.Groups["number"].ValueSpan, NumberStyles.Float, CultureInfo.InvariantCulture);
+                double px = number * declarer.ComputedFontSizePoints * CssMetrics.PtToPx;
+                return px.ToString(CultureInfo.InvariantCulture) + "px";
+            });
         }
-    }
 
-    [GeneratedRegex("[0-9.](em|ex|ch|ic|cap|lh)$", RegexOptions.IgnoreCase)]
-    private static partial Regex FontRelativeUnits();
+        return ParseLengthWithLineHeight(spacing, GetEmHeight());
+    }
 
     protected void InheritStyle(CssBox? p, bool everything)
     {
@@ -3425,11 +3436,6 @@ internal abstract partial class CssBoxProperties
         CaptionSide = p.CaptionSide;
         WhiteSpace = p.WhiteSpace;
         TextTransform = p.TextTransform;
-
-        // CSS Text 3 §8.1: word-spacing is inherited. It was not, and the text of an element is in a box of
-        // its own that takes its style from the element here, so its spaces stayed as they were: only a
-        // space between two elements was wider.
-        _wordSpacing = p.InheritedWordSpacing;
         Visibility = p.Visibility;
         ImageAnimation = p.ImageAnimation;
         // CSS Color Adjust §2.1: `color-scheme` is an inherited property. It was read only off the
@@ -3441,6 +3447,8 @@ internal abstract partial class CssBoxProperties
         // transparent when the schemes genuinely did differ.
         ColorScheme = p.ColorScheme;
         _textIndent = p._textIndent;
+        _wordSpacing = p._wordSpacing;
+        _wordSpacingDeclarer = p._wordSpacingDeclarer ?? p;
         TextAlign = p.TextAlign;
         TextAlignLast = p.TextAlignLast;
         FontFamily = p.FontFamily;
@@ -3556,7 +3564,6 @@ internal abstract partial class CssBoxProperties
         IntrinsicReplacedSize = p.IntrinsicReplacedSize;
         ObjectFit = p.ObjectFit;
         ObjectPosition = p.ObjectPosition;
-        _wordSpacing = p._wordSpacing;
         Opacity = p.Opacity;
         BoxShadow = p.BoxShadow;
         MixBlendMode = p.MixBlendMode;
@@ -3619,4 +3626,8 @@ internal abstract partial class CssBoxProperties
 
     [GeneratedRegex(@"var\(\s*(--[A-Za-z0-9_-]+)\s*(?:,\s*([^)]+))?\)", RegexOptions.IgnoreCase)]
     private static partial Regex CssRegex();
+
+    /// <summary>A length in <c>em</c>, alone or in a calculation, but none in <c>rem</c>.</summary>
+    [GeneratedRegex(@"(?<![\w.])(?<number>(\d+\.?\d*|\.\d+)(e[+-]?\d+)?)em(?!\w)", RegexOptions.IgnoreCase)]
+    private static partial Regex EmLengthRegex();
 }

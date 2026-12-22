@@ -1872,8 +1872,9 @@ internal static class CssLayoutEngine
         if (box.Text.Length > 0 && box.Text.Span.IsWhiteSpace() && !box.IsImage && box.IsInline && box.Boxes.Count == 0 && box.Words.Count == 0
             && (line.ContentCount > 0 || !CollapsesSpaces(box)))
         {
-            curx += box.ActualWordSpacing;
-            line.ReportSpace(box.ActualWordSpacing, CollapsesSpaces(box));
+            double space = CssBoxHelper.LoneSpaceWidth(box);
+            curx += space;
+            line.ReportSpace(space, CollapsesSpaces(box));
         }
 
         // hack to support specific absolute position elements
