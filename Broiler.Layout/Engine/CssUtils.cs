@@ -1479,7 +1479,7 @@ internal static partial class CssUtils
     /// whitespace, keeping a functional component such as <c>url(a b.png)</c>, <c>image-set(...)</c>
     /// or <c>rgb(255, 0, 0)</c> in one piece.
     /// </summary>
-    private static List<string> SplitShorthandComponents(string value)
+    internal static List<string> SplitShorthandComponents(string value)
     {
         var components = new List<string>(3);
         int depth = 0, start = -1;

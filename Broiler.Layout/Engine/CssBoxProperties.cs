@@ -4,6 +4,7 @@ using Broiler.Graphics;
 using Broiler.Graphics.Color;
 using Broiler.Graphics.Text;
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.Text.RegularExpressions;
@@ -429,14 +430,11 @@ internal abstract partial class CssBoxProperties
             // used to be cut off here and thrown away, so `75px / 50px` rounded as if it were
             // `75px` — circular corners on a shape the author asked to be an ellipse. Each corner
             // now carries "<h> <v>", the same two-value form the per-corner longhands accept.
-            int slashIndex = raw.IndexOf('/');
-            string[] vertical = slashIndex >= 0
-                ? raw[(slashIndex + 1)..].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
-                : [];
-            if (slashIndex >= 0)
-                raw = raw[..slashIndex];
-
-            string[] r = raw.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            // Not at a slash or a space in a function: `calc(1rem + 4px)` came apart into three radii,
+            // none of them a length, and rounded nothing.
+            string[] halves = [.. CssSyntax.SplitTopLevel(raw, '/')];
+            List<string> r = CssUtils.SplitShorthandComponents(halves[0]);
+            List<string> vertical = halves.Length > 1 ? CssUtils.SplitShorthandComponents(halves[1]) : [];
 
             // border-radius lists its corners clockwise from the top-left, and fills a short list
             // by mirroring: 2 values are the two diagonals, 3 leave the bottom-left to match the
@@ -444,7 +442,7 @@ internal abstract partial class CssBoxProperties
             // so `border-radius: 5px 60px 5px 5px` cut the top-left where CSS cuts the top-right,
             // and a 3-value list never assigned the bottom-left at all. Invisible while every corner
             // shares a radius, which is nearly every use of the property.
-            static string[] ExpandCorners(string[] values) => values.Length switch
+            static string[] ExpandCorners(List<string> values) => values.Count switch
             {
                 // top-left, top-right, bottom-right, bottom-left
                 1 => [values[0], values[0], values[0], values[0]],
@@ -453,12 +451,12 @@ internal abstract partial class CssBoxProperties
                 _ => [values[0], values[1], values[2], values[3]],
             };
 
-            if (r.Length is >= 1 and <= 4)
+            if (r.Count is >= 1 and <= 4)
             {
                 var horizontal = ExpandCorners(r);
                 // The vertical list expands over the corners by the same rule, so each corner keeps
                 // its own pair rather than borrowing a neighbour's.
-                var verticalByCorner = vertical.Length is >= 1 and <= 4 ? ExpandCorners(vertical) : null;
+                var verticalByCorner = vertical.Count is >= 1 and <= 4 ? ExpandCorners(vertical) : null;
 
                 string Corner(int corner) => verticalByCorner is null
                     ? horizontal[corner]
@@ -2488,16 +2486,9 @@ internal abstract partial class CssBoxProperties
     }
 
     /// <summary>The horizontal component of a corner radius: the first of its one or two
-    /// space-separated values.</summary>
-    internal static string? FirstCornerRadiusComponent(string? radius)
-    {
-        if (string.IsNullOrWhiteSpace(radius))
-            return radius;
-
-        var trimmed = radius.Trim();
-        var space = trimmed.IndexOf(' ');
-        return space < 0 ? trimmed : trimmed[..space];
-    }
+    /// space-separated values, either of which may be a function with spaces in it.</summary>
+    internal static string? FirstCornerRadiusComponent(string? radius) =>
+        string.IsNullOrWhiteSpace(radius) ? radius : CssUtils.SplitShorthandComponents(radius)[0];
 
     private double ParseCornerRadius(string? radius)
     {
@@ -2518,7 +2509,7 @@ internal abstract partial class CssBoxProperties
         // radii × EffectiveZoom, a `%` radius resolves against the box's own (already zoom-scaled) border
         // box so it carries the full factor already (percentAgainstContainingBlock: false). The paint
         // walker derives the Y radius proportionally from this X value, so it scales with no further work.
-        return ApplyZoomToLength(radius, CssLengthParser.ParseLength(radius, basis, GetEmHeight()), percentAgainstContainingBlock: false);
+        return ParseUsedLength(radius, basis, percentAgainstContainingBlock: false);
     }
 
     public double ActualCornerNw
