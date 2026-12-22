@@ -312,7 +312,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return Math.Max(0, containingWidth - insets);
     }
 
-    private void ResolveBlockUsedWidth(ILayoutEnvironment g)
+    private protected void ResolveBlockUsedWidth(ILayoutEnvironment g)
     {
         // Each layout solves the side margins again, from the specified ones: at another width they
         // come to something else.
@@ -759,11 +759,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             stfWidth += ActualBorderLeftWidth + ActualBorderRightWidth
                       + ActualPaddingLeft + ActualPaddingRight;
 
+            // This is its height on the page. Its width there comes of its lines, and its side margins are
+            // solved again for that once it is turned (see SolveSideMarginsOnceTurned).
             Size = new SizeF((float)stfWidth, Size.Height);
-
-            // This is its height on the page. Its width there comes of its lines, and with it what its
-            // side margins have to share.
-            solvesSideMargins = false;
         }
         else if (IsIntrinsicSizingWidthKeyword(Width))
         {
@@ -852,7 +850,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
 
         if (solvesSideMargins)
-            SolveSideMargins(containingContentWidth);
+            SolveSideMargins(containingContentWidth, Size.Width);
     }
 
     /// <summary>
@@ -946,8 +944,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
-    /// CSS2.1 §10.3.3: solves the side margins of this block, whose width is settled, for its
-    /// containing block's content width, <paramref name="containingWidth"/>.
+    /// CSS2.1 §10.3.3: solves the side margins of this block, whose border box is
+    /// <paramref name="boxWidth"/> wide, for its containing block's content width,
+    /// <paramref name="containingWidth"/>.
     /// </summary>
     /// <remarks>
     /// <c>auto</c> margins share the space the box leaves. Where it leaves none they are zero, and,
@@ -955,10 +954,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// one in left-to-right text, where that moves nothing, and the left one in right-to-left text,
     /// which puts the box against the right edge, and out past the left one if it is too wide.
     /// </remarks>
-    private void SolveSideMargins(double containingWidth)
+    private void SolveSideMargins(double containingWidth, double boxWidth)
     {
         double marginLeft = ActualMarginLeft;
-        double free = containingWidth - Size.Width - marginLeft - ActualMarginRight;
+        double free = containingWidth - boxWidth - marginLeft - ActualMarginRight;
         double shift = ShiftOfSideMargins(free, containingWidth, out bool sharesFree);
 
         if (sharesFree)
@@ -2332,33 +2331,23 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// align-selfself-alignment within the inset-modified containing block.
     /// </summary>
     /// <summary>
-    /// CSS2.1 §10.3.7 (inline axis) / §10.6.4 (block axis): for an absolutely-positioned or fixed
-    /// box that over-constrains an axis — both opposing insets set and a definite size — with
-    /// <em>both</em> margins on that axis <c>auto</c>, the auto margins take equal shares of the
-    /// leftover space, centring the box. Resolves those auto margins to the equal px value (and
-    /// refreshes the cached used margins) so the normal positioning below — which adds the used
-    /// margin to the inset — places the box centred. Only the exact over-constrained + both-auto
-    /// case is touched; a one-inset box, or one with a non-auto margin, is left to the existing
-    /// rules, so ordinary abspos layout is unchanged. Powers native modal <c>&lt;dialog&gt;</c>
-    /// centring (<c>inset:0; margin:auto</c>).
+    /// CSS2.1 §10.3.7 (inline axis) / §10.6.4 (block axis): the <c>auto</c> margins of an absolutely
+    /// positioned or fixed box with both insets of an axis set take the space the box leaves between
+    /// them, so that the normal positioning below, which adds the used margin to the inset, puts it
+    /// there. Two share it, which centres the box, as <c>inset: 0; margin: auto</c> does a modal
+    /// <c>&lt;dialog&gt;</c>. A box with one inset is left to the existing rules.
     /// </summary>
+    /// <remarks>
+    /// A box of <c>auto</c> width leaves space, too, where <c>max-width</c> holds it, or its width is a
+    /// natural one, an image's: <c>left: 0; right: 0; max-width: 300px; margin: 0 auto</c> stood at the
+    /// left inset. In the block axis only a definite height with two <c>auto</c> margins counts here;
+    /// other heights are not known yet (see <see cref="CenterOutOfFlowBlockAxis"/>).
+    /// </remarks>
     internal void ResolveOverconstrainedAutoMargins(double cbWidth, double cbHeight)
     {
-        bool hasLeft = Left != null && Left != CssConstants.Auto;
-        bool hasRight = Right != null && Right != CssConstants.Auto;
-        if (hasLeft && hasRight && IsSpecifiedMarginLeftAuto && IsSpecifiedMarginRightAuto
-            && IsDefiniteBorderBoxWidth())
-        {
-            double l = ParseUsedLength(Left, cbWidth);
-            double r = ParseUsedLength(Right, cbWidth);
-            // The insets and Size are used (zoom-scaled) values, so this is the used centring margin;
-            // ActualMargin* re-applies EffectiveZoom to the stored string, so store the pre-zoom value
-            // (÷ EffectiveZoom, a no-op while NativeZoom is off since EffectiveZoom is then 1.0) so the
-            // read-back restores the used margin rather than double-counting the zoom.
-            var m = (Math.Max(0, cbWidth - l - r - Size.Width) / 2 / EffectiveZoom)
-                .ToString("F4", CultureInfo.InvariantCulture) + "px";
-            SetUsedAutoMargins(isWidth: true, m);
-        }
+        // A table has no width of its own yet: see PositionAbsoluteBox.
+        if (Display is not (CssConstants.Table or CssConstants.InlineTable))
+            SolveSideMarginsBetweenInsets(cbWidth, Size.Width);
 
         bool hasTop = Top != null && Top != CssConstants.Auto;
         bool hasBottom = Bottom != null && Bottom != CssConstants.Auto;
@@ -2367,11 +2356,36 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             double t = ParseUsedLength(Top, cbHeight);
             double b = ParseUsedLength(Bottom, cbHeight);
-            // Pre-zoom the stored margin (÷ EffectiveZoom) for the same reason as the inline axis above.
+            // The insets and the height are used (zoom-scaled) values, so this is the used centring
+            // margin; ActualMargin* re-applies EffectiveZoom to the stored string, so store the pre-zoom
+            // value (÷ EffectiveZoom, a no-op while NativeZoom is off since EffectiveZoom is then 1.0) so
+            // the read-back restores the used margin rather than double-counting the zoom.
             var m = (Math.Max(0, cbHeight - t - b - boxHeight) / 2 / EffectiveZoom)
                 .ToString("F4", CultureInfo.InvariantCulture) + "px";
-            SetUsedAutoMargins(isWidth: false, m);
+            SetUsedAutoBlockMargins(m);
         }
+    }
+
+    /// <summary>
+    /// CSS2.1 §10.3.7: solves the <c>auto</c> side margins of this positioned box, whose border box is
+    /// <paramref name="boxWidth"/> wide, for what it leaves between its side insets, in a containing block
+    /// <paramref name="cbWidth"/> wide.
+    /// </summary>
+    private void SolveSideMarginsBetweenInsets(double cbWidth, double boxWidth)
+    {
+        bool autoLeft = IsSpecifiedMarginLeftAuto, autoRight = IsSpecifiedMarginRightAuto;
+        if (!(autoLeft || autoRight)
+            || Left is null or CssConstants.Auto || Right is null or CssConstants.Auto)
+            return;
+
+        double space = Math.Max(0, cbWidth - ParseUsedLength(Left, cbWidth) - ParseUsedLength(Right, cbWidth));
+        double free = space - boxWidth - ActualMarginLeft - ActualMarginRight;
+
+        // Two share it and are never negative. One takes all of it, even where that is less than nothing.
+        if (autoLeft && autoRight)
+            free = Math.Max(0, free) / 2;
+
+        SetSolvedSideMargins(autoLeft ? free : null, autoRight ? free : null);
     }
 
     /// <summary>
@@ -2433,14 +2447,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return width;
     }
 
-    // The used border-box inline size is known (Size.Width has been resolved by positioning time) —
-    // the case §10.3.7 centring needs — for an explicit length/percentage width AND for an
-    // intrinsic-keyword (min-/max-/fit-content) width, which ResolveBlockUsedWidth now shrink-wraps
-    // into Size.Width before positioning. Only `width:auto` is excluded: with both insets it fills the
-    // inset-modified containing block (auto margins resolve to 0), so there is no free space to centre.
-    private bool IsDefiniteBorderBoxWidth() =>
-        Width != CssConstants.Auto && !string.IsNullOrEmpty(Width);
-
     // The used border-box block size for §10.6.4 centring: Size.Height once resolved, else derived
     // from an explicit non-percentage height (mirrors the bottom-anchored fixed/abspos fallback).
     // False when the height is auto/percentage and not yet resolved — vertical centring is skipped.
@@ -2493,7 +2499,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     OffsetLeft(dx);
             }
 
-            if ((!hasLeft && hasRight) || (!hasTop && hasBottom))
+            // The table algorithm has settled a table's width since it was placed, and its auto margins
+            // take what that leaves.
+            bool isTableBetweenInsets = hasLeft && hasRight && Display is CssConstants.Table or CssConstants.InlineTable;
+
+            if ((!hasLeft && hasRight) || (!hasTop && hasBottom) || isTableBetweenInsets)
             {
                 double cbPadLeft, cbPadTop, cbPadWidth, cbPadHeight;
                 if (Position == CssConstants.Fixed)
@@ -2519,6 +2529,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                     double cssRight = ParseUsedLength(Right, cbPadWidth);
                     newX = (float)(cbPadLeft + cbPadWidth - cssRight - ActualMarginRight - boxWidth);
+                }
+                else if (isTableBetweenInsets)
+                {
+                    SolveSideMarginsBetweenInsets(cbPadWidth, Size.Width);
+                    newX = (float)(cbPadLeft + ParseUsedLength(Left, cbPadWidth) + ActualMarginLeft);
                 }
 
                 if (!hasTop && hasBottom)

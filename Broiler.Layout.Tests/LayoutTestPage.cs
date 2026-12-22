@@ -56,15 +56,53 @@ internal sealed class LayoutTestPage
     /// </summary>
     internal static CssBox Styled(CssBox parent, string style) => Box(parent, box => Style(box, style));
 
-    /// <summary>Gives <paramref name="box"/> the declarations of <paramref name="style"/>.</summary>
+    /// <summary>
+    /// Gives <paramref name="box"/> the declarations of <paramref name="style"/>. Of the shorthands that the
+    /// style engine splits before layout sees them, it knows <c>margin</c>, <c>padding</c>, and a
+    /// <c>border</c> of a width and a style.
+    /// </summary>
     internal static void Style(CssBox box, string style)
     {
+        string[] sides = ["top", "right", "bottom", "left"];
+
         foreach (var declaration in style.Split(';', StringSplitOptions.RemoveEmptyEntries))
         {
             int colon = declaration.IndexOf(':');
-            CssUtils.SetPropertyValue(box, declaration[..colon], declaration[(colon + 1)..]);
+            string name = declaration[..colon], value = declaration[(colon + 1)..];
+            string[] values = value.Split(' ');
+
+            for (int side = 0; side < 4 && name is "margin" or "padding"; side++)
+            {
+                // A side that is not given is as the one across from it, and the right one as the top one.
+                int given = side < values.Length ? side : side == 3 && values.Length > 1 ? 1 : 0;
+                CssUtils.SetPropertyValue(box, $"{name}-{sides[side]}", values[given]);
+            }
+
+            for (int side = 0; side < 4 && name == "border"; side++)
+            {
+                CssUtils.SetPropertyValue(box, $"border-{sides[side]}-width", values[0]);
+                CssUtils.SetPropertyValue(box, $"border-{sides[side]}-style", values.Length > 1 ? values[1] : "none");
+            }
+
+            if (name is not ("margin" or "padding" or "border"))
+                CssUtils.SetPropertyValue(box, name, value);
         }
     }
+
+    /// <summary>A block for a <paramref name="tag"/> element in <paramref name="parent"/>, with the declarations of <paramref name="style"/>.</summary>
+    internal static CssBox Tagged(CssBox parent, string tag, string style)
+    {
+        var box = new CssBox(parent, new HtmlTag(tag, false, null), BaseUrl) { Display = CssConstants.Block };
+        Style(box, style);
+        return box;
+    }
+
+    /// <summary>
+    /// How far the border box of <paramref name="box"/> is from the left of the content box of
+    /// <paramref name="container"/>, and how wide it is, to a tenth of a pixel.
+    /// </summary>
+    internal static (double Left, double Width) Place(CssBox container, CssBox box) =>
+        (Math.Round(box.Location.X - container.ClientLeft, 1), Math.Round(box.Size.Width, 1));
 
     /// <summary>A float in <paramref name="parent"/>, after what it holds.</summary>
     internal static CssBox Float(CssBox parent, string side, int width, int height, Action<CssBox>? style = null) =>

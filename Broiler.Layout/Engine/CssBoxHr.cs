@@ -20,6 +20,15 @@ internal sealed class CssBoxHr : CssBox
 
         RectanglesReset();
 
+        // As wide as any block, and with its side margins solved for what that leaves of its container.
+        ResolveBlockUsedWidth(g);
+
+        double width = Size.Width;
+
+        // A page of no given width is laid out in unbounded space first.
+        if (width >= 9999)
+            width = GetMinimumWidth();
+
         var prevSibling = LayoutBoxUtils.GetPreviousSibling(this);
         double left = ContainingBlock.Location.X + ContainingBlock.ActualPaddingLeft + ActualMarginLeft + ContainingBlock.ActualBorderLeftWidth;
         double marginCollapse = MarginTopCollapse(prevSibling);
@@ -27,20 +36,6 @@ internal sealed class CssBoxHr : CssBox
 
         Location = new PointF((float)left, (float)top);
         ActualBottom = top;
-
-        //width at 100% (or auto)
-        double minwidth = GetMinimumWidth();
-        double width = ContainingBlock.Size.Width
-                       - ContainingBlock.ActualPaddingLeft - ContainingBlock.ActualPaddingRight
-                       - ContainingBlock.ActualBorderLeftWidth - ContainingBlock.ActualBorderRightWidth
-                       - ActualMarginLeft - ActualMarginRight - ActualBorderLeftWidth - ActualBorderRightWidth;
-
-        //Check width if not auto
-        if (Width != CssConstants.Auto && !string.IsNullOrEmpty(Width) && !StretchesWidth)
-            width = CssLengthParser.ParseLength(Width, width, GetEmHeight());
-
-        if (width < minwidth || width >= 9999)
-            width = minwidth;
 
         double height = ActualHeight;
 
