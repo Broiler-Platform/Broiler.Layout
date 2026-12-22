@@ -458,7 +458,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return false;
     }
 
-    internal double GetMinimumWidth()
+    /// <summary>The width of the longest word in this box, with the borders and padding around it.</summary>
+    /// <param name="asMeasured">
+    /// Whether it is the width that the word has now, and not one to size the box by: an image with a percentage in
+    /// its width gives way there (see <see cref="CssLayoutEngine.GetIntrinsicWidths"/>).
+    /// </param>
+    internal double GetMinimumWidth(bool asMeasured = false)
     {
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.IntrinsicCalls);
         using var trace = LayoutWorkTrace.Measure(LayoutWorkTrace.Ops.Intrinsic);
@@ -466,7 +471,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         double maxWidth = 0;
         CssRect? maxWidthWord = null;
-        CssBoxHelper.GetMinimumWidth_LongestWord(this, ref maxWidth, ref maxWidthWord);
+        CssBoxHelper.GetMinimumWidth_LongestWord(this, asMeasured, ref maxWidth, ref maxWidthWord);
 
         double padding = 0f;
         if (maxWidthWord != null)
@@ -488,7 +493,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// context, so for grid track sizing it is treated as auto). Descendants'
     /// explicit widths are honoured. Used by the grid track-sizing algorithm.
     /// </summary>
-    internal void GetContentMinMaxWidth(out double minWidth, out double maxWidth)
+    internal void GetContentMinMaxWidth(out double minWidth, out double maxWidth, bool imagesGiveWay = false)
     {
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.IntrinsicCalls);
         using var trace = LayoutWorkTrace.Measure(LayoutWorkTrace.Ops.Intrinsic);
@@ -504,7 +509,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double paddingSum = 0f;
         double marginSum = 0f;
 
-        CssBoxHelper.GetMinMaxSumWords(this, ref min, ref maxSum, ref paddingSum, ref marginSum, suppressExplicitWidthFor: this);
+        CssBoxHelper.GetMinMaxSumWords(this, ref min, ref maxSum, ref paddingSum, ref marginSum, suppressExplicitWidthFor: this, imagesGiveWay);
 
         // The walk counts border and padding where they lie, on each line and each word's path.
         maxWidth = maxSum;
@@ -514,7 +519,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             maxWidth = minWidth;
     }
 
-    internal void GetMinMaxWidth(out double minWidth, out double maxWidth)
+    /// <param name="imagesGiveWay">
+    /// Whether an image with a percentage in its width counts with its least width in <paramref name="maxWidth"/>, too
+    /// (see <see cref="CssLayoutEngine.GetIntrinsicWidths"/>).
+    /// </param>
+    internal void GetMinMaxWidth(out double minWidth, out double maxWidth, bool imagesGiveWay = false)
     {
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.IntrinsicCalls);
         using var trace = LayoutWorkTrace.Measure(LayoutWorkTrace.Ops.Intrinsic);
@@ -545,7 +554,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double paddingSum = 0f;
         double marginSum = 0f;
 
-        CssBoxHelper.GetMinMaxSumWords(this, ref min, ref maxSum, ref paddingSum, ref marginSum);
+        CssBoxHelper.GetMinMaxSumWords(this, ref min, ref maxSum, ref paddingSum, ref marginSum, imagesGiveWay: imagesGiveWay);
 
         // The walk counts border and padding where they lie, on each line and each word's path.
         maxWidth = maxSum;

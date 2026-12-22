@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
+using System.Linq;
 using System.Text.RegularExpressions;
 
 
@@ -396,8 +397,8 @@ internal abstract partial class CssBoxProperties
                 var token = _overflowClipMargin;
                 if (!string.IsNullOrEmpty(token))
                 {
-                    foreach (var part in token.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                        if (part.Length > 0 && (char.IsDigit(part[0]) || part[0] is '.' or '+' or '-'))
+                    foreach (var part in CssUtils.SplitLengths(token))
+                        if (char.IsDigit(part[0]) || part[0] is '.' or '+' or '-' || part.Contains('('))
                         {
                             token = part;
                             break;
@@ -450,11 +451,11 @@ internal abstract partial class CssBoxProperties
             // `75px` — circular corners on a shape the author asked to be an ellipse. Each corner
             // now carries "<h> <v>", the same two-value form the per-corner longhands accept.
             int slashIndex = CssUtils.TopLevelSlashIndex(raw);
-            List<string> vertical = slashIndex >= 0 ? SplitRadii(raw[(slashIndex + 1)..]) : [];
+            List<string> vertical = slashIndex >= 0 ? CssUtils.SplitLengths(raw[(slashIndex + 1)..]) : [];
             if (slashIndex >= 0)
                 raw = raw[..slashIndex];
 
-            List<string> r = SplitRadii(raw);
+            List<string> r = CssUtils.SplitLengths(raw);
 
             // border-radius lists its corners clockwise from the top-left, and fills a short list
             // by mirroring: 2 values are the two diagonals, 3 leave the bottom-left to match the
@@ -2703,45 +2704,9 @@ internal abstract partial class CssBoxProperties
         };
     }
 
-    /// <summary>
-    /// Splits the radii of a <c>border-radius</c>, on one side of its slash, or the one or two of a
-    /// single corner. White space separates them, but not that in a calculation: <c>calc(1rem + 4px)</c>
-    /// was split into the three radii <c>calc(1rem</c>, <c>+</c> and <c>4px)</c>, which left the corners
-    /// square. A calculation ends with its parenthesis, with or without white space after it: minifiers
-    /// write <c>calc(1rem + 4px)0</c>.
-    /// </summary>
-    private static List<string> SplitRadii(string value)
-    {
-        var radii = new List<string>(4);
-        int depth = 0, start = 0;
-
-        for (int i = 0; i < value.Length; i++)
-        {
-            char c = value[i];
-
-            if (c == '(')
-                depth++;
-            else if (c == ')' && depth > 0 && --depth == 0)
-                Add(i + 1);
-            else if (depth == 0 && char.IsWhiteSpace(c))
-                Add(i);
-        }
-
-        Add(value.Length);
-        return radii;
-
-        void Add(int end)
-        {
-            string radius = value[start..end].Trim();
-            if (radius.Length > 0)
-                radii.Add(radius);
-            start = end;
-        }
-    }
-
     /// <summary>The horizontal component of a corner radius: the first of its one or two values.</summary>
     internal static string? FirstCornerRadiusComponent(string? radius) =>
-        string.IsNullOrWhiteSpace(radius) ? radius : SplitRadii(radius)[0];
+        string.IsNullOrWhiteSpace(radius) ? radius : CssUtils.SplitLengths(radius)[0];
 
     private double ParseCornerRadius(string? radius)
     {
@@ -2971,18 +2936,7 @@ internal abstract partial class CssBoxProperties
         get
         {
             if (double.IsNaN(_actualBorderSpacingHorizontal))
-            {
-                MatchCollection matches = RegexParserUtils.Match(RegexParserUtils.CssLengthRegex(), BorderSpacing);
-
-                if (matches.Count == 0)
-                {
-                    _actualBorderSpacingHorizontal = 0;
-                }
-                else if (matches.Count > 0)
-                {
-                    _actualBorderSpacingHorizontal = ParseLengthWithLineHeight(matches[0].Value, 1);
-                }
-            }
+                _actualBorderSpacingHorizontal = ParseBorderSpacing(0);
 
             return _actualBorderSpacingHorizontal;
         }
@@ -2993,25 +2947,29 @@ internal abstract partial class CssBoxProperties
         get
         {
             if (double.IsNaN(_actualBorderSpacingVertical))
-            {
-                MatchCollection matches = RegexParserUtils.Match(RegexParserUtils.CssLengthRegex(), BorderSpacing);
-
-                if (matches.Count == 0)
-                {
-                    _actualBorderSpacingVertical = 0;
-                }
-                else if (matches.Count == 1)
-                {
-                    _actualBorderSpacingVertical = ParseLengthWithLineHeight(matches[0].Value, 1);
-                }
-                else
-                {
-                    _actualBorderSpacingVertical = ParseLengthWithLineHeight(matches[1].Value, 1);
-                }
-            }
+                _actualBorderSpacingVertical = ParseBorderSpacing(1);
 
             return _actualBorderSpacingVertical;
         }
+    }
+
+    /// <summary>
+    /// The horizontal spacing for an <paramref name="axis"/> of 0, and for 1 the vertical one, which is the same if
+    /// <see cref="BorderSpacing"/> has one length.
+    /// </summary>
+    private double ParseBorderSpacing(int axis)
+    {
+        // A value with neither a function nor a rem is read as before, by an expression that finds the lengths in
+        // it. It passes over a 0 without a unit, and over lengths in vw, vh, lh or Q.
+        var lengths = BorderSpacing.Contains('(') || MayBeInRootEms(BorderSpacing)
+            ? CssUtils.SplitLengths(BorderSpacing)
+            : [.. RegexParserUtils.Match(RegexParserUtils.CssLengthRegex(), BorderSpacing).Select(static length => length.Value)];
+
+        if (lengths.Count == 0)
+            return 0;
+
+        string length = lengths[Math.Min(axis, lengths.Count - 1)];
+        return ClampCalculation(length, ParseLengthWithLineHeight(length, 0));
     }
 
     protected abstract CssBoxProperties? GetParent();
@@ -3042,6 +3000,14 @@ internal abstract partial class CssBoxProperties
             ? 0
             : CssLengthParser.ParseLength(length, hundredPercent, GetEmHeight(), defaultUnit: null, fontAdjust,
                 returnPoints: false, rootEmFactor: RootEmHeightFor(length));
+
+    /// <summary>
+    /// Brings <paramref name="pixels"/>, what <paramref name="length"/> comes to, into the range of a property that
+    /// takes no negative lengths: a calculation that comes out below 0 counts as 0 (CSS Values 4 §10.12). A plain
+    /// negative length is invalid there, and stays as it is.
+    /// </summary>
+    internal static double ClampCalculation(string length, double pixels) =>
+        length.Contains('(') ? Math.Max(0, pixels) : pixels;
 
     /// <summary>
     /// The font size of the root for a length that may be in <c>rem</c>, and null for any other: it takes a walk

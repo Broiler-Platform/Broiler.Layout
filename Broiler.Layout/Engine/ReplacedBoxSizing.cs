@@ -18,7 +18,7 @@ namespace Broiler.Layout.Engine;
 /// </summary>
 /// <remarks>
 /// Shared by the two paths that size a replaced box, so they cannot drift: the inline replaced word
-/// (<see cref="CssLayoutEngine.MeasureImageSize"/>, an <c>&lt;img&gt;</c>) and the atomic
+/// (<see cref="CssLayoutEngine.MeasureImageSize(ILayoutEnvironment, CssRectImage)"/>, an <c>&lt;img&gt;</c>) and the atomic
 /// inline-level box (<see cref="CssLayoutEngine"/>'s inline flow, which is where a
 /// <c>&lt;canvas&gt;</c> and every other <c>inline-block</c> is sized). Ratio-less boxes get the
 /// per-axis clamp, which is also the whole of the correct behaviour for a non-replaced

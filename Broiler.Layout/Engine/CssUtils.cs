@@ -232,7 +232,7 @@ internal static partial class CssUtils
         }
 
         string? grow = null, shrink = null, basis = null;
-        foreach (var token in v.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        foreach (var token in SplitLengths(v))
         {
             bool isNumber = double.TryParse(
                 token, System.Globalization.NumberStyles.Float,
@@ -468,13 +468,13 @@ internal static partial class CssUtils
             case "gap":
             case "grid-gap":
                 {
-                    var parts = value.Trim().Split([' '], StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length == 1)
+                    var parts = SplitLengths(value);
+                    if (parts.Count == 1)
                     {
                         cssBox.RowGap = parts[0];
                         cssBox.ColumnGap = parts[0];
                     }
-                    else if (parts.Length >= 2)
+                    else if (parts.Count >= 2)
                     {
                         cssBox.RowGap = parts[0];
                         cssBox.ColumnGap = parts[1];
@@ -557,8 +557,7 @@ internal static partial class CssUtils
                 // CSS Multi-column §3: 'columns' is a shorthand for
                 // 'column-width' and 'column-count'.  A bare integer
                 // value sets column-count; a length sets column-width.
-                var colParts = value.Trim().Split([' '], StringSplitOptions.RemoveEmptyEntries);
-                foreach (var part in colParts)
+                foreach (var part in SplitLengths(value))
                 {
                     if (part == "auto")
                         continue;
@@ -1001,15 +1000,14 @@ internal static partial class CssUtils
     /// </remarks>
     private static void ApplyContainIntrinsicSizeShorthand(CssBox cssBox, string value)
     {
-        var tokens = (value ?? string.Empty)
-            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var tokens = SplitLengths(value ?? string.Empty);
 
         var components = new List<string>();
 
-        for (int i = 0; i < tokens.Length; i++)
+        for (int i = 0; i < tokens.Count; i++)
         {
             if (tokens[i].Equals(CssConstants.Auto, StringComparison.OrdinalIgnoreCase)
-                && i + 1 < tokens.Length)
+                && i + 1 < tokens.Count)
             {
                 components.Add(tokens[i] + " " + tokens[i + 1]);
                 i++;
@@ -1512,6 +1510,41 @@ internal static partial class CssUtils
             components.Add(value[start..]);
 
         return components;
+    }
+
+    /// <summary>
+    /// Splits a value of several lengths, such as a <c>gap</c>, or the radii of a <c>border-radius</c> on one
+    /// side of its slash. White space separates them, but not that in a calculation: <c>calc(1rem + 4px)</c> was
+    /// split into <c>calc(1rem</c>, <c>+</c> and <c>4px)</c>, which are no lengths. A calculation ends with its
+    /// parenthesis, with or without white space after it: minifiers write <c>calc(1rem + 4px)0</c>.
+    /// </summary>
+    /// <param name="separator">What else separates the lengths: a comma does those of a <c>clip</c>.</param>
+    internal static List<string> SplitLengths(string value, char separator = ' ')
+    {
+        var lengths = new List<string>(4);
+        int depth = 0, start = 0;
+
+        for (int i = 0; i < value.Length; i++)
+        {
+            char c = value[i];
+
+            if (c == '(')
+                depth++;
+            else if (c == ')' && depth > 0 && --depth == 0)
+                Add(i + 1, next: i + 1);
+            else if (depth == 0 && (c == separator || char.IsWhiteSpace(c)))
+                Add(i, next: i + 1);
+        }
+
+        Add(value.Length, next: value.Length);
+        return lengths;
+
+        void Add(int end, int next)
+        {
+            if (end > start)
+                lengths.Add(value[start..end]);
+            start = next;
+        }
     }
 
     private static void ApplyTextDecorationShorthand(CssBox cssBox, string value)

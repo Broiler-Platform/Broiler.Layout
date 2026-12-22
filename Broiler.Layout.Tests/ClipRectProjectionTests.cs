@@ -114,6 +114,18 @@ public sealed class ClipRectProjectionTests
     public void Commas_And_Spaces_Separate_The_Sides_Alike(string clip) =>
         Assert.True(ClipRect.TryProjectAsInset(NewBox(clip), out _));
 
+    // A side can be a calculation, whose own commas and spaces do not separate the sides. Each of these is
+    // rect(20px, 80px, 84px, 16px).
+    [Theory]
+    [InlineData("rect(calc(16px + 3pt), max(60px, 5pc), calc(5pc + 4px), min(1pc, 40px))")]
+    [InlineData("rect(calc(16px + 3pt) max(60px, 5pc) calc(5pc + 4px) min(1pc, 40px))")]
+    [InlineData("rect(calc(16px + 3pt)max(60px,5pc)84px,1pc)")]
+    public void A_Side_Can_Be_A_Calculation(string clip)
+    {
+        Assert.True(ClipRect.TryProjectAsInset(NewBox(clip, size: 100), out var inset));
+        Assert.Equal("inset(20px 20px 16px 16px)", inset);
+    }
+
     // "Applies to: absolutely positioned elements."
     [Theory]
     [InlineData("static")]
@@ -127,14 +139,17 @@ public sealed class ClipRectProjectionTests
         Assert.True(ClipRect.TryProjectAsInset(NewBox("rect(0, 0, 0, 0)", position: "fixed"), out _));
 
     // An invalid value is dropped, leaving the element unclipped — the grammar takes lengths and
-    // `auto`, so a percentage, a shape function, or the wrong number of sides is not a clip.
+    // `auto`, so a percentage, also in a calculation, a shape function, or the wrong number of sides
+    // is not a clip.
     [Theory]
     [InlineData("auto")]
     [InlineData("circle(10px, 25px)")]
     [InlineData("rect(0, 0, 0)")]
     [InlineData("rect(0, 0, 0, 0, 0)")]
     [InlineData("rect(0%, 0%, 0%, 0%)")]
+    [InlineData("rect(calc(10% + 4px), 0, 0, 0)")]
     [InlineData("rect(0, 0, 0, red)")]
+    [InlineData("rect(0, 0, 0, rgb(1, 2, 3))")]
     public void An_Invalid_Value_Projects_Nothing(string clip) =>
         Assert.False(ClipRect.TryProjectAsInset(NewBox(clip), out _));
 

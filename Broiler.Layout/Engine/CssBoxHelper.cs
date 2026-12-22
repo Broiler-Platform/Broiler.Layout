@@ -162,7 +162,11 @@ internal static class CssBoxHelper
         return true;
     }
 
-    public static void GetMinimumWidth_LongestWord(CssBox box, ref double maxWidth, ref CssRect? maxWidthWord)
+    /// <param name="asMeasured">
+    /// Whether each word counts with the width it has now, and not with the least one that it can have in the box
+    /// (see <see cref="CssLayoutEngine.GetIntrinsicWidths"/>).
+    /// </param>
+    public static void GetMinimumWidth_LongestWord(CssBox box, bool asMeasured, ref double maxWidth, ref CssRect? maxWidthWord)
     {
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.IntrinsicVisits);
 
@@ -178,9 +182,10 @@ internal static class CssBoxHelper
         {
             foreach (CssRect cssRect in box.Words)
             {
-                if (cssRect.Width > maxWidth)
+                double width = asMeasured ? cssRect.Width : CssLayoutEngine.GetIntrinsicWidths(cssRect).Least;
+                if (width > maxWidth)
                 {
-                    maxWidth = cssRect.Width;
+                    maxWidth = width;
                     maxWidthWord = cssRect;
                 }
             }
@@ -193,7 +198,7 @@ internal static class CssBoxHelper
                 if (IsOutOfFlowPositioned(childBox))
                     continue;
 
-                GetMinimumWidth_LongestWord(childBox, ref maxWidth, ref maxWidthWord);
+                GetMinimumWidth_LongestWord(childBox, asMeasured, ref maxWidth, ref maxWidthWord);
             }
         }
     }
@@ -281,11 +286,11 @@ internal static class CssBoxHelper
     /// padded table cell per feature, came out 12,060px wide in a 900px page.
     /// </para>
     /// </remarks>
-    public static void GetMinMaxSumWords(CssBox box, ref double min, ref double maxSum, ref double paddingSum, ref double marginSum, CssBox? suppressExplicitWidthFor = null)
+    public static void GetMinMaxSumWords(CssBox box, ref double min, ref double maxSum, ref double paddingSum, ref double marginSum, CssBox? suppressExplicitWidthFor = null, bool imagesGiveWay = false)
     {
         // The box lays out lines of its own, and the first starts with nothing on it.
         bool lineHoldsContent = false;
-        GetMinMaxSumWordsOnLine(box, ref min, ref maxSum, ref paddingSum, ref marginSum, ref lineHoldsContent, suppressExplicitWidthFor, rowMarginBase: 0);
+        GetMinMaxSumWordsOnLine(box, ref min, ref maxSum, ref paddingSum, ref marginSum, ref lineHoldsContent, suppressExplicitWidthFor, rowMarginBase: 0, imagesGiveWay);
     }
 
     /// <summary>
@@ -303,7 +308,7 @@ internal static class CssBoxHelper
     /// 24px of text, where browsers make it 24px wide, and at the end of its row, with the space
     /// gone from its line, it ended "abc" a space short of the row's end.
     /// </remarks>
-    private static void GetMinMaxSumWordsOnLine(CssBox box, ref double min, ref double maxSum, ref double paddingSum, ref double marginSum, ref bool lineHoldsContent, CssBox? suppressExplicitWidthFor, double rowMarginBase)
+    private static void GetMinMaxSumWordsOnLine(CssBox box, ref double min, ref double maxSum, ref double paddingSum, ref double marginSum, ref bool lineHoldsContent, CssBox? suppressExplicitWidthFor, double rowMarginBase, bool imagesGiveWay)
     {
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.IntrinsicVisits);
 
@@ -435,8 +440,9 @@ internal static class CssBoxHelper
             // there, and a forced break starts a line with nothing on it
             foreach (CssRect word in box.Words)
             {
-                maxSum += word.FullWidth + (word.HasSpaceBefore && (lineHoldsContent || word.OwnerBox.WhiteSpace == "break-spaces") ? word.OwnerBox.ActualWordSpacing : 0);
-                min = Math.Max(min, paddingSum + word.Width);
+                var (least, greatest) = CssLayoutEngine.GetIntrinsicWidths(word);
+                maxSum += word.FullWidth + ((imagesGiveWay ? least : greatest) - word.Width) + (word.HasSpaceBefore && (lineHoldsContent || word.OwnerBox.WhiteSpace == "break-spaces") ? word.OwnerBox.ActualWordSpacing : 0);
+                min = Math.Max(min, paddingSum + least);
                 lineHoldsContent = !word.IsLineBreak;
             }
 
@@ -558,7 +564,7 @@ internal static class CssBoxHelper
                     // The cell's minimum is measured with this row's path; what the cell adds to it
                     // is its share of the row.
                     double childMin = 0;
-                    GetMinMaxSumWordsOnLine(childBox, ref childMin, ref maxSum, ref paddingSum, ref marginSum, ref lineHoldsContent, null, childRowMarginBase);
+                    GetMinMaxSumWordsOnLine(childBox, ref childMin, ref maxSum, ref paddingSum, ref marginSum, ref lineHoldsContent, null, childRowMarginBase, imagesGiveWay);
                     double cellMin = Math.Max(0, childMin - paddingSum);
                     rowMin += cellMin;
                     HoldToCellWidth(childBox, lineBeforeChild, cellMin, ref maxSum);
@@ -569,13 +575,13 @@ internal static class CssBoxHelper
                     // is in: its minimum is measured as any other child's, and kept apart only for
                     // HoldToCellWidth.
                     double childMin = 0;
-                    GetMinMaxSumWordsOnLine(childBox, ref childMin, ref maxSum, ref paddingSum, ref marginSum, ref lineHoldsContent, null, childRowMarginBase);
+                    GetMinMaxSumWordsOnLine(childBox, ref childMin, ref maxSum, ref paddingSum, ref marginSum, ref lineHoldsContent, null, childRowMarginBase, imagesGiveWay);
                     min = Math.Max(min, childMin);
                     HoldToCellWidth(childBox, lineBeforeChild, Math.Max(0, childMin - paddingSum), ref maxSum);
                 }
                 else
                 {
-                    GetMinMaxSumWordsOnLine(childBox, ref min, ref maxSum, ref paddingSum, ref marginSum, ref lineHoldsContent, null, childRowMarginBase);
+                    GetMinMaxSumWordsOnLine(childBox, ref min, ref maxSum, ref paddingSum, ref marginSum, ref lineHoldsContent, null, childRowMarginBase, imagesGiveWay);
                 }
 
                 if (ownLines)

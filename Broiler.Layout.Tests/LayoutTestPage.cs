@@ -78,6 +78,15 @@ internal sealed class LayoutTestPage
         return box;
     }
 
+    /// <summary>An image with a bitmap of the given size in <paramref name="parent"/>, after what it holds.</summary>
+    internal static CssBox Image(CssBox parent, int width, int height, Action<CssBox>? style = null)
+    {
+        var tag = new HtmlTag("img", true, new Dictionary<string, string> { ["src"] = $"{width}x{height}" });
+        var box = new CssBoxImage(parent, tag, BaseUrl) { Display = CssConstants.Inline };
+        style?.Invoke(box);
+        return box;
+    }
+
     /// <summary>Lays the page out, and fails if layout reports an error, which it goes on after.</summary>
     internal void Layout()
     {
@@ -107,8 +116,8 @@ internal sealed class LayoutTestPage
         public SizeF ActualSize { get; set; }
         public int MarginTop => 0;
 
-        public ImageIntrinsics GetImageIntrinsics(object imageHandle) => default;
-        public ILayoutImageLoader CreateImageLoader(Action<object?, RectangleF, bool> onComplete) => null!;
+        public ImageIntrinsics GetImageIntrinsics(object imageHandle) => (ImageIntrinsics)imageHandle;
+        public ILayoutImageLoader CreateImageLoader(Action<object?, RectangleF, bool> onComplete) => new TestImageLoader(onComplete);
         public bool AvoidAsyncImagesLoading => true;
         public bool AvoidImagesLateLoading => true;
 
@@ -117,6 +126,22 @@ internal sealed class LayoutTestPage
         public string FormatListMarker(int number, string style) => number + ".";
         public void RequestRefresh(bool relayout) { }
         public void ReportLayoutError(string message, Exception? exception = null) => Errors.Add($"{message} {exception}");
+    }
+
+    /// <summary>Has an image at once, whose size is its <c>src</c>.</summary>
+    private sealed class TestImageLoader(Action<object?, RectangleF, bool> onComplete) : ILayoutImageLoader
+    {
+        public object? Image { get; private set; }
+        public RectangleF Rectangle => RectangleF.Empty;
+
+        public void LoadImage(string src, IReadOnlyDictionary<string, string>? attributes, Uri baseUrl)
+        {
+            var size = src.Split('x').Select(int.Parse).ToArray();
+            Image = new ImageIntrinsics(size[0], size[1], HasIntrinsicRatio: true);
+            onComplete(Image, Rectangle, false);
+        }
+
+        public void Dispose() { }
     }
 
     private sealed class TestFont : ILayoutFont

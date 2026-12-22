@@ -59,20 +59,20 @@ internal static class CssLayoutEngine
 
         string t = value.Trim();
 
-        // Only a numeric length (or calc()) is a definite tag size. Reject every
-        // keyword size — auto, none, min/max/fit-content, stretch,
+        // Only a numeric length (or a calculation of one) is a definite tag size.
+        // Reject every keyword size — auto, none, min/max/fit-content, stretch,
         // fill-available, … — which resolves against layout, not to a fixed px
-        // value here (and a percentage, which the caller resolves against the
-        // containing block). A definite length always begins with a digit, sign,
-        // or decimal point.
+        // value here (and a percentage, also in a calculation, which the caller
+        // resolves against the containing block). A definite length always begins
+        // with a digit, sign, or decimal point.
         char c0 = t[0];
         bool looksNumeric = char.IsDigit(c0) || c0 == '+' || c0 == '-' || c0 == '.';
-        bool isCalc = t.StartsWith("calc(", StringComparison.OrdinalIgnoreCase);
+        bool isCalculation = IsLengthCalculation(t);
 
-        if (!(looksNumeric || isCalc) || t.Contains('%'))
+        if (!(looksNumeric || isCalculation) || t.Contains('%'))
             return false;
 
-        double v = box.ParseLength(t, 0);
+        double v = CssBoxProperties.ClampCalculation(t, box.ParseLength(t, 0));
 
         if (double.IsNaN(v) || double.IsInfinity(v) || v < 0)
             return false;
@@ -81,6 +81,14 @@ internal static class CssLayoutEngine
 
         return true;
     }
+
+    /// <summary>
+    /// Whether <paramref name="value"/> is a function that the length parser evaluates: <c>calc()</c>,
+    /// <c>min()</c>, <c>max()</c> or <c>clamp()</c>, but not <c>fit-content()</c>. It is one that mixes units, as
+    /// Broiler.CSS hands on any other as the length it comes to.
+    /// </summary>
+    internal static bool IsLengthCalculation(string? value) =>
+        value is not null && value.Contains('(') && CssLengthParser.IsValidLength(value);
 
     /// <summary>
     /// Whether the block-size basis a percentage on <paramref name="box"/> would resolve against
@@ -113,7 +121,13 @@ internal static class CssLayoutEngine
         return false;
     }
 
-    public static void MeasureImageSize(ILayoutEnvironment g, CssRectImage imageWord)
+    public static void MeasureImageSize(ILayoutEnvironment g, CssRectImage imageWord) =>
+        MeasureImageSize(g, imageWord, PercentageWidth.Resolved);
+
+    /// <summary>What the width of an image counts as where it has a percentage in it (see <see cref="GetIntrinsicWidths"/>).</summary>
+    private enum PercentageWidth { Resolved, Zero, Auto }
+
+    private static void MeasureImageSize(ILayoutEnvironment g, CssRectImage imageWord, PercentageWidth percentageWidth)
     {
         ArgumentNullException.ThrowIfNull(imageWord);
         ArgumentNullException.ThrowIfNull(imageWord.OwnerBox);
@@ -164,9 +178,12 @@ internal static class CssLayoutEngine
         {
             // A percentage, a function of one, as `calc(100% - 20px)`, or a `stretch` width, which
             // the definite-length resolver above deliberately rejects.
-            if (CssBox.IsPercentageWidth(imageWord.OwnerBox.Width)
-                && imageWord.OwnerBox.TryResolveSpecifiedReplacedContentWidth(
-                    imageWord.OwnerBox.PercentageSizeBasisWidth(), out double percentageWidthPx))
+            double percentageWidthPx = 0;
+            if (percentageWidth != PercentageWidth.Auto
+                && CssBox.IsPercentageWidth(imageWord.OwnerBox.Width)
+                && (percentageWidth == PercentageWidth.Zero
+                    || imageWord.OwnerBox.TryResolveSpecifiedReplacedContentWidth(
+                        imageWord.OwnerBox.PercentageSizeBasisWidth(), out percentageWidthPx)))
             {
                 imageWord.Width = percentageWidthPx;
 
@@ -294,6 +311,38 @@ internal static class CssLayoutEngine
         imageWord.Height = usedHeight;
 
         imageWord.Height += imageWord.OwnerBox.ActualBorderBottomWidth + imageWord.OwnerBox.ActualBorderTopWidth + imageWord.OwnerBox.ActualPaddingTop + imageWord.OwnerBox.ActualPaddingBottom;
+    }
+
+    /// <summary>
+    /// The widths that <paramref name="word"/> counts with in the least and the greatest width of the box it is in.
+    /// They differ for an image whose width has a percentage in it, which is one of the very width to be found: it
+    /// counts as 0 in the least one, so that the image gives way where there is little room, and as <c>auto</c> in
+    /// the greatest (CSS Sizing 3 §5.2). What <c>min-width</c> and <c>max-width</c> make of either still holds.
+    /// </summary>
+    /// <remarks>
+    /// That goes for calculations only so far. An image with a plain <c>width: 100%</c> counts with the width that it
+    /// was measured with, which makes it 0px wide in an inline-block or in a table cell with an auto width.
+    /// </remarks>
+    internal static (double Least, double Greatest) GetIntrinsicWidths(CssRect word)
+    {
+        if (word is not CssRectImage image || !word.OwnerBox.Width.Contains('%') || !IsLengthCalculation(word.OwnerBox.Width))
+            return (word.Width, word.Width);
+
+        return (Measure(PercentageWidth.Zero), Measure(PercentageWidth.Auto));
+
+        double Measure(PercentageWidth percentageWidth)
+        {
+            // On a copy, as the word keeps its own size until it is placed.
+            var copy = new CssRectImage(word.OwnerBox)
+            {
+                Image = image.Image,
+                ImageRectangle = image.ImageRectangle,
+                PixelDensity = image.PixelDensity,
+            };
+
+            MeasureImageSize(word.OwnerBox.LayoutEnvironment, copy, percentageWidth);
+            return copy.Width;
+        }
     }
 
     /// <summary>
