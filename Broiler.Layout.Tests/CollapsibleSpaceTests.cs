@@ -32,6 +32,7 @@ public sealed class CollapsibleSpaceTests
 {
     private const string NoWrap = "<span style='white-space:nowrap'>";
     private const string InlineBlock = "<s style='display:inline-block;width:10px;height:10px'></s>";
+    private const string Positioned = "<i style='position:absolute;width:6px;height:6px'></i>";
 
     [Theory]
     [InlineData("left", "a <b> b</b>", "a@0 b@16")]
@@ -177,6 +178,30 @@ public sealed class CollapsibleSpaceTests
 
         Assert.Equal("aaaa@0 / bbbb@0", Words(block));
         Assert.Equal(expectedTop, rectangle.Top - block.Location.Y);
+    }
+
+    /// <summary>
+    /// A positioned box with no insets is where the flow comes to it (CSS 2.1 §10.3.7), and the spaces
+    /// around it take room there as they do without it: after the first of two, and before the one at the
+    /// end of a line. At a break it goes on with what follows, unless that starts with the space, however
+    /// wide, and as far in as the inline boxes it is in begin there. One that ended before it does not.
+    /// </summary>
+    [Theory]
+    [InlineData("width:200px", $"aaaa {Positioned} bbbb", 40, 0)]
+    [InlineData("width:200px;text-align:right", $"aaaa {Positioned} bbbb", 168, 0)]
+    [InlineData("width:200px;text-align:right", $"aaaa <u> </u> {Positioned}", 200, 0)]
+    [InlineData("width:40px", $"aaaa <a style='padding-left:3px'> {Positioned}bbbb</a>", 3, 16)]
+    [InlineData("width:40px", $"aaaa <u style='padding-left:6px'></u>{Positioned}bbbb", 0, 16)]
+    [InlineData("width:40px", $"aaaa <u style='padding-left:6px'> </u>{Positioned}bbbb", 0, 16)]
+    [InlineData("width:40px", $"aaaa<a style='padding-left:3px'>{Positioned} bbbb</a>", 35, 0)]
+    [InlineData("width:40px;word-spacing:-0.5rem", $"aaaa<a style='padding-left:3px'>{Positioned} bbbb</a>", 35, 0)]
+    public void A_Positioned_Box_Is_Where_The_Spaces_Leave_It(string style, string markup, double left, double top)
+    {
+        var block = Layout(style, markup);
+        var box = Descendants(block).Single(box => box.Position == CssConstants.Absolute);
+
+        Assert.Equal(left, box.Location.X - block.Location.X);
+        Assert.Equal(top, box.Location.Y - block.Location.Y);
     }
 
     /// <summary>

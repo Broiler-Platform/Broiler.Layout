@@ -108,7 +108,9 @@ internal static class InlineStaticPositions
     /// The line breaks after the white space at its end (CSS Text 3 §5). A box right after that stays, but
     /// an inline box that opens there begins the next line, and what is in it goes along: the tooltip in
     /// a link that wraps is at the start of the link. If the white space itself does not fit on the line,
-    /// what follows it does not stay, either.
+    /// what follows it does not stay, either. An inline box that has ended before the box stays itself, and
+    /// takes no room on the next line: after "aaaa " and a padded empty span the box stood as far into that
+    /// line as the span is wide, where browsers put it at the start.
     /// </remarks>
     internal static void Carry(CssBox content, CssLineBox line, CssLineBox next, double lineRight, double nextLeft)
     {
@@ -132,7 +134,7 @@ internal static class InlineStaticPositions
                 if (opening.ContentBefore != box.ContentBefore || opening.SpaceBefore != box.SpaceBefore)
                     break;
 
-                start = opening.X;
+                start = CssLayoutEngine.IsInside(box.Box, opening.Box) ? opening.X : start ?? box.X;
             }
 
             if (start is not double from)

@@ -2677,7 +2677,7 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>Whether <paramref name="box"/> is a descendant of <paramref name="ancestor"/>.</summary>
-    private static bool IsInside(CssBox box, CssBox ancestor)
+    internal static bool IsInside(CssBox box, CssBox ancestor)
     {
         for (var parent = box.ParentBox; parent != null; parent = parent.ParentBox)
         {
