@@ -773,6 +773,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         bool useAutomaticMinWidth = !child.IsMinWidthSpecified || child.MinWidth.Equals("auto", StringComparison.OrdinalIgnoreCase);
 
+        // CSS Flexbox §4.5: a scroll container has no automatic minimum, whatever its content needs: it
+        // scrolls what does not fit, and is never narrower than its padding and border.
+        if (useAutomaticMinWidth && !IsVisibleOverflow(child.Overflow))
+        {
+            return Math.Max(borderBoxWidth, child.ActualBorderLeftWidth + child.ActualBorderRightWidth
+                + child.ActualPaddingLeft + child.ActualPaddingRight);
+        }
+
         if (useAutomaticMinWidth)
         {
             // CSS Flexbox §4.5 automatic minimum size. The content-based minimum is the *content
@@ -2515,13 +2523,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </remarks>
     internal bool WillStretchColumnItem(CssBox item)
     {
-        if (!IsColumnFlexContainer() || !IsInFlowFlexItem(item) || ResolveFlexItemAlignment(item) != "stretch")
-            return false;
-
-        if (!string.IsNullOrEmpty(item.Width) && item.Width != CssConstants.Auto)
-            return false;
-
-        if (item.IsSpecifiedMarginLeftAuto || item.IsSpecifiedMarginRightAuto)
+        if (!StretchesColumnItem(item))
             return false;
 
         double contentWidth = Math.Max(0, Size.Width
@@ -2531,6 +2533,33 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return contentWidth > 0
             && contentWidth - (item.Size.Width + item.ActualMarginLeft + item.ActualMarginRight) > 0.5;
     }
+
+    /// <summary>
+    /// Whether <paramref name="item"/> is an item of this column flex container that is to be as wide as
+    /// its line (CSS Flexbox §9.4 step 11): its width is <c>auto</c>, neither side margin is, and it
+    /// resolves to <c>stretch</c>.
+    /// </summary>
+    internal bool StretchesColumnItem(CssBox item) =>
+        IsColumnFlexContainer() && IsInFlowFlexItem(item) && ResolveFlexItemAlignment(item) == "stretch"
+        && (string.IsNullOrEmpty(item.Width) || item.Width == CssConstants.Auto)
+        && !item.IsSpecifiedMarginLeftAuto && !item.IsSpecifiedMarginRightAuto;
+
+    /// <summary>
+    /// Whether <paramref name="item"/>, an item of this flex or grid container, is as wide as the
+    /// container makes it, however wide its content is.
+    /// </summary>
+    /// <remarks>
+    /// It is where it is stretched across the one line of a column (CSS Flexbox §9.4 step 11); a line
+    /// of a column that wraps is as wide as its widest item instead. And it is in a grid where it
+    /// scrolls, and so has no automatic minimum for its column to hold (CSS Grid §6.6), unless the
+    /// column is sized by its content. A stretched item kept the width of its content past the
+    /// column's: 80px of "xxxxxxxxxx" in a 20px column, where browsers make the item 20px wide and let
+    /// the word run out of it.
+    /// </remarks>
+    internal bool HoldsItemToItsWidth(CssBox item) =>
+        (FlexWrap is not ("wrap" or "wrap-reverse") && StretchesColumnItem(item))
+        || (Display is "grid" or "inline-grid" && !IsVisibleOverflow(item.Overflow) && ItemFillsAreaWidth(item)
+            && GridTemplateColumns?.Contains("content", StringComparison.OrdinalIgnoreCase) != true);
 
     /// <summary>
     /// CSS Flexbox §9.4 step 11: a flex item whose cross size is auto is stretched to fill its

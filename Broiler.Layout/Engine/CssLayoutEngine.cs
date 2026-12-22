@@ -2129,6 +2129,9 @@ internal static class CssLayoutEngine
             // than its content, and its text wrapped.
             double available = Math.Max(0, limitRight - startx - leftspacing - rightspacing);
 
+            if (b.ParentBox?.HoldsItemToItsWidth(b) == true)
+                prefMin = Math.Min(prefMin, available);
+
             // The items of a grid that is laid out here share its one line, and each has what is left.
             if (b.ParentBox?.Display is "grid" or "inline-grid")
                 available = Math.Max(0, limitRight - curx - rightspacing);
