@@ -1608,6 +1608,12 @@ internal static class CssLayoutEngine
                     {
                         bool runGoesOn = wordIndex == b.Words.Count - 1 && !SoftWrapOpportunities.After(word);
                         bool floats = blockbox.LineFloatBands is { IsEmpty: false };
+
+                        // Where the line may break after the last word, the ends of the inline boxes
+                        // that end there still go on the line with it.
+                        if (wordIndex == b.Words.Count - 1 && !runGoesOn)
+                            runWidth += Math.Max(0, SoftWrapOpportunities.ClosingEdges(b, word.HasSpaceAfter));
+
                         double limit = Math.Max(lineRight - curx, limitRight - startx) - word.Width;
 
                         if (!lineHasContent)
@@ -2164,12 +2170,13 @@ internal static class CssLayoutEngine
             + b.ActualPaddingLeft + b.ActualPaddingRight;
 
         // --- Line wrap check ---
-        // Total inline extent: margin-left + box-width + margin-right.
+        // Total inline extent: margin-left + box-width + margin-right, and the ends of the inline
+        // boxes that end with the box.
         // curx already includes leftspacing (margin+border+padding), so the
         // border-box left edge is at curx - border - padding.
         double ibBorderLeft = curx - b.ActualBorderLeftWidth - b.ActualPaddingLeft;
         double edgeBeforeBox = ibBorderLeft - b.ActualMarginLeft;
-        double totalExtent = b.ActualMarginLeft + ibBoxWidth + b.ActualMarginRight;
+        double totalExtent = b.ActualMarginLeft + ibBoxWidth + b.ActualMarginRight + SoftWrapOpportunities.ClosingEdges(b, space: false);
 
         // CSS2.1 §9.5: the line is as wide as the band the floats beside it leave, and a line too
         // narrow for its first content is shifted down until the content fits or no float is

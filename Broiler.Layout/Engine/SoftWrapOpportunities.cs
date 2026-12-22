@@ -492,6 +492,56 @@ internal static class SoftWrapOpportunities
     }
 
     /// <summary>
+    /// The right margins, borders and padding of the inline boxes that end right after
+    /// <paramref name="box"/>, whose content a line may break after, and so go on its line.
+    /// </summary>
+    /// <remarks>
+    /// Browsers break the line after an inline-block, an image or a hyphen only past what ends there,
+    /// but after white space before what ends there, unless the white space ends the block, where it is
+    /// removed (CSS Text 3 §4.1.3). What ended there was left out, and ran out of the block: in 26px,
+    /// "x " then a span with 5px of right padding around a 10px inline-block went on one line, where
+    /// browsers make two, and so did a span around "x x ". <paramref name="space"/> is whether the
+    /// content of <paramref name="box"/> ends with white space.
+    /// </remarks>
+    internal static double ClosingEdges(CssBox box, bool space)
+    {
+        double width = 0, beforeSpace = 0;
+
+        for (var node = box; node.ParentBox is { } parent; node = parent)
+        {
+            bool isInlineBox = IsInlineBox(parent);
+            if (!isInlineBox && (!space || width == beforeSpace))
+                break;
+
+            for (int i = IndexIn(parent, node) + 1; i < parent.Boxes.Count; i++)
+            {
+                var next = parent.Boxes[i];
+
+                if (next.IsBrElement)
+                    return width;
+
+                if (next.Display == CssConstants.None || next.Float != CssConstants.None || CssBoxHelper.IsOutOfFlowPositioned(next))
+                    continue;
+
+                if (next.Words.Count > 0 || !IsCollapsedSpace(next))
+                    return space ? beforeSpace : width;
+
+                if (!space)
+                    beforeSpace = width;
+
+                space = true;
+            }
+
+            if (!isInlineBox)
+                break;
+
+            width += parent.ActualMarginRight + parent.ActualBorderRightWidth + parent.ActualPaddingRight;
+        }
+
+        return width;
+    }
+
+    /// <summary>
     /// Whether a line may break after the in-flow content of <paramref name="box"/>, before
     /// <paramref name="next"/> where that is given: null when it has none, and the line may break
     /// there or not as though the box were not there.
@@ -587,6 +637,13 @@ internal static class SoftWrapOpportunities
         || box.IsReplaced
         || (box.HtmlTag?.Name is { } name
             && (name.Equals("wbr", StringComparison.OrdinalIgnoreCase) || name.Equals("math", StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>
+    /// Whether <paramref name="box"/> is an inline box around content on the lines of the box it is in,
+    /// and not a box that is on them whole, or lays out lines of its own.
+    /// </summary>
+    internal static bool IsInlineBox(CssBox box) =>
+        SharesLines(box) && box.Float == CssConstants.None && !MakesOpportunity(box);
 
     /// <summary>A text box that held only white space, collapsed to the space between its neighbours.</summary>
     private static bool IsCollapsedSpace(CssBox box) =>
