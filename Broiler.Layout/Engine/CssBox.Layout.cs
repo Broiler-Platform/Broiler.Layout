@@ -310,6 +310,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     private void ResolveBlockUsedWidth(ILayoutEnvironment g)
     {
+        // Each layout solves the side margins again, from the specified ones: at another width they
+        // come to something else.
+        SetSolvedSideMargins(null, null);
+
         // CSS2.1 §9.6.1: The containing block for a fixed-position
         // element is the viewport (initial containing block).
         // CSS2.1 §10.1: For absolutely positioned elements, the
@@ -466,6 +470,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         Size = new SizeF((float)width, Size.Height);
 
+        // The content width of the containing block, for a box whose side margins are solved for it.
+        double? containingContentWidth = null;
+
         // CSS2.1 §10.3.3: For block-level, non-replaced elements in
         // normal flow with an explicit width and auto margins, resolve
         // the auto margins so the element is centered horizontally.
@@ -480,70 +487,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             && Position != CssConstants.Absolute && Position != CssConstants.Fixed
             && !IsFlexItem())
         {
-            double containingContentWidth = ContainingBlock.Size.Width
+            // They are solved at the end: a keyword width is settled only below, in the space the
+            // specified margins leave.
+            containingContentWidth = ContainingBlock.Size.Width
                 - ContainingBlock.ActualPaddingLeft - ContainingBlock.ActualPaddingRight
                 - ContainingBlock.ActualBorderLeftWidth - ContainingBlock.ActualBorderRightWidth;
-            double remainingSpace = containingContentWidth - Size.Width;
-
-            _usedMarginLeftWasAuto |= MarginLeft == CssConstants.Auto;
-            _usedMarginRightWasAuto |= MarginRight == CssConstants.Auto;
-
-            if (MarginLeft == CssConstants.Auto && MarginRight == CssConstants.Auto)
-            {
-                if (remainingSpace >= 0)
-                {
-                    string halfMargin = (remainingSpace / 2).ToString("F4", CultureInfo.InvariantCulture) + "px";
-
-                    MarginLeft = halfMargin;
-                    MarginRight = halfMargin;
-                }
-                else
-                {
-                    MarginLeft = "0";
-                    MarginRight = "0";
-                }
-            }
-            else if (MarginLeft == CssConstants.Auto)
-            {
-                double rightMargin = ActualMarginRight;
-                double leftMargin = Math.Max(0, remainingSpace - rightMargin);
-
-                MarginLeft = leftMargin.ToString("F4", CultureInfo.InvariantCulture) + "px";
-
-            }
-
-            else if (MarginRight == CssConstants.Auto)
-            {
-                double leftMargin = ActualMarginLeft;
-                double rightMargin = Math.Max(0, remainingSpace - leftMargin);
-
-                MarginRight = rightMargin.ToString("F4", CultureInfo.InvariantCulture) + "px";
-            }
-            else if ((IsBlock || Display == CssConstants.ListItem) && remainingSpace >= 0
-                     && ContainingBlock?.Position != CssConstants.Absolute
-                     && ContainingBlock?.Position != CssConstants.Fixed
-                     && !IsVerticalWritingMode(ContainingBlock?.WritingMode ?? WritingMode)
-                     && (ContainingBlock?.Direction ?? Direction) == "rtl"
-                     && !HasConcreteJustifySelf())
-            {
-                // CSS2.1 §10.3.3: when width and both margins are
-                // specified the box is over-constrained, so one used
-                // margin is ignored and solved for. In a left-to-right
-                // containing block that is margin-right (and the box
-                // stays at its margin-left, which the X computation
-                // already honours, so no adjustment is needed). In a
-                // right-to-left containing block margin-LEFT is the one
-                // ignored, so recompute it from the remaining space —
-                // this positions the box against the right edge instead
-                // of the left (e.g. a fixed-width block in a dir=rtl
-                // container; WPT css-anchor-position/anchor-position-borders).
-                // Skipped when a concrete justify-self alignment applies,
-                // because that is resolved later (see ApplyBlockJustifySelf)
-                // and would otherwise be double-applied.
-                double leftMargin = remainingSpace - ActualMarginRight;
-
-                MarginLeft = leftMargin.ToString("F4", CultureInfo.InvariantCulture) + "px";
-            }
         }
 
         if (inlineSizeFromAspectRatio)
@@ -909,6 +857,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             Size = new SizeF((float)HoldToWidthLimits(filled, basisWidth), Size.Height);
         }
+
+        if (containingContentWidth is { } containingContent)
+            SolveSideMargins(containingContent);
     }
 
     /// <summary>
@@ -991,6 +942,62 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (Math.Abs(shift) > 0.01)
             OffsetLeft(shift);
     }
+
+    /// <summary>
+    /// CSS2.1 §10.3.3: solves the side margins of this block, whose width is settled, for its
+    /// containing block's content width, <paramref name="containingWidth"/>.
+    /// </summary>
+    /// <remarks>
+    /// <c>auto</c> margins share the space the box leaves. Where it leaves none they are zero, and,
+    /// as where neither is <c>auto</c>, the box is over-constrained: one margin gives way, the right
+    /// one in left-to-right text, where that moves nothing, and the left one in right-to-left text,
+    /// which puts the box against the right edge, and out past the left one if it is too wide.
+    /// </remarks>
+    private void SolveSideMargins(double containingWidth)
+    {
+        // A flex container places its items itself, from their specified margins, and gives the auto
+        // ones their share (CSS Flexbox §8.1). A table places its captions itself, too.
+        if (Display == CssConstants.TableCaption || (ParentBox is { } parent && parent.IsFlexContainer()))
+            return;
+
+        // A page of no given width is laid out in unbounded space first, to find the width of its
+        // content, and auto margins are no part of that.
+        if (containingWidth > 90999)
+            return;
+
+        double marginLeft = ActualMarginLeft;
+        double free = containingWidth - Size.Width - marginLeft - ActualMarginRight;
+
+        // The margins along the lines. Vertical text is laid out on its side, and they are its top and
+        // bottom ones: the left and right ones lie across its lines, where auto is zero.
+        bool vertical = VerticalFlowPrototype.Enabled && IsVerticalWritingMode(ContainingBlock.WritingMode);
+        bool autoLeft = vertical ? IsSpecifiedMarginTopAuto : IsSpecifiedMarginLeftAuto;
+        bool autoRight = vertical ? IsSpecifiedMarginBottomAuto : IsSpecifiedMarginRightAuto;
+
+        if ((autoLeft || autoRight) && free > 0)
+        {
+            double share = autoLeft && autoRight ? free / 2 : free;
+            SetSolvedSideMargins(autoLeft ? share : null, autoRight ? share : null);
+        }
+        else if (LeftMarginGivesWay())
+        {
+            SetSolvedSideMargins(marginLeft + free, null);
+        }
+    }
+
+    /// <summary>
+    /// Whether it is this block's left margin that gives way where the box is over-constrained, as it
+    /// is in right-to-left text (CSS2.1 §10.3.3; WPT css-anchor-position/anchor-position-borders-002),
+    /// and not the right one.
+    /// </summary>
+    /// <remarks>
+    /// A concrete <c>justify-self</c> aligns the box after this, from its specified margins (see
+    /// <see cref="ApplyBlockJustifySelf"/>).
+    /// </remarks>
+    private bool LeftMarginGivesWay() =>
+        (IsBlock || Display == CssConstants.ListItem)
+        && ContainingBlock.Direction == CssConstants.Rtl
+        && !HasConcreteJustifySelf();
 
     private void RealignRightFloatAfterContentSizing(double widthAtPlacement)
     {
@@ -1540,17 +1547,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     internal double? LeftBesideFloats { get; private set; }
 
     /// <summary>
-    /// Whether this box's left margin was <c>auto</c> when <see cref="ResolveBlockUsedWidth"/>
-    /// resolved it against the containing block, which rewrites it to the length it came to.
-    /// </summary>
-    private bool _usedMarginLeftWasAuto;
-
-    /// <summary>
-    /// Whether this box's right margin was <c>auto</c>; see <see cref="_usedMarginLeftWasAuto"/>.
-    /// </summary>
-    private bool _usedMarginRightWasAuto;
-
-    /// <summary>
     /// CSS2.1 §9.5: the border box of a box in normal flow that establishes a new block formatting
     /// context must not overlap the margin box of any floats in the same one, and if necessary it
     /// is placed below them. From <paramref name="top"/> down, places the border box,
@@ -1577,8 +1573,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // after a 100px left float, a 300px wide box with `margin: 0 auto` was centred in the
         // page, 362px in, where browsers centre it in the 924px beside the float, 412px in. A
         // table has no width yet; ResolveTableAutoMargins centres it once it has one.
-        bool autoLeft = IsSpecifiedMarginLeftAuto || _usedMarginLeftWasAuto;
-        bool autoRight = IsSpecifiedMarginRightAuto || _usedMarginRightWasAuto;
+        bool autoLeft = IsSpecifiedMarginLeftAuto;
+        bool autoRight = IsSpecifiedMarginRightAuto;
+
+        // In right-to-left text the left margin of a box with a width of its own gives way to that
+        // space as an auto one does, and the box goes against the right of it.
+        bool leftGivesWay = !autoWidth && LeftMarginGivesWay();
+        autoLeft |= leftGivesWay && !autoRight;
+
         double marginLeft = autoLeft ? 0 : ActualMarginLeft;
         double marginRight = autoRight ? 0 : ActualMarginRight;
 
@@ -1657,7 +1659,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // would with no floats at all, and overflows.
             if (nextTop == double.MaxValue || nextTop <= top)
             {
-                left = leftEdge;
+                left = leftGivesWay ? rightEdge - boxWidth : leftEdge;
                 break;
             }
 
@@ -1668,17 +1670,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>
     /// Where a box <paramref name="free"/> narrower than the space from <paramref name="spaceLeft"/>
     /// goes in it by its auto margins: in the middle where both are auto, and against the right
-    /// where the left one alone is. The margins are rewritten to what they come to between the box
-    /// and its containing block's content edges.
+    /// where the left one alone is. The margins are what they come to between the box and its
+    /// containing block's content edges.
     /// </summary>
     private double PlaceInSpaceByAutoMargins(double spaceLeft, double free, bool autoLeft, bool autoRight,
         double containerLeft, double containerRight, double boxWidth)
     {
         double left = spaceLeft + (autoLeft && autoRight ? free / 2 : autoLeft ? free : 0);
 
-        MarginLeft = (left - containerLeft).ToString("F4", CultureInfo.InvariantCulture) + "px";
-        MarginRight = (containerRight - left - boxWidth).ToString("F4", CultureInfo.InvariantCulture) + "px";
-        InvalidateActualMargins();
+        SetSolvedSideMargins(left - containerLeft, containerRight - left - boxWidth);
 
         return left;
     }

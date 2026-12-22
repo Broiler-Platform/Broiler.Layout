@@ -116,8 +116,8 @@ internal partial class CssBox
     /// </summary>
     private double StretchMargins(bool isWidth)
     {
-        double start = isWidth ? _usedMarginLeftWasAuto ? 0 : StretchMarginLeft : StretchMarginTop;
-        double end = isWidth ? _usedMarginRightWasAuto ? 0 : StretchMarginRight : StretchMarginBottom;
+        double start = isWidth ? StretchMarginLeft : StretchMarginTop;
+        double end = isWidth ? StretchMarginRight : StretchMarginBottom;
 
         // A block-level image is inline by now, in an anonymous block the host wrapped it in.
         bool isInlineLevel = CssBoxHelper.IsAtomicInlineLevel(Display)

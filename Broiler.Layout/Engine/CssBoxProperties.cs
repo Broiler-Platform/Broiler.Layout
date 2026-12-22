@@ -87,9 +87,10 @@ internal abstract partial class CssBoxProperties
 
     // CSS2.1 §8.3: a used margin of `auto` resolves to 0, and the ActualMargin* getters below
     // rewrite the specified string `auto → "0"` (a caching side-effect). That loses the fact that
-    // the margin was *specified* auto — which the §10.3.7/§10.6.4 abspos/fixed auto-margin centring
-    // needs. Latch it here (set when a getter first sees `auto`, before the rewrite) so the
-    // centring can ask <see cref="IsSpecifiedMarginLeftAuto"/> after the string has been zeroed.
+    // the margin was *specified* auto — which a block's §10.3.3 auto margins and the §10.3.7/§10.6.4
+    // abspos/fixed auto-margin centring need. Latch it here (set when a getter first sees `auto`,
+    // before the rewrite) so they can ask <see cref="IsSpecifiedMarginLeftAuto"/> after the string has
+    // been zeroed, as measuring a box for its content does to the blocks in it.
     private bool _marginLeftWasAuto;
     private bool _marginRightWasAuto;
     private bool _marginTopWasAuto;
@@ -131,6 +132,37 @@ internal abstract partial class CssBoxProperties
         _actualMarginTop = double.NaN;
         _actualMarginBottom = double.NaN;
     }
+
+    // The side margins block layout solved for (see SetSolvedSideMargins), or null where the used
+    // margin is the specified one.
+    private double? _solvedMarginLeft;
+    private double? _solvedMarginRight;
+
+    /// <summary>
+    /// Gives this box the side margins its layout solved for (CSS2.1 §10.3.3): what an <c>auto</c>
+    /// margin came to, or the margin an over-constrained box gives up. <c>null</c> leaves a margin
+    /// as it is specified.
+    /// </summary>
+    /// <remarks>
+    /// They are held apart from the specified margins, which are what the next layout, perhaps at
+    /// another width, solves them from again, and what the content of a box around this one is
+    /// measured with: CSS Sizing 3 §5.2.1 counts an <c>auto</c> margin as zero there. Written over
+    /// the specified ones, they stayed as the first layout had them: a 200px block with
+    /// <c>margin: 0 auto</c>, centred 400px in on a 1000px page, stood 400px in when the same boxes
+    /// were laid out again at 600px, where browsers put it 200px in.
+    /// </remarks>
+    private protected void SetSolvedSideMargins(double? left, double? right)
+    {
+        _solvedMarginLeft = left;
+        _solvedMarginRight = right;
+    }
+
+    /// <summary>
+    /// Whether the content of a box around this one is being measured for its intrinsic width.
+    /// Overridden in <see cref="CssBox"/>, which has the box tree.
+    /// </summary>
+    protected virtual bool IsInsideContentMeasurement() => false;
+
     private double _actualBorderTopWidth = double.NaN;
     private double _actualBorderLeftWidth = double.NaN;
     private double _actualBorderBottomWidth = double.NaN;
@@ -2077,6 +2109,9 @@ internal abstract partial class CssBoxProperties
     {
         get
         {
+            if (_solvedMarginLeft is { } solved && !IsInsideContentMeasurement())
+                return solved;
+
             if (double.IsNaN(_actualMarginLeft))
             {
                 if (MarginLeft == CssConstants.Auto)
@@ -2124,6 +2159,9 @@ internal abstract partial class CssBoxProperties
     {
         get
         {
+            if (_solvedMarginRight is { } solved && !IsInsideContentMeasurement())
+                return solved;
+
             if (double.IsNaN(_actualMarginRight))
             {
                 if (MarginRight == CssConstants.Auto)
