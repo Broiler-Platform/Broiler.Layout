@@ -292,6 +292,10 @@ internal partial class CssBox
         var colItems = new List<AxisItem>(placements.Count);
         foreach (var p in placements)
         {
+            // Laid out as a block of the whole grid, the item had its side margins solved for that,
+            // but its containing block is its grid area (CSS Grid §6.2): see PlaceItemInArea.
+            p.Item.SetSolvedSideMargins(null, null);
+
             GridItemInlineContribution(p.Item, out double minW, out double maxW);
             double marginX = p.Item.ActualMarginLeft + p.Item.ActualMarginRight;
             colItems.Add(new AxisItem(p.PlacedCol, p.ColSpan, minW + marginX, maxW + marginX));
@@ -874,6 +878,9 @@ internal partial class CssBox
     /// </summary>
     private void PlaceItemInArea(CssBox item, double areaLeft, double areaTop, double areaWidth, double areaHeight)
     {
+        // An item laid out again at its area's width has margins solved for the whole grid again.
+        item.SetSolvedSideMargins(null, null);
+
         double marginL = item.ActualMarginLeft, marginR = item.ActualMarginRight;
         double marginT = item.ActualMarginTop, marginB = item.ActualMarginBottom;
 
@@ -942,7 +949,12 @@ internal partial class CssBox
         if (!widthFills)
         {
             double free = (areaWidth - marginL - marginR) - newWidth;
-            if (free > 0.5)
+            bool autoLeft = item.IsSpecifiedMarginLeftAuto, autoRight = item.IsSpecifiedMarginRightAuto;
+
+            // Auto margins take the free space before justify-self aligns anything (CSS Grid §10.2).
+            if (free > 0.5 && (autoLeft || autoRight))
+                targetLeft += autoLeft && autoRight ? free / 2 : autoLeft ? free : 0;
+            else if (free > 0.5)
                 targetLeft += GridAxisAlignmentOffset(item.JustifySelf, JustifyItems, free, item.Direction == "rtl");
         }
 
