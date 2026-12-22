@@ -420,7 +420,7 @@ internal static class CssBoxHelper
         if (box.Words.Count == 0
             && box.IntrinsicReplacedSize is { Width: > 0, Height: > 0 } natural)
         {
-            box.ResolveReplacedContentSize(natural, box.ContainingBlock?.Size.Width ?? 0,
+            box.ResolveReplacedContentSize(box.ZoomNaturalSize(natural.Width, natural.Height), box.ContainingBlock?.Size.Width ?? 0,
                 out double replacedContentWidth, out _);
 
             maxSum += replacedContentWidth;

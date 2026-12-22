@@ -50,7 +50,7 @@ internal static class CssLayoutEngine
     /// excluded here because they resolve against the containing block, which the
     /// caller handles separately.
     /// </summary>
-    internal static bool TryResolveDefiniteImageLength(string value, double em, out double px)
+    internal static bool TryResolveDefiniteImageLength(CssBox box, string value, out double px)
     {
         px = 0;
 
@@ -72,7 +72,7 @@ internal static class CssLayoutEngine
         if (!(looksNumeric || isCalc) || t.Contains('%'))
             return false;
 
-        double v = CssLengthParser.ParseLength(t, 0, em);
+        double v = box.ParseUsedWidth(t, 0);
 
         if (double.IsNaN(v) || double.IsInfinity(v) || v < 0)
             return false;
@@ -128,7 +128,11 @@ internal static class CssLayoutEngine
         // times them. `PixelDensity` is 1 for every image that did not come from a candidate list,
         // which leaves this arithmetic an identity for them. An infinite density (a candidate
         // selected against a zero-width slot) gives the zero-sized image the spec asks for.
-        image = ApplyPixelDensity(image, imageWord.PixelDensity);
+        //
+        // The zoom counts against the density: browsers zoom a natural size as they do a length.
+        double zoom = imageWord.OwnerBox.EffectiveZoom;
+        double density = imageWord.PixelDensity / zoom;
+        image = ApplyPixelDensity(image, density);
 
         // CSS Containment 2 §3.2: a size-contained replaced element "must be treated as having no
         // natural dimensions and no natural aspect ratio". Dropping the decoded bitmap here is the
@@ -141,16 +145,14 @@ internal static class CssLayoutEngine
         if (sizeContained)
             image = null;
 
-        double em = imageWord.OwnerBox.GetEmHeight();
-
         // A specified, non-percentage size counts as a "tag" size — but resolve it
         // through the length parser rather than only accepting raw pixels, so
         // font- and viewport-relative units (em/rem, vw/vh, …) that map onto an
         // image's width/height (including the logical block-size/inline-size, e.g.
         // `block-size: 55vw`) size the image instead of silently falling through to
         // its intrinsic size. (WPT css-grid/nested-grid-item-block-size-001.)
-        bool hasImageTagWidth = TryResolveDefiniteImageLength(imageWord.OwnerBox.Width, em, out double tagWidthPx);
-        bool hasImageTagHeight = TryResolveDefiniteImageLength(imageWord.OwnerBox.Height, em, out double tagHeightPx);
+        bool hasImageTagWidth = TryResolveDefiniteImageLength(imageWord.OwnerBox, imageWord.OwnerBox.Width, out double tagWidthPx);
+        bool hasImageTagHeight = TryResolveDefiniteImageLength(imageWord.OwnerBox, imageWord.OwnerBox.Height, out double tagHeightPx);
 
         // A percentage width is a stated width too — resolved against the containing block rather
         // than read off the declaration, which is the only reason it is not a "tag" width here.
@@ -184,7 +186,7 @@ internal static class CssLayoutEngine
             {
                 imageWord.Width = imageWord.ImageRectangle == RectangleF.Empty
                     ? image.Value.Width
-                    : imageWord.ImageRectangle.Width / imageWord.PixelDensity;
+                    : imageWord.ImageRectangle.Width / density;
 
                 // CSS2.1 §10.3.2: when width is auto the used value is the
                 // intrinsic width.  Do NOT clamp to the containing block —
@@ -197,7 +199,7 @@ internal static class CssLayoutEngine
             }
             else
             {
-                imageWord.Width = hasImageTagHeight ? tagHeightPx / 1.14f : 20;
+                imageWord.Width = hasImageTagHeight ? tagHeightPx / 1.14f : 20 * zoom;
             }
         }
 
@@ -231,7 +233,7 @@ internal static class CssLayoutEngine
         {
             imageWord.Height = imageWord.ImageRectangle == RectangleF.Empty
                 ? image.Value.Height
-                : imageWord.ImageRectangle.Height / imageWord.PixelDensity;
+                : imageWord.ImageRectangle.Height / density;
         }
         else if (sizeContained)
         {
@@ -239,7 +241,7 @@ internal static class CssLayoutEngine
         }
         else
         {
-            imageWord.Height = imageWord.Width > 0 ? imageWord.Width * 1.14f : 22.8f;
+            imageWord.Height = imageWord.Width > 0 ? imageWord.Width * 1.14f : 22.8f * zoom;
         }
 
         // CSS Sizing 4 §4: an explicit `aspect-ratio` on a replaced element with a
@@ -2081,7 +2083,8 @@ internal static class CssLayoutEngine
         double ibContentWidth;
         if (isReplaced)
         {
-            b.ResolveReplacedContentSize(intrinsic!.Value, containerWidth, out ibContentWidth, out replacedContentHeight);
+            b.ResolveReplacedContentSize(b.ZoomNaturalSize(intrinsic!.Value.Width, intrinsic.Value.Height),
+                containerWidth, out ibContentWidth, out replacedContentHeight);
         }
         else if (b.Width != CssConstants.Auto && !string.IsNullOrEmpty(b.Width))
         {
@@ -3384,12 +3387,21 @@ internal static class CssLayoutEngine
     /// </para>
     /// </remarks>
     private static CssBoxImage? BlockLevelImageOf(CssBox blockBox) =>
+        WrappedImageOf(blockBox) is { } image
+        && image.Float == CssConstants.None
+        && image.Position is not (CssConstants.Absolute or CssConstants.Fixed)
+            ? image
+            : null;
+
+    /// <summary>
+    /// The block-level image the box fix-up wrapped in the anonymous block <paramref name="blockBox"/>, a floated or
+    /// positioned one too; null for any other box.
+    /// </summary>
+    internal static CssBoxImage? WrappedImageOf(CssBox blockBox) =>
         blockBox.HtmlTag == null
         && blockBox.Display == CssConstants.Block
         && blockBox.Boxes.Count == 1
         && blockBox.Boxes[0] is CssBoxImage { IsBlockLevel: true } image
-        && image.Float == CssConstants.None
-        && image.Position is not (CssConstants.Absolute or CssConstants.Fixed)
             ? image
             : null;
 

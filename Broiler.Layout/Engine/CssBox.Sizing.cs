@@ -25,26 +25,29 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     /// <remarks>
     /// A used width has the box's <c>zoom</c> in it, and a stated one is zoomed when it is resolved, so it is stated
-    /// without. The width of an <c>&lt;hr&gt;</c> or a replaced box is resolved without the zoom, and stated as it is.
+    /// without.
     /// </remarks>
-    internal double StatedWidth(double usedWidth)
-    {
-        double zoom = EffectiveZoom;
-
-        return zoom == 1.0 || this is CssBoxHr || IsImage || TryGetNaturalReplacedSize(out _)
-            ? usedWidth
-            : usedWidth / zoom;
-    }
+    internal double StatedWidth(double usedWidth) => usedWidth / EffectiveZoom;
 
     /// <summary>
     /// What to state as this box's <c>height</c> for a layout that is to make it <paramref name="usedHeight"/> tall:
     /// without the zoom, as <see cref="StatedWidth"/>.
     /// </summary>
-    internal double StatedHeight(double usedHeight)
-    {
-        double zoom = EffectiveZoom;
+    internal double StatedHeight(double usedHeight) => usedHeight / EffectiveZoom;
 
-        return zoom == 1.0 || IsImage || TryGetNaturalReplacedSize(out _) ? usedHeight : usedHeight / zoom;
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The box fix-up hands the width, its limits and the side margins of a block-level image to the anonymous block it
+    /// wraps the image in (<see cref="CssLayoutEngine.WrappedImageOf"/>). So that block has the image's zoom, and the image
+    /// takes it from there. Otherwise an image with <c>display: block; margin: 0 auto; width: 20px; height: 10px</c> and a
+    /// <c>zoom: 2</c> of its own would be as wide as the block, 20px, and 20px tall.
+    /// </remarks>
+    protected override double GetZoomInParent()
+    {
+        if (CssLayoutEngine.WrappedImageOf(this) is { } image)
+            return image.OwnZoom;
+
+        return this is CssBoxImage && ParentBox is { } wrapper && CssLayoutEngine.WrappedImageOf(wrapper) == this ? 1.0 : OwnZoom;
     }
 
     /// <summary>CSS Sizing 3: <c>true</c> for a content-based intrinsic width
@@ -113,7 +116,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     internal ReplacedBoxSizing.Bounds ResolveInlineSizeBounds()
     {
         double cbWidth = PercentageSizeBasisWidth();
-        double em = GetEmHeight();
 
         // CSS Sizing 3 §5.1: an inline-axis percentage resolves against a containing block width
         // that is not known yet whenever this box is being measured to *decide* that width — a
@@ -134,7 +136,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double min = 0;
         if (IsSizeConstraintLength(MinWidth) && (inlineBasisIsDefinite || !MinWidth.Contains('%')))
         {
-            double v = CssLengthParser.ParseLength(MinWidth, cbWidth, em);
+            double v = ParseUsedWidth(MinWidth, cbWidth);
             if (v > 0 && !double.IsNaN(v))
                 min = v;
         }
@@ -142,7 +144,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double max = double.PositiveInfinity;
         if (IsSizeConstraintLength(MaxWidth) && (inlineBasisIsDefinite || !MaxWidth.Contains('%')))
         {
-            double v = CssLengthParser.ParseLength(MaxWidth, cbWidth, em);
+            double v = ParseUsedWidth(MaxWidth, cbWidth);
             if (v >= 0 && !double.IsNaN(v))
                 max = v;
         }
@@ -276,7 +278,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             || StretchesWidth && availableInlineSize <= 0)
             return false;
 
-        double specified = CssLengthParser.ParseLength(Width, availableInlineSize, GetEmHeight());
+        double specified = ParseUsedWidth(Width, availableInlineSize);
         if (double.IsNaN(specified) || double.IsInfinity(specified) || specified < 0 && !IsPercentageWidth(Width))
             return false;
 
@@ -308,7 +310,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (Height.Contains('%') && !TryGetPercentageBlockSizeBasis(out basis))
             return false;
 
-        double specified = CssLengthParser.ParseLength(Height, basis, GetEmHeight());
+        double specified = ParseUsedHeight(Height, basis);
         if (double.IsNaN(specified) || double.IsInfinity(specified) || specified < 0)
             return false;
 
@@ -328,6 +330,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// block-level one (<see cref="ResolveBlockUsedWidth"/> / <see cref="ResolveUsedBlockHeight"/>),
     /// so a <c>display: block</c> canvas is sized by the same rules as an inline one.
     /// </remarks>
+    /// <param name="natural">The natural size with the box's zoom in it (<see cref="ZoomNaturalSize"/>).</param>
     internal void ResolveReplacedContentSize(
         SizeF natural, double availableInlineSize, out double contentWidth, out double contentHeight)
     {
@@ -362,7 +365,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
-    /// The natural (intrinsic) size of a replaced box, from whichever source it has one: the
+    /// A natural size of this box, zoomed as browsers zoom it: with <c>zoom: 2</c>, a canvas of 20 × 10 is 40 × 20.
+    /// </summary>
+    internal SizeF ZoomNaturalSize(double width, double height)
+    {
+        double zoom = EffectiveZoom;
+        return new SizeF((float)(width * zoom), (float)(height * zoom));
+    }
+
+    /// <summary>
+    /// The natural (intrinsic) size of a replaced box, with its zoom, from whichever source it has one: the
     /// <c>width</c>/<c>height</c> content attributes a <c>&lt;canvas&gt;</c> records in
     /// <see cref="CssBoxProperties.IntrinsicReplacedSize"/>, or the decoded bitmap behind an
     /// <c>&lt;img&gt;</c>'s word. <see langword="false"/> for every non-replaced box, and for a
@@ -381,7 +393,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if (IntrinsicReplacedSize is { Width: > 0, Height: > 0 } declared)
         {
-            natural = declared;
+            natural = ZoomNaturalSize(declared.Width, declared.Height);
             return true;
         }
 
@@ -389,7 +401,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             && Words.Count == 1 && Words[0] is CssRectImage { Image: not null } imageWord
             && LayoutEnvironment.GetImageIntrinsics(imageWord.Image) is { Width: > 0, Height: > 0 } bitmap)
         {
-            natural = new SizeF((float)bitmap.Width, (float)bitmap.Height);
+            natural = ZoomNaturalSize(bitmap.Width, bitmap.Height);
             return true;
         }
 

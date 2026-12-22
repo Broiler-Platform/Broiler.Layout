@@ -938,7 +938,7 @@ internal abstract partial class CssBoxProperties
     /// rather than shrink-to-fit, and the two axes stay tied by the natural ratio when
     /// <c>min-*</c>/<c>max-*</c> clamp one of them (CSS2.1 §10.4 — see
     /// <see cref="ReplacedBoxSizing"/>). The renderer sets it during style resolution; layout never
-    /// derives it.
+    /// derives it, and puts the zoom in where it uses it (<see cref="CssBox.ZoomNaturalSize"/>).
     /// </remarks>
     public SizeF? IntrinsicReplacedSize { get; set; }
 
@@ -1150,7 +1150,13 @@ internal abstract partial class CssBoxProperties
     /// default and this foundation is inert until the used-value increments consume it.
     /// </summary>
     public double EffectiveZoom =>
-        !NativeZoom.Enabled ? 1.0 : (GetParent()?.EffectiveZoom ?? 1.0) * OwnZoom;
+        !NativeZoom.Enabled ? 1.0 : (GetParent()?.EffectiveZoom ?? 1.0) * GetZoomInParent();
+
+    /// <summary>
+    /// What this box's <see cref="EffectiveZoom"/> is over that of its parent: <see cref="OwnZoom"/>, except where the
+    /// box tree makes two boxes, one in the other, of one element.
+    /// </summary>
+    protected virtual double GetZoomInParent() => OwnZoom;
 
     /// <summary>
     /// The CSS <em>computed</em> font size in points — unaffected by <c>zoom</c> (which scales only used
@@ -3087,7 +3093,7 @@ internal abstract partial class CssBoxProperties
 
     /// <summary>
     /// Resolves a <c>width</c>, <c>min-width</c> or <c>max-width</c> of this box where the table layout sizes it, a
-    /// line holds it, or a box around it is measured by its content.
+    /// line holds it, a box around it is measured by its content, or it is a replaced box or an <c>&lt;hr&gt;</c>.
     /// </summary>
     /// <remarks>
     /// The <c>zoom</c> of this box scales its lengths, as in <see cref="ParseUsedLength"/>, but not a percentage, which

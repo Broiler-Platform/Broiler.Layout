@@ -1663,7 +1663,7 @@ internal partial class CssBox
     /// ratio-only or percentage-height image whose height follows the column.
     /// </summary>
     private static bool GridReplacedItemHasDefiniteBlockSize(CssBox item) =>
-        CssLayoutEngine.TryResolveDefiniteImageLength(item.Height, item.GetEmHeight(), out _);
+        CssLayoutEngine.TryResolveDefiniteImageLength(item, item.Height, out _);
 
     /// <summary>
     /// CSS Grid §5.1 / Sizing 3: the grid container's intrinsic (min-content when
@@ -1810,7 +1810,7 @@ internal partial class CssBox
         if (!item.IsImage && !(item.HtmlTag != null && item.HtmlTag.Name.Equals("img", StringComparison.OrdinalIgnoreCase)))
             return 0;
 
-        if (!CssLayoutEngine.TryResolveDefiniteImageLength(item.Height, item.GetEmHeight(), out double h))
+        if (!CssLayoutEngine.TryResolveDefiniteImageLength(item, item.Height, out double h))
             return 0;
 
         if (!item.UsesBorderBoxSizing)

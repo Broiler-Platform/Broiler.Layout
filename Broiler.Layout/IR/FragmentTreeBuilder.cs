@@ -294,9 +294,10 @@ internal static class FragmentTreeBuilder
                 // (HTML §4.8.4.3) — the same size layout sized the box from — so a `2x` candidate
                 // is drawn at half its decoded pixels rather than overflowing the box it was
                 // deliberately sized to fit. The density is 1 for every image without a srcset.
-                double density = box is CssBoxImage { Words: [CssRectImage word, ..] } && word.PixelDensity > 0
+                // The zoom counts against it, as it does there (CssLayoutEngine.MeasureImageSize).
+                double density = (box is CssBoxImage { Words: [CssRectImage word, ..] } && word.PixelDensity > 0
                     ? word.PixelDensity
-                    : 1.0;
+                    : 1.0) / box.EffectiveZoom;
 
                 if (intrinsics.HasIntrinsicSize)
                 {

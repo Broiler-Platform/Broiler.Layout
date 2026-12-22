@@ -404,8 +404,8 @@ public sealed class ZoomWidthTests
     }
 
     /// <summary>
-    /// The width of an <c>&lt;hr&gt;</c> is not zoomed when it is resolved, so the one layout states for it, to stretch it
-    /// across a column of 400px, has the zoom in it.
+    /// The width layout states for an <c>&lt;hr&gt;</c>, to stretch it across a column of 400px, is zoomed once, as that of
+    /// any other box.
     /// </summary>
     [Fact]
     public void Control_A_Rule_Is_Stretched_Across_A_Zoomed_Column()
@@ -417,7 +417,7 @@ public sealed class ZoomWidthTests
     }
 
     /// <summary>
-    /// Nor is that of a replaced box: a <c>&lt;canvas&gt;</c> of 30 × 10 with <c>width: 50px</c> in a zoomed row is 100px
+    /// So is that of a replaced box: a <c>&lt;canvas&gt;</c> of 30 × 10 with <c>width: 50px</c> in a zoomed row is 100px
     /// wide and, by its ratio, 33.3px tall, and an image without a source is as wide.
     /// </summary>
     [Fact]
