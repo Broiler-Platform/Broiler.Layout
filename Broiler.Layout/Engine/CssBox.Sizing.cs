@@ -20,6 +20,22 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return Math.Max(0, cssWidth);
     }
 
+    /// <summary>
+    /// What to state as this box's <c>width</c> for a layout that is to make it <paramref name="usedWidth"/> wide.
+    /// </summary>
+    /// <remarks>
+    /// A used width has the box's <c>zoom</c> in it, and a stated one is zoomed when it is resolved, so it is stated
+    /// without. The width of an <c>&lt;hr&gt;</c> or a replaced box is resolved without the zoom, and stated as it is.
+    /// </remarks>
+    internal double StatedWidth(double usedWidth)
+    {
+        double zoom = EffectiveZoom;
+
+        return zoom == 1.0 || this is CssBoxHr || IsImage || TryGetNaturalReplacedSize(out _)
+            ? usedWidth
+            : usedWidth / zoom;
+    }
+
     /// <summary>CSS Sizing 3: <c>true</c> for a content-based intrinsic width
     /// keyword (<c>min-content</c>, <c>max-content</c>, <c>fit-content</c> /
     /// <c>fit-content()</c>) that resolves to the box's content size rather than a

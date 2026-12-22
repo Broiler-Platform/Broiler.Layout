@@ -3084,6 +3084,18 @@ internal abstract partial class CssBoxProperties
     }
 
     /// <summary>
+    /// Resolves a <c>width</c>, <c>min-width</c> or <c>max-width</c> of this box where the table layout sizes it, a
+    /// line holds it, or a box around it is measured by its content.
+    /// </summary>
+    /// <remarks>
+    /// The <c>zoom</c> of this box scales its lengths, as in <see cref="ParseUsedLength"/>, but not a percentage, which
+    /// browsers take of the width it refers to as it is. These widths went without the zoom: in a table with
+    /// <c>zoom: 2</c>, a cell with <c>width: 20px</c> was 20px wide, where browsers make it 40px wide.
+    /// </remarks>
+    internal double ParseUsedWidth(string? width, double basis) =>
+        ParseUsedLength(width, basis, percentAgainstContainingBlock: false);
+
+    /// <summary>
     /// True when a length must be parsed under the CSS length parser's element-<c>zoom</c> scope
     /// (<see cref="Broiler.CSS.CssLengthParser.SetElementZoom"/>): a <c>calc()</c>/<c>min()</c>/<c>max()</c>
     /// mixes units that the post-hoc <see cref="ApplyZoomToLength"/> cannot scale (absolute vs <c>%</c> vs

@@ -2085,7 +2085,7 @@ internal static class CssLayoutEngine
         }
         else if (b.Width != CssConstants.Auto && !string.IsNullOrEmpty(b.Width))
         {
-            ibContentWidth = CssLengthParser.ParseLength(b.Width, containerWidth, b.GetEmHeight());
+            ibContentWidth = b.ParseUsedWidth(b.Width, containerWidth);
             if (b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase))
             {
                 ibContentWidth -= b.ActualBorderLeftWidth + b.ActualBorderRightWidth
@@ -2124,7 +2124,7 @@ internal static class CssLayoutEngine
         // shrink-to-fit for auto-width inline-blocks).
         if (!isReplaced && b.MinWidth != "0" && !string.IsNullOrEmpty(b.MinWidth))
         {
-            double minW = CssLengthParser.ParseLength(b.MinWidth, containerWidth, b.GetEmHeight());
+            double minW = b.ParseUsedWidth(b.MinWidth, containerWidth);
             double minContentW = b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase)
                 ? minW - b.ActualBorderLeftWidth - b.ActualBorderRightWidth
                     - b.ActualPaddingLeft - b.ActualPaddingRight
@@ -2140,7 +2140,7 @@ internal static class CssLayoutEngine
         // exceeds max-width (CSS2.1 §10.4).
         if (!isReplaced && b.MaxWidth != "none" && !string.IsNullOrEmpty(b.MaxWidth))
         {
-            double maxW = CssLengthParser.ParseLength(b.MaxWidth, containerWidth, b.GetEmHeight());
+            double maxW = b.ParseUsedWidth(b.MaxWidth, containerWidth);
             double maxContentW = b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase)
                 ? maxW - b.ActualBorderLeftWidth - b.ActualBorderRightWidth
                     - b.ActualPaddingLeft - b.ActualPaddingRight
