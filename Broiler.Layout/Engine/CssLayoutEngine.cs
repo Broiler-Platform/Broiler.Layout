@@ -1488,13 +1488,16 @@ internal static class CssLayoutEngine
                 // was kept there: after an empty named anchor starting a paragraph its words stood a
                 // space in, where browsers start them at its edge, and a right-to-left line, which is
                 // mirrored with the anchor (ApplyRightToLeftOnLine), ended a space short of its edge.
+                //
+                // Nor is there a space after another one, in whatever box that is (§4.1.1): between
+                // "<b>aaa </b>" and " bbb" there were two.
                 if (LayoutBoxUtils.IsBoxHasWhitespace(b))
                 {
                     if (!CollapsesSpaces(b))
                     {
                         curx += box.ActualWordSpacing;
                     }
-                    else if (line.ContentCount > 0)
+                    else if (line.ContentCount > 0 && line.TrailingSpace == 0)
                     {
                         curx += box.ActualWordSpacing;
                         line.TrailingSpace += box.ActualWordSpacing;
@@ -1893,10 +1896,10 @@ internal static class CssLayoutEngine
                 line.EmptyInlineBoxes.Add(new EmptyInlineBox(box, startSpace, line.ContentCount));
         }
 
-        // handle box that is only a whitespace; at the start of a line it is removed where white
-        // space collapses, as above
+        // handle box that is only a whitespace; at the start of a line, and after another space, it is
+        // removed where white space collapses, as above
         if (box.Text.Length > 0 && box.Text.Span.IsWhiteSpace() && !box.IsImage && box.IsInline && box.Boxes.Count == 0 && box.Words.Count == 0
-            && (line.ContentCount > 0 || !CollapsesSpaces(box)))
+            && ((line.ContentCount > 0 && line.TrailingSpace == 0) || !CollapsesSpaces(box)))
         {
             curx += box.ActualWordSpacing;
 
