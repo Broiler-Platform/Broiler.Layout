@@ -100,6 +100,27 @@ internal abstract partial class CssBoxProperties
     internal bool IsSpecifiedMarginTopAuto => _marginTopWasAuto || MarginTop == CssConstants.Auto;
     internal bool IsSpecifiedMarginBottomAuto => _marginBottomWasAuto || MarginBottom == CssConstants.Auto;
 
+    /// <summary>
+    /// Gives two margins across from each other, both specified <c>auto</c>, the length they came to. They
+    /// stay specified <c>auto</c>, whether or not a getter has seen them yet, for the next layout to work
+    /// them out again.
+    /// </summary>
+    private protected void SetUsedAutoMargins(bool isWidth, string margin)
+    {
+        if (isWidth)
+        {
+            _marginLeftWasAuto = _marginRightWasAuto = true;
+            MarginLeft = MarginRight = margin;
+        }
+        else
+        {
+            _marginTopWasAuto = _marginBottomWasAuto = true;
+            MarginTop = MarginBottom = margin;
+        }
+
+        InvalidateActualMargins();
+    }
+
     /// <summary>Drops the cached used margins so a subsequent <c>ActualMargin*</c> read reflects a
     /// margin string just rewritten (e.g. auto-margin centring resolving an <c>auto</c> to a px value).</summary>
     internal void InvalidateActualMargins()
@@ -593,7 +614,7 @@ internal abstract partial class CssBoxProperties
 
     public string Width
     {
-        get => ResolvePhysicalSize(_width, isWidth: true);
+        get => ResolveStretch(SpecifiedWidth, CssConstants.Auto, isWidth: true);
         set
         {
             _width = value;
@@ -602,15 +623,64 @@ internal abstract partial class CssBoxProperties
     }
     public string MaxWidth
     {
-        get => ResolvePhysicalBound(_maxWidth, MaxInlineSize, MaxBlockSize, "none");
+        get => ResolveStretch(SpecifiedMaxWidth, "none", isWidth: true);
         set { _maxWidth = value; _actualMaxWidth = double.NaN; }
     }
     public string MinWidth
     {
-        get => ResolvePhysicalBound(_minWidth, MinInlineSize, MinBlockSize, "0");
+        get => ResolveStretch(SpecifiedMinWidth, "0", isWidth: true);
         set { _minWidth = value; _actualMinWidth = double.NaN; }
     }
-    internal bool IsMinWidthSpecified { get; set; }
+
+    /// <summary>
+    /// Whether the author gave the box a <c>min-width</c>, or the flow-relative minimum that is one in its
+    /// writing mode, as <see cref="IsMinHeightSpecified"/> has it for the height.
+    /// </summary>
+    internal bool IsMinWidthSpecified
+    {
+        get => _isMinWidthSpecified
+            || !string.IsNullOrEmpty(IsVerticalWritingMode(WritingMode) ? MinBlockSize : MinInlineSize);
+        set => _isMinWidthSpecified = value;
+    }
+
+    private bool _isMinWidthSpecified;
+
+    /// <summary>
+    /// The sizes as the author gave them, <c>stretch</c> among them, which <see cref="Width"/> and the
+    /// others give layout worked out for this box: what a copy of the box, or a child that inherits one,
+    /// takes, and what is put back after layout has stated a size of its own for a pass.
+    /// </summary>
+    internal string SpecifiedWidth => ResolvePhysicalSize(_width, isWidth: true);
+    internal string SpecifiedMinWidth => ResolvePhysicalBound(_minWidth, MinInlineSize, MinBlockSize, "0");
+    internal string SpecifiedMaxWidth => ResolvePhysicalBound(_maxWidth, MaxInlineSize, MaxBlockSize, "none");
+    internal string SpecifiedHeight => ResolvePhysicalSize(_height, isWidth: false);
+    internal string SpecifiedMinHeight => ResolvePhysicalBound(_minHeight, MinBlockSize, MinInlineSize, "0");
+    internal string SpecifiedMaxHeight => ResolvePhysicalBound(_maxHeight, MaxBlockSize, MaxInlineSize, "none");
+
+    /// <summary>
+    /// <paramref name="size"/>, one of the box's sizes, as layout reads it: <c>stretch</c> worked out for
+    /// this box (see <see cref="StretchSize"/>), and any other as it is.
+    /// </summary>
+    /// <param name="initial">What the size is where a box can't stretch in it.</param>
+    private protected string ResolveStretch(string size, string initial, bool isWidth) =>
+        IsStretch(size) ? StretchSize(size, initial, isWidth) : size;
+
+    /// <summary>
+    /// Whether a size is <c>stretch</c> (CSS Sizing 3 §3.2), or <c>-webkit-fill-available</c>, its older
+    /// name, which pages still give beside it or alone.
+    /// </summary>
+    internal static bool IsStretch(string? size) => size?.Length switch
+    {
+        7 => size.Equals("stretch", StringComparison.OrdinalIgnoreCase),
+        22 => size.Equals("-webkit-fill-available", StringComparison.OrdinalIgnoreCase),
+        _ => false,
+    };
+
+    /// <summary>
+    /// A <c>stretch</c> size as a length or percentage. Overridden in <see cref="CssBox"/>, which has the
+    /// box tree; the property base has no containing block to stretch in.
+    /// </summary>
+    protected virtual string StretchSize(string size, string initial, bool isWidth) => size;
 
     /// <summary>
     /// Resolves <see cref="MaxWidth"/> against a percentage basis, caching the
@@ -723,7 +793,7 @@ internal abstract partial class CssBoxProperties
 
     public string Height
     {
-        get => ResolvePhysicalSize(_height, isWidth: false);
+        get => ResolveStretch(SpecifiedHeight, CssConstants.Auto, isWidth: false);
         set
         {
             _height = value;
@@ -733,13 +803,13 @@ internal abstract partial class CssBoxProperties
 
     public string MaxHeight
     {
-        get => ResolvePhysicalBound(_maxHeight, MaxBlockSize, MaxInlineSize, "none");
+        get => ResolveStretch(SpecifiedMaxHeight, "none", isWidth: false);
         set => _maxHeight = value;
     }
 
     public string MinHeight
     {
-        get => ResolvePhysicalBound(_minHeight, MinBlockSize, MinInlineSize, "0");
+        get => ResolveStretch(SpecifiedMinHeight, "0", isWidth: false);
         set => _minHeight = value;
     }
 
@@ -1963,6 +2033,19 @@ internal abstract partial class CssBoxProperties
         }
     }
 
+    /// <summary>
+    /// What a margin takes of the space a <c>stretch</c> size fills: an auto one nothing, though layout has
+    /// since rewritten it to the length it came to. Resolved without being kept, where layout has not kept
+    /// it yet: the host reads sizes too, while it still gives boxes their margins.
+    /// </summary>
+    private protected double StretchMarginTop => StretchMargin(MarginTop, IsSpecifiedMarginTopAuto, _actualMarginTop);
+    private protected double StretchMarginBottom => StretchMargin(MarginBottom, IsSpecifiedMarginBottomAuto, _actualMarginBottom);
+    private protected double StretchMarginLeft => StretchMargin(MarginLeft, IsSpecifiedMarginLeftAuto, _actualMarginLeft);
+    private protected double StretchMarginRight => StretchMargin(MarginRight, IsSpecifiedMarginRightAuto, _actualMarginRight);
+
+    private double StretchMargin(string margin, bool isAuto, double kept) =>
+        isAuto ? 0 : double.IsNaN(kept) ? ResolveMarginOrPadding(margin) : kept;
+
     public double ActualMarginTop
     {
         get
@@ -2389,7 +2472,7 @@ internal abstract partial class CssBoxProperties
     /// so the post-layout rotation (<see cref="CssBox.ApplyVerticalWritingModeFlow"/>)
     /// flips the block axis. Mirrors that transform's own <c>mirror</c> flag.
     /// </summary>
-    private bool IsMirroredVerticalWritingMode()
+    private protected bool IsMirroredVerticalWritingMode()
     {
         var normalized = WritingMode?.Trim().ToLowerInvariant();
         return normalized is "vertical-rl" or "sideways-rl";
@@ -3277,7 +3360,7 @@ internal abstract partial class CssBoxProperties
         MaxBlockSize = p.MaxBlockSize;
         MinInlineSize = p.MinInlineSize;
         MaxInlineSize = p.MaxInlineSize;
-        Height = p.Height;
+        Height = p.SpecifiedHeight;
         InlineSize = p.InlineSize;
         MarginBottom = p.MarginBottom;
         MarginLeft = p.MarginLeft;
@@ -3298,13 +3381,13 @@ internal abstract partial class CssBoxProperties
         _top = p._top;
         Position = p.Position;
         VerticalAlign = p.VerticalAlign;
-        Width = p.Width;
-        MaxWidth = p.MaxWidth;
-        MinWidth = p.MinWidth;
+        Width = p.SpecifiedWidth;
+        MaxWidth = p.SpecifiedMaxWidth;
+        MinWidth = p.SpecifiedMinWidth;
         IsMinWidthSpecified = p.IsMinWidthSpecified;
-        MinHeight = p.MinHeight;
+        MinHeight = p.SpecifiedMinHeight;
         IsMinHeightSpecified = p.IsMinHeightSpecified;
-        MaxHeight = p.MaxHeight;
+        MaxHeight = p.SpecifiedMaxHeight;
         IntrinsicReplacedSize = p.IntrinsicReplacedSize;
         ObjectFit = p.ObjectFit;
         ObjectPosition = p.ObjectPosition;

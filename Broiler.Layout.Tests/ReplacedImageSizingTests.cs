@@ -91,6 +91,85 @@ public sealed class ReplacedImageSizingTests
         Assert.Equal(17, word.Height, 3);
     }
 
+    /// <summary>
+    /// A percentage refers to the content box of the containing block, 360px here (CSS2.1 §10.2), as does
+    /// one in a function or in <c>max-width</c>; and a <c>stretch</c> width fills it. It was the border box,
+    /// 400px, so an image with <c>max-width: 100%</c> ran out of a block with padding, and a function was no
+    /// width at all.
+    /// </summary>
+    [Theory]
+    [InlineData("100%", "none", 360)]
+    [InlineData("auto", "100%", 360)]
+    [InlineData("calc(100% - 10px)", "none", 350)]
+    [InlineData("auto", "calc(100% - 10px)", 350)]
+    [InlineData("calc(50% + 10px)", "none", 190)]
+    [InlineData("calc(50% - 200px)", "none", 0)]
+    [InlineData("stretch", "none", 360)]
+    [InlineData("auto", "-webkit-fill-available", 360)]
+    public void A_Percentage_Refers_To_The_Content_Box_Of_The_Containing_Block(string width, string maxWidth, double expected)
+    {
+        var word = MeasureLarge(400, image => (image.Width, image.MaxWidth) = (width, maxWidth));
+
+        Assert.Equal(expected, word.Width, 3);
+        Assert.Equal(expected / 2, word.Height, 3);
+    }
+
+    /// <summary>
+    /// Under <c>box-sizing: border-box</c> a limit holds the border box, padding and all: at 360px, an image
+    /// with 10px of padding is 340px wide inside it. It was 360px.
+    /// </summary>
+    [Theory]
+    [InlineData("max-width", "100%", 340)]
+    [InlineData("max-width", "stretch", 340)]
+    [InlineData("max-height", "120px", 200)]
+    [InlineData("min-width", "1020px", 1000)]
+    public void A_Limit_Of_The_Border_Box_Includes_The_Padding(string name, string value, double expected)
+    {
+        var word = MeasureLarge(400, image =>
+        {
+            image.BoxSizing = "border-box";
+            image.PaddingLeft = image.PaddingRight = image.PaddingTop = image.PaddingBottom = "10px";
+            CssUtils.SetPropertyValue(image, name, value);
+        });
+
+        Assert.Equal(expected, word.Width, 3);
+        Assert.Equal(expected / 2 + 20, word.Height, 3);
+    }
+
+    /// <summary>
+    /// While a box measures its content for a width of its own, it has none for a percentage to refer to,
+    /// and an image adds nothing then (CSS Sizing 3 §5.2.2). A <c>stretch</c> width is an auto one there, in
+    /// browsers too, and the image adds its 800px.
+    /// </summary>
+    [Theory]
+    [InlineData("100%", 0)]
+    [InlineData("calc(100% - 10px)", 0)]
+    [InlineData("stretch", 800)]
+    public void Without_A_Width_To_Refer_To_Only_Stretch_Is_Auto(string width, double expected)
+    {
+        Assert.Equal(expected, MeasureLarge(0, image => image.Width = width).Width, 3);
+    }
+
+    /// <summary>An 800×400 image in a block with 20px of padding at its sides, that much wide in all.</summary>
+    private static CssRectImage MeasureLarge(float blockWidth, Action<CssBox> style)
+    {
+        var environment = new FakeLayoutEnvironment(new ImageIntrinsics(800, 400, true));
+        var root = new CssBox(null, null, BaseUrl) { Display = "block", Size = new SizeF(1000, 1000), LayoutEnvironment = environment };
+        var block = new CssBox(root, new HtmlTag("div", false, null), BaseUrl)
+        {
+            Display = "block",
+            Size = new SizeF(blockWidth, 0),
+            PaddingLeft = "20px",
+            PaddingRight = "20px",
+        };
+        var image = new CssBox(block, new HtmlTag("img", true, null), BaseUrl) { Display = "inline" };
+        style(image);
+
+        var word = new CssRectImage(image) { Image = new object() };
+        CssLayoutEngine.MeasureImageSize(environment, word);
+        return word;
+    }
+
     // ─────────── CSS2.1 §10.4/§10.7: min-/max-* on an inline replaced element ───────────
     //
     // These are WPT css-sizing/block-image-percentage-max-height-inside-inline and

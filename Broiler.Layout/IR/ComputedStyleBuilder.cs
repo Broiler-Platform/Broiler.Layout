@@ -60,9 +60,9 @@ internal static class ComputedStyleBuilder
             Direction = box.Direction,
 
             // Dimensions (raw)
-            Width = box.Width,
-            Height = box.Height,
-            MaxWidth = box.MaxWidth,
+            Width = box.SpecifiedWidth,
+            Height = box.SpecifiedHeight,
+            MaxWidth = box.SpecifiedMaxWidth,
 
             // Computed dimensions
             ActualWidth = box.ActualWidth,
