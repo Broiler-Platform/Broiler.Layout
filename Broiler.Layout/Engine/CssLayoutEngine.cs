@@ -2113,12 +2113,19 @@ internal static class CssLayoutEngine
                 + b.ActualPaddingLeft + b.ActualPaddingRight;
             prefMin = Math.Max(0, prefMin - ownPaddingBorder);
             prefMax = Math.Max(0, prefMax - ownPaddingBorder);
-            // curx already includes this box's left margin, border and padding (leftspacing), and
-            // rightspacing its right ones, so what is left of the line is a content width already.
-            // Taking the border and padding off again left every inline-block that has to fit the
-            // space it is given — a flex column's item, which that column sizes to the item — that
-            // much narrower than its content, and its text wrapped.
-            double available = Math.Max(0, limitRight - curx - rightspacing);
+
+            // The available width is that of the whole line, whatever is on it already: a box that does
+            // not fit beside that goes to the next line (CSS 2.1 §10.3.9). It is a content width, as
+            // leftspacing and rightspacing are the box's margins, borders and padding. Taking the
+            // border and padding off again left every inline-block that has to fit the space it is
+            // given — a flex column's item, which that column sizes to the item — that much narrower
+            // than its content, and its text wrapped.
+            double available = Math.Max(0, limitRight - startx - leftspacing - rightspacing);
+
+            // The items of a grid that is laid out here share its one line, and each has what is left.
+            if (b.ParentBox?.Display is "grid" or "inline-grid")
+                available = Math.Max(0, limitRight - curx - rightspacing);
+
             ibContentWidth = Math.Min(Math.Max(prefMin, available), prefMax);
         }
 
@@ -2176,7 +2183,9 @@ internal static class CssLayoutEngine
 
         if (edgeBeforeBox + totalExtent > lineRight + FitTolerance)
         {
-            if (edgeBeforeBox > bandLeft)
+            // An indent, or the margin of an inline box that begins the line, is no content to break
+            // the line after: a box too wide for what is left of the line overflows it.
+            if (LineHoldsContent(line))
             {
                 // The strut's descent below a box on the line it leaves is already in maxbottom (see
                 // below). It was added here too, below any line an inline-block wrapped from, which
