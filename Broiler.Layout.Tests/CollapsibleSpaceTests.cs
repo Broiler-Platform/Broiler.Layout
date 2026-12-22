@@ -17,6 +17,12 @@ namespace Broiler.Layout.Tests;
 /// browsers put it 16px in.
 /// </para>
 /// <para>
+/// §4.1.3: the space at the end of a line is removed. A box that does not wrap was measured with the
+/// space after its last word, and went to the next line where only that did not fit: "foo &lt;span
+/// style="white-space:nowrap"&gt;bar &lt;/span&gt;" took two lines of a 59px block, and of an
+/// inline-block as wide as its text, where browsers keep it on one.
+/// </para>
+/// <para>
 /// Every character is 8px wide here, a space too, and a line is 16px tall. The positions are
 /// Chromium 159's in such a font, but where a test says otherwise. Words are written with how far
 /// they are from the left of their block, and "/" between two lines: "foo@0 / bar@0".
@@ -24,6 +30,7 @@ namespace Broiler.Layout.Tests;
 /// </remarks>
 public sealed class CollapsibleSpaceTests
 {
+    private const string NoWrap = "<span style='white-space:nowrap'>";
     private const string InlineBlock = "<s style='display:inline-block;width:10px;height:10px'></s>";
 
     [Theory]
@@ -204,6 +211,85 @@ public sealed class CollapsibleSpaceTests
         Assert.Equal(expected, Words(box));
         Assert.Equal(expected.Contains('/') ? 32 : 16, box.Size.Height);
     }
+
+    /// <summary>
+    /// "bar " ends the content in a box that does not wrap: "foo bar" is 56px wide, and stays on one
+    /// line of a 59px block, and of a box as wide as its content.
+    /// </summary>
+    [Theory]
+    [InlineData("width:59px;text-align:left", 59, "foo@0 bar@32")]
+    [InlineData("width:59px;text-align:right", 59, "foo@3 bar@35")]
+    [InlineData("width:59px;text-align:center", 59, "foo@1.5 bar@33.5")]
+    [InlineData("width:55px", 55, "foo@0 / bar@0")]
+    [InlineData("display:inline-block", 56, "foo@0 bar@32")]
+    public void A_Box_That_Does_Not_Wrap_Fits_Without_The_Space_At_Its_End(string style, double width, string expected)
+    {
+        var block = Layout(style, $"foo {NoWrap}bar </span>");
+
+        Assert.Equal(expected, Words(block));
+        Assert.Equal(width, block.Size.Width);
+        Assert.Equal(expected.Contains('/') ? 32 : 16, block.Size.Height);
+    }
+
+    /// <summary>
+    /// What closes with "bar" has to fit after it, where the space did: the padding, border and margin
+    /// of the box and of the ones around it, and an empty box that does not wrap with it. With
+    /// nothing but white space, empty boxes and boxes out of the flow after it, it still ends the
+    /// line. "foo" and "bar" are on one line of a block <paramref name="needed"/> wide, and on two of
+    /// one a pixel narrower.
+    /// </summary>
+    [Theory]
+    [InlineData($"foo {NoWrap}bar </span>", 56)]
+    [InlineData("foo <span style='white-space:nowrap;padding-right:4px'>bar </span>", 60)]
+    [InlineData("foo <span style='white-space:nowrap;margin-right:-4px'>bar </span>", 52)]
+    [InlineData($"foo <i style='padding-right:4px'>{NoWrap}bar </span> </i>", 60)]
+    [InlineData($"foo {NoWrap}bar <i style='padding-right:4px'></i></span>", 60)]
+    [InlineData($"foo {NoWrap}<b>bar </b> </span>", 56)]
+    [InlineData($"foo {NoWrap}bar </span><i style='padding-right:4px'></i>", 56)]
+    [InlineData($"foo {NoWrap}bar </span> <i> </i>", 56)]
+    [InlineData($"foo {NoWrap}bar </span><wbr>", 56)]
+    [InlineData($"foo {NoWrap}bar </span><i style='display:none'>x</i>", 56)]
+    [InlineData($"foo {NoWrap}bar </span><i style='position:absolute'></i>", 56)]
+    [InlineData($"foo {NoWrap}bar </span><br>", 56)]
+    [InlineData($"foo {NoWrap}bar </span><i><br></i>", 56)]
+    public void What_Closes_With_The_Box_Has_To_Fit(string markup, int needed)
+    {
+        Assert.StartsWith("foo@0 bar@32", Words(Layout($"display:inline-block;width:{needed}px", markup)));
+        Assert.StartsWith("foo@0 / bar@0", Words(Layout($"display:inline-block;width:{needed - 1}px", markup)));
+    }
+
+    /// <summary>
+    /// Where more follows on the line, the space is on it, as before, and "bar " goes to the next line
+    /// of a 59px block. Browsers count it there too.
+    /// </summary>
+    [Theory]
+    [InlineData($"foo {NoWrap}bar </span>baz")]
+    [InlineData($"foo {NoWrap}bar </span> baz")]
+    [InlineData($"foo {NoWrap}bar <b>baz </b></span>")]
+    [InlineData($"foo {NoWrap}bar </span><wbr>baz")]
+    public void The_Space_Counts_Where_The_Line_Goes_On(string markup) =>
+        Assert.Equal("foo@0 / bar@0 baz@32", Words(Layout("width:59px", markup)));
+
+    /// <summary>
+    /// Control, which passes before and after: a box that does not wrap and starts with a space that
+    /// takes room is measured with one of its two spaces, and goes to the next line where it would
+    /// run past the block's edge. (Browsers do not break the line at that space, and take "b c" along.)
+    /// </summary>
+    [Fact]
+    public void Control_A_Box_That_Starts_With_A_Space_Does_Not_Run_Past_The_Edge() =>
+        Assert.Equal("aaa@0 b@32 c@48 / dddd@0", Words(Layout("width:93px", $"aaa {NoWrap}b c</span>{NoWrap} dddd </span>")));
+
+    /// <summary>
+    /// Beside a float, "bar " has to fit in the room the float leaves, as it does without the space: a
+    /// 41px float leaves 59px of a 100px block, and a 45px one 55px. The box was held against the
+    /// block's edge alone, and "bar" ran on over the float.
+    /// </summary>
+    [Theory]
+    [InlineData(41, "foo@0 bar@32")]
+    [InlineData(45, "foo@0 / bar@0")]
+    public void A_Box_That_Does_Not_Wrap_Fits_Beside_A_Float(int floatWidth, string expected) =>
+        Assert.Equal(expected, Words(Layout("width:100px",
+            $"<i style='float:right;width:{floatWidth}px;height:32px'></i>foo {NoWrap}bar </span>")));
 
     /// <summary>
     /// An 8px float goes beside "foo bar " where it fits beside "foo bar", 56px wide: on the first line

@@ -1161,11 +1161,12 @@ internal static class CssLayoutEngine
 
     /// <summary>
     /// How wide the words of <paramref name="box"/>, a box that does not wrap, are up to the first
-    /// line break it keeps, and whether it keeps one.
+    /// line break it keeps, without the space after the last of them, and whether it keeps one.
     /// </summary>
     private static double WidthToLineBreak(CssBox box, out bool lineBreak)
     {
         double width = 0;
+        double space = 0;
 
         foreach (var word in box.Words)
         {
@@ -1175,7 +1176,8 @@ internal static class CssLayoutEngine
                 return width;
             }
 
-            width += word.FullWidth;
+            width += space + word.Width;
+            space = word.ActualWordSpacing;
         }
 
         lineBreak = false;
@@ -1400,6 +1402,11 @@ internal static class CssLayoutEngine
 
             if (b.Words.Count > 0)
             {
+                // The space before the text, which takes room only where it does not collapse.
+                double spaceBefore = 0;
+                if (LayoutBoxUtils.IsBoxHasWhitespace(b))
+                    spaceBefore = CollapsesSpaces(b) ? line.AddCollapsibleSpace(box.ActualWordSpacing) : box.ActualWordSpacing;
+
                 bool wrapNoWrapBox = false;
 
                 // A box that does not wrap goes to the next line whole when it does not fit, where
@@ -1436,19 +1443,36 @@ internal static class CssLayoutEngine
 
                 if (doesNotWrap && curx > startx && MayBreakBefore(b, blockbox) && SoftWrapOpportunities.BeforeFirstWord(b))
                 {
-                    var boxRight = curx + WidthToLineBreak(b, out bool lineBreak);
+                    double width = WidthToLineBreak(b, out bool lineBreak);
                     var right = limitRight;
+                    var last = b.Words[^1];
 
-                    if (!lineBreak && LineHoldsContent(line) && !SoftWrapOpportunities.After(b.Words[^1]))
+                    // CSS Text 3 §4.1.3: the space after the last word is removed where the line ends
+                    // there, whatever room it has, and what closes there has to fit after the word.
+                    // Where the line goes on, the space is on it. It counted at the end as well: "foo "
+                    // then a nowrap span holding "bar " went on two lines of a 59px block, in a font
+                    // whose characters are 8px wide, and of an inline-block as wide as its text, where
+                    // browsers keep it on one, 56px wide.
+                    //
+                    // Where the text starts with a space that takes room, the one at its end stands in
+                    // for that, as curx is not past it yet.
+                    double closingEdges = 0;
+                    bool lineEnds = !lineBreak && last.HasSpaceAfter && spaceBefore == 0
+                        && SoftWrapOpportunities.LineEndsAfter(b, out closingEdges);
+                    double space = lineBreak || lineEnds ? 0 : last.ActualWordSpacing;
+
+                    if (!lineBreak && LineHoldsContent(line) && (lineEnds || !SoftWrapOpportunities.After(last)))
                     {
-                        boxRight += SoftWrapOpportunities.RunAfterLastWord(g, b, limitRight - startx - (boxRight - curx));
-                        noWrapRunWidth = boxRight - curx;
+                        width += lineEnds
+                            ? closingEdges
+                            : SoftWrapOpportunities.RunAfterLastWord(g, b, limitRight - startx - width);
+                        noWrapRunWidth = width;
 
                         double lineHeight = box.ActualLineHeight > 0 ? box.ActualLineHeight : box.ActualFont.Height;
                         right = BandRightAt(blockbox, cury, lineHeight, limitRight);
                     }
 
-                    if (boxRight > right + FitTolerance)
+                    if (curx + space + width > right + FitTolerance)
                         wrapNoWrapBox = true;
                 }
 
@@ -1466,9 +1490,7 @@ internal static class CssLayoutEngine
                         noWrapRunWidth = width + SoftWrapOpportunities.RunAfterLastWord(g, b, limitRight - startx - width);
                 }
 
-                // The space before the text, which takes room only where it does not collapse.
-                if (LayoutBoxUtils.IsBoxHasWhitespace(b))
-                    curx += CollapsesSpaces(b) ? line.AddCollapsibleSpace(box.ActualWordSpacing) : box.ActualWordSpacing;
+                curx += spaceBefore;
 
                 for (int wordIndex = 0; wordIndex < b.Words.Count; wordIndex++)
                 {
