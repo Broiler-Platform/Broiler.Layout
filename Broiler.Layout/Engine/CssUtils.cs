@@ -1334,11 +1334,12 @@ internal static partial class CssUtils
     };
 
     /// <summary>
-    /// Index of the row/column separator slash in a <c>grid</c>/<c>grid-template</c>
-    /// value, ignoring any slash nested inside <c>()</c> or <c>[]</c> (a track list
-    /// itself never contains a top-level slash). Returns -1 when there is none.
+    /// Index of the slash between the rows and columns of a <c>grid</c>/<c>grid-template</c>
+    /// value, or between the horizontal and vertical radii of a <c>border-radius</c>, ignoring
+    /// any slash nested inside <c>()</c> or <c>[]</c> (a track list itself never contains a
+    /// top-level slash, and that in <c>calc(3rem / 2)</c> divides). Returns -1 when there is none.
     /// </summary>
-    private static int TopLevelSlashIndex(string v)
+    internal static int TopLevelSlashIndex(string v)
     {
         int paren = 0, bracket = 0;
         for (int i = 0; i < v.Length; i++)
@@ -1479,7 +1480,7 @@ internal static partial class CssUtils
     /// whitespace, keeping a functional component such as <c>url(a b.png)</c>, <c>image-set(...)</c>
     /// or <c>rgb(255, 0, 0)</c> in one piece.
     /// </summary>
-    internal static List<string> SplitShorthandComponents(string value)
+    private static List<string> SplitShorthandComponents(string value)
     {
         var components = new List<string>(3);
         int depth = 0, start = -1;

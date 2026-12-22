@@ -430,11 +430,12 @@ internal abstract partial class CssBoxProperties
             // used to be cut off here and thrown away, so `75px / 50px` rounded as if it were
             // `75px` — circular corners on a shape the author asked to be an ellipse. Each corner
             // now carries "<h> <v>", the same two-value form the per-corner longhands accept.
-            // Not at a slash or a space in a function: `calc(1rem + 4px)` came apart into three radii,
-            // none of them a length, and rounded nothing.
-            string[] halves = [.. CssSyntax.SplitTopLevel(raw, '/')];
-            List<string> r = CssUtils.SplitShorthandComponents(halves[0]);
-            List<string> vertical = halves.Length > 1 ? CssUtils.SplitShorthandComponents(halves[1]) : [];
+            int slashIndex = CssUtils.TopLevelSlashIndex(raw);
+            List<string> vertical = slashIndex >= 0 ? SplitRadii(raw[(slashIndex + 1)..]) : [];
+            if (slashIndex >= 0)
+                raw = raw[..slashIndex];
+
+            List<string> r = SplitRadii(raw);
 
             // border-radius lists its corners clockwise from the top-left, and fills a short list
             // by mirroring: 2 values are the two diagonals, 3 leave the bottom-left to match the
@@ -2496,14 +2497,50 @@ internal abstract partial class CssBoxProperties
         };
     }
 
-    /// <summary>The horizontal component of a corner radius: the first of its one or two
-    /// space-separated values, either of which may be a function with spaces in it.</summary>
+    /// <summary>
+    /// Splits the radii of a <c>border-radius</c>, on one side of its slash, or the one or two of a
+    /// single corner. White space separates them, but not that in a calculation: <c>calc(1rem + 4px)</c>
+    /// was split into the three radii <c>calc(1rem</c>, <c>+</c> and <c>4px)</c>, which left the corners
+    /// square. A calculation ends with its parenthesis, with or without white space after it: minifiers
+    /// write <c>calc(1rem + 4px)0</c>.
+    /// </summary>
+    private static List<string> SplitRadii(string value)
+    {
+        var radii = new List<string>(4);
+        int depth = 0, start = 0;
+
+        for (int i = 0; i < value.Length; i++)
+        {
+            char c = value[i];
+
+            if (c == '(')
+                depth++;
+            else if (c == ')' && depth > 0 && --depth == 0)
+                Add(i + 1);
+            else if (depth == 0 && char.IsWhiteSpace(c))
+                Add(i);
+        }
+
+        Add(value.Length);
+        return radii;
+
+        void Add(int end)
+        {
+            string radius = value[start..end].Trim();
+            if (radius.Length > 0)
+                radii.Add(radius);
+            start = end;
+        }
+    }
+
+    /// <summary>The horizontal component of a corner radius: the first of its one or two values.</summary>
     internal static string? FirstCornerRadiusComponent(string? radius) =>
-        string.IsNullOrWhiteSpace(radius) ? radius : CssUtils.SplitShorthandComponents(radius)[0];
+        string.IsNullOrWhiteSpace(radius) ? radius : SplitRadii(radius)[0];
 
     private double ParseCornerRadius(string? radius)
     {
-        if (string.IsNullOrWhiteSpace(radius)) return 0;
+        // Nearly every corner of a page has the initial value.
+        if (string.IsNullOrWhiteSpace(radius) || radius == "0") return 0;
         // A corner radius may carry two values — `border-top-left-radius: 75px 50px` is an ellipse,
         // horizontal radius then vertical. Only the horizontal one is resolved here; the vertical is
         // derived at paint time, where the box height is known. Handing the whole pair to the
@@ -2518,9 +2555,10 @@ internal abstract partial class CssBoxProperties
 
         // Paint-only used length (increment 5): border-radius scales with the box's zoom — absolute
         // radii × EffectiveZoom, a `%` radius resolves against the box's own (already zoom-scaled) border
-        // box so it carries the full factor already (percentAgainstContainingBlock: false). The paint
-        // walker derives the Y radius proportionally from this X value, so it scales with no further work.
-        return ParseUsedLength(radius, basis, percentAgainstContainingBlock: false);
+        // box so it carries the full factor already (percentAgainstContainingBlock: false). Where the paint
+        // walker derives the Y radius proportionally from this X value, that scales with no further work.
+        // A calculation that comes out below 0 counts as 0 (CSS Values 4 §10.12).
+        return Math.Max(0, ParseUsedLength(radius, basis, percentAgainstContainingBlock: false));
     }
 
     public double ActualCornerNw
@@ -2878,8 +2916,21 @@ internal abstract partial class CssBoxProperties
             return 0;
 
         if (NeedsCalcZoomScope(value))
-            return ParseInZoomScope(value, basis, percentAgainstContainingBlock);
+        {
+            // Before the zoom scope: where this is the first length to need the font, that parses the font
+            // size, and inside the scope it would be zoomed there and once more by ActualFont. That of the
+            // root is parsed for each length in rem.
+            double emHeight = GetEmHeight();
+            double? rootEmHeight = RootEmHeightFor(value);
 
+            CssLengthParser.SetElementZoom(EffectiveZoom, percentAgainstContainingBlock ? OwnZoom : 1.0);
+            try
+            {
+                return ApplyZoomToLength(value, CssLengthParser.ParseLength(
+                    value, basis, emHeight, null, false, false, rootEmFactor: rootEmHeight), percentAgainstContainingBlock);
+            }
+            finally { CssLengthParser.SetElementZoom(1.0, 1.0); }
+        }
         return ApplyZoomToLength(value, ParseLength(value, basis), percentAgainstContainingBlock);
     }
 
@@ -2897,23 +2948,6 @@ internal abstract partial class CssBoxProperties
            && (EffectiveZoom != 1.0 || OwnZoom != 1.0)
            && !string.IsNullOrEmpty(length)
            && length.Contains('(');
-
-    /// <summary>Resolves a length for which <see cref="NeedsCalcZoomScope"/> holds, with its <c>zoom</c>.</summary>
-    private double ParseInZoomScope(string length, double hundredPercent, bool percentAgainstContainingBlock,
-        double? lineHeight = null, double? rootLineHeight = null)
-    {
-        // Font sizes are resolved by the same parser, and zoomed in the scope, so they are looked up before it.
-        double em = GetEmHeight();
-        double? rootEm = RootEmHeightFor(length);
-
-        CssLengthParser.SetElementZoom(EffectiveZoom, percentAgainstContainingBlock ? OwnZoom : 1.0);
-        try
-        {
-            return CssLengthParser.ParseLength(
-                length, hundredPercent, em, null, false, false, lineHeight, rootLineHeight, rootEm);
-        }
-        finally { CssLengthParser.SetElementZoom(1.0, 1.0); }
-    }
 
     /// <param name="percentAgainstContainingBlock">
     /// Set when <paramref name="hundredPercent"/> is the containing block's (ancestor-zoomed) size —
@@ -2939,7 +2973,24 @@ internal abstract partial class CssBoxProperties
         }
 
         if (NeedsCalcZoomScope(length))
-            return ParseInZoomScope(length, hundredPercent, percentAgainstContainingBlock, ActualLineHeight, GetRootLineHeight());
+        {
+            // Before the zoom scope: where this is the first length to need them, these parse the font size
+            // and the line heights, of this box and of those above it. Inside the scope they would be zoomed
+            // there and once more by the box they belong to, and stay cached like that.
+            double emHeight = GetEmHeight();
+            double lineHeight = ActualLineHeight;
+            double rootLineHeight = GetRootLineHeight();
+            double? rootEmHeight = RootEmHeightFor(length);
+
+            CssLengthParser.SetElementZoom(EffectiveZoom, percentAgainstContainingBlock ? OwnZoom : 1.0);
+            try
+            {
+                return ApplyZoomToLength(length, CssLengthParser.ParseLength(
+                    length, hundredPercent, emHeight, null, false, false,
+                    lineHeight, rootLineHeight, rootEmHeight), percentAgainstContainingBlock);
+            }
+            finally { CssLengthParser.SetElementZoom(1.0, 1.0); }
+        }
 
         // The root's line height is a walk to the root, and nearly no length needs it.
         bool usesLineHeight = MayBeInLineHeights(length);
@@ -2961,70 +3012,66 @@ internal abstract partial class CssBoxProperties
         length is not null
         && (length.Contains('(') || length.AsSpan().TrimEnd().EndsWith("lh", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// The used value of a <c>line-height</c> other than <c>normal</c>. The parser zooms the terms in absolute
+    /// units, <c>rem</c> and <c>rlh</c> by <see cref="EffectiveZoom"/>, alone and in a calculation. A number, a
+    /// percentage and the terms in <c>em</c>, <c>ex</c>, <c>ch</c> and <c>ic</c> go by the font, which has that
+    /// zoom already. Those in viewport units have none, as in other lengths.
+    /// </summary>
     private double ParseLineHeightLength(string length, double hundredPercent)
     {
-        var parentLineHeight = GetParent()?.ActualLineHeight ?? GetNormalLineHeight();
-        double resolved = CssLengthParser.ParseLength(
-            length,
-            hundredPercent,
-            GetEmHeight(),
-            null,
-            false,
-            false,
-            parentLineHeight,
-            GetRootLineHeight(),
-            RootEmHeightFor(length));
-        return ApplyZoomToLineHeight(length, resolved);
+        // Before the zoom scope, as in ParseLengthWithLineHeight.
+        double zoom = EffectiveZoom;
+        double emHeight = GetEmHeight();
+        double rootLineHeight = GetRootLineHeight();
+        double? rootEmHeight = RootEmHeightFor(length);
+
+        // In a line height, lh goes by the line height of the parent, which has the parent's zoom only.
+        double parentLineHeight = GetParent() is { } parent
+            ? parent.ActualLineHeight / parent.EffectiveZoom * zoom
+            : GetNormalLineHeight();
+
+        CssLengthParser.SetElementZoom(zoom, 1.0);
+        try
+        {
+            return CssLengthParser.ParseLength(
+                length, hundredPercent, emHeight, null, false, false,
+                parentLineHeight, rootLineHeight, rootEmHeight);
+        }
+        finally { CssLengthParser.SetElementZoom(1.0, 1.0); }
     }
 
     /// <summary>
-    /// Native <c>zoom</c> for an explicit <c>line-height</c> used value (increment-2 companion). Only an
-    /// <em>absolute</em>-length line-height (<c>px</c>/<c>pt</c>/<c>cm</c>/<c>mm</c>/<c>in</c>/<c>pc</c>/<c>q</c>)
-    /// scales by <see cref="EffectiveZoom"/> — matching the serialization bake, which multiplied
-    /// <c>line-height</c> by the used zoom. A unitless number, a <c>%</c>, or a font-relative
-    /// (<c>em</c>/<c>ex</c>/<c>ch</c>/<c>rem</c>) line-height already rides the zoomed font (its basis is the
-    /// already-<see cref="EffectiveZoom"/>-scaled font size or root font size), so re-scaling it would
-    /// double-count. Inert unless <see cref="NativeZoom"/> is enabled and the box is zoomed — flag-off it is
-    /// byte-identical.
+    /// The line height of the root element, which lengths in <c>rlh</c> go by, without the root's zoom: such a
+    /// length is zoomed like an absolute one, and the <see cref="EffectiveZoom"/> of its box has the root's in it.
     /// </summary>
-    private double ApplyZoomToLineHeight(string length, double resolved)
-    {
-        if (!NativeZoom.Enabled || EffectiveZoom == 1.0)
-            return resolved;
-        var t = length?.Trim();
-        if (string.IsNullOrEmpty(t) || t == "0" || t.Equals("normal", StringComparison.OrdinalIgnoreCase))
-            return resolved;
-        if (t.Contains('('))
-            return resolved; // calc()/math — mixed units ride their own bases; not scaled here
-        var lower = t.ToLowerInvariant();
-        if (lower.EndsWith("px") || lower.EndsWith("pt") || lower.EndsWith("cm") || lower.EndsWith("mm")
-            || lower.EndsWith("in") || lower.EndsWith("pc") || lower.EndsWith('q'))
-            return resolved * EffectiveZoom; // absolute physical length — scales like every other used length
-        return resolved; // unitless / % / em / rem / viewport — already carried by the zoomed font basis
-    }
-
     private double GetRootLineHeight()
     {
         var root = GetEffectiveRootBoxProperties();
+        double zoom = root.EffectiveZoom;
 
         if (!ReferenceEquals(root, this))
-            return root.ActualLineHeight;
+            return root.ActualLineHeight / zoom;
 
         if (!double.IsNaN(_actualLineHeight))
-            return _actualLineHeight;
+            return _actualLineHeight / zoom;
+
+        double normalLineHeight = GetNormalLineHeight() / zoom;
 
         if (LineHeight == "normal" || string.IsNullOrEmpty(LineHeight))
-            return GetNormalLineHeight();
+            return normalLineHeight;
+
+        double emHeight = GetEmHeight() / zoom;
 
         return CssLengthParser.ParseLength(
             LineHeight,
-            GetEmHeight(),
-            GetEmHeight(),
+            emHeight,
+            emHeight,
             null,
             false,
             false,
-            GetNormalLineHeight(),
-            GetNormalLineHeight(),
+            normalLineHeight,
+            normalLineHeight,
             RootEmHeightFor(LineHeight));
     }
 

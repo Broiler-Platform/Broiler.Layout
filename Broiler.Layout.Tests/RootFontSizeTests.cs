@@ -352,12 +352,14 @@ public sealed class RootFontSizeTests
         root.Zoom = "2";
         body.PaddingLeft = length;
         body.CornerRadius = length;
+        body.LineHeight = length;
 
         NativeZoom.Enabled = true;
         try
         {
             Assert.Equal(expected, body.ActualPaddingLeft, 3);
             Assert.Equal(expected, body.ActualCornerNw, 3);
+            Assert.Equal(expected, body.ActualLineHeight, 3);
         }
         finally
         {
