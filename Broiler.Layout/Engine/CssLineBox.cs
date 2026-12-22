@@ -15,6 +15,7 @@ internal sealed class CssLineBox
         Words = [];
         OwnerBox = ownerBox;
         OwnerBox.LineBoxes.Add(this);
+        Justification = LineJustification.For(ownerBox);
     }
 
     public List<CssBox> RelatedBoxes { get; }
@@ -53,35 +54,62 @@ internal sealed class CssLineBox
     internal List<InlineBoxOpening> Openings { get; } = [];
 
     /// <summary>
-    /// Notes that the flow put a word or a box whole on the line, with
-    /// <paramref name="trailingSpace"/> of collapsible white space after it.
+    /// What justifying the line has to know of what the flow puts on it; null on the lines of a block
+    /// that justifies none.
     /// </summary>
-    internal void ReportContent(double trailingSpace)
-    {
-        // The white space since the last content lies before or after each empty inline box put on
-        // the line since then.
-        for (int i = EmptyInlineBoxes.Count - 1; i >= 0 && EmptyInlineBoxes[i].ContentBefore == ContentCount; i--)
-        {
-            var empty = EmptyInlineBoxes[i];
-            EmptyInlineBoxes[i] = empty with { SpaceAfter = TrailingSpace - empty.SpaceBefore };
-        }
+    internal LineJustification? Justification { get; }
 
+    /// <summary>Notes that the flow put <paramref name="word"/> on the line.</summary>
+    internal void ReportContent(CssRect word)
+    {
         ContentCount++;
-        TrailingSpace = trailingSpace;
+        TrailingSpace = 0;
+        Justification?.Add(word);
     }
+
+    /// <summary>Notes that the flow put <paramref name="box"/> on the line whole, where its rectangle is.</summary>
+    internal void ReportContent(CssBox box)
+    {
+        ContentCount++;
+        TrailingSpace = 0;
+        Justification?.Add(box, Rectangles[box].X);
+    }
+
+    /// <summary>
+    /// Notes that the flow put a space on the line, <paramref name="width"/> wide, and whether it is
+    /// collapsible.
+    /// </summary>
+    internal void ReportSpace(double width, bool collapses)
+    {
+        // Only collapsible white space goes at the end of a line (CSS Text 3 §4.1.3). A space that
+        // break-spaces keeps stays before an empty box after it.
+        if (collapses)
+            TrailingSpace += width;
+
+        Justification?.AddSpace(width, collapses);
+    }
+
+    /// <summary>What the flow has put on the line so far, for <see cref="RestoreFlowState"/>.</summary>
+    internal FlowState SaveFlowState() =>
+        new(ContentCount, TrailingSpace, Openings.Count, Justification?.Save() ?? default);
 
     /// <summary>
     /// Takes the line back to what the flow had put on it before it laid out a box out of the flow
     /// there: its words, white space and inline boxes are no part of the line.
     /// </summary>
-    internal void RestoreFlowState(int contentCount, double trailingSpace, int openings)
+    internal void RestoreFlowState(FlowState state)
     {
-        ContentCount = contentCount;
-        TrailingSpace = trailingSpace;
+        ContentCount = state.ContentCount;
+        TrailingSpace = state.TrailingSpace;
 
-        if (Openings.Count > openings)
-            Openings.RemoveRange(openings, Openings.Count - openings);
+        if (Openings.Count > state.Openings)
+            Openings.RemoveRange(state.Openings, Openings.Count - state.Openings);
+
+        Justification?.Restore(state.Justification);
     }
+
+    internal readonly record struct FlowState(
+        int ContentCount, double TrailingSpace, int Openings, LineJustification.State Justification);
 
     /// <summary>
     /// The top of the line, where the flow put it, before vertical alignment moved what is on it;
@@ -455,11 +483,10 @@ internal sealed class CssLineBox
 /// How many words and boxes placed whole the flow had put on the line before the box; when it had
 /// put no more by the end of the line, nothing but white space and empty boxes follows the box there.
 /// </param>
-/// <param name="SpaceAfter">
-/// The collapsible white space the flow put on the line between the box and the word or box it
-/// placed whole after it (<see cref="CssLineBox.ReportContent"/>).
-/// </param>
-internal readonly record struct EmptyInlineBox(CssBox Box, double SpaceBefore, int ContentBefore, double SpaceAfter = 0);
+/// <param name="X">Where the flow put the box: the left of its content.</param>
+/// <param name="Place">Where the box stands on a line that may be justified (<see cref="CssLineBox.Justification"/>).</param>
+internal readonly record struct EmptyInlineBox(
+    CssBox Box, double SpaceBefore, int ContentBefore, double X, LineJustification.Place Place = default);
 
 /// <summary>An inline box the flow opened on a line (<see cref="CssLineBox.Openings"/>).</summary>
 /// <param name="Box">The box.</param>

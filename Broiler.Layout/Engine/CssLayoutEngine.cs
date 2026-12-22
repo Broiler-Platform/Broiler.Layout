@@ -1281,7 +1281,7 @@ internal static class CssLayoutEngine
             var empty = line.EmptyInlineBoxes[i];
             double x = empty.Box.Location.X + shift - (empty.SpaceBefore - first.SpaceBefore);
             empty.Box.Location = new PointF((float)x, (float)nextTop);
-            next.EmptyInlineBoxes.Add(new EmptyInlineBox(empty.Box, 0, 0));
+            next.EmptyInlineBoxes.Add(new EmptyInlineBox(empty.Box, 0, 0, x));
         }
 
         line.EmptyInlineBoxes.RemoveRange(first.EmptyBefore, line.EmptyInlineBoxes.Count - first.EmptyBefore);
@@ -1307,6 +1307,7 @@ internal static class CssLayoutEngine
         var startX = curx;
         var startY = cury;
         var startSpace = line.TrailingSpace;
+        var startPlace = line.Justification?.Here ?? default;
         box.FirstHostingLineBox = line;
 
         if (box != blockbox && box.IsInline)
@@ -1382,9 +1383,7 @@ internal static class CssLayoutEngine
             double childSaveMaxRight = maxRight;
             double childSaveMaxBottom = maxbottom;
             CssLineBox childSaveLine = line;
-            int childSaveContent = line.ContentCount;
-            double childSaveSpace = line.TrailingSpace;
-            int childSaveOpenings = line.Openings.Count;
+            var childSaveFlow = line.SaveFlowState();
 
             double leftspacing = !isAbsposChild ? b.ActualMarginLeft + b.ActualBorderLeftWidth + b.ActualPaddingLeft : 0;
             double rightspacing = !isAbsposChild ? b.ActualMarginRight + b.ActualBorderRightWidth + b.ActualPaddingRight : 0;
@@ -1470,17 +1469,10 @@ internal static class CssLayoutEngine
                 // was kept there: after an empty named anchor starting a paragraph its words stood a
                 // space in, where browsers start them at its edge, and a right-to-left line, which is
                 // mirrored with the anchor (ApplyRightToLeftOnLine), ended a space short of its edge.
-                if (LayoutBoxUtils.IsBoxHasWhitespace(b))
+                if (LayoutBoxUtils.IsBoxHasWhitespace(b) && (line.ContentCount > 0 || !CollapsesSpaces(b)))
                 {
-                    if (!CollapsesSpaces(b))
-                    {
-                        curx += box.ActualWordSpacing;
-                    }
-                    else if (line.ContentCount > 0)
-                    {
-                        curx += box.ActualWordSpacing;
-                        line.TrailingSpace += box.ActualWordSpacing;
-                    }
+                    curx += box.ActualWordSpacing;
+                    line.ReportSpace(box.ActualWordSpacing, CollapsesSpaces(b));
                 }
 
                 for (int wordIndex = 0; wordIndex < b.Words.Count; wordIndex++)
@@ -1695,7 +1687,10 @@ internal static class CssLayoutEngine
 
                     // A forced break starts the line it is put on, which holds nothing yet.
                     if (!word.IsLineBreak)
-                        line.ReportContent(CollapsesSpaces(b) ? word.ActualWordSpacing : 0);
+                        line.ReportContent(word);
+
+                    if (word.HasSpaceAfter)
+                        line.ReportSpace(word.ActualWordSpacing, CollapsesSpaces(b));
 
                     maxRight = Math.Max(maxRight, word.Right);
                     maxbottom = Math.Max(maxbottom, InlineWordLineBoxBottom(word));
@@ -1819,7 +1814,7 @@ internal static class CssLayoutEngine
                 // Nor do its words and white space count as the line's (see CssLineBox.TrailingSpace):
                 // text in a visually hidden span that ends in a space moved an icon after the span
                 // back over the word before it.
-                line.RestoreFlowState(childSaveContent, childSaveSpace, childSaveOpenings);
+                line.RestoreFlowState(childSaveFlow);
             }
         }
 
@@ -1845,7 +1840,7 @@ internal static class CssLayoutEngine
             // hack for actual width handling
             curx += box.ActualWidth - (curx - startX);
             line.Rectangles.Add(box, new RectangleF((float)startX, (float)startY, (float)box.ActualWidth, (float)box.ActualHeight));
-            line.ReportContent(0);
+            line.ReportContent(box);
         }
         else if (box.IsInline && box != blockbox && !line.Rectangles.ContainsKey(box)
             && !InlineBoxHasInFlowContent(box))
@@ -1869,7 +1864,7 @@ internal static class CssLayoutEngine
             // inline box of its own: it has nothing to paint, and nothing to add to the boxes
             // around it.
             if (!IsInAbsposSubtree(box, blockbox) && !(box.HtmlTag == null && box.Text.Length > 0))
-                line.EmptyInlineBoxes.Add(new EmptyInlineBox(box, startSpace, line.ContentCount));
+                line.EmptyInlineBoxes.Add(new EmptyInlineBox(box, startSpace, line.ContentCount, startX, startPlace));
         }
 
         // handle box that is only a whitespace; at the start of a line it is removed where white
@@ -1878,11 +1873,7 @@ internal static class CssLayoutEngine
             && (line.ContentCount > 0 || !CollapsesSpaces(box)))
         {
             curx += box.ActualWordSpacing;
-
-            // Only collapsible white space goes at the end of a line (CSS Text 3 §4.1.3). A space
-            // that break-spaces keeps stays before an empty box after it.
-            if (CollapsesSpaces(box))
-                line.TrailingSpace += box.ActualWordSpacing;
+            line.ReportSpace(box.ActualWordSpacing, CollapsesSpaces(box));
         }
 
         // hack to support specific absolute position elements
@@ -2487,7 +2478,7 @@ internal static class CssLayoutEngine
         // --- Register the inline-block as a rectangle in the line box ---
         line.Rectangles[b] = new RectangleF(b.Location.X, b.Location.Y,
             (float)physicalBoxWidth, (float)(b.ActualBottom - b.Location.Y));
-        line.ReportContent(0);
+        line.ReportContent(b);
 
         // --- Advance flow position ---
         // curx has leftspacing (margin+border+padding) already added.
@@ -2963,7 +2954,13 @@ internal static class CssLayoutEngine
                 // The caller only routes the last line here when text-align-last
                 // resolved to justify (justify-all or text-align-last:justify), so
                 // justify it too — no last-line skip needed at this point.
-                ApplyJustifyAlignment(lineBox);
+                //
+                // A line that cannot be stretched, as one holding a single word, is aligned to its
+                // start, as in browsers. The flow has put it at the left, where a right-to-left line
+                // ends, and there it stayed: a word of 96px alone on a justified right-to-left line
+                // of 151px was 0px along, where browsers put it 55px along, against the right edge.
+                if (!ApplyJustifyAlignment(lineBox) && lineRtl)
+                    ApplyRightAlignment(lineBox, RightBesideFloats(lineBox));
                 break;
 
             default:
@@ -3143,6 +3140,16 @@ internal static class CssLayoutEngine
         // with `padding-left: 16px` overflowing a 40px right-to-left line stood 16px in, past the
         // block's edge, where browsers end it at the edge and let the span overflow on the left.
         double lineRight = line.OwnerBox.ActualRight - line.OwnerBox.ActualPaddingRight - line.OwnerBox.ActualBorderRightWidth;
+
+        // So do the spaces pre-wrap keeps at the end of the line, which hang past it (§4.1.3).
+        int last = line.Words.Count - 1;
+
+        while (last > 0 && LineJustification.IsPreservedSpace(line.Words[last]))
+            last--;
+
+        if (last < line.Words.Count - 1)
+            right = Math.Min(right, Math.Max(lineRight, line.Words[last].Right));
+
         var holdingWords = line.EmptyInlineBoxes.Count > 0 ? InlineBoxesHoldingWords(line) : null;
         var extents = new List<(double Left, double Right)>(line.EmptyInlineBoxes.Count);
 
@@ -4038,7 +4045,7 @@ internal static class CssLayoutEngine
 
                 // The space is gone; a pass over the line again (see CssLineBox.AssignRectanglesToBoxes)
                 // does not take it away twice.
-                line.EmptyInlineBoxes[i] = empty with { SpaceBefore = 0 };
+                line.EmptyInlineBoxes[i] = empty with { SpaceBefore = 0, X = box.Location.X };
             }
         }
     }
@@ -4840,143 +4847,94 @@ internal static class CssLayoutEngine
         }
     }
 
-    private static void ApplyJustifyAlignment(CssLineBox lineBox)
-    {
-        // Whether the block's last line is justified is decided by the caller
-        // (ApplyHorizontalAlignment): under a plain text-align:justify the last
-        // line is routed to 'start' and never reaches here, so this method
-        // unconditionally stretches whatever line it is given.  A single-word line
-        // has nothing to stretch and is left flush at the line start below.
-        double indent = lineBox.Equals(lineBox.OwnerBox.LineBoxes[0]) ? lineBox.OwnerBox.ActualTextIndent : 0f;
-        double textSum = 0f;
-        double words = 0f;
-        double availWidth = lineBox.OwnerBox.ClientRectangle.Width - indent;
-
-        // Gather text sum
-        foreach (CssRect w in lineBox.Words)
-        {
-            textSum += w.Width;
-            words += 1f;
-        }
-
-        if (words <= 0f)
-            return; //Avoid Zero division
-
-        // CSS Text 3 §7.1: justification only stretches a line, and a line whose contents are too
-        // long for it is start-aligned and overflows, as under the other alignments. A word across
-        // the edges of elements stays whole on a line it overflows (SoftWrapOpportunities), in
-        // pieces the spacing, below zero, drew over one another: "aaa<b>bbb</b>" starting a 30px
-        // justified line had "bbb" 0.68px along, over "aaa", where browsers put it 26.7px along.
-        if (AlignedContentRight(lineBox) > lineBox.OwnerBox.ClientRight)
-            return;
-
-        // The empty inline boxes on the line keep to their words (AnchorEmptyInlineBoxes), and the
-        // room they take beside a word is the word's, not the spaces' to stretch (CSS Text 3 §7.3).
-        var anchors = AnchorEmptyInlineBoxes(lineBox);
-        var room = EmptyInlineBoxRoom(lineBox, anchors);
-
-        foreach (var (before, after) in room.Values)
-            textSum += before + after;
-
-        double spacing = (availWidth - textSum) / words; //Spacing that will be used
-        double curx = lineBox.OwnerBox.ClientLeft + indent;
-
-        // A line with a single word (common on a justify-all / text-align-last:justify
-        // last line) has no inter-word gaps to stretch: it stays flush at the start
-        // edge rather than being pushed to the right edge.
-        bool stretch = lineBox.Words.Count > 1;
-
-        foreach (CssRect word in lineBox.Words)
-        {
-            room.TryGetValue(word, out var beside);
-            word.Left = curx + beside.Before;
-            curx = word.Right + beside.After + spacing;
-
-            if (stretch && word == lineBox.Words[^1])
-                word.Left = lineBox.OwnerBox.ClientRight - beside.After - word.Width;
-        }
-
-        foreach (var (box, word, offset) in anchors)
-            box.Location = new PointF((float)(word.Left + offset), box.Location.Y);
-    }
-
     /// <summary>
-    /// The room the empty inline boxes kept to each word on <paramref name="line"/>
-    /// (<paramref name="anchors"/>) take before it and after it, where they stand beside it.
+    /// Stretches <paramref name="line"/> to the end of the room it has: every justification opportunity
+    /// on it takes the same share of what is left (<see cref="LineJustification"/>), and what the flow
+    /// put on it moves along by the shares before it. Whether the block's last line is stretched is the
+    /// caller's to decide (<see cref="ApplyHorizontalAlignment"/>).
     /// </summary>
+    /// <returns>
+    /// Whether the line was stretched. One that overflows, or with no opportunity on it, is not (CSS Text
+    /// 3 §7.1, §7.3).
+    /// </returns>
     /// <remarks>
-    /// Left out of the justified line, a padded empty box kept to the word ending the line, which
-    /// justification puts at the line's end, stood past the end: an empty span with
-    /// <c>padding: 0 8px</c> after the last word of a justified 200px line was drawn from 200px to
-    /// 216px, where browsers end it at 200px and the word before it 16px sooner.
+    /// The room was divided by the number of words, one more than there are gaps between them, the words
+    /// set out anew from the left of the block with that much after each, and the last one moved to the
+    /// right: the last gap took what the others left. With "aa bb cc dd eeeeee" on a 151px line of 8px
+    /// characters, "bb", "cc" and "dd" were 23.8px, 47.6px and 71.4px along, where browsers have them at
+    /// 25.7px, 51.5px and 77.2px. So set out, words with no space between them were moved apart; spaces
+    /// lost what <c>word-spacing</c> and their font made them wide; and words were drawn over the padding
+    /// of the elements around them, and over the inline-blocks and the floats beside them.
     /// </remarks>
-    private static Dictionary<CssRect, (double Before, double After)> EmptyInlineBoxRoom(
-        CssLineBox line, List<(CssBox Box, CssRect Word, double Offset)> anchors)
+    private static bool ApplyJustifyAlignment(CssLineBox line)
     {
-        var room = new Dictionary<CssRect, (double Before, double After)>();
+        if (line.Justification is not { } justification)
+            return false;
 
-        foreach (var (box, word, offset) in anchors)
+        // The line ends with the last thing on it but the spaces that hang past its end.
+        var items = justification.Items;
+        int last = items.Count - 1;
+        double hanging = 0;
+
+        for (; last >= 0 && LineJustification.IsPreservedSpace(items[last].Word); last--)
+            hanging += items[last].Word!.Width;
+
+        if (last < 0 || items[last].Place.Opportunities == 0)
+            return false;
+
+        CssRect? lastWord = null;
+
+        for (int i = items.Count - 1; i >= 0 && lastWord == null; i--)
+            lastWord = items[i].Word;
+
+        // The white space that collapses is still on the line, and what it takes is there to share out too.
+        var end = items[last].Place;
+        double room = justification.Room ??=
+            RightBesideFloats(line) - AlignedContentRight(line, lastWord) + hanging + end.CollapsedSpace;
+
+        if (room <= 0)
+            return false;
+
+        double share = room / end.Opportunities;
+
+        // What hangs past the end of the line, or is empty and ends it, stays against what ends it.
+        double Stretched(double x, LineJustification.Place place)
         {
-            var (extentLeft, extentRight) = EmptyInlineBoxExtent(line, box, word.Left + offset);
-            room.TryGetValue(word, out var beside);
-            room[word] = (Math.Max(beside.Before, word.Left - extentLeft), Math.Max(beside.After, extentRight - word.Right));
+            if (place.Opportunities > end.Opportunities)
+                place = end;
+
+            return x + place.Opportunities * share - place.CollapsedSpace;
         }
 
-        return room;
-    }
+        foreach (var (word, box, flowX, place) in items)
+        {
+            double x = Stretched(flowX, place);
 
-    /// <summary>
-    /// The word in the flow each empty inline box on <paramref name="line"/> keeps its place beside
-    /// when justification moves the words apart, and how far from that word's left it stands: the
-    /// word after it, or the word before it when no white space lies between them or no word
-    /// follows.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Justification widens the spaces between words (CSS Text 3 §7.3), and an empty inline box
-    /// stays on its side of the space it is next to. It stayed where the flow put it: on a
-    /// justified line of a 300px block, an empty span with <c>padding: 0 2px</c> between "aa " and
-    /// "bb" stood 22.24px in, where browsers put it against "bb", 92px in, and the inline boxes
-    /// around such a box, which take it in (PlaceEmptyInlineBoxes), reached back to it.
-    /// </para>
-    /// <para>
-    /// A box kept to the word after it stands against that word: white space between them follows
-    /// the space before the box, and collapses (CSS Text 3 §4.1.1), where the flow keeps it. Kept
-    /// where the flow put it, an empty named anchor between "aa " and " bb" took that space for
-    /// room of its own beside "bb" (EmptyInlineBoxRoom), and the gap before "bb" on a justified
-    /// line was a space wider than the others.
-    /// </para>
-    /// <para>
-    /// The words of an absolutely or fixed positioned box on the line are out of the flow (CSS 2.1
-    /// §9.6.1), at their own offsets: an empty span kept to such a word, a tooltip 400px along, was
-    /// placed hundreds of pixels left of the block, and the link around it stretched to it.
-    /// </para>
-    /// </remarks>
-    private static List<(CssBox Box, CssRect Word, double Offset)> AnchorEmptyInlineBoxes(CssLineBox line)
-    {
-        var anchors = new List<(CssBox, CssRect, double)>(line.EmptyInlineBoxes.Count);
-
-        if (line.EmptyInlineBoxes.Count == 0)
-            return anchors;
-
-        var words = line.Words.FindAll(word => !IsInAbsposSubtree(word.OwnerBox, line.OwnerBox));
-
-        if (words.Count == 0)
-            return anchors;
+            if (word != null)
+            {
+                word.Left = x;
+            }
+            else if (box != null)
+            {
+                var r = line.Rectangles[box];
+                line.Rectangles[box] = new RectangleF((float)x, r.Y, r.Width, r.Height);
+                ShiftInlineBlockBox(box, x - box.Location.X);
+            }
+        }
 
         foreach (var empty in line.EmptyInlineBoxes)
-        {
-            double x = empty.Box.Location.X;
-            int next = 0;
-            while (next < words.Count && words[next].Left < x)
-                next++;
+            empty.Box.Location = new PointF((float)Stretched(empty.X, empty.Place), empty.Box.Location.Y);
 
-            bool keepsToNext = next < words.Count && (next == 0 || empty.SpaceBefore > 0);
-            CssRect word = words[keepsToNext ? next : next - 1];
-            anchors.Add((empty.Box, word, x - word.Left + (keepsToNext ? empty.SpaceAfter : 0)));
-        }
+        return true;
+    }
 
-        return anchors;
+    /// <summary>The right edge <paramref name="line"/> has: its block's, or that of the floats beside it.</summary>
+    private static double RightBesideFloats(CssLineBox line)
+    {
+        var block = line.OwnerBox;
+        double lineHeight = block.ActualLineHeight > 0 ? block.ActualLineHeight : block.ActualFont.Height;
+
+        return BandRightAt(block, line.FlowTop ?? block.ClientTop, lineHeight, block.ClientRight);
     }
 
     private static void ApplyCenterAlignment(CssLineBox line)
@@ -5008,12 +4966,13 @@ internal static class CssLayoutEngine
         ShiftEmptyInlineBoxes(line, diff);
     }
 
-    private static void ApplyRightAlignment(CssLineBox line)
+    private static void ApplyRightAlignment(CssLineBox line) => ApplyRightAlignment(line, line.OwnerBox.ClientRight);
+
+    private static void ApplyRightAlignment(CssLineBox line, double right)
     {
         if (line.Words.Count == 0 && line.Rectangles.Count == 0)
             return;
 
-        double right = line.OwnerBox.ActualRight - line.OwnerBox.ActualPaddingRight - line.OwnerBox.ActualBorderRightWidth;
         double contentRight = AlignedContentRight(line);
 
         double diff = right - contentRight;
@@ -5149,12 +5108,14 @@ internal static class CssLayoutEngine
     /// whose margin box is 2px wider than its centred line was moved 0.5px along it, where browsers
     /// start it at the line's start.
     /// </remarks>
-    private static double AlignedContentRight(CssLineBox line)
+    private static double AlignedContentRight(CssLineBox line) =>
+        AlignedContentRight(line, line.Words.Count > 0 ? line.Words[^1] : null);
+
+    private static double AlignedContentRight(CssLineBox line, CssRect? lastWord)
     {
         double contentRight = 0;
-        if (line.Words.Count > 0)
+        if (lastWord != null)
         {
-            CssRect lastWord = line.Words[^1];
             contentRight = lastWord.Right;
 
             // The box the word is in, an image's own box or the text's, and each inline box around
@@ -5208,7 +5169,8 @@ internal static class CssLayoutEngine
     /// <summary>
     /// Shifts an atomic inline-level box — inline-block, inline-flex, inline-grid or inline-table —
     /// and all its descendant boxes horizontally.
-    /// Called by <see cref="ApplyCenterAlignment"/> and <see cref="ApplyRightAlignment"/>
+    /// Called by <see cref="ApplyCenterAlignment"/>, <see cref="ApplyRightAlignment(CssLineBox, double)"/>
+    /// and <see cref="ApplyJustifyAlignment"/>
     /// to ensure the box's actual <see cref="CssBox.Location"/> matches the shifted
     /// line-box rectangle, so background, border, and child content paint at the
     /// correct position.  CSS 2.1 §9.4.2.

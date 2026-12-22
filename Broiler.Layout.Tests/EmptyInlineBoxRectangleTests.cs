@@ -403,10 +403,11 @@ public sealed class EmptyInlineBoxRectangleTests
     /// "aa ", an empty span with <c>padding: 0 2px</c>, "bb cc", another such span, " dd", then a word
     /// too long for the line, justified in 200px: the words of the first line move apart, keeping
     /// the room the spans take beside them, 4px each, out of what the spaces share (CSS Text 3 §7.3).
-    /// "bb" goes 52px in and "cc" 100px in. The first span, after the space, stays against "bb", 4px
-    /// wide from 48px in, and the second, with no space before it, stays against "cc", from 116px
-    /// in. They were 0 × 0 at the top of the line, 22px and 62px in, where the flow had put them
-    /// before the words moved, and "bb" went 50px in.
+    /// "bb" goes 62.67px in and "cc" 121.33px in, as in Chromium. The first span, after the space, stays
+    /// against "bb", 4px wide from 58.67px in, and the second, with no space before it, stays against
+    /// "cc", from 137.33px in. They were 0 × 0 at the top of the line, 22px and 62px in, where the flow
+    /// had put them before the words moved, and "bb" went 50px in; then 52px, with "cc" 100px in and
+    /// what they left before "dd".
     /// </summary>
     [Fact]
     public void Empty_Spans_On_A_Justified_Line_Keep_To_Their_Words()
@@ -422,10 +423,10 @@ public sealed class EmptyInlineBoxRectangleTests
         Text(block, " dd eeeeeeeeeeeeeeeeeeeeeeeee");
         Layout(block);
 
-        Assert.Equal(52, Word(block, "bb").Left - block.Location.X, 1);
-        Assert.Equal(100, Word(block, "cc").Left - block.Location.X, 1);
-        AssertRectangle(48, 2, 4, 16, ScriptRectangle(first, block));
-        AssertRectangle(116, 2, 4, 16, ScriptRectangle(second, block));
+        Assert.Equal(62.67, Word(block, "bb").Left - block.Location.X, 1);
+        Assert.Equal(121.33, Word(block, "cc").Left - block.Location.X, 1);
+        AssertRectangle(58.67, 2, 4, 16, ScriptRectangle(first, block));
+        AssertRectangle(137.33, 2, 4, 16, ScriptRectangle(second, block));
     }
 
     /// <summary>
@@ -1258,10 +1259,11 @@ public sealed class EmptyInlineBoxRectangleTests
     /// <summary>
     /// "aa ", an empty span with <c>padding: 0 3px</c>, then " bb cc dd ee ff gg hh ii jj", justified
     /// in 200px: the space after the span follows the one before it and collapses (CSS Text 3
-    /// §4.1.1), so the span stands against "bb", 6px wide from 21.56px in, "bb" 27.56px in, and the
-    /// gap before the span is as wide as the gaps between the words, 5.56px. The span was 0 × 0 at
-    /// the top of the line, 23px in, with "bb" 22.22px in; then, kept a space from "bb", the span
-    /// took that space for room of its own, and "bb" stood 31.11px in, 4px after the span.
+    /// §4.1.1), so the span stands against "bb", 6px wide from 22.25px in, "bb" 28.25px in, as in
+    /// Chromium, and the gap before the span is as wide as the gaps between the words, 6.25px. The span
+    /// was 0 × 0 at the top of the line, 23px in, with "bb" 22.22px in; then, kept a space from "bb", the
+    /// span took that space for room of its own, and "bb" stood 31.11px in, 4px after the span; then the
+    /// gaps were 5.56px wide, and the last one twice that.
     /// </summary>
     [Fact]
     public void An_Empty_Span_Between_Spaces_On_A_Justified_Line_Stands_Against_The_Word_After_It()
@@ -1275,8 +1277,8 @@ public sealed class EmptyInlineBoxRectangleTests
         Layout(block);
 
         var rectangle = ScriptRectangle(span, block);
-        AssertRectangle(21.56, 2, 6, 16, rectangle);
-        Assert.Equal(27.56, Word(block, "bb").Left - block.Location.X, 1);
+        AssertRectangle(22.25, 2, 6, 16, rectangle);
+        Assert.Equal(28.25, Word(block, "bb").Left - block.Location.X, 1);
         Assert.Equal(
             Word(block, "cc").Left - Word(block, "bb").Right,
             rectangle.Left - (Word(block, "aa").Right - block.Location.X), 1);
