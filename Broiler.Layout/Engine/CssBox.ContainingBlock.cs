@@ -782,7 +782,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// again.
     /// </para>
     /// </remarks>
-    private void LayOutAbsposAgainstResolvedSize(ILayoutEnvironment g)
+    internal void LayOutAbsposAgainstResolvedSize(ILayoutEnvironment g)
     {
         // The initial containing block's height is the viewport's, known from the start.
         if (ParentBox is null)
@@ -800,7 +800,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return;
 
         foreach (var box in stale)
-            box.PerformLayout(g);
+            box.LayOutAgain(g);
     }
 
     private void CollectAbsposPlacedAgainstAnotherSize(CssBox parent, ref List<CssBox>? stale)

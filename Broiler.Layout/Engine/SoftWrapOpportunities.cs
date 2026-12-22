@@ -321,7 +321,7 @@ internal static class SoftWrapOpportunities
 
         for (var node = box; SharesLines(node) && node.ParentBox is { } parent; node = parent)
         {
-            width += node.ActualMarginRight + node.ActualBorderRightWidth + node.ActualPaddingRight;
+            width += LineOrder.EndEdge(node);
 
             if (width > limit || MakesOpportunity(node))
                 return width;
@@ -339,6 +339,7 @@ internal static class SoftWrapOpportunities
     /// <summary>
     /// The border and padding of <paramref name="box"/> and of each inline box around it that
     /// <see cref="RunAfterLastWord"/> walks out of: on their right sides, and on their left sides
+    /// (the other way round in right-to-left text, where a box starts at its right)
     /// where a run from the box's last word does not start next to them: on all of them with
     /// <paramref name="left"/>, and otherwise on those around a box with content before it.
     /// </summary>
@@ -357,10 +358,10 @@ internal static class SoftWrapOpportunities
 
         for (var node = box; SharesLines(node) && node.ParentBox is { } parent; node = parent)
         {
-            edges += node.ActualBorderRightWidth + node.ActualPaddingRight;
+            edges += LineOrder.EndInset(node);
 
             if (left)
-                edges += node.ActualBorderLeftWidth + node.ActualPaddingLeft;
+                edges += LineOrder.StartInset(node);
 
             if (MakesOpportunity(node))
                 break;
@@ -430,7 +431,7 @@ internal static class SoftWrapOpportunities
         if (BreaksBeforeContentOf(box, previous) == true)
             return true;
 
-        width += box.ActualMarginLeft + box.ActualBorderLeftWidth + box.ActualPaddingLeft;
+        width += LineOrder.StartEdge(box);
 
         if (box.Words.Count > 0)
         {
@@ -487,7 +488,7 @@ internal static class SoftWrapOpportunities
             }
         }
 
-        width += box.ActualMarginRight + box.ActualBorderRightWidth + box.ActualPaddingRight;
+        width += LineOrder.EndEdge(box);
         return width > limit;
     }
 

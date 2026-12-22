@@ -106,16 +106,26 @@ internal static class LineOrder
     /// The room the start edge of an inline box takes on its line, its margin, border and padding: the
     /// left one, or in right-to-left text the right one (CSS 2.1 §8.6).
     /// </summary>
-    internal static double StartEdge(CssBox box) => box.IsRightToLeft() ? RightEdge(box) : LeftEdge(box);
+    internal static double StartEdge(CssBox box) =>
+        Margin(box.IsRightToLeft() ? box.ActualMarginRight : box.ActualMarginLeft) + StartInset(box);
 
     /// <summary>The room the end edge of an inline box takes on its line; see <see cref="StartEdge"/>.</summary>
-    internal static double EndEdge(CssBox box) => box.IsRightToLeft() ? LeftEdge(box) : RightEdge(box);
+    internal static double EndEdge(CssBox box) =>
+        Margin(box.IsRightToLeft() ? box.ActualMarginLeft : box.ActualMarginRight) + EndInset(box);
 
-    private static double LeftEdge(CssBox box) =>
-        Margin(box.ActualMarginLeft) + box.ActualBorderLeftWidth + box.ActualPaddingLeft;
+    /// <summary>The start edge of an inline box without its margin; see <see cref="StartEdge"/>.</summary>
+    internal static double StartInset(CssBox box) => box.IsRightToLeft() ? RightInset(box) : LeftInset(box);
 
-    private static double RightEdge(CssBox box) =>
-        Margin(box.ActualMarginRight) + box.ActualBorderRightWidth + box.ActualPaddingRight;
+    /// <summary>The end edge of an inline box without its margin; see <see cref="StartEdge"/>.</summary>
+    internal static double EndInset(CssBox box) => box.IsRightToLeft() ? LeftInset(box) : RightInset(box);
+
+    private static double LeftInset(CssBox box) => box.ActualBorderLeftWidth + box.ActualPaddingLeft;
+
+    private static double RightInset(CssBox box) => box.ActualBorderRightWidth + box.ActualPaddingRight;
+
+    private static double LeftEdge(CssBox box) => Margin(box.ActualMarginLeft) + LeftInset(box);
+
+    private static double RightEdge(CssBox box) => Margin(box.ActualMarginRight) + RightInset(box);
 
     private static double Margin(double margin) => double.IsNaN(margin) ? 0 : margin;
 
@@ -169,8 +179,25 @@ internal static class LineOrder
         }
 
         line.InlineBoxExtents = [];
-        line.OutOfFlowInOrder.Clear();
-        content.PlaceAt(left + start, line);
+
+        var order = new List<OutOfFlowBox?>();
+        content.PlaceAt(left + start, line, order);
+
+        // A block-level box begins a line of its own, below what is before it from where the block's text
+        // starts (see InlineStaticPositions.Place). In text that runs the other way than the block, that is
+        // what comes after it.
+        if (line.OwnerBox.IsRightToLeft())
+            order.Reverse();
+
+        bool afterContent = false;
+
+        foreach (var box in order)
+        {
+            if (box == null)
+                afterContent = true;
+            else
+                box.IsAfterContent = afterContent;
+        }
     }
 
     /// <summary>
@@ -268,12 +295,13 @@ internal static class LineOrder
 
         /// <summary>
         /// Puts it on the line from <paramref name="x"/> on, and returns where what is to be seen of it
-        /// starts and ends there, or null if there is nothing.
+        /// starts and ends there, or null if there is nothing. Adds to <paramref name="order"/> the boxes
+        /// out of the flow from left to right, with a null for each thing in the flow between them.
         /// </summary>
-        public (double Left, double Right)? PlaceAt(double x, CssLineBox line)
+        public (double Left, double Right)? PlaceAt(double x, CssLineBox line, List<OutOfFlowBox?> order)
         {
-            if (Kind is LineItemKind.OutOfFlow or LineItemKind.Box or LineItemKind.Replaced || Word is { IsLineBreak: false })
-                line.OutOfFlowInOrder.Add(Kind == LineItemKind.OutOfFlow ? Box : null);
+            if (Kind is LineItemKind.Box or LineItemKind.Replaced || Word is { IsLineBreak: false })
+                order.Add(null);
 
             switch (Kind)
             {
@@ -286,12 +314,21 @@ internal static class LineOrder
                     return (x, x + Width);
 
                 case LineItemKind.OutOfFlow:
-                    if (Box!.InlineStaticPosition is { } position)
-                        Box.InlineStaticPosition = position with { X = x, FromRight = RightToLeft };
+                    if (line.OutOfFlowBoxes.Find(placed => placed.Box == Box) is { } outOfFlow)
+                    {
+                        outOfFlow.IsRightToLeft = RightToLeft;
+
+                        if (!outOfFlow.IsAlone)
+                        {
+                            outOfFlow.X = x;
+                            order.Add(outOfFlow);
+                        }
+                    }
+
                     return null;
 
                 case LineItemKind.Open:
-                    return PlaceInlineBoxAt(x, line);
+                    return PlaceInlineBoxAt(x, line, order);
 
                 case LineItemKind.Replaced:
                     return (x, x + Width);
@@ -301,7 +338,7 @@ internal static class LineOrder
             }
         }
 
-        private (double Left, double Right)? PlaceInlineBoxAt(double x, CssLineBox line)
+        private (double Left, double Right)? PlaceInlineBoxAt(double x, CssLineBox line, List<OutOfFlowBox?> order)
         {
             double contentLeft = x + (HasLeftEdge ? LeftEdge(Box!) : 0);
             double contentRight = x + Width - (HasRightEdge ? RightEdge(Box!) : 0);
@@ -312,7 +349,7 @@ internal static class LineOrder
             {
                 var piece = Pieces[RightToLeft ? Pieces.Count - 1 - i : i];
 
-                if (piece.PlaceAt(at, line) is var (pieceLeft, pieceRight))
+                if (piece.PlaceAt(at, line, order) is var (pieceLeft, pieceRight))
                 {
                     seen = seen is var (seenLeft, seenRight)
                         ? (Math.Min(seenLeft, pieceLeft), Math.Max(seenRight, pieceRight))
@@ -343,8 +380,8 @@ internal static class LineOrder
             // White space at an end of the box is no part of what is seen of it, unless its border or
             // padding lies beyond.
             var (left, right) = seen.Value;
-            double leftInset = HasLeftEdge ? Box.ActualBorderLeftWidth + Box.ActualPaddingLeft : 0;
-            double rightInset = HasRightEdge ? Box.ActualBorderRightWidth + Box.ActualPaddingRight : 0;
+            double leftInset = HasLeftEdge ? LeftInset(Box) : 0;
+            double rightInset = HasRightEdge ? RightInset(Box) : 0;
 
             if (leftInset > 0)
                 left = contentLeft - leftInset;

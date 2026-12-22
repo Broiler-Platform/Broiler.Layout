@@ -103,12 +103,12 @@ partial class CssBox
     {
         if (CssBoxHelper.IsOutOfFlowPositioned(this))
         {
-            GetPositioningArea(out _, out _, out double width, out double height);
+            var (_, _, width, height) = PositionedContainingBlockBox();
             ResolveOverconstrainedAutoMargins(width, height);
 
             // One that is aligned was, by the size it was going to have (PositionAbsoluteBox).
             if (!IsAligned(JustifySelf))
-                PlaceByUsedWidth();
+                PlaceByUsedWidth(Size.Width, Size.Width);
             if (!IsAligned(AlignSelf))
                 PlaceByUsedHeight();
         }

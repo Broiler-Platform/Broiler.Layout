@@ -53,6 +53,15 @@ internal sealed class CssLineBox
     internal List<InlineBoxOpening> Openings { get; } = [];
 
     /// <summary>
+    /// The absolutely and fixed positioned boxes the flow came to on the line, in that order, with their
+    /// places on it (<see cref="InlineStaticPositions"/>).
+    /// </summary>
+    internal List<OutOfFlowBox> OutOfFlowBoxes { get; } = [];
+
+    /// <summary>Whether the line runs from right to left; set once the line is flowed.</summary>
+    internal bool IsRightToLeft { get; set; }
+
+    /// <summary>
     /// What the flow put on the line, in document order, where some of it may run from right to left
     /// (<see cref="LineOrder"/>); null in a block all of whose content runs from left to right, and for
     /// what the flow puts on lines only on behalf of a box out of the flow.
@@ -66,15 +75,31 @@ internal sealed class CssLineBox
     internal Dictionary<CssBox, (double Left, double Right)>? InlineBoxExtents { get; set; }
 
     /// <summary>
-    /// The boxes out of the flow of the line from left to right, as <see cref="LineOrder"/> placed what
-    /// is on it, with a null for each thing in the flow between them.
+    /// Notes white space of <paramref name="box"/> among what the flow put on the line
+    /// (<see cref="Items"/>).
     /// </summary>
-    internal List<CssBox?> OutOfFlowInOrder { get; } = [];
+    /// <remarks>
+    /// CSS Text 3 §4.1.1: a collapsible space right after another one collapses, whichever boxes the two
+    /// are in, and whatever box out of the flow is between them. It takes no room, and the line does not
+    /// break at it.
+    /// </remarks>
+    internal void NoteSpace(CssBox box, double width, bool collapses)
+    {
+        if (Items == null)
+            return;
+
+        int before = Items.FindLastIndex(static item =>
+            item.Kind is not (LineItemKind.Open or LineItemKind.Close or LineItemKind.OutOfFlow));
+
+        if (!collapses || before < 0 || Items[before] is not { Kind: LineItemKind.Space, Collapses: true })
+            Items.Add(new LineItem(LineItemKind.Space, box, Width: width, Collapses: collapses));
+    }
 
     /// <summary>
     /// The content the flow comes to next begins <paramref name="next"/> instead of ending this line:
-    /// hands on to it the inline boxes that opened here just before that content, and returns the room
-    /// their start edges take.
+    /// hands on to it the inline boxes that opened here just before that content, and the boxes out of the
+    /// flow that go along (<see cref="InlineStaticPositions.Carry"/>), and returns the room their start
+    /// edges take.
     /// </summary>
     /// <remarks>
     /// CSS Text 3 §5: a box that opens after the place the line breaks at begins the next line with
@@ -89,26 +114,28 @@ internal sealed class CssLineBox
 
         int first = Items.FindIndex(item => item.Kind == LineItemKind.Open && item.Box.FirstHostingLineBox == next);
         if (first < 0)
-        {
             first = Items.FindLastIndex(static item => item.Kind is not (LineItemKind.Open or LineItemKind.OutOfFlow)) + 1;
 
-            // A box out of the flow stays with what is before it, unless it is in one that goes.
-            while (first < Items.Count && Items[first].Kind == LineItemKind.OutOfFlow)
-                first++;
-        }
-
         double room = 0;
+        var stay = new List<LineItem>(Items.Count);
 
-        for (int i = first; i < Items.Count; i++)
+        for (int i = 0; i < Items.Count; i++)
         {
             var item = Items[i];
+            bool goes = item.Kind == LineItemKind.OutOfFlow
+                ? next.OutOfFlowBoxes.Exists(box => box.Box == item.Box)
+                : i >= first;
+
+            if (!goes)
+            {
+                stay.Add(item);
+                continue;
+            }
+
             if (item.Kind == LineItemKind.Space)
                 continue;
 
             next.Items.Add(item);
-
-            if (item.Kind == LineItemKind.OutOfFlow && item.Box.InlineStaticPosition is { } position && next.FlowTop is double top)
-                item.Box.InlineStaticPosition = position with { Y = top };
 
             if (item.Kind != LineItemKind.Open)
                 continue;
@@ -118,7 +145,7 @@ internal sealed class CssLineBox
                 item.Box.FirstHostingLineBox = next;
         }
 
-        Items.RemoveRange(first, Items.Count - first);
+        Items = stay;
         return room;
     }
 
@@ -159,6 +186,9 @@ internal sealed class CssLineBox
             var empty = EmptyInlineBoxes[i];
             EmptyInlineBoxes[i] = empty with { SpaceAfter = TrailingSpace - empty.SpaceBefore };
         }
+
+        for (int i = OutOfFlowBoxes.Count - 1; i >= 0 && OutOfFlowBoxes[i].ContentBefore == ContentCount; i--)
+            OutOfFlowBoxes[i].SpaceAfter = TrailingSpace - OutOfFlowBoxes[i].SpaceBefore;
 
         ContentCount++;
         TrailingSpace = trailingSpace;

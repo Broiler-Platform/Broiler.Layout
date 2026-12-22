@@ -198,6 +198,50 @@ public sealed class LineTextDirectionTests
     }
 
     /// <summary>
+    /// White space after white space takes no room, whichever boxes the two are in (CSS Text 3 §4.1.1):
+    /// the words are 8px apart, in the block and in a span after it, and with a positioned box between
+    /// them, which is after the first space. They were 16px apart.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void A_Space_After_Another_Takes_No_Room()
+    {
+        var (page, block) = Block();
+        var first = AddText(block, "אב ");
+        var second = AddText(Add(block, "display:inline", "span"), " גד ");
+        var box = Add(block, "display:inline;position:absolute;width:7px;height:5px", "span");
+        var third = AddText(block, " הו");
+
+        page.Layout();
+
+        Assert.Equal("284..300", WordsAcross(first));
+        Assert.Equal("260..276", WordsAcross(second));
+        Assert.Equal("236..252", WordsAcross(third));
+        Assert.Equal("245..252", Across(box));
+    }
+
+    /// <summary>
+    /// CSS 2.1 §8.6: a span of right-to-left text starts at its right. What it has there is beside its
+    /// first word, and what it has at its left beside its last, and that is where the line has to have
+    /// room for it: two words of 16px and the 8px between them fit in 54px with 14px on either side, and
+    /// not in 53px.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("54px", "margin-right:5px;padding-right:9px", "24..40 0..16")]
+    [InlineData("53px", "margin-right:5px;padding-right:9px", "23..39 37..53")]
+    [InlineData("54px", "margin-left:5px;padding-left:9px", "38..54 14..30")]
+    [InlineData("53px", "margin-left:5px;padding-left:9px", "37..53 37..53")]
+    [InlineData("54px", "margin-right:5px;padding-left:9px", "33..49 9..25")]
+    public void A_Line_Breaks_By_The_Edges_On_It(string width, string style, string places)
+    {
+        var (page, block) = Block("width:" + width);
+        var words = AddText(Add(block, "display:inline;" + style, "span"), "אב גד");
+
+        page.Layout();
+
+        Assert.Equal(places, WordsAcross(words));
+    }
+
+    /// <summary>
     /// <c>text-align: justify</c> widens the white space of every line but the last: 90px between
     /// three boxes of 40px, which fill the line with it.
     /// </summary>

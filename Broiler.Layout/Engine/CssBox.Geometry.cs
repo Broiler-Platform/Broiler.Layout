@@ -210,9 +210,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 line.Baseline = baseline + amount;
         }
 
-        if (movedInFlow != null && movedInFlow != this)
-            MoveInlineStaticPosition(0, amount);
-
         Location = new PointF(Location.X, (float)(Location.Y + amount));
     }
 
@@ -248,25 +245,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         _listItemBox?.OffsetLeft(amount, movedInFlow);
 
-        if (movedInFlow != null && movedInFlow != this)
-            MoveInlineStaticPosition(amount, 0);
-
         Location = new PointF((float)(Location.X + amount), Location.Y);
-    }
-
-    /// <summary>
-    /// Moves where this box's line had it (<see cref="CssBoxProperties.InlineStaticPosition"/>) along
-    /// with the box holding the line, when that is moved in its parent's flow.
-    /// </summary>
-    /// <remarks>
-    /// An out-of-flow box is laid out again from there once its containing block has a height: in the
-    /// second item of a row, or any item of a right-to-left one, a box with only a <c>bottom</c> was
-    /// put where the item had been before the row placed it. What moves the box itself, as its own
-    /// <c>align-self</c> does, moves it away from that position, and leaves the position where it is.
-    /// </remarks>
-    internal void MoveInlineStaticPosition(double dx, double dy)
-    {
-        InlineStaticPosition = InlineStaticPosition?.Moved(dx, dy);
     }
 
     internal void OffsetRectangle(CssLineBox lineBox, double gap)

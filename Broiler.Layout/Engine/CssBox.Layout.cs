@@ -244,12 +244,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
         else
         {
+            // An inline-level box among blocks, as a <br> that the host took out of a <span>, goes below
+            // what is before it. It kept a place it had, from the last layout or from being moved with its
+            // parent before it was laid out, and the text after it went further down with each layout.
             var prevSibling = LayoutBoxUtils.GetPreviousSibling(this);
             if (prevSibling != null)
             {
-                if (Location == PointF.Empty)
-                    Location = prevSibling.Location;
-
+                Location = new PointF(prevSibling.Location.X, (float)prevSibling.ActualBottom);
                 ActualBottom = prevSibling.ActualBottom;
             }
         }
@@ -291,22 +292,22 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// The width a content-sized box may take out of <paramref name="containingWidth"/>: for an
     /// absolutely or fixed positioned box, the containing block less the insets it specifies (CSS2.1
     /// §10.3.7 solves with an auto inset at 0; CSS Position 3 calls what is left the inset-modified
-    /// containing block); for any other box, the containing block. Margins, border and padding are
-    /// the caller's to take off.
+    /// containing block), or with neither, what its static position leaves; for any other box, the
+    /// containing block. Margins, border and padding are the caller's to take off.
     /// </summary>
     private double OutOfFlowAvailableWidth(double containingWidth)
     {
         if (Position != CssConstants.Absolute && Position != CssConstants.Fixed)
             return containingWidth;
 
+        if (IsAuto(Left) && IsAuto(Right))
+            return TakeRoomAtStaticPosition();
+
         double insets = 0;
         if (Left != null && Left != CssConstants.Auto)
             insets += ParseUsedLength(Left, containingWidth);
         if (Right != null && Right != CssConstants.Auto)
             insets += ParseUsedLength(Right, containingWidth);
-
-        if (_fitsStaticPosition)
-            insets += StretchInsets(isWidth: true);
 
         return Math.Max(0, containingWidth - insets);
     }
@@ -316,6 +317,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // Each layout solves the side margins again, from the specified ones: at another width they
         // come to something else.
         SetSolvedSideMargins(null, null);
+        _roomTaken = null;
 
         // CSS2.1 §9.6.1: The containing block for a fixed-position
         // element is the viewport (initial containing block).
@@ -1124,7 +1126,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // Read before, a parent moved up left this box as far below
             // its content top as the parent had moved.
             // A box out of the flow of vertical text that has been turned already has its place from
-            // before (see FindStaticPosition), and its margins move nothing now.
+            // before (see NoteStaticPosition), and its margins move nothing now.
             double marginCollapse = _isOutOfTurnedFlow ? ActualMarginTop : MarginTopCollapse(flowPrev);
 
             // CSS2.1 §9.4.3: Relative positioning is visual-only.
@@ -1156,15 +1158,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             double top = baseTop + marginCollapse + advance;
 
-            // CSS2.1 §10.3.7 / §10.6.4: an axis with auto insets keeps this static position; an
-            // explicit inset overrides it below.
+            // CSS2.1 §10.3.7 / §10.6.4: an out-of-flow box takes its *static* position from its place on
+            // its line, or from the container it is in, and only among blocks from the block stacking
+            // computed above. An axis with auto insets keeps this static position; an explicit inset
+            // overrides it below.
             if (CssBoxHelper.IsOutOfFlowPositioned(this))
             {
-                StaticPositionInFlow = FindStaticPosition(left, top);
-                (left, top) = AtStaticPosition(Size.Width, Size.Height);
-
-                if (_staticPosition.FromRight && IsAuto(Left) && IsAuto(Right))
-                    Root._holdsBoxesEndingAtTheText = true;
+                NoteStaticPosition(top - ActualMarginTop);
+                left = StaticPositionLeft(WidthAcross());
+                top = StaticPositionTop(Size.Height);
             }
 
             // --- Float positioning ---
@@ -2450,7 +2452,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // height at all. Only the containing block differs: the viewport, not an ancestor.
         if (Position is CssConstants.Absolute or CssConstants.Fixed)
         {
-            PlaceByUsedWidth();
+            // The box was put at its static position, or where its `right` or `bottom` holds it, as large
+            // as it was then, and a table, for one, has another width now.
+            double usedWidth = ActualRight - Location.X;
+            PlaceByUsedWidth(usedWidth > 0 ? usedWidth : Size.Width, WidthAcross());
             PlaceByUsedHeight();
 
             // CSS Box Alignment Level 3 §6.1: Post-layout self-alignment for
@@ -2458,13 +2463,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // shrink the box to fit-content size and align within the IMCB.
             // This must run after child layout so content dimensions are known.
             string jsPost = JustifySelf?.Trim().ToLowerInvariant() ?? "auto";
-
-            // The static position a grid gives a child is that of an item of its own (CSS Grid §9.2), so
-            // its justify-items say where that is.
-            if (jsPost == "auto" && IsAuto(Left) && IsAuto(Right) && ParentBox is { Display: "grid" or "inline-grid" } grid)
-                jsPost = grid.JustifyItems?.Trim().ToLowerInvariant() ?? "auto";
-
-            bool jsPostNonDefault = jsPost is not ("" or "auto" or "normal" or "stretch" or "legacy");
+            bool jsPostNonDefault = jsPost != "auto" && jsPost != "normal" && jsPost != "stretch";
             string asPost = AlignSelf?.Trim().ToLowerInvariant() ?? "auto";
             bool asPostNonDefault = asPost != "auto" && asPost != "normal" && asPost != "stretch";
 
@@ -2496,12 +2495,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // and align-self (block).
                 bool cbVertical = cb.WritingMode == "vertical-rl" || cb.WritingMode == "vertical-lr";
 
-                // A flex container's child has its static position across the page from the container
-                // already (OutOfFlowFlexChildLeft), by its align-self in a column, and its justify-self
-                // says nothing (CSS Flexbox §4.1). Aligned here as a block's child is, one with
-                // `align-self: end` in a right-to-left column stood at the column's start.
-                bool hasFlexStaticLeft = ParentBox is { } flexContainer && flexContainer.IsFlexContainer();
-
                 float newX = Location.X, newY = Location.Y;
 
                 // When align-self resolves the block axis to a non-stretch value,
@@ -2512,7 +2505,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 double? alignBlockBorderBoxHeight = null;
 
                 // justify-self controls the inline axis:
-                //   horizontal-tb → horizontal (L/R insets)
+                //   horizontal-tb → horizontal (L/R insets; with neither, the
+                //     box is aligned at its static position already)
                 //   vertical-rl/lr → vertical (T/B insets)
                 if (jsPostNonDefault)
                 {
@@ -2548,12 +2542,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                         // axis — its inline axis when horizontal-tb (right under rtl), or
                         // its block axis when vertical (vertical-rl starts on the right).
                         bool startIsLow = cb.Direction != "rtl";
-                        bool itemStartIsHigh = WritingMode switch
-                        {
-                            "vertical-rl" => true,
-                            "vertical-lr" => false,
-                            _ => Direction == "rtl",
-                        };
+                        bool itemStartIsHigh = StartsAtRightAcrossPage();
 
                         double dx = ResolveAbsposSelfAlignment(
                             jsPost, imcbLeft, imcbWidth, cbPadLeft, cbPadWidth,
@@ -2600,37 +2589,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                         newY = (float)(imcbTop + dy + ActualMarginTop);
                     }
-                    else if (!cbVertical && !hasL && !hasR && ParentBox != null && !hasFlexStaticLeft)
+                    else if (cbVertical && !hasT && !hasB && InlineStaticPosition is not { IsAligned: false }
+                        && ParentBox is { } parent && !parent.IsFlexContainer())
                     {
-                        // Inline insets are auto → the box is at its static
-                        // position; justify-self aligns it within the
-                        // static-position rectangle, whose inline extent is the
-                        // in-flow parent's content box (CSS Position 3
-                        // §abspos-alignment). The box keeps its own inline size.
-                        double rectStart = GridArea?.Left ?? ParentBox.ClientLeft;
-                        double rectWidth = (GridArea?.Right ?? ParentBox.ClientRight) - rectStart;
-
-                        // A box the vertical-flow rotation will transpose is as wide then as it is
-                        // high now.
-                        double marginBoxWidth = (WillBeVerticalTransposed() ? GetShrinkToFitHeight() : Size.Width)
-                            + ActualMarginLeft + ActualMarginRight;
-
-                        // `start` and `end` go by the text around the box, and `self-start` and
-                        // `self-end` by its own (CSS Box Alignment 3 §4.1).
-                        bool startsAtRight = ParentBox.StartsAtRight();
-
-                        double dx = ResolveAbsposSelfAlignment("unsafe " + StripSafeUnsafe(jsPost),
-                            rectStart, rectWidth, rectStart, rectWidth,
-                            marginBoxWidth, startsAtRight, startIsLow: !startsAtRight,
-                            selfStartIsHigh: StartsAtRightAcrossPage());
-
-                        newX = (float)(rectStart + dx + ActualMarginLeft);
-                    }
-                    else if (cbVertical && !hasT && !hasB && ParentBox != null && !hasFlexStaticLeft)
-                    {
-                        // The same down the page, where the lines of vertical text run.
-                        double rectStart = ParentBox.ClientTop;
-                        double rectHeight = ParentBox.ClientBottom - rectStart;
+                        // The box is at its static position, and justify-self aligns it down the page, as
+                        // far as the lines of the vertical text it is in run.
+                        double rectStart = parent.ClientTop;
+                        double rectHeight = parent.ClientBottom - rectStart;
                         double boxHeight = ActualBottom - Location.Y;
                         bool startsAtBottom = _staticPosition.FromBottom;
 
@@ -2721,12 +2686,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                         // right/high edge, vertical-lr on the left/low edge); for a
                         // horizontal-tb item it is the inline axis, whose start is the
                         // right/high edge under direction:rtl.
-                        bool itemStartIsHigh = WritingMode switch
-                        {
-                            "vertical-rl" => true,
-                            "vertical-lr" => false,
-                            _ => Direction == "rtl",
-                        };
+                        bool itemStartIsHigh = StartsAtRightAcrossPage();
                         double dx = ResolveAbsposSelfAlignment(
                             asPost, imcbLeft, imcbWidth, cbPadLeft, cbPadWidth,
                             boxWidth, isRtl: !startIsLow, startIsLow,
@@ -2734,11 +2694,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                         newX = (float)(imcbLeft + dx + ActualMarginLeft);
                     }
-                    else if (!cbVertical && !hasT && !hasB)
+                    else if (!cbVertical && !hasT && !hasB && InlineStaticPosition is not { IsAligned: false })
                     {
                         // Block insets are auto → the box is at its static
                         // position; align-self aligns it within the
-                        // static-position rectangle, which has ZERO block size
+                        // static-position rectangle, which is as tall as the line
+                        // the box is on, and otherwise has ZERO block size
                         // at the static position (free space = −margin-box
                         // height), so start keeps the box put while center/end
                         // pull it up by half / all of its height (CSS Position 3
@@ -2750,27 +2711,30 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                         double marginBoxStart = Location.Y - ActualMarginTop;
                         double marginBoxHeight = Size.Height + ActualMarginTop + ActualMarginBottom;
+                        double rectHeight = _isOutOfTurnedFlow ? 0 : InlineStaticPosition?.Height ?? 0;
                         double dy = ResolveAbsposSelfAlignment(
                             "unsafe " + StripSafeUnsafe(asPost),
-                            marginBoxStart, 0, marginBoxStart, 0,
+                            marginBoxStart, rectHeight, marginBoxStart, rectHeight,
                             marginBoxHeight, false, startIsLow: true);
 
                         newY = (float)(marginBoxStart + dy + ActualMarginTop);
                     }
-                    else if (cbVertical && !hasL && !hasR)
+                    else if (cbVertical && !hasL && !hasR && InlineStaticPosition is not { IsAligned: false })
                     {
                         // The same across the page, where the lines of vertical text follow one another.
                         bool startsAtRight = _staticPosition.FromRight;
                         double marginBoxStart = startsAtRight
                             ? Location.X + Size.Width + ActualMarginRight
                             : Location.X - ActualMarginLeft;
+                        double rectWidth = InlineStaticPosition?.Height ?? 0;
+                        double rectStart = startsAtRight ? marginBoxStart - rectWidth : marginBoxStart;
 
                         double dx = ResolveAbsposSelfAlignment("unsafe " + StripSafeUnsafe(asPost),
-                            marginBoxStart, 0, marginBoxStart, 0,
+                            rectStart, rectWidth, rectStart, rectWidth,
                             Size.Width + ActualMarginLeft + ActualMarginRight,
                             startsAtRight, startIsLow: !startsAtRight, selfStartIsHigh: StartsAtRightAcrossPage());
 
-                        newX = (float)(marginBoxStart + dx + ActualMarginLeft);
+                        newX = (float)(rectStart + dx + ActualMarginLeft);
                     }
                 }
 
@@ -2796,6 +2760,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 if (alignBlockBorderBoxHeight is double abh)
                     ActualBottom = Location.Y + abh;
             }
+
+            NoteLaidOutHere();
         }
     }
 

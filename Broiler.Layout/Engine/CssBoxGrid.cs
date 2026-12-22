@@ -1203,6 +1203,11 @@ internal partial class CssBox
 
         foreach (var item in items)
         {
+            // A fixed one is placed in the viewport, unless this container holds fixed boxes, too: with
+            // `left: 59px` in a positioned grid 226px in, it was 285px in, where browsers put it 59px in.
+            if (item.Position == CssConstants.Fixed && item.FindFixedContainingBlock() != this)
+                continue;
+
             var (colStartLine, colEndLine) = ParseAbsposGridLines(item.GridColumn, explicitCols, explicitColStart, colNames);
             var (rowStartLine, rowEndLine) = ParseAbsposGridLines(item.GridRow, explicitRows, explicitRowStart, rowNames);
             var (left, right) = ResolveAbsposAxis(colStartLine, colEndLine, colStartEdge, colEndEdge,
@@ -1363,6 +1368,7 @@ internal partial class CssBox
         item.ActualBottom = item.Location.Y + item.Size.Height;
         item.AbsposLocationFinalized = true;
         item.RectanglesReset();
+        item.NoteLaidOutHere();
     }
 
     /// <summary>An inset (top/left/right/bottom): null for <c>auto</c>, else px

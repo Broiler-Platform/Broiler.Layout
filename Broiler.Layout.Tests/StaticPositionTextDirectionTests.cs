@@ -10,7 +10,9 @@ namespace Broiler.Layout.Tests;
 /// </summary>
 /// <remarks>
 /// <para>
-/// It was at the left of its container, and its width was no part of where it stood.
+/// <see cref="InlineStaticPositionTests"/> has such a box on lines of text and among blocks. Here it is in
+/// spans that run their own way, in grids, and in what gets its place only once it is laid out, with the
+/// positioned boxes in it: a box on a line, an item of a row, the content of a table cell.
 /// </para>
 /// <para>
 /// The numbers are <c>left..right</c> on the page, measured in Chromium 159. The boxes are in a block
@@ -20,8 +22,9 @@ namespace Broiler.Layout.Tests;
 public sealed class StaticPositionTextDirectionTests
 {
     /// <summary>
-    /// The box this was found with, 100px wide, was 0..100, and one of 2,000px 0..2000. Margins keep
-    /// their sides, and percentages are of the containing block, the page 1,024px wide here.
+    /// Control, which passes before and after: in a block of its own the box is at the start, one of 100px
+    /// and one of 2,000px. Margins keep their sides, and percentages are of the containing block, the page
+    /// 1,024px wide here.
     /// </summary>
     [Theory(Timeout = 600000)]
     [InlineData("rtl", "width:100px", "200..300")]
@@ -36,7 +39,7 @@ public sealed class StaticPositionTextDirectionTests
     [InlineData("ltr", "width:100px", "0..100")]
     [InlineData("ltr", "width:2000px", "0..2000")]
     [InlineData("ltr", "width:100px;direction:rtl", "0..100")]
-    public void In_A_Block_It_Is_At_Its_Start(string direction, string style, string places)
+    public void Control_In_A_Block_It_Is_At_Its_Start(string direction, string style, string places)
     {
         foreach (string position in (string[])["absolute", "fixed"])
         {
@@ -50,8 +53,8 @@ public sealed class StaticPositionTextDirectionTests
     }
 
     /// <summary>
-    /// The start is that of the content of the block it is in, which need not be the one it is
-    /// positioned in, and has a direction of its own.
+    /// Control, which passes before and after: the start is that of the content of the block it is in,
+    /// which need not be the one it is positioned in, and has a direction of its own.
     /// </summary>
     [Theory(Timeout = 600000)]
     [InlineData("padding-left:11px;padding-right:7px;border-right-width:3px;border-right-style:solid", "190..290")]
@@ -59,7 +62,7 @@ public sealed class StaticPositionTextDirectionTests
     [InlineData("margin-right:20px", "180..280")]
     [InlineData("direction:ltr", "0..100")]
     [InlineData("width:50px", "200..300")]
-    public void It_Goes_By_The_Block_It_Is_In(string style, string places)
+    public void Control_It_Goes_By_The_Block_It_Is_In(string style, string places)
     {
         var page = new LayoutTestPage("1024px");
         var outer = Add(page.Block, "position:relative;width:300px;direction:rtl");
@@ -72,10 +75,11 @@ public sealed class StaticPositionTextDirectionTests
     }
 
     /// <summary>
-    /// As wide as its content, 60px, the box ends at the right, and what is in it is where the box is.
+    /// Control, which passes before and after: as wide as its content, 60px, the box ends at the right,
+    /// and what is in it is where the box is.
     /// </summary>
     [Fact(Timeout = 600000)]
-    public void A_Box_As_Wide_As_Its_Content_Ends_At_The_Right()
+    public void Control_A_Box_As_Wide_As_Its_Content_Ends_At_The_Right()
     {
         var (page, block) = Block();
         var box = Add(block, "position:absolute;padding-left:3px;padding-right:5px");
@@ -106,24 +110,80 @@ public sealed class StaticPositionTextDirectionTests
     }
 
     /// <summary>
-    /// On a line an inline-level box stands left of what is before it, and a block-level one at the
-    /// start of the block, below the line.
+    /// An item of a row gets its place there after it is laid out, with what is in it. The room for a
+    /// positioned box in it is what the item has then: three inline-blocks of 60px are on one line in an
+    /// item at the start of the row, whichever side that is, and each on its own in one 100px from its end.
     /// </summary>
     [Theory(Timeout = 600000)]
-    [InlineData("rtl", "inline", "150..250", "0..5")]
-    [InlineData("rtl", "block", "200..300", "16..21")]
-    [InlineData("ltr", "inline", "50..150", "0..5")]
-    public void On_A_Line_It_Is_After_What_Is_Before_It(string direction, string display, string across, string down)
+    [InlineData("ltr", "", "0..180", "120..180")]
+    [InlineData("rtl", "", "120..300", "120..180")]
+    [InlineData("ltr", "width:200px;height:5px;flex-shrink:0", "200..300", "200..260")]
+    [InlineData("rtl", "width:200px;height:5px;flex-shrink:0", "0..100", "40..100")]
+    public void The_Room_Is_That_Of_The_Item_Where_It_Is(string direction, string before, string places, string last)
+    {
+        var (page, block) = Block($"position:relative;display:flex;direction:{direction}");
+        if (before.Length > 0)
+            Add(block, before);
+        var box = Add(Add(block, "width:100px;height:10px;flex-shrink:0"), "position:absolute");
+        var inner = Enumerable.Range(0, 3).Select(_ => Inline(box, "width:60px")).ToArray();
+
+        page.Layout();
+
+        Assert.Equal(places, Across(box));
+        Assert.Equal(last, Across(inner[2]));
+    }
+
+    /// <summary>
+    /// The <c>vertical-align</c> of a table cell moves what is in it, and with it a positioned box: 25px
+    /// down with a block of 10px in the middle of 60px, and 50px at the bottom. One as wide as its
+    /// content is laid out again in a positioned table, once the table has its width, and stays there.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("ltr", "top", "0..15", "0..9")]
+    [InlineData("ltr", "middle", "0..15", "25..34")]
+    [InlineData("rtl", "middle", "285..300", "25..34")]
+    [InlineData("rtl", "bottom", "285..300", "50..59")]
+    public void It_Goes_With_The_Content_Of_Its_Cell(string direction, string verticalAlign, string across, string down)
     {
         var (page, block) = Block($"direction:{direction}");
-        Inline(block, "width:50px");
-        var box = Add(block, $"display:{display};position:absolute;width:100px;height:5px", display == "inline" ? "span" : "div");
-        Inline(block, "width:40px");
+        var row = Add(Add(block, "position:relative;display:table;border-spacing:0", "table"), "display:table-row", "tr");
+        var cell = Add(row, $"display:table-cell;height:60px;vertical-align:{verticalAlign}", "td");
+        var box = Add(cell, "position:absolute");
+        Add(box, "width:15px;height:9px");
+        Add(cell, "width:40px;height:10px");
+        Add(Add(row, "display:table-cell", "td"), "width:30px;height:10px");
 
         page.Layout();
 
         Assert.Equal(across, Across(box));
         Assert.Equal(down, Down(box));
+    }
+
+    /// <summary>
+    /// One that <c>top</c> or <c>bottom</c> places does not go with the content of the cell: 10px from the
+    /// top and 3px from the bottom of 40px, of the table around the cell or of the cell, which has its
+    /// height from its row only once its own content is laid out. The first was 15px further down in the
+    /// table, and the last 16.5px higher than here in the cell.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("position:relative;", "", "top:10px", "10..15")]
+    [InlineData("position:relative;", "", "bottom:3px", "32..37")]
+    [InlineData("", "position:relative;", "top:10px", "10..15")]
+    [InlineData("", "position:relative;", "bottom:3px", "32..37")]
+    public void One_With_An_Inset_Stays_In_A_Cell(string table, string cell, string inset, string down)
+    {
+        var (page, block) = Block();
+        var row = Add(Add(block, table + "display:table;border-spacing:0", "table"), "display:table-row", "tr");
+        Add(Add(row, "display:table-cell", "td"), "width:50px;height:40px");
+        var content = Add(Add(row, cell + "display:table-cell;vertical-align:middle", "td"), "width:30px;height:10px");
+        var box = Add(content, $"position:absolute;width:10px;height:5px;{inset}");
+
+        for (int i = 0; i < 2; i++)
+        {
+            page.Layout();
+            Assert.Equal("15..25", Down(content));
+            Assert.Equal(down, Down(box));
+        }
     }
 
     /// <summary>
@@ -181,30 +241,17 @@ public sealed class StaticPositionTextDirectionTests
         Assert.Equal(down, Down(box!));
     }
 
-    /// <summary>After a block it is below the block, at the right.</summary>
-    [Fact(Timeout = 600000)]
-    public void After_A_Block_It_Is_Below_It_At_The_Right()
-    {
-        var (page, block) = Block();
-        Add(block, "width:50px;height:20px;margin-bottom:3px");
-        var box = Add(block, "position:absolute;width:100px;height:10px");
-
-        page.Layout();
-
-        Assert.Equal("200..300", Across(box));
-        Assert.Equal("23..33", Down(box));
-    }
-
     /// <summary>
-    /// CSS Writing Modes 4 §8: the page, which is what a box directly in the body is in here, goes by
-    /// the direction of the <c>body</c>, whatever that of the <c>html</c> element.
+    /// Control, which passes before and after. CSS Writing Modes 4 §8: the page, which is what a box
+    /// directly in the body is in here, goes by the direction of the <c>body</c>, whatever that of the
+    /// <c>html</c> element.
     /// </summary>
     [Theory(Timeout = 600000)]
     [InlineData("rtl", "rtl", "924..1024")]
     [InlineData("ltr", "rtl", "924..1024")]
     [InlineData("rtl", "ltr", "0..100")]
     [InlineData("ltr", "ltr", "0..100")]
-    public void On_A_Page_It_Goes_By_The_Body(string html, string body, string places)
+    public void Control_On_A_Page_It_Goes_By_The_Body(string html, string body, string places)
     {
         var (page, bodyBox) = Page(html, body);
         var box = Add(bodyBox, "position:absolute;width:100px;height:10px");
@@ -304,30 +351,6 @@ public sealed class StaticPositionTextDirectionTests
         Assert.Equal(down, Down(atRest));
         Assert.Equal("3..13", Across(inViewport));
         Assert.Equal("4..9", Down(inViewport));
-    }
-
-    /// <summary>
-    /// CSS Box Alignment 3 §6.1 on a static position: <c>start</c> and <c>end</c> go by the text around
-    /// the box, and <c>self-start</c> and <c>self-end</c> by the box's own. They went by the box's own, or
-    /// the direction of the box it is positioned in.
-    /// </summary>
-    [Theory(Timeout = 600000)]
-    [InlineData("rtl", "ltr", "start", "200..300")]
-    [InlineData("rtl", "ltr", "end", "0..100")]
-    [InlineData("rtl", "ltr", "self-start", "0..100")]
-    [InlineData("rtl", "ltr", "self-end", "200..300")]
-    [InlineData("rtl", "ltr", "center", "100..200")]
-    [InlineData("ltr", "rtl", "start", "0..100")]
-    [InlineData("ltr", "rtl", "self-start", "200..300")]
-    [InlineData("rtl", "rtl", "self-end", "0..100")]
-    public void Justify_Self_Goes_By_The_Text_Around_It(string direction, string own, string justifySelf, string places)
-    {
-        var (page, block) = Block($"direction:{direction}");
-        var box = Add(block, $"position:absolute;width:100px;height:10px;direction:{own};justify-self:{justifySelf}");
-
-        page.Layout();
-
-        Assert.Equal(places, Across(box));
     }
 
     private static (LayoutTestPage Page, CssBox Block) Block(string style = "")

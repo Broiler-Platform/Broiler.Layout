@@ -239,6 +239,10 @@ internal static class CssBoxHelper
 
         foreach (var b in startBox.Boxes)
         {
+            // A box out of the flow is no part of the content's height (§10.6.7).
+            if (IsOutOfFlowPositioned(b))
+                continue;
+
             currentMaxBottom = Math.Max(currentMaxBottom, b.ActualBottom + b.ActualMarginBottom);
             currentMaxBottom = Math.Max(currentMaxBottom, GetMaximumBottom(b, currentMaxBottom));
         }

@@ -230,6 +230,55 @@ public sealed class GridTextDirectionTests
         }
     }
 
+    /// <summary>
+    /// A positioned child of the grid it is positioned in is aligned in all of it, with its padding, and
+    /// is there in each layout: one with a <c>bottom</c> is laid out again once the grid has its height.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("ltr", "center", "151..161")]
+    [InlineData("rtl", "center", "139..149")]
+    [InlineData("ltr", "end", "302..312")]
+    [InlineData("rtl", "end", "-12..-2")]
+    public void A_Positioned_Child_Is_Aligned_In_Its_Grid(string direction, string justifyItems, string places)
+    {
+        foreach (string columns in (string[])["none", "100px 100px"])
+        {
+            var (page, grid) = Grid(direction,
+                $"position:relative;width:300px;padding-right:12px;grid-template-columns:{columns};justify-items:{justifyItems}");
+            Add(grid, "width:20px;height:30px");
+            var box = Add(grid, "position:absolute;bottom:-6px;width:10px;height:5px");
+
+            for (int i = 0; i < 2; i++)
+            {
+                page.Layout();
+                Assert.Equal(places, Across(box));
+                Assert.Equal("31..36", Down(box));
+            }
+        }
+    }
+
+    /// <summary>
+    /// A fixed child is placed in the viewport, wherever the grid is and however that is aligned: here at
+    /// the right of its block, or at the end of a grid it is in. It was placed from the grid.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("ltr", "", "right:0", "239..300 7..17 2..12")]
+    [InlineData("rtl", "", "right:0", "239..300 7..17 2..12")]
+    [InlineData("ltr", "display:grid;width:32px;justify-items:end", "", "-29..32 7..17 2..12")]
+    [InlineData("rtl", "display:grid;width:32px;justify-items:end", "", "268..329 7..17 2..12")]
+    public void A_Fixed_Child_Is_Placed_In_The_Viewport(string direction, string around, string style, string places)
+    {
+        var page = new LayoutTestPage("1024px");
+        var block = Add(Add(page.Block, $"position:relative;width:300px;direction:{direction}"), around);
+        var grid = Add(block, $"position:absolute;width:61px;display:grid;grid-template-columns:20px 30px;{style}");
+        var box = Add(grid, "position:fixed;left:7px;top:2px;width:10px;height:10px");
+        Add(grid, "height:7px");
+
+        page.Layout();
+
+        Assert.Equal(places, $"{Across(grid, box)} {Down(box)}");
+    }
+
     private static string Items(string direction, string style, params string[] styles)
     {
         var (page, grid) = Grid(direction, style);

@@ -154,8 +154,7 @@ internal partial class CssBox
     /// </summary>
     private double StretchInsets(bool isWidth)
     {
-        GetPositioningArea(out double left, out double top, out double width, out double height);
-
+        var (left, top, width, height) = PositionedContainingBlockBox();
         string? start = isWidth ? Left : Top;
         string? end = isWidth ? Right : Bottom;
         bool hasStart = start is not (null or CssConstants.Auto);
@@ -165,26 +164,16 @@ internal partial class CssBox
         if (hasStart || hasEnd)
             return (hasStart ? ParseUsedLength(start, size) : 0) + (hasEnd ? ParseUsedLength(end, size) : 0);
 
-        if (_isOutOfTurnedFlow)
-        {
-            var position = StaticPositionInFlow;
-
-            return isWidth
-                ? position.FromRight ? left + width - position.X : position.X - left
-                : position.FromBottom ? top + height - position.Y : position.Y - top;
-        }
-
         // As ComputeStaticAndFloatPosition finds it: the width is asked before the box is placed there,
-        // and the height after.
+        // and the height after. In right-to-left text it ends there, and what lies after is taken.
         if (isWidth)
         {
-            if (InlineStaticPosition is { } inline)
-                return inline.FromRight ? left + width - inline.X : inline.X - left;
-
-            return StaticRightEdge() is { } right
-                ? left + width - right
-                : ContainingBlock.Location.X + ContainingBlock.ActualBorderLeftWidth + ContainingBlock.ActualPaddingLeft - left;
+            var (staticLeft, staticRight, isRightToLeft) = StaticPositionSides();
+            return isRightToLeft ? left + width - staticRight : staticLeft - left;
         }
+
+        if (_isOutOfTurnedFlow && _staticPosition.FromBottom)
+            return top + height - StaticPositionInFlow.Y;
 
         return Location.Y - ActualMarginTop - top;
     }

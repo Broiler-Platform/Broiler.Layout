@@ -578,11 +578,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 LayoutNestedBrowsingContexts(this, g);
 
             // Every box has its place now, and with it the room it leaves the boxes out of the flow
-            // that end where the text begins, in right-to-left text.
-            if (ParentBox == null && _holdsBoxesEndingAtTheText)
+            // that are as wide as their content.
+            if (ParentBox == null && _holdsBoxesTakingRoom)
             {
-                _holdsBoxesEndingAtTheText = false;
-                FitBoxesEndingAtTheText(g);
+                _holdsBoxesTakingRoom = false;
+                FitBoxesToTheirRoom(g);
             }
 
             // Phase 5 item 3 (P5.8c): native CSS anchor-positioning placement. A root

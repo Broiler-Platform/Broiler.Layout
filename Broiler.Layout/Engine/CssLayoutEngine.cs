@@ -14,7 +14,7 @@ internal static class CssLayoutEngine
     /// (up to but not including <paramref name="stop"/>) has
     /// <c>position:absolute</c> or <c>position:fixed</c>.
     /// </summary>
-    private static bool IsInAbsposSubtree(CssBox? box, CssBox? stop)
+    internal static bool IsInAbsposSubtree(CssBox? box, CssBox? stop)
     {
         for (var b = box; b != null && b != stop; b = b.ParentBox)
         {
@@ -393,7 +393,9 @@ internal static class CssLayoutEngine
                 baseRtl = lineRtl;
             }
 
+            linebox.IsRightToLeft = lineRtl;
             SettleEmptyInlineBoxes(blockBox, linebox);
+            InlineStaticPositions.Settle(linebox);
 
             // A flex column's lines hold its items, one to a line, and neither `text-align` nor the
             // direction of the text moves an item along its line: the column's own passes put it where
@@ -801,9 +803,7 @@ internal static class CssLayoutEngine
         {
             BubbleAtomicInlineRectangles(linebox);
             linebox.FitInlineBoxesAlongLine();
-
-            if (linebox.Items != null)
-                SettleOutOfFlowBoxes(blockBox, linebox, lineBottoms[linebox] + linebox.RestackBottom);
+            InlineStaticPositions.Place(linebox, lineBottoms[linebox] + linebox.RestackBottom);
         }
 
         // CSS2.1 §9.6.1 / §10.3.7: An out-of-flow (absolutely/fixed positioned)
@@ -866,6 +866,8 @@ internal static class CssLayoutEngine
         if (!precededByContent)
             return;
 
+        // A box out of the flow keeps its place on that line, by itself.
+        blockBox.LineBoxes[^2].OutOfFlowBoxes.AddRange(last.OutOfFlowBoxes);
         blockBox.LineBoxes.RemoveAt(blockBox.LineBoxes.Count - 1);
     }
 
@@ -920,11 +922,15 @@ internal static class CssLayoutEngine
         ArgumentNullException.ThrowIfNull(g);
         ArgumentNullException.ThrowIfNull(cell);
 
+        // The cell has its height from its row now, and with it the boxes that `bottom` places in it have
+        // their place.
+        cell.LayOutAbsposAgainstResolvedSize(g);
+
         if (cell.VerticalAlign == CssConstants.Top || cell.VerticalAlign == CssConstants.Baseline)
             return;
 
         double cellbot = cell.ClientBottom;
-        double bottom = CssBoxHelper.GetMaximumBottom(cell, 0f);
+        double bottom = CssBoxHelper.GetMaximumBottom(cell, cell.ClientTop);
         double dist = 0f;
 
         if (cell.VerticalAlign == CssConstants.Bottom)
@@ -943,9 +949,12 @@ internal static class CssLayoutEngine
         if (dist < 0 && (cell.AlignContent == null || cell.AlignContent == "normal"))
             dist = 0;
 
+        // A positioned box goes with the content only where the flow has it: one with `top: 10px` in a
+        // table around the cell stays 10px down there.
         foreach (CssBox b in cell.Boxes)
         {
-            b.OffsetTop(dist);
+            if (!b.IsPlacedVerticallyOutside(cell))
+                b.OffsetTopInFlow(dist);
         }
     }
 
@@ -975,7 +984,7 @@ internal static class CssLayoutEngine
         bool isSafe = ac.StartsWith("safe ", StringComparison.OrdinalIgnoreCase);
         string kw = (isUnsafe ? ac[7..] : isSafe ? ac[5..] : ac).Trim().ToLowerInvariant();
 
-        double free = cell.ClientBottom - CssBoxHelper.GetMaximumBottom(cell, 0f);
+        double free = cell.ClientBottom - CssBoxHelper.GetMaximumBottom(cell, cell.ClientTop);
         double shift = kw switch
         {
             "center" or "space-around" or "space-evenly" => free / 2,
@@ -1009,7 +1018,7 @@ internal static class CssLayoutEngine
     /// which is <paramref name="contentLeft"/> unless a left float in the block formatting context
     /// reaches that line (CSS2.1 §9.5).
     /// </summary>
-    private static double BandLeftAt(CssBox blockbox, double top, double lineHeight, double contentLeft) =>
+    internal static double BandLeftAt(CssBox blockbox, double top, double lineHeight, double contentLeft) =>
         blockbox.LineFloatBands is { IsEmpty: false } bands
             ? bands.LeftAt(top, lineHeight, contentLeft)
             : contentLeft;
@@ -1022,7 +1031,7 @@ internal static class CssLayoutEngine
     /// <see cref="CreateLineBoxes"/> narrows afterwards) has no meaningful right edge to subtract a
     /// float from, so it keeps the sentinel and wraps only where its content says.
     /// </remarks>
-    private static double BandRightAt(CssBox blockbox, double top, double lineHeight, double contentRight) =>
+    internal static double BandRightAt(CssBox blockbox, double top, double lineHeight, double contentRight) =>
         contentRight < 90999 && blockbox.LineFloatBands is { IsEmpty: false } bands
             ? bands.RightAt(top, lineHeight, contentRight)
             : contentRight;
@@ -1234,7 +1243,8 @@ internal static class CssLayoutEngine
     /// moves the inline boxes around that content that opened at the end of
     /// <paramref name="line"/>, after all it holds, to <paramref name="next"/>, with the empty inline
     /// boxes in them, and returns where on <paramref name="next"/> the content goes after them. Null,
-    /// and nothing moves, when they hold no empty inline box.
+    /// and nothing moves, when they hold no empty inline box, nor a box out of the flow, whose place is
+    /// moved by <see cref="InlineStaticPositions.Carry"/>.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -1259,7 +1269,7 @@ internal static class CssLayoutEngine
         CssBox blockbox, CssBox inner, CssLineBox line, CssLineBox next,
         double curx, double lineRight, double nextLeft, double nextTop)
     {
-        if (line.EmptyInlineBoxes.Count == 0 || IsInAbsposSubtree(inner, blockbox))
+        if (line.EmptyInlineBoxes.Count + line.OutOfFlowBoxes.Count == 0 || IsInAbsposSubtree(inner, blockbox))
             return null;
 
         // The outermost of the boxes around the content that opened after the line's last content.
@@ -1283,7 +1293,10 @@ internal static class CssLayoutEngine
 
         var first = line.Openings[outer];
 
-        if (line.EmptyInlineBoxes.Count <= first.EmptyBefore || first.X > lineRight)
+        bool holdsBox = line.EmptyInlineBoxes.Count > first.EmptyBefore
+            || line.OutOfFlowBoxes.Exists(box => box.OpeningsBefore > outer);
+
+        if (!holdsBox || first.X > lineRight)
             return null;
 
         double shift = nextLeft - first.X;
@@ -1326,6 +1339,13 @@ internal static class CssLayoutEngine
             line.Openings.Add(new InlineBoxOpening(
                 box, startX - LineOrder.StartEdge(box),
                 line.ContentCount, startSpace, line.EmptyInlineBoxes.Count));
+
+            // An inline box is where its rectangles on the lines are. One that gets none, as with only a
+            // <br> in it, can still be a containing block, and is where the flow opens it. Nothing gave it
+            // a place, and what moved the boxes around it moved it on from where the last layout had left
+            // it: a box with `top: 17px` in one went further down with each layout.
+            if (box.IsInlineNonReplaced)
+                box.Location = new PointF((float)startX, (float)startY);
         }
 
         if (box != blockbox)
@@ -1369,7 +1389,7 @@ internal static class CssLayoutEngine
             // axes (see CssBoxProperties.InlineStaticPosition).
             if (isAbsposChild)
             {
-                b.InlineStaticPosition = new StaticPosition(curx, cury);
+                InlineStaticPositions.Note(b, blockbox, line, curx, cury);
                 line.Items?.Add(new LineItem(LineItemKind.OutOfFlow, b));
             }
 
@@ -1504,13 +1524,13 @@ internal static class CssLayoutEngine
                     if (!CollapsesSpaces(b))
                     {
                         curx += box.ActualWordSpacing;
-                        line.Items?.Add(new LineItem(LineItemKind.Space, b, Width: box.ActualWordSpacing, Collapses: false));
+                        line.NoteSpace(b, box.ActualWordSpacing, collapses: false);
                     }
                     else if (line.ContentCount > 0)
                     {
                         curx += box.ActualWordSpacing;
                         line.TrailingSpace += box.ActualWordSpacing;
-                        line.Items?.Add(new LineItem(LineItemKind.Space, b, Width: box.ActualWordSpacing));
+                        line.NoteSpace(b, box.ActualWordSpacing, collapses: true);
                     }
                 }
 
@@ -1666,14 +1686,19 @@ internal static class CssLayoutEngine
                         if (word.IsImage || word.Equals(b.FirstWord))
                             curx += leftspacing;
 
-                        double? carried = word.IsLineBreak ? null
-                            : CarryOpenedInlineBoxes(blockbox, box, lineBeforeWrap, line, curxBeforeWrap, lineRight, nextLineLeft, cury);
+                        if (!word.IsLineBreak)
+                        {
+                            double? carried = CarryOpenedInlineBoxes(
+                                blockbox, box, lineBeforeWrap, line, curxBeforeWrap, lineRight, nextLineLeft, cury);
 
-                        if (line.Items != null && !word.IsLineBreak)
-                            curx = nextLineLeft + lineBeforeWrap.HandOnOpenings(line);
+                            InlineStaticPositions.Carry(b, lineBeforeWrap, line, lineRight, nextLineLeft);
 
-                        if (carried is double past)
-                            curx = past;
+                            if (line.Items != null)
+                                curx = nextLineLeft + lineBeforeWrap.HandOnOpenings(line);
+
+                            if (carried is double past)
+                                curx = past;
+                        }
                     }
 
                     // CSS2.1 §9.5: a line box beside floats too narrow for its first content is
@@ -1733,7 +1758,7 @@ internal static class CssLayoutEngine
                         line.ReportContent(CollapsesSpaces(b) ? word.ActualWordSpacing : 0);
 
                     if (word.ActualWordSpacing > 0)
-                        line.Items?.Add(new LineItem(LineItemKind.Space, b, Width: word.ActualWordSpacing, Collapses: CollapsesSpaces(b)));
+                        line.NoteSpace(b, word.ActualWordSpacing, CollapsesSpaces(b));
 
                     maxRight = Math.Max(maxRight, word.Right);
                     maxbottom = Math.Max(maxbottom, InlineWordLineBoxBottom(word));
@@ -1920,7 +1945,7 @@ internal static class CssLayoutEngine
             && (line.ContentCount > 0 || !CollapsesSpaces(box)))
         {
             curx += box.ActualWordSpacing;
-            line.Items?.Add(new LineItem(LineItemKind.Space, box, Width: box.ActualWordSpacing, Collapses: CollapsesSpaces(box)));
+            line.NoteSpace(box, box.ActualWordSpacing, CollapsesSpaces(box));
 
             // Only collapsible white space goes at the end of a line (CSS Text 3 §4.1.3). A space
             // that break-spaces keeps stays before an empty box after it.
@@ -1991,7 +2016,7 @@ internal static class CssLayoutEngine
     /// positioned) do not count: an inline whose only content is such a child is an empty
     /// (invisible) line box that still occupies a zero-width position on its line.
     /// </summary>
-    private static bool InlineBoxHasInFlowContent(CssBox box)
+    internal static bool InlineBoxHasInFlowContent(CssBox box)
     {
         if (box.Words.Count > 0)
             return true;
@@ -2221,6 +2246,7 @@ internal static class CssLayoutEngine
                         ? CarryOpenedInlineBoxes(blockbox, parent, lineBeforeWrap, line, curxBeforeWrap, lineRight, nextLineLeft, cury)
                         : null;
 
+                    InlineStaticPositions.Carry(b, lineBeforeWrap, line, lineRight, nextLineLeft);
                     curx += lineBeforeWrap.HandOnOpenings(line);
 
                     if (carried is double past)
@@ -2971,7 +2997,7 @@ internal static class CssLayoutEngine
     /// </summary>
     private static void ApplyHorizontalAlignment(CssLineBox lineBox)
     {
-        switch (ResolveLineAlignment(lineBox, lineRtl: false))
+        switch (LineAlignment(lineBox, lineRtl: false))
         {
             case CssConstants.Right:
                 ApplyRightAlignment(lineBox);
@@ -2994,11 +3020,10 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
-    /// The side <paramref name="lineBox"/> keeps to by its block's <c>text-align</c> and
-    /// <c>text-align-last</c>, where it runs from right to left if <paramref name="lineRtl"/>:
-    /// <c>left</c>, <c>right</c>, <c>center</c> or <c>justify</c>.
+    /// How the line is aligned: <c>left</c>, <c>right</c>, <c>center</c> or <c>justify</c>, whatever
+    /// logical or legacy keyword says so.
     /// </summary>
-    private static string ResolveLineAlignment(CssLineBox lineBox, bool lineRtl)
+    internal static string LineAlignment(CssLineBox lineBox, bool lineRtl)
     {
         var box = lineBox.OwnerBox;
 
@@ -3219,38 +3244,7 @@ internal static class CssLayoutEngine
                 left += blockBox.ActualTextIndent;
         }
 
-        LineOrder.Place(line, lineRtl, left, right, ResolveLineAlignment(line, lineRtl));
-    }
-
-    /// <summary>
-    /// Gives the boxes out of the flow of <paramref name="line"/>, some of which may run from right to
-    /// left, their static position on it now that it is settled and ends at
-    /// <paramref name="lineBottom"/>.
-    /// </summary>
-    /// <remarks>
-    /// CSS 2.1 §10.3.7, §10.6.4: such a box stands where it would in the flow. An inline-level one
-    /// stands on the line, where what is before it ends (<see cref="LineOrder"/>). A block-level one
-    /// begins a line of its own: at the start of the block, below what is on the line before it, from
-    /// the line's start. In text that runs the other way than the line, that is what comes after it.
-    /// </remarks>
-    private static void SettleOutOfFlowBoxes(CssBox blockBox, CssLineBox line, double lineBottom)
-    {
-        double top = (line.FlowTop ?? blockBox.ClientTop) + line.RestackTop;
-        bool fromRight = blockBox.IsRightToLeft();
-        var inOrder = line.OutOfFlowInOrder;
-        bool afterContent = false;
-
-        for (int i = 0; i < inOrder.Count; i++)
-        {
-            if (inOrder[fromRight ? ^(i + 1) : i] is not { } box)
-                afterContent = true;
-            else if (box.InlineStaticPosition is { } position)
-            {
-                box.InlineStaticPosition = box.IsInline
-                    ? position with { Y = top }
-                    : new StaticPosition(fromRight ? blockBox.ClientRight : blockBox.ClientLeft, afterContent ? lineBottom : top, fromRight);
-            }
-        }
+        LineOrder.Place(line, lineRtl, left, right, LineAlignment(line, lineRtl));
     }
 
     /// <summary>
@@ -4112,7 +4106,7 @@ internal static class CssLayoutEngine
     /// Whether <paramref name="line"/> holds a word or a box in the flow of
     /// <paramref name="blockBox"/>, not in an absolutely or fixed positioned subtree.
     /// </summary>
-    private static bool HoldsInFlowContent(CssLineBox line, CssBox blockBox)
+    internal static bool HoldsInFlowContent(CssLineBox line, CssBox blockBox)
     {
         foreach (var word in line.Words)
         {
@@ -4939,6 +4933,7 @@ internal static class CssLayoutEngine
         // room they take beside a word is the word's, not the spaces' to stretch (CSS Text 3 §7.3).
         var anchors = AnchorEmptyInlineBoxes(lineBox);
         var room = EmptyInlineBoxRoom(lineBox, anchors);
+        var outOfFlowAnchors = AnchorOutOfFlowBoxes(lineBox);
 
         foreach (var (before, after) in room.Values)
             textSum += before + after;
@@ -4963,6 +4958,9 @@ internal static class CssLayoutEngine
 
         foreach (var (box, word, offset) in anchors)
             box.Location = new PointF((float)(word.Left + offset), box.Location.Y);
+
+        foreach (var (box, word, offset) in outOfFlowAnchors)
+            box.X = word.Left + offset;
     }
 
     /// <summary>
@@ -5024,24 +5022,61 @@ internal static class CssLayoutEngine
         if (line.EmptyInlineBoxes.Count == 0)
             return anchors;
 
-        var words = line.Words.FindAll(word => !IsInAbsposSubtree(word.OwnerBox, line.OwnerBox));
+        var words = InFlowWords(line);
 
         if (words.Count == 0)
             return anchors;
 
         foreach (var empty in line.EmptyInlineBoxes)
         {
-            double x = empty.Box.Location.X;
-            int next = 0;
-            while (next < words.Count && words[next].Left < x)
-                next++;
-
-            bool keepsToNext = next < words.Count && (next == 0 || empty.SpaceBefore > 0);
-            CssRect word = words[keepsToNext ? next : next - 1];
-            anchors.Add((empty.Box, word, x - word.Left + (keepsToNext ? empty.SpaceAfter : 0)));
+            var (word, offset) = AnchorTo(words, empty.Box.Location.X, empty.SpaceBefore, empty.SpaceAfter);
+            anchors.Add((empty.Box, word, offset));
         }
 
         return anchors;
+    }
+
+    /// <summary>
+    /// As <see cref="AnchorEmptyInlineBoxes"/>, for the places of the boxes out of the flow, which are on
+    /// the line as an empty inline box is.
+    /// </summary>
+    private static List<(OutOfFlowBox Box, CssRect Word, double Offset)> AnchorOutOfFlowBoxes(CssLineBox line)
+    {
+        var anchors = new List<(OutOfFlowBox, CssRect, double)>(line.OutOfFlowBoxes.Count);
+
+        if (line.OutOfFlowBoxes.Count == 0)
+            return anchors;
+
+        var words = InFlowWords(line);
+
+        foreach (var box in line.OutOfFlowBoxes)
+        {
+            if (box.IsAlone || words.Count == 0)
+                continue;
+
+            var (word, offset) = AnchorTo(words, box.X, box.SpaceBefore, box.SpaceAfter);
+            anchors.Add((box, word, offset));
+        }
+
+        return anchors;
+    }
+
+    private static List<CssRect> InFlowWords(CssLineBox line) =>
+        line.Words.FindAll(word => !IsInAbsposSubtree(word.OwnerBox, line.OwnerBox));
+
+    /// <summary>
+    /// Which of <paramref name="words"/> what stands at <paramref name="x"/>, between the given white
+    /// space, keeps to (<see cref="AnchorEmptyInlineBoxes"/>), and how far from its left.
+    /// </summary>
+    private static (CssRect Word, double Offset) AnchorTo(List<CssRect> words, double x, double spaceBefore, double spaceAfter)
+    {
+        int next = 0;
+        while (next < words.Count && words[next].Left < x)
+            next++;
+
+        bool keepsToNext = next < words.Count && (next == 0 || spaceBefore > 0);
+        CssRect word = words[keepsToNext ? next : next - 1];
+        return (word, x - word.Left + (keepsToNext ? spaceAfter : 0));
     }
 
     private static void ApplyCenterAlignment(CssLineBox line)
@@ -5110,6 +5145,8 @@ internal static class CssLayoutEngine
     {
         foreach (var empty in line.EmptyInlineBoxes)
             empty.Box.Location = new PointF((float)(empty.Box.Location.X + dx), empty.Box.Location.Y);
+
+        InlineStaticPositions.Shift(line, dx);
     }
 
     /// <summary>
@@ -5289,7 +5326,6 @@ internal static class CssLayoutEngine
                 continue;
 
             child.Location = new PointF((float)(child.Location.X + dx), child.Location.Y);
-            child.MoveInlineStaticPosition(dx, 0);
 
             // Shift rectangles already assigned to this child.
             ShiftAssignedRectangles(child, dx);
