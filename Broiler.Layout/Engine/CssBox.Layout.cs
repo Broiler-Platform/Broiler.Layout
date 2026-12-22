@@ -342,6 +342,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     - ContainingBlock.ActualBorderLeftWidth - ContainingBlock.ActualBorderRightWidth;
         }
 
+        // The side margins are solved for this, also on a vertical page, whose lines are as long as the view is high.
+        double containingContentWidth = width;
+
+        double? principalLineLength = Position is CssConstants.Absolute or CssConstants.Fixed ? null : PrincipalLineLength();
+        width = principalLineLength ?? width;
+
         // The containing block's width stays the basis of a percentage max-/min-width (CSS2.1 §10.4)
         // whatever `width` below resolves to. It used to be that resolved width: `width: 500px;
         // max-width: 50%` was clamped to 250px of 500 rather than to 50% of the containing block.
@@ -703,6 +709,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             && VerticalFlowPrototype.Enabled
             && IsVerticalWritingMode(WritingMode)
             && (ParentBox == null || !IsVerticalWritingMode(ParentBox.WritingMode))
+            && principalLineLength is null
             && ContainingBlock is { ParentBox: not null } orthoCb
             && (string.IsNullOrEmpty(orthoCb.Height) || orthoCb.Height == CssConstants.Auto))
         {
@@ -823,21 +830,25 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             // Margins reduce the box width only for auto-width elements.
             // For explicit widths, margins affect position only (CSS1 box model), and so they do for a
-            // replaced box, whose auto width is its natural one.
+            // replaced box, whose auto width is its natural one. On a vertical page, they are the ones at
+            // the ends of its lines, at the top and the bottom.
             //
             // They come off the containing block's width before max-width and min-width hold the box
             // to theirs (CSS2.1 §10.3.3, §10.4). They came off the limit: in 400px, a box with
             // `max-width: 300px` and `margin: 0 20px` was 260px wide, where browsers make it 300px
             // wide, and with `max-width: stretch` 320px, where they make it 360px wide.
-            double filled = basisWidth - ActualMarginLeft - ActualMarginRight;
+            double margins = principalLineLength is null ? ActualMarginLeft + ActualMarginRight : ActualMarginTop + ActualMarginBottom;
+            double filled = basisWidth - margins;
             double held = HoldToWidthLimits(filled, basisWidth);
 
             Size = new SizeF((float)held, Size.Height);
-            solvesSideMargins &= held != filled;
+
+            // On a vertical page this is the height, as where a vertical box is in a horizontal one.
+            solvesSideMargins &= held != filled && principalLineLength is null;
         }
 
         if (solvesSideMargins)
-            SolveSideMargins(basisWidth);
+            SolveSideMargins(containingContentWidth);
     }
 
     /// <summary>
@@ -849,7 +860,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     private double HoldToWidthLimits(double borderBoxWidth, double containingWidth)
     {
         // Vertical text is laid out on its side, and its height is the width here.
-        bool turned = IsVerticalWritingMode(WritingMode) && WillBeVerticalTransposed();
+        bool turned = HasVerticalLines();
         string max = turned ? MaxHeight : MaxWidth, min = turned ? MinHeight : MinWidth;
 
         if (max != "none" && !string.IsNullOrEmpty(max))

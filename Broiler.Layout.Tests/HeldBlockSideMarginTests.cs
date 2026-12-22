@@ -272,6 +272,32 @@ public sealed class HeldBlockSideMarginTests
     }
 
     /// <summary>
+    /// So is that of a page that is vertical as a whole, whose lines are as long as the view is high, 768px.
+    /// What a limit leaves of them is nothing for the side margins of the <c>body</c>: with
+    /// <c>margin: 0 auto</c> it stays at the side its lines begin at.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("vertical-lr", "max-height:300px", 0, 300)]
+    [InlineData("vertical-rl", "max-height:300px", 974, 300)]
+    [InlineData("vertical-lr", "max-width:300px", 0, 768)]
+    [InlineData("vertical-rl", "max-width:300px", 974, 768)]
+    public void The_Height_Of_A_Vertical_Page_Is_Held(string writingMode, string limit, int left, int height)
+    {
+        var page = new LayoutTestPage("0");
+        var body = Element(Element(page.Root, "html"), "body");
+        Style(body, $"writing-mode:{writingMode};margin-left:auto;margin-right:auto;{limit}");
+        Styled(body, $"writing-mode:{writingMode};width:50px;height:40px");
+
+        page.Layout();
+
+        Assert.Equal((left, 0, 50, height), (Round(body.Location.X), Round(body.Location.Y),
+            Round(body.Size.Width), Round(body.ActualBottom - body.Location.Y)));
+
+        static CssBox Element(CssBox parent, string name) =>
+            new(parent, new HtmlTag(name, false, null), new Uri("file:///vertical-page.html")) { Display = CssConstants.Block };
+    }
+
+    /// <summary>
     /// A container of the given kind that is <paramref name="width"/> wide, whatever it holds.
     /// </summary>
     private static CssBox Container(LayoutTestPage page, string kind, string direction, string width)
