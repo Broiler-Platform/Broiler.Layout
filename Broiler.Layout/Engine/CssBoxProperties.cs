@@ -1346,6 +1346,7 @@ internal abstract partial class CssBoxProperties
     public string WordBreak { get; set; } = "normal";
     public string OverflowWrap { get; set; } = "normal";
     public string LineBreak { get; set; } = "auto";
+    public string TextOrientation { get; set; } = "mixed";
     public string Opacity { get; set; } = "1";
     public string ZIndex { get; set; } = CssConstants.Auto;
 
@@ -3266,6 +3267,7 @@ internal abstract partial class CssBoxProperties
         LineBreak = p.LineBreak;
         Direction = p.Direction;
         WritingMode = p.WritingMode;
+        TextOrientation = p.TextOrientation;
         TextShadow = p.TextShadow;
         // CSS Overflow 4 §4: block-ellipsis is inherited, so the string a clamp
         // places is the one in force at the clamped container. -webkit-box-orient
