@@ -155,6 +155,26 @@ public sealed class ZoomWordSpacingTests
     }
 
     /// <summary>
+    /// An element inherits before its own style is applied. A value of its own goes by its own font size, 32px, and not
+    /// by the 16px of the element around it, whose value it had inherited.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void An_Element_With_A_Value_Of_Its_Own_Goes_By_Its_Own_Font_Size()
+    {
+        var around = Box("1");
+        around.WordSpacing = "2em";
+        var element = Inheriting(around);
+        element.FontSize = "32px";
+        element.WordSpacing = "1em";
+        var text = Inheriting(element);
+        element.MeasureWordSpacing(Env);
+        text.MeasureWordSpacing(Env);
+
+        Assert.Equal(32, element.ActualWordSpacing, 4);
+        Assert.Equal(32, text.ActualWordSpacing, 4);
+    }
+
+    /// <summary>
     /// The viewport is not known, either, when styles are inherited: a <c>vw</c> is 0 then. An <c>em</c> of text sized
     /// by it is 32px here.
     /// </summary>
