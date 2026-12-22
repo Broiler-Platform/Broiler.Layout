@@ -235,7 +235,9 @@ public sealed class ZoomLengthTests
     [Theory(Timeout = 600000)]
     [InlineData("calc(1em + 4px)", 40)]  // (16 + 4) × 2
     [InlineData("max(1em, 30px)", 60)]   // 30 × 2, not the 32px of the zoomed font
+    [InlineData("calc(10px + 10px)", 40)]
     [InlineData("1.5rem", 48)]           // 24 × 2
+    [InlineData("calc(1.5rem)", 48)]
     [InlineData("1rlh", 60)]             // the 30px of the root × 2
     [InlineData("calc(1rlh + 4px)", 68)] // (30 + 4) × 2
     [InlineData("1.5lh", 72)]            // 1.5 × the 24px of the parent × 2
@@ -261,6 +263,24 @@ public sealed class ZoomLengthTests
             // What it goes by is looked up on the way, and stays cached.
             Assert.Equal(32, box.GetEmHeight(), 3);
             Assert.Equal(24, parent.ActualLineHeight, 3);
+            Assert.Equal(30, root.ActualLineHeight, 3);
+        });
+    }
+
+    [Fact(Timeout = 600000)]
+    public void LineHeight_Scales_Each_Term_Once_As_The_First_To_Need_That_Of_The_Root()
+    {
+        // The parent above has a line height of its own, and resolving that resolves the root's. This one has
+        // none, so the root's is looked up for the box, which must happen before the parser has its zoom.
+        var root = Root();
+        root.LineHeight = "30px";
+        Box(root);
+        var box = Box(Box(root), "2");
+        box.LineHeight = "calc(1rlh + 4px)";
+
+        WithNativeZoom(() =>
+        {
+            Assert.Equal(68, box.ActualLineHeight, 3);
             Assert.Equal(30, root.ActualLineHeight, 3);
         });
     }
