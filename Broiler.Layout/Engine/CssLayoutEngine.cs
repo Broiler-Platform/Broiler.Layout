@@ -2057,6 +2057,20 @@ internal static class CssLayoutEngine
         ref CssLineBox line, ref double curx, ref double cury,
         ref double maxRight, ref double maxbottom)
     {
+        // An item with vertical text in a column without is sized and laid out by the column.
+        if (b.ParentBox!.LayOutVerticalColumnItem(
+            g, b, left: curx - b.ActualBorderLeftWidth - b.ActualPaddingLeft, top: cury + b.ActualMarginTop))
+        {
+            line.Rectangles[b] = new RectangleF(b.Location.X, b.Location.Y,
+                b.Size.Width, (float)(b.ActualBottom - b.Location.Y));
+            line.ReportContent(0);
+
+            curx = b.Location.X + b.Size.Width - b.ActualBorderRightWidth - b.ActualPaddingRight;
+            maxRight = Math.Max(maxRight, b.Location.X + b.Size.Width);
+            maxbottom = Math.Max(maxbottom, b.ActualBottom + b.ActualMarginBottom);
+            return;
+        }
+
         // Compute the container content width for resolving percentage and
         // em-based lengths on the inline-block.
         double containerWidth = blockbox.Size.Width
@@ -2221,7 +2235,7 @@ internal static class CssLayoutEngine
         b.Location = new PointF((float)ibBorderLeft, (float)(cury + b.ActualMarginTop));
         b.Size = new SizeF((float)ibBoxWidth, 0);
         b.ActualBottom = b.Location.Y;
-        b.LeftHeightsToALaterLayout = false;
+        b.WaitsForItsColumn = b.ParentBox!.FlexesBeforeLayout(b);
         b.LaidOutAtItsHeight = b.Display is "flex" or "inline-flex" && !b.HeightPercentageResolvesToAuto();
 
         if (!isReplaced)
@@ -2236,13 +2250,18 @@ internal static class CssLayoutEngine
         if (b.Display is "flex" or "inline-flex" or "grid" or "inline-grid")
             b.ApplyOrderModifiedDocumentOrder();
 
+        if (b.WaitsForItsColumn)
+        {
+            // Its column lays it out once it has flexed it, and takes no more than its width from here.
+        }
+
         // `inline-flex` is a flex container in every way that matters here — only its outer display
         // differs, and this method is precisely the path an inline-level box arrives on. Testing
         // for `flex` alone meant an inline-flex container never ran the flex algorithm at all: its
         // items were flowed as ordinary inline-block content, so nothing sized them from the
         // container's cross size and nothing distributed its free space. Every
         // css-flexbox/aspect-ratio-intrinsic-size test builds its case on an `inline-flex` box.
-        if (b.Display is "flex" or "inline-flex" && b.IsRowFlexContainer() && HasBlockLevelFlexItems(b))
+        else if (b.Display is "flex" or "inline-flex" && b.IsRowFlexContainer() && HasBlockLevelFlexItems(b))
         {
             b.PerformFlexRowLayout(g);
         }
@@ -2487,7 +2506,8 @@ internal static class CssLayoutEngine
         // As for a block (CssBox.PerformLayoutImp), once the box has its height: what is positioned
         // against it, and was laid out with its content before, may depend on that. A box with
         // `bottom: 0` in a child of an inline-block stood above the inline-block's top.
-        b.LayOutAbsposAgainstResolvedHeight(g);
+        if (!b.WaitsForItsColumn)
+            b.LayOutAbsposAgainstResolvedHeight(g);
 
         // --- Rotate a vertical writing-mode inline-block into physical space ---
         // An inline-block that is a vertical writing-mode root lays its content

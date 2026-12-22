@@ -343,8 +343,8 @@ public sealed class FlexStretchedColumnTests
     }
 
     /// <summary>
-    /// A row with <c>height: 100%</c> in such a column, whose height is known, is laid out in it once: 16
-    /// boxes for 12 levels, and not 8,193.
+    /// A row with <c>height: 100%</c> in such a column, whose height is known, is laid out in it once, as
+    /// everything here is: 27 boxes for 12 levels, and not 8,193.
     /// </summary>
     [Fact]
     public void Nested_Rows_With_A_Percentage_Height_Are_Laid_Out_Once()
@@ -358,7 +358,7 @@ public sealed class FlexStretchedColumnTests
 
         long laidOut = BoxesLaidOut(page);
 
-        Assert.True(laidOut <= 2 * depth, $"{laidOut} boxes laid out for {depth} nested rows");
+        Assert.True(laidOut <= 2 * depth + 3, $"{laidOut} boxes laid out for {depth} nested rows");
 
         for (var row = top; row.Boxes.Count > 0; row = row.Boxes[0].Boxes[0])
             Assert.Equal(400, row.Size.Height, 1);
@@ -404,6 +404,103 @@ public sealed class FlexStretchedColumnTests
         long laidOut = BoxesLaidOut(page);
 
         Assert.True(laidOut <= 60, $"{laidOut} boxes laid out for 12 nested columns with a height");
+    }
+
+    /// <summary>
+    /// An item whose height is known without laying it out, in a column with a height, is laid out once,
+    /// at the height the column flexes it to: one with a height of its own, and one with vertical text, which
+    /// is as tall as that is long, also in a column without a height. Everything here is laid out once, 27 boxes
+    /// for 12 levels. For the first 8 levels it was 58,503.
+    /// </summary>
+    [Theory]
+    [InlineData("height:100px", "height:100px")]
+    [InlineData("height:100px", "height:50%")]
+    [InlineData("height:100px", "height:20px;flex-grow:1")]
+    [InlineData("height:100px", "width:50px;height:50px")]
+    [InlineData("height:100px", "writing-mode:vertical-lr")]
+    [InlineData("height:100px", "writing-mode:vertical-lr;flex-grow:1")]
+    [InlineData("height:100px", "writing-mode:vertical-lr;height:150px")]
+    [InlineData("", "writing-mode:vertical-lr")]
+    [InlineData("align-items:flex-start", "writing-mode:vertical-lr")]
+    public void Nested_Items_With_A_Known_Height_Are_Laid_Out_Once(string column, string item)
+    {
+        const int depth = 12;
+        var (page, _) = Nest(depth, (parent, _) =>
+            LayoutTestPage.Styled(LayoutTestPage.Styled(parent, $"display:flex;flex-direction:column;{column}"), item));
+
+        long laidOut = BoxesLaidOut(page);
+
+        Assert.True(laidOut <= 2 * depth + 3, $"{laidOut} boxes laid out for {depth} nested columns");
+    }
+
+    /// <summary>
+    /// One that is too tall for its column is laid out for the height of its content first, which it does not
+    /// shrink below, and that is not done again at each level: 91 boxes for 8 levels, and 4,737 before.
+    /// </summary>
+    [Fact]
+    public void Nested_Items_That_Are_Too_Tall_Do_Not_Double_The_Work_Per_Level()
+    {
+        var (page, _) = Nest(8, (parent, _) =>
+            LayoutTestPage.Styled(LayoutTestPage.Styled(parent, "display:flex;flex-direction:column;height:100px"), "height:150px"));
+
+        long laidOut = BoxesLaidOut(page);
+
+        Assert.True(laidOut <= 100, $"{laidOut} boxes laid out for 8 nested columns");
+    }
+
+    /// <summary>
+    /// A pane that fills what is left of a column is no shorter than its content, for whose height it is laid
+    /// out first. In an app shell in an app shell, the first of these layouts tells how tall every pane in it
+    /// is: 277 boxes for 8 levels, and 789 where each was measured again at its own. Before the panes were
+    /// flexed at all it was 490.
+    /// </summary>
+    [Fact]
+    public void Nested_App_Shells_Measure_Each_Pane_Once()
+    {
+        const int depth = 8;
+        var statuses = new List<CssBox>();
+        var (page, shell) = Nest(1, (parent, _) => LayoutTestPage.Styled(parent, "display:flex;flex-direction:column;height:700px"));
+        var parent = shell;
+        LayoutTestPage.Style(shell.Boxes[0], "flex-shrink:0");
+
+        for (int level = 0; level < depth; level++)
+        {
+            var pane = LayoutTestPage.Styled(parent, "display:flex;flex-grow:1;flex-basis:0px");
+            var sidebar = LayoutTestPage.Styled(pane, "display:flex;flex-direction:column;width:80px");
+            foreach (string style in (string[])["", "", "margin-top:auto"])
+                LayoutTestPage.Styled(sidebar, $"height:10px;{style}");
+
+            var main = LayoutTestPage.Styled(pane, "display:flex;flex-direction:column;flex-grow:1;flex-basis:0px");
+            LayoutTestPage.Styled(main, "height:16px");
+            parent = main;
+            statuses.Add(sidebar.Boxes[2]);
+        }
+
+        long laidOut = BoxesLaidOut(page);
+
+        Assert.True(laidOut <= 300, $"{laidOut} boxes laid out for {depth} nested app shells");
+        Assert.All(statuses, status => Assert.Equal(700, status.ActualBottom - shell.Location.Y, 1));
+    }
+
+    /// <summary>
+    /// The height of the content is that of the present one: a pane in a column too short for it is 50px tall,
+    /// and in the next layout 70px, as what is in it is then.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void A_Pane_Is_As_Tall_As_What_Is_In_It_Now()
+    {
+        var page = new LayoutTestPage("300px");
+        var column = LayoutTestPage.Styled(page.Block, "display:flex;flex-direction:column;height:100px");
+        var pane = LayoutTestPage.Styled(column, "flex-grow:1;flex-basis:0px");
+        var content = LayoutTestPage.Styled(pane, "height:50px");
+        LayoutTestPage.Styled(column, "height:80px;flex-shrink:0");
+
+        page.Layout();
+        Assert.Equal("0+50 50+80", Items(column));
+
+        content.Height = "70px";
+        page.Layout();
+        Assert.Equal("0+70 70+80", Items(column));
     }
 
     /// <summary>

@@ -180,8 +180,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.BoxesLaidOut);
 
         ResetCollapsedMarginState();
-        LeftHeightsToALaterLayout = false;
-        LaidOutAtItsHeight = IsFlexContainer() ? !HeightPercentageResolvesToAuto() : !Height.Contains('%');
+        WaitsForItsColumn = false;
+        LaidOutAtItsHeight = IsFlexContainer() ? !HeightPercentageResolvesToAuto() : !HeightOnThePage.Contains('%');
 
         ApplyViewportOverflowPropagation();
 
