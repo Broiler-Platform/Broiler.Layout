@@ -397,12 +397,18 @@ internal partial class CssBox
     /// container and expects the ellipsis in teal bold italic. It must also fit:
     /// §4 places it after the last break opportunity on the line that still
     /// leaves room, so trailing words are given back to the discarded content
-    /// until it does (block-ellipsis-001).
+    /// until it does (block-ellipsis-001). A right-to-left line ends at its left,
+    /// and there the ellipsis goes.
     /// </remarks>
     private void PlaceBlockEllipsis(ILayoutEnvironment g, CssBox lineOwner, CssLineBox line, string ellipsis)
     {
         double ellipsisWidth = g.MeasureText(ActualFont, ellipsis).Width;
+        bool endsAtLeft = lineOwner.StartsAtRight();
         double lineRight = lineOwner.ActualRight - lineOwner.ActualPaddingRight - lineOwner.ActualBorderRightWidth;
+
+        bool Fits() => endsAtLeft
+            ? LineContentLeft(line) - ellipsisWidth >= lineOwner.ClientLeft
+            : LineContentRight(line) + ellipsisWidth <= lineRight;
 
         // Trailing collapsible spaces do not hold the ellipsis off the line; drop
         // them first so it lands against the last glyph rather than after a gap.
@@ -412,7 +418,7 @@ internal partial class CssBox
         // Give words back until the ellipsis fits. The last word is always kept:
         // a line with room for nothing but the ellipsis still shows the ellipsis
         // (and dropping everything would leave an empty line box behind).
-        while (line.Words.Count > 1 && LineContentRight(line) + ellipsisWidth > lineRight)
+        while (line.Words.Count > 1 && !Fits())
         {
             line.Words.RemoveAt(line.Words.Count - 1);
 
@@ -420,7 +426,7 @@ internal partial class CssBox
                 line.Words.RemoveAt(line.Words.Count - 1);
         }
 
-        double left = LineContentRight(line);
+        double left = endsAtLeft ? LineContentLeft(line) - ellipsisWidth : LineContentRight(line);
 
         // The ellipsis is an inline box of the container's, and stands on the line's baseline in
         // the container's font. It stood at the top of the line's last word, which is the same
@@ -511,5 +517,15 @@ internal partial class CssBox
             right = Math.Max(right, word.Right);
 
         return right;
+    }
+
+    private static double LineContentLeft(CssLineBox line)
+    {
+        double left = double.MaxValue;
+
+        foreach (var word in line.Words)
+            left = Math.Min(left, word.Left);
+
+        return left;
     }
 }

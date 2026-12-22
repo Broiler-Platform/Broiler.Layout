@@ -837,6 +837,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         _listItemBox.Words[0].Left = Location.X - _listItemBox.Size.Width - 5;
 
+        // Outside the item, on the side its text starts at.
+        if (IsRightToLeft())
+            _listItemBox.Words[0].Left = ActualRight + 5;
+
         // On the item's first line box, its baseline on that line's, wherever the line is: in a
         // heading the item starts with, too, as browsers draw it. It stood at the top of the item,
         // so beside a heading's larger text the bullet sat by the heading's cap height. With no

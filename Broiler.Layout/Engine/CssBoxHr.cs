@@ -19,6 +19,7 @@ internal sealed class CssBoxHr : CssBox
             return;
 
         RectanglesReset();
+        SetSolvedSideMargins(null, null);
 
         var prevSibling = LayoutBoxUtils.GetPreviousSibling(this);
         double left = ContainingBlock.Location.X + ContainingBlock.ActualPaddingLeft + ActualMarginLeft + ContainingBlock.ActualBorderLeftWidth;
@@ -36,7 +37,8 @@ internal sealed class CssBoxHr : CssBox
                        - ActualMarginLeft - ActualMarginRight - ActualBorderLeftWidth - ActualBorderRightWidth;
 
         //Check width if not auto
-        if (Width != CssConstants.Auto && !string.IsNullOrEmpty(Width) && !StretchesWidth)
+        bool hasOwnWidth = Width != CssConstants.Auto && !string.IsNullOrEmpty(Width) && !StretchesWidth;
+        if (hasOwnWidth)
             width = CssLengthParser.ParseLength(Width, width, GetEmHeight());
 
         if (width < minwidth || width >= 9999)
@@ -60,5 +62,17 @@ internal sealed class CssBoxHr : CssBox
         Size = new SizeF((float)width, (float)height);
 
         ActualBottom = Location.Y + ActualPaddingTop + ActualPaddingBottom + height;
+
+        // CSS2.1 §10.3.3, as for any other block: a rule with a width of its own is in the middle of its
+        // container by auto margins, and without them where the text starts.
+        if (hasOwnWidth)
+        {
+            double marginLeft = ActualMarginLeft;
+            SolveSideMargins(ContainingBlock.Size.Width
+                             - ContainingBlock.ActualPaddingLeft - ContainingBlock.ActualPaddingRight
+                             - ContainingBlock.ActualBorderLeftWidth - ContainingBlock.ActualBorderRightWidth);
+
+            Location = new PointF((float)(Location.X + ActualMarginLeft - marginLeft), Location.Y);
+        }
     }
 }

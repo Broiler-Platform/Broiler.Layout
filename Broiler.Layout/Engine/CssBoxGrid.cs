@@ -413,16 +413,28 @@ internal partial class CssBox
         // for an indefinite height, when a percentage row shrank below the locked
         // intrinsic height above.
         double rowContainerSize = rowDefinite ? definiteHeight : intrinsicRowHeight;
-        double[] colStartEdge = BuildTrackEdgesAligned(colSizes, colGap, contentWidth, JustifyContent, out double[] colEndEdge);
+        // CSS Writing Modes §3: an `rtl` inline (column) axis runs right→left, so a
+        // cell's physical x mirrors within the content box. Mirroring the resolved
+        // (LTR) column edges also flips justify-content start↔end correctly, and
+        // `left` and `right`, which are on the same side in either text, are flipped
+        // before.
+        bool rtl = IsRightToLeft();
+        string justifyContent = JustifyContent;
+        if (rtl)
+        {
+            justifyContent = justifyContent?.Trim().ToLowerInvariant() switch
+            {
+                "left" => "right",
+                "right" => "left",
+                _ => justifyContent!,
+            };
+        }
+
+        double[] colStartEdge = BuildTrackEdgesAligned(colSizes, colGap, contentWidth, justifyContent, out double[] colEndEdge);
         double[] rowStartEdge = BuildTrackEdgesAligned(rowSizes, rowGap, rowContainerSize, AlignContent, out double[] rowEndEdge);
 
         double contentLeft = Location.X + ActualBorderLeftWidth + ActualPaddingLeft;
         double contentTop = Location.Y + ActualBorderTopWidth + ActualPaddingTop;
-
-        // CSS Writing Modes §3: an `rtl` inline (column) axis runs right→left, so a
-        // cell's physical x mirrors within the content box. Mirroring the resolved
-        // (LTR) column edges also flips justify-content start↔end correctly.
-        bool rtl = string.Equals(Direction, "rtl", StringComparison.OrdinalIgnoreCase);
 
         foreach (var p in placements)
         {
@@ -962,15 +974,15 @@ internal partial class CssBox
             // Auto margins take the free space before justify-self aligns anything (CSS Grid §10.2).
             if (free > 0.5 && (autoLeft || autoRight))
                 targetLeft += autoLeft && autoRight ? free / 2 : autoLeft ? free : 0;
-            else if (free > 0.5)
-                targetLeft += GridAxisAlignmentOffset(item.JustifySelf, JustifyItems, free, item.Direction == "rtl");
+            else
+                targetLeft += GridAxisAlignmentOffset(item.JustifySelf, JustifyItems, free, IsRightToLeft(), item.IsRightToLeft());
         }
 
         if (!heightFills)
         {
             double free = (areaHeight - marginT - marginB) - newHeight;
             if (free > 0.5)
-                targetTop += GridAxisAlignmentOffset(item.AlignSelf, AlignItems, free, false);
+                targetTop += GridAxisAlignmentOffset(item.AlignSelf, AlignItems, free, startIsFar: false, selfStartIsFar: false);
         }
 
         // CSS2.1 §9.4.3: a relatively positioned item takes up its area and is then shifted by its
@@ -1302,12 +1314,8 @@ internal partial class CssBox
 
         if (!widthAuto) width = item.ResolveSpecifiedWidthToBorderBox(width);
 
-        double x;
-
-        if (left.HasValue) x = areaLeft + left.Value + marginL;
-        else if (right.HasValue) x = areaLeft + areaWidth - right.Value - marginR - width;
-        else if (rtl) x = areaLeft + areaWidth - marginR - width;
-        else x = areaLeft + marginL;
+        double x = item.LeftByInsets(areaLeft, areaWidth, width)
+            ?? (rtl ? areaLeft + areaWidth - marginR - width : areaLeft + marginL);
 
         double marginT = item.ActualMarginTop, marginB = item.ActualMarginBottom;
         double? top = ParseAbsposInset(item.Top, areaHeight, em);
@@ -1946,7 +1954,16 @@ internal partial class CssBox
         return string.IsNullOrEmpty(v) || v == "auto" || v == "normal";
     }
 
-    private static double GridAxisAlignmentOffset(string self, string items, double free, bool rtl)
+    /// <summary>
+    /// How far into its area a grid item that leaves <paramref name="free"/> of it stands, by its
+    /// self-alignment, or how far before it, where the item is too large and that is negative: one at
+    /// the end reaches out at the start, and one in the centre at both, unless it is to be
+    /// <c>safe</c> (CSS Box Alignment 3 §4.4).
+    /// </summary>
+    /// <param name="startIsFar">Whether the grid starts at the far edge of this axis, as it does along
+    /// right-to-left text.</param>
+    /// <param name="selfStartIsFar">Whether the item does, whose own text may run the other way.</param>
+    private static double GridAxisAlignmentOffset(string self, string items, double free, bool startIsFar, bool selfStartIsFar)
     {
         string v = self;
         if (string.IsNullOrEmpty(v) || v == "auto" || v == "normal")
@@ -1954,15 +1971,18 @@ internal partial class CssBox
 
         v = (v ?? "").Trim().ToLowerInvariant();
 
-        if (v.StartsWith("safe ")) v = v[5..].Trim();
+        if (v.StartsWith("safe ")) v = free < 0 ? "start" : v[5..].Trim();
         else if (v.StartsWith("unsafe ")) v = v[7..].Trim();
 
         return v switch
         {
             "center" => free / 2,
-            "end" or "flex-end" or "self-end" => rtl ? 0 : free,
+            "end" or "flex-end" => startIsFar ? 0 : free,
+            "self-end" => selfStartIsFar ? 0 : free,
+            "self-start" => selfStartIsFar ? free : 0,
             "right" => free,
-            _ => rtl ? free : 0,// start / normal / stretch already handled
+            "left" => 0,
+            _ => startIsFar ? free : 0,// start / normal / stretch already handled
         };
     }
 

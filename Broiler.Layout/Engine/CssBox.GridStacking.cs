@@ -76,7 +76,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // full-width blue bars the check-layout grid reftests expect.
             StretchGridItemToColumnWidth(child, columnWidth);
 
-            double dx = cellLeft + child.ActualMarginLeft - child.Location.X;
+            // It starts at the cell's right in right-to-left text.
+            double cellStart = IsRightToLeft()
+                ? cellLeft + columnWidth - child.ActualMarginRight - child.Size.Width
+                : cellLeft + child.ActualMarginLeft;
+            double dx = cellStart - child.Location.X;
             double dy = cellTop + child.ActualMarginTop - child.Location.Y;
 
             if (Math.Abs(dx) > 0.1)
@@ -350,7 +354,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             // CSS Grid Level 1 §6.1: Grid items with auto/normal/stretch
             // justify-self and auto width should stretch to fill the column.
-            bool isStretch = StretchGridItemToColumnWidth(child, columnWidth, out string js);
+            StretchGridItemToColumnWidth(child, columnWidth, out string js);
 
             // Move child to the start of the current row.
             double dx = cellLeft + child.ActualMarginLeft - child.Location.X;
@@ -365,51 +369,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // CSS Grid Level 1 §6.1: Apply justify-self to position the
             // item within its grid cell (column width).
             double boxWidth = child.ActualRight - child.Location.X;
-            double freeSpace = columnWidth - boxWidth;
+            double freeSpace = columnWidth - boxWidth - child.ActualMarginLeft - child.ActualMarginRight;
 
-            if (freeSpace > 0.5 && !isStretch)
-            {
-                bool isElementRtl = child.Direction == "rtl";
-                bool isContainerRtl = Direction == "rtl";
+            double justifyDx = GridAxisAlignmentOffset(js, "normal", freeSpace, IsRightToLeft(), child.IsRightToLeft());
 
-                double justifyDx = 0;
-
-                switch (js)
-                {
-                    case "center":
-                        justifyDx = freeSpace / 2;
-                        break;
-
-                    case "end":
-                    case "flex-end":
-                        justifyDx = isContainerRtl ? 0 : freeSpace;
-                        break;
-
-                    case "self-end":
-                        justifyDx = isElementRtl ? 0 : freeSpace;
-                        break;
-
-                    case "right":
-                        justifyDx = freeSpace;
-                        break;
-
-                    case "start":
-                    case "flex-start":
-                        justifyDx = isContainerRtl ? freeSpace : 0;
-                        break;
-
-                    case "self-start":
-                        justifyDx = isElementRtl ? freeSpace : 0;
-                        break;
-
-                    case "left":
-                        justifyDx = 0;
-                        break;
-                }
-
-                if (Math.Abs(justifyDx) > 0.5)
-                    child.OffsetLeft(justifyDx);
-            }
+            if (Math.Abs(justifyDx) > 0.5)
+                child.OffsetLeft(justifyDx);
 
             currentY = child.ActualBottom + child.ActualMarginBottom;
         }

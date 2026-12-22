@@ -473,29 +473,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         Size = new SizeF((float)width, Size.Height);
 
-        // The content width of the containing block, for a box whose side margins are solved for it.
-        double? containingContentWidth = null;
-
         // CSS2.1 §10.3.3: For block-level, non-replaced elements in
         // normal flow with an explicit width and auto margins, resolve
         // the auto margins so the element is centered horizontally.
         // A ratio-derived width counts as a resolved one here: it leaves the same free space
-        // for `margin: 0 auto` to split, and CSS Sizing 4 §4 does not exempt it.
-        // A flex item is not in normal flow. Its margins stay as they are specified, and its
-        // container gives its auto ones their share (CSS Flexbox §8.1). In a right-to-left container
-        // a percentage margin-left was rewritten below to the space left of the item, as a block's
-        // is, and the container then placed the item with that for a margin.
-        if ((inlineSizeFromAspectRatio || (Width != CssConstants.Auto && !string.IsNullOrEmpty(Width)))
-            && Float == CssConstants.None
-            && Position != CssConstants.Absolute && Position != CssConstants.Fixed
-            && !IsFlexItem())
-        {
-            // They are solved at the end: a keyword width is settled only below, in the space the
-            // specified margins leave.
-            containingContentWidth = ContainingBlock.Size.Width
-                - ContainingBlock.ActualPaddingLeft - ContainingBlock.ActualPaddingRight
-                - ContainingBlock.ActualBorderLeftWidth - ContainingBlock.ActualBorderRightWidth;
-        }
+        // for `margin: 0 auto` to split, and CSS Sizing 4 §4 does not exempt it. Nor does §10.3.4
+        // a replaced block, whose auto width is its natural one, or HTML a legend, which is as wide
+        // as its content. A block whose auto width max-width or min-width holds back is solved
+        // again as if that were its width (§10.4), which is found below.
+        // They are solved at the end: a keyword width is settled only below, in the space the
+        // specified margins leave.
+        bool solvesSideMargins = inlineSizeFromAspectRatio
+            || (Width != CssConstants.Auto && !string.IsNullOrEmpty(Width))
+            || ((replacedSizeSettled || IsRenderedLegend) && IsBlock);
 
         if (inlineSizeFromAspectRatio)
         {
@@ -857,12 +847,25 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // `max-width: 300px` and `margin: 0 20px` was 260px wide, where browsers make it 300px
             // wide, and with `max-width: stretch` 320px, where they make it 360px wide.
             double filled = basisWidth - ActualMarginLeft - ActualMarginRight;
+            double held = HoldToWidthLimits(filled, basisWidth);
 
-            Size = new SizeF((float)HoldToWidthLimits(filled, basisWidth), Size.Height);
+            Size = new SizeF((float)held, Size.Height);
+            solvesSideMargins |= held != filled && (IsBlock || Display == CssConstants.ListItem);
         }
 
-        if (containingContentWidth is { } containingContent)
-            SolveSideMargins(containingContent);
+        // A flex item is not in normal flow. Its margins stay as they are specified, and its
+        // container gives its auto ones their share (CSS Flexbox §8.1). In a right-to-left container
+        // a percentage margin-left was rewritten to the space left of the item, as a block's
+        // is, and the container then placed the item with that for a margin.
+        if (solvesSideMargins
+            && Float == CssConstants.None
+            && Position != CssConstants.Absolute && Position != CssConstants.Fixed
+            && !IsFlexItem())
+        {
+            SolveSideMargins(ContainingBlock.Size.Width
+                - ContainingBlock.ActualPaddingLeft - ContainingBlock.ActualPaddingRight
+                - ContainingBlock.ActualBorderLeftWidth - ContainingBlock.ActualBorderRightWidth);
+        }
     }
 
     /// <summary>
@@ -971,7 +974,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// one in left-to-right text, where that moves nothing, and the left one in right-to-left text,
     /// which puts the box against the right edge, and out past the left one if it is too wide.
     /// </remarks>
-    private void SolveSideMargins(double containingWidth)
+    private protected void SolveSideMargins(double containingWidth)
     {
         // A flex container places its items itself, from their specified margins, and gives the auto
         // ones their share (CSS Flexbox §8.1). A table places its captions itself, too.
@@ -1548,6 +1551,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (!anyFloat)
             return;
 
+        // What the margins of one that max-width holds back came to without the floats is no bound of
+        // the space beside them.
+        if (autoWidth)
+            SetSolvedSideMargins(null, null);
+
         double containerLeft = ContainingBlock.Location.X + ContainingBlock.ActualPaddingLeft + ContainingBlock.ActualBorderLeftWidth;
         double containerRight = ContainingBlock.ClientLeft + ContainingBlock.AvailableWidth;
 
@@ -1612,8 +1620,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 if (availableWidth < Size.Width && autoWidth)
                     Size = new SizeF((float)availableWidth, Size.Height);
 
-                if ((autoLeft || autoRight) && Display != CssConstants.Table && availableWidth > boxWidth)
-                    left = PlaceInSpaceByAutoMargins(leftEdge, availableWidth - boxWidth, autoLeft, autoRight, containerLeft, containerRight, boxWidth);
+                // So does one that max-width keeps from filling the space, and only that: the others
+                // keep their left margin, less than which the space is.
+                bool goesRight = !autoRight && (autoLeft || autoWidth && LeftMarginGivesWay());
+
+                if ((goesRight || autoLeft || autoRight) && Display != CssConstants.Table && availableWidth > boxWidth)
+                    left = PlaceInSpaceByAutoMargins(leftEdge, availableWidth - boxWidth, autoLeft || goesRight, autoRight, containerLeft, containerRight, boxWidth);
 
                 if (besideFloat)
                 {
@@ -1919,8 +1931,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                     double colWidth = (cw - (preColCount - 1) * columnGap) / preColCount;
 
+                    // The padding and the border of the box are around its columns, not in each.
                     if (colWidth > 0)
-                        Size = new SizeF((float)colWidth, Size.Height);
+                        Size = new SizeF((float)(colWidth + Size.Width - cw), Size.Height);
                 }
 
                 CssBox? previousInFlow = null;
@@ -3192,7 +3205,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // CSS2.1 §9.4.3: For relative positioning, 'left'/'right' and
         // 'top'/'bottom' form constraint pairs.  When 'top' is auto and
         // 'bottom' is not, dy = -bottom.  When both are non-auto, 'bottom'
-        // is ignored (in LTR).  Same logic applies to left/right.
+        // is ignored.  Same logic applies to left/right, except that it is
+        // 'left' that is ignored in a right-to-left containing block.
         if (Position != CssConstants.Relative)
             return (0, 0);
 
@@ -3202,6 +3216,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         bool hasRight = Right != null && Right != CssConstants.Auto;
         bool hasTop = Top != null && Top != CssConstants.Auto;
         bool hasBottom = Bottom != null && Bottom != CssConstants.Auto;
+
+        if (hasLeft && hasRight && ContainingBlock.StartsAtRight())
+            hasLeft = false;
 
         var horizontal = hasLeft ? Left : hasRight ? Right : null;
         if (horizontal is not null)

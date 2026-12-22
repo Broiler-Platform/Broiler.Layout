@@ -253,6 +253,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // Distribute fragments across columns.
         int currentCol = 0;
         double currentY = containerTop;
+        bool startsAtRight = StartsAtRight();
 
         foreach (var frag in fragments)
         {
@@ -273,8 +274,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 currentY = containerTop;
             }
 
-            double targetX = columnLeft + currentCol * (columnWidth + columnGap)
-                + (frag.Location.X - fragmentParent.Location.X);
+            // The columns follow one another as the text runs, from the right in right-to-left text.
+            // The box was laid out in a column at the left, and goes to its place in its own.
+            double columnOffset = currentCol * (columnWidth + columnGap);
+            double targetX = frag.Location.X + (startsAtRight ? contentWidth - columnWidth - columnOffset : columnOffset);
             double targetY = currentY;
 
             double dx = targetX - frag.Location.X;
@@ -288,6 +291,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             if (frag.Size.Width > columnWidth + 1)
             {
+                if (fragmentParent.StartsAtRight())
+                    frag.Location = new PointF((float)(frag.ActualRight - columnWidth), frag.Location.Y);
+
                 frag.Size = new SizeF((float)columnWidth, frag.Size.Height);
             }
 
@@ -316,12 +322,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // Overflow columns extend the inline (right) edge beyond the declared
         // column-count, so size the scrollable/overflow extent to the columns
-        // actually used rather than the specified count.
+        // actually used rather than the specified count. In right-to-left text
+        // they are beyond the left one, where the box starts.
         int usedCols = Math.Max(colCount, currentCol + 1);
         double rightEdge = columnLeft + usedCols * columnWidth + (usedCols - 1) * columnGap
             + ActualPaddingRight + ActualBorderRightWidth;
 
-        if (rightEdge > ActualRight)
+        if (rightEdge > ActualRight && !startsAtRight)
             ActualRight = rightEdge;
     }
 
