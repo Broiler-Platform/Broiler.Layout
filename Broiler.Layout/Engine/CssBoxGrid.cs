@@ -336,14 +336,17 @@ internal partial class CssBox
             // margins and padding refer to the area's width, the padding counted into what follows.
             UseGridAreaAsPercentageBasis(p.Item, colWidth);
 
-            GridItemInlineContribution(p.Item, out _, out double maxW);
+            GridItemInlineContribution(p.Item, out double minW, out double maxW);
 
             double marginX = p.Item.ActualMarginLeft + p.Item.ActualMarginRight;
             // The item was measured at the container width; if its resolved column
             // area is narrower than that max-content width, its measured height is
-            // stale — decline any content-based row sizing rather than guess.
+            // stale — decline any content-based row sizing rather than guess. One that
+            // can be no narrower than that runs out of its area as it is: a block with
+            // `min-width: 120px` in a 100px column took the grid's columns away.
             if (RowNeedsMeasuredHeight(rowSpecs, implicitRow, p.PlacedRow, p.RowSpan, rowDefinite)
-                && colWidth + 0.5 < maxW + marginX)
+                && colWidth + 0.5 < maxW + marginX
+                && minW + 0.5 < maxW)
                 return false;
 
             // Its content was laid out at the width it was measured at; an item that takes its

@@ -259,8 +259,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             child.GetMinMaxWidth(out double childMin, out double childMax);
             double margins = child.ActualMarginLeft + child.ActualMarginRight;
 
-            childMin = (double.IsNaN(childMin) ? 0 : childMin) + (double.IsNaN(margins) ? 0 : margins);
-            childMax = (double.IsNaN(childMax) ? 0 : childMax) + (double.IsNaN(margins) ? 0 : margins);
+            childMin = child.HoldContribution(double.IsNaN(childMin) ? 0 : childMin) + (double.IsNaN(margins) ? 0 : margins);
+            childMax = child.HoldContribution(double.IsNaN(childMax) ? 0 : childMax) + (double.IsNaN(margins) ? 0 : margins);
 
             sumOfMins += childMin;
             sumOfMaxes += childMax;
@@ -1996,7 +1996,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// CSS Flexbox §9.4 step 11 on the axis a column container crosses: whether an item's
-    /// <c>auto</c> cross size should be stretched to its line.
+    /// <c>auto</c> cross size should be stretched to its line, or narrowed to it where what the item
+    /// holds is wider and runs out of it.
     /// </summary>
     private bool ShouldStretchFlexColumnItemAcrossLine(CssBox child, double lineCrossSize)
     {
@@ -2004,7 +2005,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return false;
 
         double outerWidth = child.Size.Width + child.ActualMarginLeft + child.ActualMarginRight;
-        return lineCrossSize - outerWidth > 0.5;
+        return Math.Abs(lineCrossSize - outerWidth) > 0.5;
     }
 
     /// <summary>
@@ -2508,9 +2509,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <remarks>
     /// These are the conditions that pass stretches an item on, asked as soon as the item has its
     /// shrink-to-fit width: it resolves to <c>stretch</c>, its width is <c>auto</c>, neither side
-    /// margin is <c>auto</c>, and its margin box is narrower than this container's content box by
-    /// more than half a pixel. The two have to agree: an item this answers yes for has its own
-    /// column passes left to that layout.
+    /// margin is <c>auto</c>, and its margin box is narrower than this container's content box, or
+    /// wider for what it holds, by more than half a pixel. The two have to agree: an item this
+    /// answers yes for has its own column passes left to that layout.
     /// </remarks>
     internal bool WillStretchColumnItem(CssBox item)
     {
@@ -2528,7 +2529,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             - ActualPaddingLeft - ActualPaddingRight);
 
         return contentWidth > 0
-            && contentWidth - (item.Size.Width + item.ActualMarginLeft + item.ActualMarginRight) > 0.5;
+            && Math.Abs(contentWidth - (item.Size.Width + item.ActualMarginLeft + item.ActualMarginRight)) > 0.5;
     }
 
     /// <summary>
