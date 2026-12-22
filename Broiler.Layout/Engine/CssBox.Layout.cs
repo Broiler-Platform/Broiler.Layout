@@ -169,7 +169,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (!string.IsNullOrEmpty(Height) && Height != CssConstants.Auto && previous != null && CssLayoutEngine.BrEndsLineOf(previous))
             Height = CssConstants.Auto;
         else if (Height == ParserEmptyLineHeight && ActualLineHeight > 0)
-            Height = ActualLineHeight.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + "px";
+        {
+            // Without the zoom the line height has: a height is zoomed when it is resolved.
+            Height = (ActualLineHeight / EffectiveZoom).ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + "px";
+        }
     }
 
     protected virtual void PerformLayoutImp(ILayoutEnvironment g)

@@ -93,6 +93,25 @@ public sealed class BrOnOnePassLinesTests
     }
 
     /// <summary>
+    /// In a box with <c>zoom: 2</c>, the empty line at its start has that zoom once: "World" is 80px
+    /// down. It was 160px down.
+    /// </summary>
+    [Theory]
+    [InlineData("inline-block")]
+    [InlineData("flex")]
+    public void The_Empty_Line_Is_Zoomed_Once(string kind)
+    {
+        NativeZoom.Enabled = true;
+        try
+        {
+            var tree = Lay(kind, null, ".95em", zoom: "2");
+
+            Assert.Equal(80, tree.Top(tree.After), 1);
+        }
+        finally { NativeZoom.Enabled = false; }
+    }
+
+    /// <summary>
     /// Laid out a second time, the <c>&lt;br&gt;</c> after the span still ends its line: "World"
     /// is 16px down.
     /// </summary>
@@ -133,9 +152,9 @@ public sealed class BrOnOnePassLinesTests
     /// holding what <paramref name="before"/> names (a span holding "Hello", an inline-block holding
     /// "Hi", the text "Hello", or nothing), then <paramref name="brs"/> <c>&lt;br&gt;</c> blocks, the
     /// first with a height of <paramref name="brHeight"/> and any other with <c>.95em</c>, as after
-    /// a <c>&lt;br&gt;</c>, and then "World".
+    /// a <c>&lt;br&gt;</c>, and then "World". The box holding them has a <paramref name="zoom"/>.
     /// </summary>
-    private static Tree Lay(string kind, string? before, string brHeight, int brs = 1)
+    private static Tree Lay(string kind, string? before, string brHeight, int brs = 1, string zoom = "normal")
     {
         var root = new CssBox(null, new HtmlTag("div", false, null), BaseUrl)
         {
@@ -151,6 +170,7 @@ public sealed class BrOnOnePassLinesTests
         CssBox box = kind == "inline-block"
             ? new CssBox(block, new HtmlTag("div", false, null), BaseUrl) { Display = CssConstants.InlineBlock }
             : new CssBox(new CssBox(block, new HtmlTag("div", false, null), BaseUrl) { Display = kind }, new HtmlTag("div", false, null), BaseUrl) { Display = "block" };
+        box.Zoom = zoom;
 
         switch (before)
         {

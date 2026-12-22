@@ -78,8 +78,8 @@ public sealed class ZoomLineHeightAndCalcTests
     public void UnitlessLineHeight_IsNotReScaled_ByZoomHelper()
     {
         // A unitless line-height rides the font size (16 in the fake environment, which does not itself
-        // scale the font), so ApplyZoomToLineHeight must leave it alone: flag-on == flag-off. If the helper
-        // wrongly treated unitless as an absolute length it would multiply by EffectiveZoom (double-count).
+        // scale the font), so the zoom of the line height must leave it alone: flag-on == flag-off. Taken for
+        // an absolute length, it would be multiplied by EffectiveZoom (double-count).
         var on = LineHeightBox("1.5", "2");
         double flagOnValue = 0;
         WithNativeZoom(() => flagOnValue = on.ActualLineHeight);

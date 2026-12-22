@@ -136,6 +136,67 @@ public sealed class ZoomLengthTests
         });
     }
 
+    [Theory(Timeout = 600000)]
+    [InlineData("calc(1em + 4px)", 40)]  // (16 + 4) × 2
+    [InlineData("max(1em, 30px)", 60)]   // 30 × 2, not the 32px of the zoomed font
+    [InlineData("1.5rem", 48)]           // 24 × 2
+    [InlineData("1rlh", 60)]             // the 30px of the root × 2
+    [InlineData("calc(1rlh + 4px)", 68)] // (30 + 4) × 2
+    [InlineData("1.5lh", 72)]            // 1.5 × the 24px of the parent × 2
+    [InlineData("calc(1lh + 4px)", 56)]  // (24 + 4) × 2
+    // Right before, too.
+    [InlineData("20px", 40)]
+    [InlineData("1.5", 48)]
+    [InlineData("150%", 48)]
+    public void LineHeight_Scales_Each_Term_Once(string lineHeight, double expected)
+    {
+        var root = Root();
+        root.LineHeight = "30px";
+        Box(root); // the root has no tag, so an only child would count as the root element
+        var parent = Box(root);
+        parent.LineHeight = "24px";
+        var box = Box(parent, "2");
+        box.LineHeight = lineHeight;
+
+        WithNativeZoom(() =>
+        {
+            Assert.Equal(expected, box.ActualLineHeight, 3);
+
+            // What it goes by is looked up on the way, and stays cached.
+            Assert.Equal(32, box.GetEmHeight(), 3);
+            Assert.Equal(24, parent.ActualLineHeight, 3);
+            Assert.Equal(30, root.ActualLineHeight, 3);
+        });
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("1rlh", 180)]             // 30 × 2 × 1.5 × 2
+    [InlineData("calc(1rlh + 4px)", 204)] // (30 + 4) × 6
+    [InlineData("1.5lh", 216)]            // 1.5 × 24 × 6
+    [InlineData("1.5rem", 144)]           // 24 × 6
+    public void LineHeight_Scales_Once_By_Each_Zoom_From_The_Root_Down(string lineHeight, double expected)
+    {
+        // The line height of the root has the root's zoom, and that of the parent both of theirs.
+        var root = Root();
+        root.Zoom = "2";
+        root.LineHeight = "30px";
+        Box(root);
+        var parent = Box(root, "1.5");
+        parent.LineHeight = "24px";
+        var box = Box(parent, "2");
+        box.LineHeight = lineHeight;
+        box.PaddingLeft = "1rlh";
+        box.PaddingRight = "calc(1rlh + 4px)";
+
+        WithNativeZoom(() =>
+        {
+            Assert.Equal(expected, box.ActualLineHeight, 3);
+            Assert.Equal(180, box.ActualPaddingLeft, 3);
+            Assert.Equal(204, box.ActualPaddingRight, 3);
+            Assert.Equal(60, root.ActualLineHeight, 3);
+        });
+    }
+
     [Fact(Timeout = 600000)]
     public void OutlineWidth_And_Offset_Scale_By_EffectiveZoom()
     {
