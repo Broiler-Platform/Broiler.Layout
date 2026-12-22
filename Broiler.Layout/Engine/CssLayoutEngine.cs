@@ -1198,6 +1198,7 @@ internal static class CssLayoutEngine
     /// The space after "aa" and the one that starts the text of a <c>&lt;b&gt;</c> after it are one, also where a
     /// float, a positioned box or an empty inline box lies between the two. Both were laid out, so "aa",
     /// a float and "bb" with a space on either side of it stood two spaces apart.
+    /// <see cref="MaxContentLines.AddSpace"/> measures them the same way.
     /// </remarks>
     private static bool TakesCollapsibleSpace(CssLineBox line) => line.ContentCount > 0 && line.TrailingSpace == 0;
 
