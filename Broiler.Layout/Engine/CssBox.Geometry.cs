@@ -208,10 +208,23 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 line.Baseline = baseline + amount;
         }
 
+        if (InlineStaticPosition is { } staticPosition)
+            InlineStaticPosition = new PointF(staticPosition.X, (float)(staticPosition.Y + amount));
+
         Location = new PointF(Location.X, (float)(Location.Y + amount));
     }
 
-    internal void OffsetLeft(double amount)
+    internal void OffsetLeft(double amount) => OffsetLeft(amount, movedInFlow: null);
+
+    /// <summary>
+    /// Moves this box along by <paramref name="amount"/> in its parent's flow, as a flex container
+    /// moves an item to its place, with what it holds -- except an absolutely positioned box that its
+    /// own <c>left</c> or <c>right</c> places against a containing block outside this one, which stays
+    /// where that block put it (CSS2.1 §10.3.7). The counterpart of <see cref="OffsetTopInFlow"/>.
+    /// </summary>
+    internal void OffsetLeftInFlow(double amount) => OffsetLeft(amount, movedInFlow: this);
+
+    private void OffsetLeft(double amount, CssBox? movedInFlow)
     {
         List<CssLineBox> lines = [.. Rectangles.Keys];
 
@@ -228,11 +241,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             // CSS2.1 §9.6.1: position:fixed elements are positioned relative
             // to the viewport and must not be shifted by ancestor offsets.
-            if (b.Position != CssConstants.Fixed)
-                b.OffsetLeft(amount);
+            if (b.Position != CssConstants.Fixed && !(movedInFlow != null && b.IsPlacedHorizontallyOutside(movedInFlow)))
+                b.OffsetLeft(amount, movedInFlow);
         }
 
-        _listItemBox?.OffsetLeft(amount);
+        _listItemBox?.OffsetLeft(amount, movedInFlow);
+
+        // An out-of-flow box keeps where its line had it for a layout that comes after, once its
+        // containing block has a height, and that moves with the box: in the second item of a row,
+        // or any item of a right-to-left one, a box with only a `bottom` was laid out again where
+        // the item had been before the row placed it.
+        if (InlineStaticPosition is { } staticPosition)
+            InlineStaticPosition = new PointF((float)(staticPosition.X + amount), staticPosition.Y);
 
         Location = new PointF((float)(Location.X + amount), Location.Y);
     }

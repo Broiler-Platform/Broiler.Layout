@@ -208,10 +208,20 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// does not move (see <see cref="OffsetTopInFlow"/>). A box at its static position, with both
     /// <c>auto</c>, is where the flow puts it, and goes with it.
     /// </summary>
-    internal bool IsPlacedVerticallyOutside(CssBox moved)
+    internal bool IsPlacedVerticallyOutside(CssBox moved) => IsPlacedOutside(moved, Top, Bottom);
+
+    /// <summary>
+    /// Whether this is an absolutely positioned box that its own <c>left</c> or <c>right</c> places
+    /// against a containing block outside <paramref name="moved"/> (see
+    /// <see cref="OffsetLeftInFlow"/>), as <see cref="IsPlacedVerticallyOutside"/> asks of
+    /// <c>top</c> and <c>bottom</c>.
+    /// </summary>
+    internal bool IsPlacedHorizontallyOutside(CssBox moved) => IsPlacedOutside(moved, Left, Right);
+
+    private bool IsPlacedOutside(CssBox moved, string? startInset, string? endInset)
     {
         if (Position != CssConstants.Absolute
-            || (Top == null || Top == CssConstants.Auto) && (Bottom == null || Bottom == CssConstants.Auto))
+            || (startInset == null || startInset == CssConstants.Auto) && (endInset == null || endInset == CssConstants.Auto))
         {
             return false;
         }
