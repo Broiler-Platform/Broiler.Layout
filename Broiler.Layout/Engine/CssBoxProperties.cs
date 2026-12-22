@@ -2983,69 +2983,65 @@ internal abstract partial class CssBoxProperties
         length is not null
         && (length.Contains('(') || length.AsSpan().TrimEnd().EndsWith("lh", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// The used value of a <c>line-height</c> other than <c>normal</c>. The parser zooms the terms in absolute
+    /// units, <c>rem</c> and <c>rlh</c> by <see cref="EffectiveZoom"/>, alone and in a calculation. A number, a
+    /// percentage and the terms in <c>em</c>, <c>ex</c>, <c>ch</c> and <c>ic</c> go by the font, which has that
+    /// zoom already. Those in viewport units have none, as in other lengths.
+    /// </summary>
     private double ParseLineHeightLength(string length, double hundredPercent)
     {
-        var parentLineHeight = GetParent()?.ActualLineHeight ?? GetNormalLineHeight();
-        double resolved = CssLengthParser.ParseLength(
-            length,
-            hundredPercent,
-            GetEmHeight(),
-            null,
-            false,
-            false,
-            parentLineHeight,
-            GetRootLineHeight());
-        return ApplyZoomToLineHeight(length, resolved);
+        // Before the zoom scope, as in ParseLengthWithLineHeight.
+        double zoom = EffectiveZoom;
+        double emHeight = GetEmHeight();
+        double rootLineHeight = GetRootLineHeight();
+
+        // In a line height, lh goes by the line height of the parent, which has the parent's zoom only.
+        double parentLineHeight = GetParent() is { } parent
+            ? parent.ActualLineHeight / parent.EffectiveZoom * zoom
+            : GetNormalLineHeight();
+
+        CssLengthParser.SetElementZoom(zoom, 1.0);
+        try
+        {
+            return CssLengthParser.ParseLength(
+                length, hundredPercent, emHeight, null, false, false,
+                parentLineHeight, rootLineHeight);
+        }
+        finally { CssLengthParser.SetElementZoom(1.0, 1.0); }
     }
 
     /// <summary>
-    /// Native <c>zoom</c> for an explicit <c>line-height</c> used value (increment-2 companion). Only an
-    /// <em>absolute</em>-length line-height (<c>px</c>/<c>pt</c>/<c>cm</c>/<c>mm</c>/<c>in</c>/<c>pc</c>/<c>q</c>)
-    /// scales by <see cref="EffectiveZoom"/> — matching the serialization bake, which multiplied
-    /// <c>line-height</c> by the used zoom. A unitless number, a <c>%</c>, or a font-relative
-    /// (<c>em</c>/<c>ex</c>/<c>ch</c>/<c>rem</c>) line-height already rides the zoomed font (its basis is the
-    /// already-<see cref="EffectiveZoom"/>-scaled font size or root font size), so re-scaling it would
-    /// double-count. Inert unless <see cref="NativeZoom"/> is enabled and the box is zoomed — flag-off it is
-    /// byte-identical.
+    /// The line height of the root element, which lengths in <c>rlh</c> go by, without the root's zoom: such a
+    /// length is zoomed like an absolute one, and the <see cref="EffectiveZoom"/> of its box has the root's in it.
     /// </summary>
-    private double ApplyZoomToLineHeight(string length, double resolved)
-    {
-        if (!NativeZoom.Enabled || EffectiveZoom == 1.0)
-            return resolved;
-        var t = length?.Trim();
-        if (string.IsNullOrEmpty(t) || t == "0" || t.Equals("normal", StringComparison.OrdinalIgnoreCase))
-            return resolved;
-        if (t.Contains('('))
-            return resolved; // calc()/math — mixed units ride their own bases; not scaled here
-        var lower = t.ToLowerInvariant();
-        if (lower.EndsWith("px") || lower.EndsWith("pt") || lower.EndsWith("cm") || lower.EndsWith("mm")
-            || lower.EndsWith("in") || lower.EndsWith("pc") || lower.EndsWith('q'))
-            return resolved * EffectiveZoom; // absolute physical length — scales like every other used length
-        return resolved; // unitless / % / em / rem / viewport — already carried by the zoomed font basis
-    }
-
     private double GetRootLineHeight()
     {
         var root = GetEffectiveRootBoxProperties();
+        double zoom = root.EffectiveZoom;
 
         if (!ReferenceEquals(root, this))
-            return root.ActualLineHeight;
+            return root.ActualLineHeight / zoom;
 
         if (!double.IsNaN(_actualLineHeight))
-            return _actualLineHeight;
+            return _actualLineHeight / zoom;
+
+        double normalLineHeight = GetNormalLineHeight() / zoom;
 
         if (LineHeight == "normal" || string.IsNullOrEmpty(LineHeight))
-            return GetNormalLineHeight();
+            return normalLineHeight;
+
+        double emHeight = GetEmHeight() / zoom;
 
         return CssLengthParser.ParseLength(
             LineHeight,
-            GetEmHeight(),
-            GetEmHeight(),
+            emHeight,
+            emHeight,
             null,
             false,
             false,
-            GetNormalLineHeight(),
-            GetNormalLineHeight());
+            normalLineHeight,
+            normalLineHeight);
     }
 
     private double GetNormalLineHeight()

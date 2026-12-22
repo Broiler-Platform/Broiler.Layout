@@ -72,6 +72,27 @@ public sealed class BrEmptyLineHeightTests
     }
 
     /// <summary>
+    /// In a block with <c>zoom: 2</c>, the empty line has that zoom once, as the lines beside it do. It
+    /// was 120px tall: the line height, 60px with the zoom, became the height of the
+    /// <c>&lt;br&gt;</c>, and a height is zoomed as well.
+    /// </summary>
+    [Theory]
+    [InlineData("30px", 60)]
+    [InlineData("1.5rem", 48)]
+    public void The_Empty_Line_Is_Zoomed_Once(string lineHeight, double expected)
+    {
+        NativeZoom.Enabled = true;
+        try
+        {
+            var (_, brs) = Lay("start", br: 1, lineHeight, zoom: "2");
+
+            Assert.Equal(expected, brs[0].ActualLineHeight, 1);
+            Assert.Equal(expected, brs[0].Size.Height, 1);
+        }
+        finally { NativeZoom.Enabled = false; }
+    }
+
+    /// <summary>
     /// Controls, which pass before and after: a <c>&lt;br&gt;</c> after a link holding a word ends
     /// its line, 0px tall, and one given a height of 40px of its own keeps it.
     /// </summary>
@@ -96,9 +117,11 @@ public sealed class BrEmptyLineHeightTests
     /// (a <c>&lt;div&gt;</c> with a word, an anonymous block with an empty bold element or with a
     /// link holding a word, or nothing at the start); <paramref name="br"/> <c>&lt;br&gt;</c>
     /// blocks with a height of <paramref name="brHeight"/> and a line height of
-    /// <paramref name="lineHeight"/>; and an anonymous block with a word.
+    /// <paramref name="lineHeight"/>; and an anonymous block with a word. The 320px block has a
+    /// <paramref name="zoom"/>.
     /// </summary>
-    private static (CssBox Block, CssBox[] Brs) Lay(string before, int br, string? lineHeight = "30px", string brHeight = ".95em")
+    private static (CssBox Block, CssBox[] Brs) Lay(string before, int br, string? lineHeight = "30px", string brHeight = ".95em",
+        string zoom = "normal")
     {
         var root = new CssBox(null, new HtmlTag("div", false, null), BaseUrl)
         {
@@ -109,7 +132,7 @@ public sealed class BrEmptyLineHeightTests
         };
 
         var body = new CssBox(root, new HtmlTag("div", false, null), BaseUrl) { Display = "block" };
-        var block = new CssBox(body, new HtmlTag("div", false, null), BaseUrl) { Display = "block", Width = "320px" };
+        var block = new CssBox(body, new HtmlTag("div", false, null), BaseUrl) { Display = "block", Width = "320px", Zoom = zoom };
 
         switch (before)
         {
