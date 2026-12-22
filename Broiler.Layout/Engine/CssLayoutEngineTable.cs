@@ -49,104 +49,6 @@ internal sealed class CssLayoutEngineTable
 
     private CssLayoutEngineTable(CssBox tableBox) => _tableBox = tableBox;
 
-    /// <summary>
-    /// The border spacing <paramref name="box"/> has in it, which the width of its content is measured
-    /// with (CSS 2.1 §17.6.1): a table on both sides of its columns, and a row between its cells.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// A cell spanning columns covers what lies between them, so each row has what its own cells need.
-    /// Chromium measures a table without cells with the spacing on both sides as well.
-    /// </para>
-    /// <para>
-    /// The table had it all, for as many cells as its longest row has, and looked for the rows of a row
-    /// group among its own children. So it found none in a table with a <c>&lt;tbody&gt;</c>, as every one
-    /// in HTML has: with the default <c>border-spacing: 2px</c>, a cell, a float or an inline-block around
-    /// a table of five columns was 10px too narrow, and the table ran over its edge.
-    /// </para>
-    /// </remarks>
-    internal static double GetSpacingInside(CssBox box)
-    {
-        if (box.Display is CssConstants.Table or CssConstants.InlineTable)
-            return (2 + CountGaps(box)) * GetHorizontalSpacing(box);
-
-        if (box.Display != CssConstants.TableRow && !IsRowGroup(box.Display))
-            return 0;
-
-        CssBox? table = box.ParentBox;
-        if (table != null && IsRowGroup(table.Display))
-            table = table.ParentBox;
-
-        return table is { Display: CssConstants.Table or CssConstants.InlineTable }
-            ? CountGaps(box) * GetHorizontalSpacing(table)
-            : 0;
-    }
-
-    /// <summary>
-    /// The gaps between the cells right in <paramref name="parent"/>: a row, or a table or a row group
-    /// that has cells and no rows yet.
-    /// </summary>
-    /// <remarks>
-    /// What is in no cell counts as in the anonymous ones that <see cref="AssignBoxKinds"/> makes: one for
-    /// each box that is in no row either, and one for those next to each other in a row, displayed or not.
-    /// Measured otherwise, a box around the table would not fit it until both are laid out again.
-    /// </remarks>
-    private static int CountGaps(CssBox parent)
-    {
-        bool isRow = parent.Display == CssConstants.TableRow;
-        bool afterCell = true;
-        int cells = 0;
-
-        foreach (CssBox box in parent.Boxes)
-        {
-            if (isRow)
-            {
-                // The room a cell spanning rows takes in the rows below is only there after a layout.
-                if (box is CssSpacingBox)
-                    continue;
-
-                bool isCell = box.Display == CssConstants.TableCell;
-
-                if (isCell || afterCell)
-                    cells++;
-
-                afterCell = isCell;
-            }
-            else if (box.Display == CssConstants.TableRow || IsRowGroup(box.Display))
-            {
-                return 0;
-            }
-            else if (!IsProperTableChild(box.Display))
-            {
-                cells++;
-            }
-        }
-
-        return Math.Max(cells - 1, 0);
-    }
-
-    private static bool IsRowGroup(string display) =>
-        display is CssConstants.TableRowGroup or CssConstants.TableHeaderGroup or CssConstants.TableFooterGroup;
-
-    /// <summary>
-    /// Resolves the collapsed borders of a table in the collapsing border model that has not been
-    /// laid out yet, so that its intrinsic widths count the halves of the borders its cells and it
-    /// take (see <see cref="ResolveCollapsedBorders"/>), not their own borders whole.
-    /// </summary>
-    internal static void EnsureCollapsedBorders(CssBox tableBox)
-    {
-        if (tableBox.CollapsedBorders != null
-            || !string.Equals(tableBox.BorderCollapse, CssConstants.Collapse, StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
-        var table = new CssLayoutEngineTable(tableBox);
-        table.AssignBoxKinds(tableBox.BaseUrl);
-        table.InsertEmptyBoxes(tableBox.BaseUrl);
-        table.ResolveCollapsedBorders();
-    }
-
     public static void PerformLayout(ILayoutEnvironment g, CssBox tableBox, Uri baseUrl)
     {
         ArgumentNullException.ThrowIfNull(g);
@@ -165,27 +67,39 @@ internal sealed class CssLayoutEngineTable
         }
     }
 
+    /// <summary>
+    /// The min- and max-content widths of <paramref name="tableBox"/>, whose width is <c>auto</c>, from
+    /// border edge to border edge: what its columns take together, with the spacing around them, and no
+    /// less than what its captions need. Chromium makes room for the spacing on both sides of a table
+    /// without columns too, though that has none when it is laid out.
+    /// </summary>
+    internal static void MeasureContentWidths(CssBox tableBox, out double min, out double max)
+    {
+        var table = new CssLayoutEngineTable(tableBox);
+        table.PrepareBoxes(tableBox.BaseUrl);
+        table.CalculateCountAndWidth();
+
+        double[] mins = table.GetColumnMinWidths();
+        min = mins.Sum();
+        max = table._columnMaxWidths.Sum();
+
+        double edges = tableBox.ActualBorderLeftWidth + tableBox.ActualBorderRightWidth
+            + tableBox.ActualPaddingLeft + tableBox.ActualPaddingRight
+            + table.GetHorizontalSpacing() * (Math.Max(mins.Length, 1) + 1);
+        min += edges;
+        max += edges;
+
+        foreach (var caption in table._captions)
+        {
+            min = Math.Max(min, GetCaptionMinContribution(caption));
+            max = Math.Max(max, min);
+        }
+    }
 
     private void Layout(ILayoutEnvironment g, Uri baseUrl)
     {
         MeasureWords(_tableBox, g);
-
-        // get the table boxes into the proper fields
-        AssignBoxKinds(baseUrl);
-
-        // Insert EmptyBoxes for vertical cell spanning.
-        InsertEmptyBoxes(baseUrl);
-
-        // CSS2.1 §17.6.2.1: resolve conflicting borders at each shared cell edge
-        // before sizing, so the used (winning) border widths drive cell layout.
-        ResolveCollapsedBorders();
-
-        // CSS 2.1 §17.6.2: in the collapsing border model a table has no padding. In the separated
-        // model it has, between its border and the spacing around its cells, and its `width` counts
-        // it as it counts the border. The padding was dropped in both: `padding: 10px` around an x
-        // left the table 8px wide and the x at its corner, where browsers make it 28px wide.
-        if (_tableBox.BorderCollapse == CssConstants.Collapse)
-            _tableBox.PaddingLeft = _tableBox.PaddingTop = _tableBox.PaddingRight = _tableBox.PaddingBottom = "0";
+        PrepareBoxes(baseUrl);
 
         // Determine Row and Column Count, and ColumnWidths
         var availCellSpace = CalculateCountAndWidth();
@@ -211,6 +125,27 @@ internal sealed class CssLayoutEngineTable
 
         //Actually layout cells!
         LayoutCells(g);
+    }
+
+    /// <summary>Puts the boxes of the table where they belong, with the borders and padding they have in it.</summary>
+    private void PrepareBoxes(Uri baseUrl)
+    {
+        // get the table boxes into the proper fields
+        AssignBoxKinds(baseUrl);
+
+        // Insert EmptyBoxes for vertical cell spanning.
+        InsertEmptyBoxes(baseUrl);
+
+        // CSS2.1 §17.6.2.1: resolve conflicting borders at each shared cell edge
+        // before sizing, so the used (winning) border widths drive cell layout.
+        ResolveCollapsedBorders();
+
+        // CSS 2.1 §17.6.2: in the collapsing border model a table has no padding. In the separated
+        // model it has, between its border and the spacing around its cells, and its `width` counts
+        // it as it counts the border. The padding was dropped in both: `padding: 10px` around an x
+        // left the table 8px wide and the x at its corner, where browsers make it 28px wide.
+        if (_tableBox.BorderCollapse == CssConstants.Collapse)
+            _tableBox.PaddingLeft = _tableBox.PaddingTop = _tableBox.PaddingRight = _tableBox.PaddingBottom = "0";
     }
 
     private void AssignBoxKinds(Uri baseUrl)
@@ -1003,7 +938,7 @@ internal sealed class CssLayoutEngineTable
         double horizontalSpacing = _columnCount > 0 ? GetHorizontalSpacing() : 0;
         double verticalSpacing = _columnCount > 0 ? GetVerticalSpacing() : 0;
 
-        double startx = Math.Max(_tableBox.ClientLeft + horizontalSpacing, 0);
+        double startx = _tableBox.ClientLeft + horizontalSpacing;
         double starty = Math.Max(_tableBox.ClientTop + topCaptionHeight + verticalSpacing, 0);
         double cury = starty;
         double maxRight = startx;
@@ -1871,9 +1806,13 @@ internal sealed class CssLayoutEngineTable
             // narrowed to it. The algorithm took its container's whole width: beside a 100px float
             // in 1024px, a table with an auto width and a long line of text came out 1024px wide
             // and ran 100px past the edge, where browsers make it 924px wide and wrap the text.
+            //
+            // That space is without the table's side margins. Where no float is beside it, they come
+            // off its container's width (CSS 2.1 §17.5.2, §10.3.3): in 100px, a table of long text with
+            // `margin-left: 20px` was 100px wide, and ran out of its container by its margin.
             return _tableBox.WidthBesideFloats is double space
                 ? Math.Min(TableParent.AvailableWidth, space)
-                : TableParent.AvailableWidth;
+                : TableParent.AvailableWidth - _tableBox.ActualMarginLeft - _tableBox.ActualMarginRight;
         }
     }
 
@@ -2024,15 +1963,15 @@ internal sealed class CssLayoutEngineTable
     /// </summary>
     /// <remarks>
     /// The minimum is the min-content width, which <see cref="CssBox.GetMinMaxWidth"/> measures with
-    /// the widths of the blocks in the cell, or its longest word where that is wider.
-    /// <see cref="CssBox.GetMinimumWidth"/> is the longest word alone, so a block with a width of
-    /// its own counted for nothing on its own: a table with <c>width: 100px</c> stayed 100px wide
-    /// around a 400px block in a cell, and the block ran out of it.
+    /// the widths and the margins of the blocks in the cell. <see cref="CssBox.GetMinimumWidth"/> is
+    /// the longest word alone. Taken for the minimum, a table with <c>width: 100px</c> stayed 100px
+    /// wide around a 400px block in a cell, and the block ran out of it; and where that was wider, a
+    /// cell did not get narrower with a negative margin in it.
     /// </remarks>
     private static void MeasureCell(CssBox cell, out double min, out double max)
     {
         cell.GetMinMaxWidth(out double minContentWidth, out double maxContentWidth);
-        min = Math.Max(cell.GetMinimumWidth(), double.IsNaN(minContentWidth) ? 0 : minContentWidth);
+        min = double.IsNaN(minContentWidth) ? 0 : minContentWidth;
         max = Math.Max(min, double.IsNaN(maxContentWidth) ? 0 : maxContentWidth);
     }
 

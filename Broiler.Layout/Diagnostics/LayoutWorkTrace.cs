@@ -55,8 +55,8 @@ public static class LayoutWorkTrace
     {
         /// <summary>
         /// Min/max-content measurement — <c>GetMinimumWidth</c>, <c>GetMinMaxWidth</c>,
-        /// <c>GetContentMinMaxWidth</c> and <c>ComputeShrinkToFitWidth</c>, each of which walks a
-        /// subtree. This is the operation item #13's first shape ("parallel intrinsic sizing") names.
+        /// and <c>GetContentMinMaxWidth</c>, each of which walks a subtree. This is the operation item
+        /// #13's first shape ("parallel intrinsic sizing") names.
         /// </summary>
         public const string Intrinsic = "intrinsic sizing";
 
@@ -79,13 +79,12 @@ public static class LayoutWorkTrace
         /// <summary>Boxes entered by <c>PerformLayoutImp</c> during the pass.</summary>
         public const string BoxesLaidOut = "boxes laid out";
 
-        /// <summary>Top-level entries into one of the four intrinsic-sizing routines.</summary>
+        /// <summary>Top-level entries into one of the three intrinsic-sizing routines.</summary>
         public const string IntrinsicCalls = "intrinsic calls";
 
         /// <summary>
         /// Boxes visited by the recursive helpers those calls run
-        /// (<c>GetMinimumWidth_LongestWord</c>, <c>GetMinMaxSumWords</c>, and
-        /// <c>ComputeShrinkToFitWidth</c>'s child loop). Against
+        /// (<c>GetMinimumWidth_LongestWord</c> and <c>MeasureIntrinsicWidths</c>). Against
         /// <see cref="BoxesLaidOut"/> this is the ratio that says whether intrinsic sizing is
         /// linear in the tree or quadratic in it.
         /// </summary>

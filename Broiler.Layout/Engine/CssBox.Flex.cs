@@ -891,7 +891,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (!isMinContent && !isMaxContent && !isFitContent)
             return false;
 
-        child.GetMinMaxWidth(out double minContent, out double maxContent);
+        // Whatever its own width is, which may be the one that this is to keep it from.
+        child.GetContentMinMaxWidth(out double minContent, out double maxContent);
 
         if (double.IsNaN(minContent) || minContent < 0)
             minContent = 0;

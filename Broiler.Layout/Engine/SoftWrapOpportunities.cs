@@ -61,7 +61,7 @@ internal static class SoftWrapOpportunities
     }
 
     /// <summary>Whether a line may break before <paramref name="word"/>, whatever precedes it.</summary>
-    private static bool Before(CssRect word)
+    internal static bool Before(CssRect word)
     {
         if (word.HasSpaceBefore || word.IsImage || word.IsLineBreak)
             return true;
@@ -152,7 +152,7 @@ internal static class SoftWrapOpportunities
     /// together, past the side of a 40px block, where browsers put "[1]" on the next line.
     /// </para>
     /// </remarks>
-    private static bool Between(CssRect previous, CssRect next)
+    internal static bool Between(CssRect previous, CssRect next)
     {
         var before = previous.Text;
         var after = next.Text;
@@ -311,10 +311,9 @@ internal static class SoftWrapOpportunities
     /// </summary>
     /// <remarks>
     /// The flow measures a box's words as it reaches the box, so the walk measures those of the
-    /// boxes after it with <paramref name="g"/>. Without it, as when measuring intrinsic widths, the
-    /// words are taken to be measured already.
+    /// boxes after it with <paramref name="g"/>.
     /// </remarks>
-    internal static double RunAfterLastWord(ILayoutEnvironment? g, CssBox box, double limit)
+    internal static double RunAfterLastWord(ILayoutEnvironment g, CssBox box, double limit)
     {
         double width = 0;
         var previous = box.Words[^1];
@@ -337,79 +336,11 @@ internal static class SoftWrapOpportunities
     }
 
     /// <summary>
-    /// The border and padding of <paramref name="box"/> and of each inline box around it that
-    /// <see cref="RunAfterLastWord"/> walks out of: on their right sides, and on their left sides
-    /// where a run from the box's last word does not start next to them: on all of them with
-    /// <paramref name="left"/>, and otherwise on those around a box with content before it.
-    /// </summary>
-    /// <remarks>
-    /// A run from a box's only word starts next to the left edge of each box around it only as long
-    /// as that box is the first content of the box around it. A span with 30px of left padding
-    /// holding "aaa ", an i holding "bbb", then "ccc", had its padding counted before "bbbccc" as
-    /// well as before "aaa": a float holding it came out 80.7px wide, where browsers make it 56.7px.
-    /// A float, a box that is not displayed and white space that collapses are no content there:
-    /// taken for some, a display:none span before the i dropped the padding, and the float came out
-    /// 56.7px wide, where browsers make it 80.7px.
-    /// </remarks>
-    internal static double InlinePathEdges(CssBox box, bool left)
-    {
-        double edges = 0;
-
-        for (var node = box; SharesLines(node) && node.ParentBox is { } parent; node = parent)
-        {
-            edges += node.ActualBorderRightWidth + node.ActualPaddingRight;
-
-            if (left)
-                edges += node.ActualBorderLeftWidth + node.ActualPaddingLeft;
-
-            if (MakesOpportunity(node))
-                break;
-
-            left = left || HasContentBefore(parent, node);
-        }
-
-        return edges;
-    }
-
-    /// <summary>Whether in-flow content comes before <paramref name="node"/> in <paramref name="parent"/>.</summary>
-    private static bool HasContentBefore(CssBox parent, CssBox node)
-    {
-        for (int i = IndexIn(parent, node) - 1; i >= 0; i--)
-        {
-            if (IsContent(parent.Boxes[i]))
-                return true;
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// Whether <paramref name="box"/> is or holds content on the line: not a box out of the flow or
-    /// not displayed, nor white space that collapses.
-    /// </summary>
-    private static bool IsContent(CssBox box)
-    {
-        if (IsPositioned(box) || box.Display == CssConstants.None || box.Float != CssConstants.None)
-            return false;
-
-        if (MakesOpportunity(box) || box.Words.Count > 0)
-            return true;
-
-        foreach (var child in box.Boxes)
-        {
-            if (IsContent(child))
-                return true;
-        }
-
-        return false;
-    }
-
-    /// <summary>
     /// Adds to <paramref name="width"/> how far <paramref name="box"/>'s content reaches before a
     /// line may break in it, and says whether one may: false when the run goes on past its end.
     /// <paramref name="previous"/> is the last word of the run so far, and becomes the box's.
     /// </summary>
-    private static bool RunInto(ILayoutEnvironment? g, CssBox box, ref double width, double limit, ref CssRect previous)
+    private static bool RunInto(ILayoutEnvironment g, CssBox box, ref double width, double limit, ref CssRect previous)
     {
         if (IsPositioned(box))
             return false;
@@ -434,8 +365,7 @@ internal static class SoftWrapOpportunities
 
         if (box.Words.Count > 0)
         {
-            if (g != null)
-                box.MeasureWordsSize(g);
+            box.MeasureWordsSize(g);
 
             var first = box.Words[0];
             if (Before(first))
@@ -611,7 +541,7 @@ internal static class SoftWrapOpportunities
     /// Whether <paramref name="box"/> is an atomic inline in the flow: an inline-block or another box
     /// laid out whole on the line, a replaced element, or a <c>&lt;math&gt;</c> element.
     /// </summary>
-    private static bool IsAtomicInline(CssBox box) =>
+    internal static bool IsAtomicInline(CssBox box) =>
         box.Float == CssConstants.None
         && box.Position is not (CssConstants.Absolute or CssConstants.Fixed)
         && (CssBoxHelper.IsAtomicInlineLevel(box.Display)
@@ -646,7 +576,7 @@ internal static class SoftWrapOpportunities
         SharesLines(box) && box.Float == CssConstants.None && !MakesOpportunity(box);
 
     /// <summary>A text box that held only white space, collapsed to the space between its neighbours.</summary>
-    private static bool IsCollapsedSpace(CssBox box) =>
+    internal static bool IsCollapsedSpace(CssBox box) =>
         box.Boxes.Count == 0 && box.HtmlTag == null && !box.Text.IsEmpty && box.Text.Span.IsWhiteSpace();
 
     /// <summary>
@@ -672,7 +602,7 @@ internal static class SoftWrapOpportunities
     /// starts from where the last one found its box. <c>IndexOf</c> made a paragraph of thousands of
     /// elements with spaces between them take time that grows with the square of their number.
     /// </summary>
-    private static int IndexIn(CssBox parent, CssBox node)
+    internal static int IndexIn(CssBox parent, CssBox node)
     {
         var boxes = parent.Boxes;
         if (boxes.Count <= 8)

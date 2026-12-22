@@ -86,7 +86,7 @@ internal sealed class LayoutTestPage
                 continue;
             }
 
-            var tag = new HtmlTag(name, false, null);
+            var tag = new HtmlTag(name, false, source.Attribute("src") is { } src ? new Dictionary<string, string> { ["src"] = src.Value } : null);
             DomElement? element = null;
 
             if (source.Attribute("of")?.Value is { } broken)
@@ -99,11 +99,12 @@ internal sealed class LayoutTestPage
                 (source.Attribute("in")?.Value is { } around ? BrokenBox(around).Element : parentElement).AppendChild(element);
             }
 
-            var box = new CssBox(parent, tag, BaseUrl) { SourceElement = element };
+            var box = name == "img" ? new CssBoxImage(parent, tag, BaseUrl) : new CssBox(parent, tag, BaseUrl);
+            box.SourceElement = element;
             box.InheritStyle();
             box.Display = name switch
             {
-                "b" or "i" or "span" or "wbr" => CssConstants.Inline,
+                "b" or "i" or "span" or "wbr" or "img" or "option" => CssConstants.Inline,
                 "canvas" => CssConstants.InlineBlock,
                 "table" => CssConstants.Table,
                 "caption" => CssConstants.TableCaption,
@@ -117,6 +118,13 @@ internal sealed class LayoutTestPage
 
             if (source.Attribute("style") is { } style)
                 Style(box, style.Value);
+
+            // A block-level image is inline in the anonymous block that Broiler.HTML puts around it.
+            if (box is CssBoxImage image && box.Display == CssConstants.Block)
+            {
+                image.IsBlockLevel = true;
+                box.Display = CssConstants.Inline;
+            }
 
             if (source.Attribute("id") is { } id)
                 _boxes.Add(id.Value, box);
@@ -231,7 +239,7 @@ internal sealed class LayoutTestPage
         public int MarginTop => 0;
 
         public ImageIntrinsics GetImageIntrinsics(object imageHandle) => default;
-        public ILayoutImageLoader CreateImageLoader(Action<object?, RectangleF, bool> onComplete) => null!;
+        public ILayoutImageLoader CreateImageLoader(Action<object?, RectangleF, bool> onComplete) => new ImageLoader(onComplete);
         public bool AvoidAsyncImagesLoading => true;
         public bool AvoidImagesLateLoading => true;
 
@@ -249,5 +257,20 @@ internal sealed class LayoutTestPage
         public double UnderlineOffset => 0;
         public double LeftPadding => 0;
         public string? FontFeatures => null;
+    }
+
+    /// <summary>Every image that has an address is there, and the page says how large it is.</summary>
+    private sealed class ImageLoader(Action<object?, RectangleF, bool> onComplete) : ILayoutImageLoader
+    {
+        public object? Image { get; private set; }
+        public RectangleF Rectangle => RectangleF.Empty;
+
+        public void LoadImage(string src, IReadOnlyDictionary<string, string>? attributes, Uri baseUrl)
+        {
+            Image = string.IsNullOrEmpty(src) ? null : new object();
+            onComplete(Image, RectangleF.Empty, false);
+        }
+
+        public void Dispose() { }
     }
 }

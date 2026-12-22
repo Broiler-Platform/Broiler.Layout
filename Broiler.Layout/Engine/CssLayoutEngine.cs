@@ -1193,7 +1193,7 @@ internal static class CssLayoutEngine
     /// Whether the spaces in <paramref name="box"/>'s text collapse (CSS Text 3 §4.1.1): unless its
     /// <c>white-space</c> preserves them.
     /// </summary>
-    private static bool CollapsesSpaces(CssBox box) =>
+    internal static bool CollapsesSpaces(CssBox box) =>
         box.WhiteSpace != CssConstants.Pre && box.WhiteSpace != CssConstants.PreWrap
         && box.WhiteSpace != "break-spaces";
 
@@ -2092,7 +2092,7 @@ internal static class CssLayoutEngine
         {
             b.ResolveReplacedContentSize(intrinsic!.Value, containerWidth, out ibContentWidth, out replacedContentHeight);
         }
-        else if (b.Width != CssConstants.Auto && !string.IsNullOrEmpty(b.Width))
+        else if (b.Width != CssConstants.Auto && !string.IsNullOrEmpty(b.Width) && !CssBox.IsIntrinsicWidthKeyword(b.Width))
         {
             ibContentWidth = CssLengthParser.ParseLength(b.Width, containerWidth, b.GetEmHeight());
             if (b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase))
@@ -2105,7 +2105,8 @@ internal static class CssLayoutEngine
         }
         else
         {
-            // CSS 2.1 §10.3.9: auto-width inline-block uses shrink-to-fit.
+            // CSS 2.1 §10.3.9: auto-width inline-block uses shrink-to-fit, and so does one with `width:
+            // fit-content` (CSS Sizing 3 §5.1); the two widths of a `min-content` or `max-content` one are the same.
             // Measure descendant words for intrinsic width computation.
             MeasureDescendantWords(g, b);
             b.GetMinMaxWidth(out double prefMin, out double prefMax);
@@ -3402,7 +3403,7 @@ internal static class CssLayoutEngine
     /// the wrapper's, and is left alone.
     /// </para>
     /// </remarks>
-    private static CssBoxImage? BlockLevelImageOf(CssBox blockBox) =>
+    internal static CssBoxImage? BlockLevelImageOf(CssBox blockBox) =>
         blockBox.HtmlTag == null
         && blockBox.Display == CssConstants.Block
         && blockBox.Boxes.Count == 1
