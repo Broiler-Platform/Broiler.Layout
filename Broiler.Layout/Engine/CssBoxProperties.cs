@@ -2338,8 +2338,9 @@ internal abstract partial class CssBoxProperties
             string logical = isWidth ? InlineSize : BlockSize;
             if (HasExplicitSize(logical))
                 return logical;
-            string swappedPhysical = isWidth ? _height : _width;
-            return HasExplicitSize(swappedPhysical) ? swappedPhysical : explicitPhysicalValue;
+
+            // Also where that is auto: a box with a height alone is as wide as its lines need, not as wide as it is high.
+            return isWidth ? _height : _width;
         }
 
         if (HasExplicitSize(explicitPhysicalValue))
