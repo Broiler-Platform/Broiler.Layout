@@ -125,13 +125,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     private bool IsFlexItem() => ParentBox is { } parent && parent.IsFlexContainer() && IsInFlowFlexItem(this);
 
     /// <summary>
-    /// Whether this box's text runs from right to left, and with it its inline axis (CSS Writing
-    /// Modes 4 §2.1).
-    /// </summary>
-    private bool IsRightToLeft() =>
-        string.Equals(Direction?.Trim(), CssConstants.Rtl, StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
     /// CSS Flexbox §5.4 / CSS Display §3: reorders this container's children into <em>order-modified
     /// document order</em> — ascending <c>order</c>, document order preserved within an ordinal group.
     /// </summary>

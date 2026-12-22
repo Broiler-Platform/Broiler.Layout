@@ -154,17 +154,7 @@ internal partial class CssBox
     /// </summary>
     private double StretchInsets(bool isWidth)
     {
-        double left, top, width, height;
-
-        if (Position == CssConstants.Fixed)
-        {
-            var viewport = FixedPositioningViewport();
-            (left, top, width, height) = (viewport.X, viewport.Y, viewport.Width, viewport.Height);
-        }
-        else
-        {
-            GetAbsoluteContainingBlockPaddingBox(FindPositionedContainingBlock(), out left, out top, out width, out height);
-        }
+        GetPositioningArea(out double left, out double top, out double width, out double height);
 
         string? start = isWidth ? Left : Top;
         string? end = isWidth ? Right : Bottom;
@@ -175,12 +165,24 @@ internal partial class CssBox
         if (hasStart || hasEnd)
             return (hasStart ? ParseUsedLength(start, size) : 0) + (hasEnd ? ParseUsedLength(end, size) : 0);
 
+        if (_isOutOfTurnedFlow)
+        {
+            var position = StaticPositionInFlow;
+
+            return isWidth
+                ? position.FromRight ? left + width - position.X : position.X - left
+                : position.FromBottom ? top + height - position.Y : position.Y - top;
+        }
+
         // As ComputeStaticAndFloatPosition finds it: the width is asked before the box is placed there,
         // and the height after.
         if (isWidth)
         {
-            return InlineStaticPosition is { } inline
-                ? inline.X - left
+            if (InlineStaticPosition is { } inline)
+                return inline.FromRight ? left + width - inline.X : inline.X - left;
+
+            return StaticRightEdge() is { } right
+                ? left + width - right
                 : ContainingBlock.Location.X + ContainingBlock.ActualBorderLeftWidth + ContainingBlock.ActualPaddingLeft - left;
         }
 

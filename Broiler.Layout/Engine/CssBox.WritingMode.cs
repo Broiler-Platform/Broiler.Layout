@@ -47,7 +47,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// their horizontal size (no glyph rotation yet — Stage 2), so this is
     /// positionally correct for square fonts and an approximation otherwise.
     /// </summary>
-    internal void ApplyVerticalWritingModeFlow()
+    internal void ApplyVerticalWritingModeFlow(ILayoutEnvironment g)
     {
         // Capture the root's logical origin and block extent (its logical
         // height) before any coordinate is rewritten.  For vertical-rl the
@@ -126,8 +126,21 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             blockOffset = desiredRootRight - currentRootRight;
         }
 
+        var outOfFlow = FindBoxesOutOfFlow();
+
         TransformVerticalSubtree(this, rootX, rootY, logicalBlockExtent, mirror, blockOffset,
             sidewaysLr, logicalInlineExtent, isRoot: true);
+
+        LayOutBoxesOutOfTurnedFlow(g, outOfFlow, position =>
+        {
+            double along = position.X - rootX, across = position.Y - rootY;
+
+            return new StaticPosition(
+                rootX + blockOffset + (mirror ? logicalBlockExtent - across : across),
+                rootY + (sidewaysLr ? logicalInlineExtent - along : along),
+                FromRight: mirror != position.FromBottom,
+                FromBottom: sidewaysLr != position.FromRight);
+        });
     }
 
     private static void TransformVerticalSubtree(
@@ -289,7 +302,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // transposed). Rotating it here would apply the transform twice and
             // tear it away from its resolved position (WPT css-align/abspos
             // *-default-overflow-vrl-* regressed when an inline-block vertical
-            // container began rotating its abspos children).
+            // container began rotating its abspos children). It is laid out again
+            // once this is done (LayOutBoxesOutOfTurnedFlow).
             if (child.Position is CssConstants.Absolute or CssConstants.Fixed)
                 continue;
 

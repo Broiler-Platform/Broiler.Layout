@@ -53,6 +53,94 @@ internal sealed class CssLineBox
     internal List<InlineBoxOpening> Openings { get; } = [];
 
     /// <summary>
+    /// What the flow put on the line, in document order, where some of it may run from right to left
+    /// (<see cref="LineOrder"/>); null in a block all of whose content runs from left to right, and for
+    /// what the flow puts on lines only on behalf of a box out of the flow.
+    /// </summary>
+    internal List<LineItem>? Items { get; set; }
+
+    /// <summary>
+    /// Where the border box of each inline box on the line starts and ends along it, where
+    /// <see cref="LineOrder"/> placed what is on the line.
+    /// </summary>
+    internal Dictionary<CssBox, (double Left, double Right)>? InlineBoxExtents { get; set; }
+
+    /// <summary>
+    /// The content the flow comes to next begins <paramref name="next"/> instead of ending this line:
+    /// hands on to it the inline boxes that opened here just before that content, and returns the room
+    /// their start edges take.
+    /// </summary>
+    /// <remarks>
+    /// CSS Text 3 §5: a box that opens after the place the line breaks at begins the next line with
+    /// what it holds. One that opened before the white space the line breaks at does not, nor one that
+    /// holds an empty inline box, unless the flow has moved it there already
+    /// (<c>CssLayoutEngine.CarryOpenedInlineBoxes</c>).
+    /// </remarks>
+    internal double HandOnOpenings(CssLineBox next)
+    {
+        if (Items == null || next.Items == null)
+            return 0;
+
+        int first = Items.FindIndex(item => item.Kind == LineItemKind.Open && item.Box.FirstHostingLineBox == next);
+        if (first < 0)
+        {
+            first = Items.FindLastIndex(static item => item.Kind is not (LineItemKind.Open or LineItemKind.OutOfFlow)) + 1;
+
+            // A box out of the flow stays with what is before it, unless it is in one that goes.
+            while (first < Items.Count && Items[first].Kind == LineItemKind.OutOfFlow)
+                first++;
+        }
+
+        double room = 0;
+
+        for (int i = first; i < Items.Count; i++)
+        {
+            var item = Items[i];
+            if (item.Kind == LineItemKind.Space)
+                continue;
+
+            next.Items.Add(item);
+
+            if (item.Kind == LineItemKind.OutOfFlow && item.Box.InlineStaticPosition is { } position && next.FlowTop is double top)
+                item.Box.InlineStaticPosition = position with { Y = top };
+
+            if (item.Kind != LineItemKind.Open)
+                continue;
+
+            room += LineOrder.StartEdge(item.Box);
+            if (item.Box.FirstHostingLineBox == this)
+                item.Box.FirstHostingLineBox = next;
+        }
+
+        Items.RemoveRange(first, Items.Count - first);
+        return room;
+    }
+
+    /// <summary>
+    /// Gives the inline boxes on the line the extents along it that <see cref="LineOrder"/> found,
+    /// where its rectangles were made from what the boxes hold.
+    /// </summary>
+    /// <remarks>
+    /// Those take the left edge of a box to be on its first line and the right one on its last, which
+    /// is so in left-to-right text, and leave out the margins of what is in it.
+    /// </remarks>
+    internal void FitInlineBoxesAlongLine()
+    {
+        if (InlineBoxExtents == null)
+            return;
+
+        foreach (var (box, (left, right)) in InlineBoxExtents)
+        {
+            if (!Rectangles.TryGetValue(box, out RectangleF r))
+                continue;
+
+            r = RectangleF.FromLTRB((float)left, r.Top, (float)right, r.Bottom);
+            Rectangles[box] = r;
+            box.Rectangles[this] = r;
+        }
+    }
+
+    /// <summary>
     /// Notes that the flow put a word or a box whole on the line, with
     /// <paramref name="trailingSpace"/> of collapsible white space after it.
     /// </summary>

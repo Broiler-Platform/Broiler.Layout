@@ -540,7 +540,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 && (ParentBox == null || !IsVerticalWritingMode(ParentBox.WritingMode));
 
             if (isVerticalRoot)
+            {
+                ForgetBoxesOutOfTurnedFlow();
                 PushVerticalFrameLayout();
+            }
 
             try
             {
@@ -557,7 +560,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // physical space.
             if (isVerticalRoot)
             {
-                ApplyVerticalWritingModeFlow();
+                ApplyVerticalWritingModeFlow(g);
+                PlaceTurnedBox();
             }
 
             // RF-BRIDGE-1b Track 3.2: after the main document is laid out, lay out any
@@ -571,6 +575,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // frame's srcdoc and rasterises it separately), so it cannot affect painting.
             if (ParentBox == null)
                 LayoutNestedBrowsingContexts(this, g);
+
+            // Every box has its place now, and with it the room it leaves the boxes out of the flow
+            // that end where the text begins, in right-to-left text.
+            if (ParentBox == null && _holdsBoxesEndingAtTheText)
+            {
+                _holdsBoxesEndingAtTheText = false;
+                FitBoxesEndingAtTheText(g);
+            }
 
             // Phase 5 item 3 (P5.8c): native CSS anchor-positioning placement. A root
             // post-pass — every anchor now has final geometry — gated off by default.

@@ -1291,8 +1291,7 @@ internal partial class CssBox
     private static void PlaceAbsposItemInArea(CssBox item,
         double areaLeft, double areaTop, double areaWidth, double areaHeight, bool rtl)
     {
-        item.GridAreaContainingBlock =
-            new RectangleF((float)areaLeft, (float)areaTop, (float)areaWidth, (float)areaHeight);
+        item.GridArea = new RectangleF((float)areaLeft, (float)areaTop, (float)areaWidth, (float)areaHeight);
         double em = item.GetEmHeight();
 
         double marginL = item.ActualMarginLeft, marginR = item.ActualMarginRight;

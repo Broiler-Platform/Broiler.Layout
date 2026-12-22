@@ -764,13 +764,14 @@ internal abstract partial class CssBoxProperties
     /// <summary>
     /// The static position (CSS2.1 §10.3.7 / §10.6.4) an out-of-flow box would
     /// occupy in its inline formatting context — the inline cursor where FlowBox
-    /// encountered it. Recorded by the inline layout so that when the box's block
-    /// layout resolves its used position, an axis with <c>auto</c> insets falls
-    /// back to this inline static position instead of the block-flow static
-    /// (top of the containing block), which does not model inline placement.
+    /// encountered it, or, on a line that runs from right to left, where what is
+    /// before it on the line ends. Recorded by the inline layout so that when the
+    /// box's block layout resolves its used position, an axis with <c>auto</c>
+    /// insets falls back to this inline static position instead of the block-flow
+    /// static (top of the containing block), which does not model inline placement.
     /// Null when the box was not flowed through an inline formatting context.
     /// </summary>
-    internal PointF? InlineStaticPosition { get; set; }
+    internal StaticPosition? InlineStaticPosition { get; set; }
 
     /// <summary>
     /// For a float among a block's inline content: where the content before it left it in the
@@ -788,8 +789,9 @@ internal abstract partial class CssBoxProperties
 
     /// <summary>
     /// When this box is an absolutely-positioned grid item, the grid container's
-    /// track-sizing pass records the item's resolved grid area here in absolute
-    /// coordinates (X/Y = area origin, Width/Height = area size). CSS Grid §9
+    /// track-sizing pass records the item's resolved grid area here, from the
+    /// corner of the container, with which it moves (X/Y = area origin,
+    /// Width/Height = area size). CSS Grid §9
     /// makes that area — not the grid container's padding box — the box's
     /// containing block, so <see cref="CssBox.GetAbsoluteContainingBlockPaddingBox"/>
     /// returns it when set. Null for every other box.

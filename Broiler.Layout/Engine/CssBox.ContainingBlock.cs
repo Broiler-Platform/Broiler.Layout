@@ -214,19 +214,42 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// Whether this is an absolutely positioned box that its own <c>left</c> or <c>right</c> places
     /// against a containing block outside <paramref name="moved"/> (see
     /// <see cref="OffsetLeftInFlow"/>), as <see cref="IsPlacedVerticallyOutside"/> asks of
-    /// <c>top</c> and <c>bottom</c>.
+    /// <c>top</c> and <c>bottom</c>, or a fixed one they place in the viewport.
     /// </summary>
     internal bool IsPlacedHorizontallyOutside(CssBox moved) => IsPlacedOutside(moved, Left, Right);
 
+    /// <summary>
+    /// The box whose area this fixed box is positioned in (see <see cref="FixedPositioningViewport"/>):
+    /// one around it that is the containing block of fixed boxes too, the root of the page in a frame, or
+    /// that of the whole page.
+    /// </summary>
+    private CssBox FindFixedContainingBlock()
+    {
+        var box = this;
+
+        while (box.ParentBox is { } parent)
+        {
+            box = parent;
+
+            if (box.IsNestedViewportRoot
+                || (!IsTopLayerBox && !box.IsNonAtomicInline && box.EstablishesNonPositionAbsPosContainingBlock()))
+            {
+                break;
+            }
+        }
+
+        return box;
+    }
+
     private bool IsPlacedOutside(CssBox moved, string? startInset, string? endInset)
     {
-        if (Position != CssConstants.Absolute
+        if (Position is not (CssConstants.Absolute or CssConstants.Fixed)
             || (startInset == null || startInset == CssConstants.Auto) && (endInset == null || endInset == CssConstants.Auto))
         {
             return false;
         }
 
-        for (var box = FindPositionedContainingBlock(); box != null; box = box.ParentBox)
+        for (var box = FindPositioningBox(); box != null; box = box.ParentBox)
         {
             if (ReferenceEquals(box, moved))
                 return false;
@@ -365,7 +388,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // not the container's padding box. All abspos size/offset resolution
         // routes through here, so returning the area makes width/height/inset
         // percentages and the static position use it uniformly.
-        if (GridAreaContainingBlock is { } gridArea)
+        if (GridArea is { } gridArea)
         {
             cbPadLeft = gridArea.Left;
             cbPadTop = gridArea.Top;

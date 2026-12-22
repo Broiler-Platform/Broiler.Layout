@@ -241,7 +241,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             // CSS2.1 §9.6.1: position:fixed elements are positioned relative
             // to the viewport and must not be shifted by ancestor offsets.
-            if (b.Position != CssConstants.Fixed && !(movedInFlow != null && b.IsPlacedHorizontallyOutside(movedInFlow)))
+            // One without `left` and `right` is where the flow has it, and goes
+            // where the flow puts the box it is in (§10.3.7).
+            if (movedInFlow != null ? !b.IsPlacedHorizontallyOutside(movedInFlow) : b.Position != CssConstants.Fixed)
                 b.OffsetLeft(amount, movedInFlow);
         }
 
@@ -263,10 +265,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// put where the item had been before the row placed it. What moves the box itself, as its own
     /// <c>align-self</c> does, moves it away from that position, and leaves the position where it is.
     /// </remarks>
-    private void MoveInlineStaticPosition(double dx, double dy)
+    internal void MoveInlineStaticPosition(double dx, double dy)
     {
-        if (InlineStaticPosition is { } position)
-            InlineStaticPosition = new PointF((float)(position.X + dx), (float)(position.Y + dy));
+        InlineStaticPosition = InlineStaticPosition?.Moved(dx, dy);
     }
 
     internal void OffsetRectangle(CssLineBox lineBox, double gap)

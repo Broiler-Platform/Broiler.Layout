@@ -130,14 +130,14 @@ public sealed class InlineBlockOwnLinesTests
     /// <summary>
     /// A link holding only an inline-block, after a word, has one rectangle, on the line the
     /// inline-block sits on, exactly around its border box: in a left-aligned line, a centred one,
-    /// and a right-to-left one. It had one only on the inline-block's own line, where the
-    /// inline-block was before its line was aligned: at x=8 in the centred line, which had moved
-    /// the inline-block to 150.
+    /// and a right-to-left one, where the inline-block is to the left of the word before it. It had
+    /// one only on the inline-block's own line, where the inline-block was before its line was
+    /// aligned: at x=8 in the centred line, which had moved the inline-block to 150.
     /// </summary>
     [Theory]
     [InlineData(null, 8)]
     [InlineData("center", 150)]
-    [InlineData("rtl", 292)]
+    [InlineData("rtl", 284)]
     public void A_Link_Around_An_Inline_Block_Has_Its_Rectangle_On_The_Line(string? alignment, float x)
     {
         var (root, block) = Block();
