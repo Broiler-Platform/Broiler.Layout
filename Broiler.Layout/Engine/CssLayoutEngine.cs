@@ -1470,10 +1470,15 @@ internal static class CssLayoutEngine
                     // follows on the line, browsers count the space with the box, which does not
                     // break after it.
                     //
-                    // The space at the start of the box, laid out below, needs its room then: the one
-                    // at the end stood in for it, and without either " dddd " ran past the block's edge.
-                    if (!lineBreak && SoftWrapOpportunities.IsLastOnLine(b))
+                    // What the space stood in for needs its room then. That is what closes after the
+                    // word, such as the padding of the box, unless it is counted above, and the space
+                    // at the start of the box, laid out below. Without them "Contact " and " dddd "
+                    // ran past the edge of the block.
+                    if (!lineBreak && SoftWrapOpportunities.LineEndsAfter(b, out double closingEdges))
                     {
+                        if (b.Words[^1].HasSpaceAfter && LineHoldsContent(line))
+                            boxRight += closingEdges;
+
                         boxRight -= b.Words[^1].ActualWordSpacing;
 
                         if (LayoutBoxUtils.IsBoxHasWhitespace(b) && (TakesCollapsibleSpace(line) || !CollapsesSpaces(b)))

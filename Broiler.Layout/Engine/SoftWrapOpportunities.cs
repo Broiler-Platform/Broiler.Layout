@@ -385,17 +385,26 @@ internal static class SoftWrapOpportunities
 
     /// <summary>
     /// Whether the line ends after <paramref name="box"/>'s last word whatever its width: a line break,
-    /// a block or the end of the inline formatting context comes next, but for floats, positioned boxes
-    /// and white space.
+    /// a block or the end of the inline formatting context comes next, but for floats, positioned boxes,
+    /// white space and empty inline boxes. <paramref name="closingEdges"/> is the room taken by what
+    /// closes there: the right margin, border and padding of the box and of the inline boxes that end
+    /// with it, and the empty boxes after it in one that does not wrap, as an icon after a link's text.
     /// </summary>
-    internal static bool IsLastOnLine(CssBox box)
+    internal static bool LineEndsAfter(CssBox box, out double closingEdges)
     {
+        closingEdges = 0;
+
         for (var node = box; SharesLines(node) && node.ParentBox is { } parent; node = parent)
         {
+            closingEdges += node.ActualMarginRight + node.ActualBorderRightWidth + node.ActualPaddingRight;
+
             for (int i = IndexIn(parent, node) + 1; i < parent.Boxes.Count; i++)
             {
                 if (GoesOnWith(parent.Boxes[i]) is { } goesOn)
                     return !goesOn;
+
+                if (parent.WhiteSpace is CssConstants.NoWrap or CssConstants.Pre)
+                    closingEdges += EmptyBoxWidth(parent.Boxes[i]);
             }
         }
 
@@ -405,7 +414,7 @@ internal static class SoftWrapOpportunities
     /// <summary>
     /// Whether a line goes on with <paramref name="box"/> or with the first thing in it, or ends before
     /// that, as before a line break or a block. Null when nothing in the box is in the flow, or only
-    /// white space is.
+    /// white space is, or a <c>&lt;wbr&gt;</c>.
     /// </summary>
     private static bool? GoesOnWith(CssBox box)
     {
@@ -418,7 +427,7 @@ internal static class SoftWrapOpportunities
         if (box.Words.Count > 0)
             return !box.Words[0].IsLineBreak;
 
-        if (MakesOpportunity(box))
+        if (MakesOpportunity(box) && !IsWordBreak(box))
             return true;
 
         foreach (var child in box.Boxes)
@@ -428,6 +437,24 @@ internal static class SoftWrapOpportunities
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The room that <paramref name="box"/> takes along its line, an inline box with nothing in the
+    /// flow in it. A box out of the flow takes none.
+    /// </summary>
+    private static double EmptyBoxWidth(CssBox box)
+    {
+        if (!SharesLines(box) || box.Float != CssConstants.None)
+            return 0;
+
+        double width = box.ActualMarginLeft + box.ActualBorderLeftWidth + box.ActualPaddingLeft
+            + box.ActualMarginRight + box.ActualBorderRightWidth + box.ActualPaddingRight;
+
+        foreach (var child in box.Boxes)
+            width += EmptyBoxWidth(child);
+
+        return width;
     }
 
     /// <summary>
@@ -632,8 +659,12 @@ internal static class SoftWrapOpportunities
     private static bool MakesOpportunity(CssBox box) =>
         box.Display != CssConstants.Inline
         || box.IsReplaced
-        || (box.HtmlTag?.Name is { } name
-            && (name.Equals("wbr", StringComparison.OrdinalIgnoreCase) || name.Equals("math", StringComparison.OrdinalIgnoreCase)));
+        || IsWordBreak(box)
+        || box.HtmlTag?.Name.Equals("math", StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>Whether <paramref name="box"/> is a <c>&lt;wbr&gt;</c>, which only lets the line break.</summary>
+    private static bool IsWordBreak(CssBox box) =>
+        box.HtmlTag?.Name.Equals("wbr", StringComparison.OrdinalIgnoreCase) == true;
 
     /// <summary>A text box that held only white space, collapsed to the space between its neighbours.</summary>
     private static bool IsCollapsedSpace(CssBox box) =>

@@ -121,6 +121,25 @@ public sealed class CollapsedSpaceTests
         Assert.Equal(16, Word(doesNot, "bb").Top, 1);
     }
 
+    /// <summary>
+    /// What closes after the last word of a box that does not wrap needs room where the line ends there, though the space after
+    /// the word needs none: the right padding, border and margin of the box and of the boxes that end with it, and an empty box in
+    /// it. "foo" and "bar" are on one line of a block <paramref name="width"/> wide, and on two of one that is a pixel narrower.
+    /// </summary>
+    [Theory]
+    [InlineData("foo <b style='white-space:nowrap;padding-right:4px'>bar </b>", 60)]
+    [InlineData("foo <b style='white-space:nowrap;border-right-style:solid;border-right-width:2px'>bar </b>", 58)]
+    [InlineData("foo <b style='white-space:nowrap;margin-right:-4px'>bar </b>", 52)]
+    [InlineData("foo <i style='padding-right:4px'><b style='white-space:nowrap'>bar </b></i><br/>cc", 60)]
+    [InlineData("foo <b style='white-space:nowrap'>bar <i style='padding-right:4px'></i></b>", 60)]
+    [InlineData("foo <b style='white-space:nowrap'>bar </b><i style='padding-right:4px'></i>", 56)]
+    [InlineData("foo <b style='white-space:nowrap'>bar </b><wbr/>", 56)]
+    public void What_Closes_After_A_Box_That_Does_Not_Wrap_Needs_Room(string markup, int width)
+    {
+        Assert.Equal(0, Word(Lay($"{width}px", $"<div>{markup}</div>"), "bar").Top, 1);
+        Assert.Equal(16, Word(Lay($"{width - 1}px", $"<div>{markup}</div>"), "bar").Top, 1);
+    }
+
     private static CssRect[] Lay(string width, string markup)
     {
         var page = new LayoutTestPage(width);
