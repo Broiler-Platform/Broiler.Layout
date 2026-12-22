@@ -127,16 +127,31 @@ public sealed class ImagePrefetchWorkerContractTests
     /// A worker clears its record, so the next document's loads cannot be satisfied by state this
     /// document established.
     /// </summary>
+    /// <remarks>
+    /// Checked on the calling thread, which runs loads too, and which no other test can run on before
+    /// the check. The other pool threads say nothing about the workers: a test that sets the viewport,
+    /// the quirks flag or the SVG tables leaves that slot established on the thread it ran on, and a
+    /// thread that has run one of each has all three.
+    /// </remarks>
     [Fact(Timeout = 600000)]
     public void APrefetchWorkerClearsItsRecordOnTheWayOut()
     {
-        RunAll(4, () => { });
+        var caller = Environment.CurrentManagedThreadId;
+        var duringTheLoad = AmbientRenderState.Slots.None;
 
-        var afterwards = new ConcurrentBag<AmbientRenderState.Slots>();
-        RunAllWithoutContract(4, () => afterwards.Add(AmbientRenderState.EstablishedOnThisThread));
+        // The two loads wait for each other, so each has a thread to itself, and one of them has this one.
+        using (var bothRunning = new Barrier(2))
+        {
+            RunAll(2, () =>
+            {
+                bothRunning.SignalAndWait(TimeSpan.FromSeconds(30));
+                if (Environment.CurrentManagedThreadId == caller)
+                    duringTheLoad = AmbientRenderState.EstablishedOnThisThread;
+            });
+        }
 
-        Assert.All(afterwards, slots =>
-            Assert.NotEqual(AmbientRenderState.Slots.All, slots));
+        Assert.Equal(AmbientRenderState.Slots.All, duringTheLoad);
+        Assert.Equal(AmbientRenderState.Slots.None, AmbientRenderState.EstablishedOnThisThread);
     }
 
     /// <summary>
