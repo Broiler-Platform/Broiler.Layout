@@ -330,18 +330,17 @@ internal static class CssBoxHelper
             return;
         }
 
-        // This box's own border and padding, and a table's spacing between its cells, are on the
-        // path of everything inside it: its line and each word in it are that much wider. They come
-        // off again below, once the box is done, so its siblings do not carry them.
+        // This box's own border and padding, and the border spacing a table and its rows have, are on
+        // the path of everything inside it: its line and each word in it are that much wider. They
+        // come off again below, once the box is done, so its siblings do not carry them.
         //
         // A table in the collapsing border model and its cells take halves of the borders they
         // share, resolved when the table is laid out; one measured before that is resolved here.
         if (box.Display is CssConstants.Table or CssConstants.InlineTable)
             CssLayoutEngineTable.EnsureCollapsedBorders(box);
 
-        double edges = box.ActualBorderLeftWidth + box.ActualBorderRightWidth + box.ActualPaddingRight + box.ActualPaddingLeft;
-        if (box.Display == CssConstants.Table)
-            edges += CssLayoutEngineTable.GetTableSpacing(box);
+        double edges = box.ActualBorderLeftWidth + box.ActualBorderRightWidth + box.ActualPaddingRight + box.ActualPaddingLeft
+            + CssLayoutEngineTable.GetSpacingInside(box);
 
         // They are around every line of the box, but an inline box has its left ones on the line it
         // starts on and its right ones on the line it ends on (CSS 2.1 §8.6).
@@ -459,6 +458,12 @@ internal static class CssBoxHelper
                 // of its own (CSS 2.1 §8.3): the path in a cell starts at the cell.
                 double childRowMarginBase = sumsChildMinimums ? marginSum : rowMarginBase;
 
+                // CSS 2.1 §17.4: a caption stands outside the table's border, and is as wide as the table
+                // with it. Measured inside, one wider than its table made the box around them wider by the
+                // border, the padding and the spacing of the table.
+                double outside = childBox.Display == CssConstants.TableCaption ? edges : 0;
+                paddingSum -= outside;
+
                 if (sumsChildMinimums || childBox.Display == CssConstants.TableCell)
                 {
                     // The cell's minimum is measured with this row's path; what the cell adds to it
@@ -504,11 +509,12 @@ internal static class CssBoxHelper
                 }
                 else
                 {
-                    double outerStart = lines.StartBlock(marginLeft + marginRight);
+                    double outerStart = lines.StartBlock(marginLeft + marginRight - outside);
                     MeasureOnLines(childBox, lines, ref min, ref paddingSum, ref marginSum, null, childRowMarginBase);
                     lines.EndBlock(outerStart);
                 }
 
+                paddingSum += outside;
                 marginSum -= marginLeft + marginRight;
             }
 
