@@ -384,6 +384,53 @@ internal static class SoftWrapOpportunities
     }
 
     /// <summary>
+    /// Whether the line ends after <paramref name="box"/>'s last word whatever its width: a line break,
+    /// a block or the end of the inline formatting context comes next, but for floats, positioned boxes
+    /// and white space.
+    /// </summary>
+    internal static bool IsLastOnLine(CssBox box)
+    {
+        for (var node = box; SharesLines(node) && node.ParentBox is { } parent; node = parent)
+        {
+            for (int i = IndexIn(parent, node) + 1; i < parent.Boxes.Count; i++)
+            {
+                if (GoesOnWith(parent.Boxes[i]) is { } goesOn)
+                    return !goesOn;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Whether a line goes on with <paramref name="box"/> or with the first thing in it, or ends before
+    /// that, as before a line break or a block. Null when nothing in the box is in the flow, or only
+    /// white space is.
+    /// </summary>
+    private static bool? GoesOnWith(CssBox box)
+    {
+        if (IsPositioned(box) || box.Display == CssConstants.None || box.Float != CssConstants.None)
+            return null;
+
+        if (!box.IsInline)
+            return false;
+
+        if (box.Words.Count > 0)
+            return !box.Words[0].IsLineBreak;
+
+        if (MakesOpportunity(box))
+            return true;
+
+        foreach (var child in box.Boxes)
+        {
+            if (GoesOnWith(child) is { } goesOn)
+                return goesOn;
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Whether <paramref name="box"/> is or holds content on the line: not a box out of the flow or
     /// not displayed, nor white space that collapses.
     /// </summary>

@@ -1191,9 +1191,26 @@ internal static class CssLayoutEngine
         && box.WhiteSpace != "break-spaces";
 
     /// <summary>
-    /// How much of <paramref name="line"/>'s width what is on it takes, up to <paramref name="curx"/>:
-    /// from its first word, or the margin edge of its first box placed whole, to there.
+    /// Whether collapsible white space that comes to <paramref name="line"/> now is laid out: not at the
+    /// start of the line (CSS Text 3 §4.1.3), nor after other collapsible white space (§4.1.1).
     /// </summary>
+    /// <remarks>
+    /// The space after "aa" and the one that starts the text of a <c>&lt;b&gt;</c> after it are one, also where a
+    /// float, a positioned box or an empty inline box lies between the two. Both were laid out, so "aa",
+    /// a float and "bb" with a space on either side of it stood two spaces apart.
+    /// </remarks>
+    private static bool TakesCollapsibleSpace(CssLineBox line) => line.ContentCount > 0 && line.TrailingSpace == 0;
+
+    /// <summary>
+    /// How much of <paramref name="line"/>'s width what is on it takes, up to <paramref name="curx"/>:
+    /// from its first word, or the margin edge of its first box placed whole, to there, without the
+    /// collapsible white space at its end.
+    /// </summary>
+    /// <remarks>
+    /// The white space before a float is removed where the line ends there (CSS Text 3 §4.1.3), so it
+    /// takes no room from the float. Counted, it put a float after "aa bb " below the line of a box just
+    /// wide enough for both, where browsers put it beside the text.
+    /// </remarks>
     private static double LineContentWidth(CssLineBox line, double curx)
     {
         double left = double.MaxValue;
@@ -1204,7 +1221,7 @@ internal static class CssLayoutEngine
         foreach (var (box, rect) in line.Rectangles)
             left = Math.Min(left, rect.X - box.ActualMarginLeft);
 
-        return left == double.MaxValue ? 0 : Math.Max(0, curx - left);
+        return left == double.MaxValue ? 0 : Math.Max(0, curx - line.TrailingSpace - left);
     }
 
     /// <summary>
@@ -1446,6 +1463,14 @@ internal static class CssLayoutEngine
                         right = BandRightAt(blockbox, cury, lineHeight, limitRight);
                     }
 
+                    // CSS Text 3 §4.1.3: the space at the end of the box is removed where the line
+                    // ends there, and needs no room. "Contact " in the last link of a menu went to a
+                    // second line where there was room for the word and not for the space. Where more
+                    // follows on the line, browsers count the space with the box, which does not
+                    // break after it.
+                    if (!lineBreak && SoftWrapOpportunities.IsLastOnLine(b))
+                        boxRight -= b.Words[^1].ActualWordSpacing;
+
                     if (boxRight > right + FitTolerance)
                         wrapNoWrapBox = true;
                 }
@@ -1476,7 +1501,7 @@ internal static class CssLayoutEngine
                     {
                         curx += box.ActualWordSpacing;
                     }
-                    else if (line.ContentCount > 0)
+                    else if (TakesCollapsibleSpace(line))
                     {
                         curx += box.ActualWordSpacing;
                         line.TrailingSpace += box.ActualWordSpacing;
@@ -1872,10 +1897,10 @@ internal static class CssLayoutEngine
                 line.EmptyInlineBoxes.Add(new EmptyInlineBox(box, startSpace, line.ContentCount));
         }
 
-        // handle box that is only a whitespace; at the start of a line it is removed where white
-        // space collapses, as above
+        // handle box that is only a whitespace; at the start of a line, and after other white space,
+        // it is removed where white space collapses, as above
         if (box.Text.Length > 0 && box.Text.Span.IsWhiteSpace() && !box.IsImage && box.IsInline && box.Boxes.Count == 0 && box.Words.Count == 0
-            && (line.ContentCount > 0 || !CollapsesSpaces(box)))
+            && (TakesCollapsibleSpace(line) || !CollapsesSpaces(box)))
         {
             curx += box.ActualWordSpacing;
 
