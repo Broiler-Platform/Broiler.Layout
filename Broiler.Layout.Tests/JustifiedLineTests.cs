@@ -123,6 +123,15 @@ public sealed class JustifiedLineTests
         AssertLefts(lefts, content, Justify);
 
     /// <summary>
+    /// The line is filled as well where <c>word-spacing</c> makes the spaces narrower than nothing and each is
+    /// alone between two elements. Chromium takes such a space for 0px when it measures the line and for -4px
+    /// here when it stretches it, and has "bb", "cc" and "dd" at 41, 82 and 123px, 12px short of the end.
+    /// </summary>
+    [Fact]
+    public void A_Line_Is_Filled_Where_Spaces_Are_Narrower_Than_Nothing() =>
+        AssertLefts("0 45 90 135 | 0", "<b>aa</b> <b>bb</b> <b>cc</b> <b>dd</b> <b>hhhhhhhhhhhhhhhhhh</b>", Justify + "word-spacing:-12px");
+
+    /// <summary>
     /// The padding and margins of the elements on a line keep their room. The words were drawn over them:
     /// in the first, "bb" was 27px along and its element's padding began at 22px.
     /// </summary>
@@ -206,6 +215,20 @@ public sealed class JustifiedLineTests
     }
 
     /// <summary>
+    /// With <c>word-spacing: -12px</c> the space after "aa" is -4px wide, and the one after the empty box, which
+    /// is alone in its text and collapses, takes 0px (CssBoxHelper.LoneSpaceWidth): that is what is taken off.
+    /// </summary>
+    [Fact]
+    public void An_Empty_Box_Keeps_To_Its_Word_Where_Spaces_Are_Narrower_Than_Nothing()
+    {
+        var block = new InlineTestBlock(
+            "aa <u style='padding-left:2px;padding-right:2px'/> <b>bb</b> cc dd eeee fffffffff", Justify + "word-spacing:-12px");
+
+        block.AssertLefts("0 32.8 61.5 90.2 119 | 0");
+        Assert.Equal((28.8, 4.0), block.RectangleOf("u"), Close);
+    }
+
+    /// <summary>
     /// A box out of the flow can have words of its own on the line, as an absolutely positioned image has:
     /// "x" and "y" here. They took shares, and one after the last word took its place at the end of the line.
     /// </summary>
@@ -284,6 +307,8 @@ public sealed class JustifiedLineTests
     [InlineData("  aa bb cc dd eeee ff", "white-space:pre-wrap", "18.3 43.5 68.6 93.8 119 | 0")]
     [InlineData("aa bb cc dd eeee    ff", "white-space:pre-wrap", "0 29.7 59.5 89.2 119 | 0")]
     [InlineData("aa <b style='white-space:pre'>bb  cc</b> dd eeee ff", "", "0 27 65 92 119 | 0")]
+    [InlineData("aa bb <b style='word-spacing:5px'>cc dd</b> eee fffffff", "white-space:pre-wrap", "0 30.5 61 96.5 127 | 0")]
+    [InlineData("aa bb <b style='word-spacing:-4px'>cc dd</b> eee fffffff", "white-space:pre-wrap", "0 32.7 65.5 94.2 127 | 0")]
     [InlineData("אא בב גג דד ההה   וווו", "white-space:pre-wrap;direction:rtl", "135 103.2 71.5 39.7 0 | 119")]
     public void Preserved_Spaces_Take_A_Share_Each_But_At_The_End(string content, string style, string lefts) =>
         AssertLefts(lefts, content, Justify + style);
