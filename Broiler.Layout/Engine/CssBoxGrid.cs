@@ -880,8 +880,8 @@ internal partial class CssBox
         // area only under the (default) stretch self-alignment. A positional or
         // baseline align-self/justify-self (self-start, center, baseline, …) keeps
         // the item at its content size and positions it in the area instead — a
-        // percentage size always fills, resolving against the area regardless.
-        bool heightIsPercent = !string.IsNullOrEmpty(item.Height) && item.Height.EndsWith('%');
+        // percentage or `stretch` size always fills, resolving against the area regardless.
+        bool heightIsPercent = item.StretchesHeight || !string.IsNullOrEmpty(item.Height) && item.Height.EndsWith('%');
 
         // CSS Box Alignment §6.1: `normal` — the default — behaves as `start`, not `stretch`, for a
         // *replaced* box with a natural size, so a <canvas> grid item keeps its own size instead of
@@ -890,7 +890,7 @@ internal partial class CssBox
         bool replacedKeepsSize = item.IntrinsicReplacedSize is { Width: > 0, Height: > 0 };
 
         bool widthFills = ItemFillsAreaWidth(item);
-        bool heightFills = FillsArea(item.Height)
+        bool heightFills = FillsArea(item.SpecifiedHeight)
             && (heightIsPercent || (SelfAlignmentStretches(item.AlignSelf, AlignItems)
                                     && !(replacedKeepsSize && IsNormalAlignment(item.AlignSelf, AlignItems))));
 
@@ -904,6 +904,10 @@ internal partial class CssBox
             double w = areaWidth - marginL - marginR;
             if (w > 0) newWidth = w;
         }
+        else
+        {
+            newWidth = HoldToStretch(newWidth, areaWidth - marginL - marginR, item.SpecifiedMinWidth, item.SpecifiedMaxWidth);
+        }
 
         double newHeight = item.Size.Height;
         // A replaced item with a definite block-size measured its height onto its
@@ -916,6 +920,10 @@ internal partial class CssBox
         {
             double h = areaHeight - marginT - marginB;
             if (h > 0) newHeight = h;
+        }
+        else
+        {
+            newHeight = HoldToStretch(newHeight, areaHeight - marginT - marginB, item.SpecifiedMinHeight, item.SpecifiedMaxHeight);
         }
 
         // CSS Sizing 4 §4: an item whose inline axis is not stretched has an *auto* inline
@@ -1037,7 +1045,10 @@ internal partial class CssBox
     /// </remarks>
     private void RelayoutItemAtAreaWidth(CssBox item, double borderBoxWidth)
     {
-        if (!ItemFillsAreaWidth(item) || borderBoxWidth <= 0 || item.Boxes.Count == 0
+        if (!ItemFillsAreaWidth(item))
+            borderBoxWidth = HoldToStretch(item.Size.Width, borderBoxWidth, item.SpecifiedMinWidth, item.SpecifiedMaxWidth);
+
+        if (borderBoxWidth <= 0 || item.Boxes.Count == 0
             || Math.Abs(borderBoxWidth - item.Size.Width) < 0.5
             || StartsWithSubgrid(item.GridTemplateColumns) || StartsWithSubgrid(item.GridTemplateRows))
             return;
@@ -1051,12 +1062,24 @@ internal partial class CssBox
     /// </summary>
     private bool ItemFillsAreaWidth(CssBox item)
     {
-        bool widthIsPercent = !string.IsNullOrEmpty(item.Width) && item.Width.EndsWith('%');
+        bool widthIsPercent = item.StretchesWidth || !string.IsNullOrEmpty(item.Width) && item.Width.EndsWith('%');
         bool replacedKeepsSize = item.IntrinsicReplacedSize is { Width: > 0, Height: > 0 };
 
-        return FillsArea(item.Width)
+        return FillsArea(item.SpecifiedWidth)
             && (widthIsPercent || (SelfAlignmentStretches(item.JustifySelf, JustifyItems)
                                    && !(replacedKeepsSize && IsNormalAlignment(item.JustifySelf, JustifyItems))));
+    }
+
+    /// <summary>
+    /// <paramref name="size"/>, that of an item's border box, held to <paramref name="filled"/>, the one that
+    /// fills its area with its margins, where the item's minimum or maximum is <c>stretch</c>.
+    /// </summary>
+    private static double HoldToStretch(double size, double filled, string minimum, string maximum)
+    {
+        if (IsStretch(maximum) && size > filled || IsStretch(minimum) && size < filled)
+            return Math.Max(0, filled);
+
+        return size;
     }
 
     /// <summary>
@@ -1069,8 +1092,8 @@ internal partial class CssBox
         if (LayoutEnvironment is not { } environment)
             return;
 
-        string savedWidth = item.Width;
-        string savedHeight = item.Height;
+        string savedWidth = item.SpecifiedWidth;
+        string savedHeight = item.SpecifiedHeight;
         var savedLocation = item.Location;
 
         item.Width = FormatGridPx(item.UsesBorderBoxSizing
@@ -1491,15 +1514,15 @@ internal partial class CssBox
 
     /// <summary>
     /// True when a grid item should stretch to fill its area along an axis: an
-    /// <c>auto</c> or percentage used size under the default stretch alignment.
-    /// (The check-layout tests use <c>width:100%;height:100%</c>.)
+    /// <c>auto</c> or percentage used size under the default stretch alignment, or a
+    /// <c>stretch</c> one. (The check-layout tests use <c>width:100%;height:100%</c>.)
     /// </summary>
     private static bool FillsArea(string size)
     {
         if (string.IsNullOrEmpty(size) || size == CssConstants.Auto)
             return true;
 
-        return size.EndsWith('%');
+        return size.EndsWith('%') || IsStretch(size);
     }
 
     /// <summary>
@@ -2478,7 +2501,7 @@ internal partial class CssBox
         if (rowDefinite)
             return definiteHeight;
 
-        if (string.IsNullOrEmpty(Height) || !Height.EndsWith('%'))
+        if (string.IsNullOrEmpty(Height) || !Height.Contains('%'))
             return trackSum;
 
         double basis = PercentageHeightContainingBlockHeight();
@@ -2507,7 +2530,7 @@ internal partial class CssBox
         contentHeight = 0;
 
         if (string.IsNullOrEmpty(Height) || Height == CssConstants.Auto
-            || Height.EndsWith('%'))
+            || Height.Contains('%'))
             return false;
 
         double h = ParseLength(Height, 0);

@@ -255,7 +255,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // instead of hugging the content (WPT table-grid-item-dynamic-002).
                 if ((child.Display == CssConstants.Table || child.Display == CssConstants.InlineTable) && child.LayoutEnvironment != null)
                 {
-                    string savedWidth = child.Width;
+                    string savedWidth = child.SpecifiedWidth;
                     float savedX = child.Location.X, savedY = child.Location.Y;
                     
                     // Make the filled width definite and re-run the box's own

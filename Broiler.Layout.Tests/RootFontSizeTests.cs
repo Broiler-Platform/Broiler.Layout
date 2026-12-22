@@ -106,8 +106,12 @@ public sealed class RootFontSizeTests
         },
         ["grid height"] = (page, length) => Height(LayIn(Grid(page, "100px", box => { box.Height = length; box.GridTemplateRows = "1fr"; }), page, box => box.Height = "auto")),
         ["column-gap"] = (page, length) => LayColumns(page, length) * 2 - 600,
+        ["flex column-gap"] = (page, length) => LaySecond(Flex(page, box => box.ColumnGap = length), page).Location.X - 100,
+        ["grid column-gap"] = (page, length) => LaySecond(Grid(page, "100px 100px", box => box.ColumnGap = length), page).Location.X - 100,
 
         ["table width"] = (page, length) => LayTable(page, table => table.Width = length).Table.Size.Width,
+        ["width of a table with wider cells"] = (page, length) => LayTable(page, table => table.Width = length, cell => cell.Width = "300px").Table.Size.Width,
+        ["table max-width"] = (page, length) => LayTable(page, table => { table.Width = "500px"; table.MaxWidth = length; }).Table.Size.Width,
         ["table height"] = (page, length) => Height(LayTable(page, table => table.Height = length).Table),
         ["cell height in a table with one"] = (page, length) => Height(LayTable(page, table => table.Height = length).Cell),
         ["table min-height"] = (page, length) => Height(LayTable(page, table => table.MinHeight = length).Table),
@@ -140,8 +144,6 @@ public sealed class RootFontSizeTests
     /// <summary>What takes a length by itself, but at any font size of the root no function of more than one unit.</summary>
     private static readonly Dictionary<string, Func<LayoutTestPage, string, double>> UsesOfPlainLengths = new()
     {
-        ["gap"] = (page, length) => LaySecond(Flex(page, box => box.ColumnGap = length), page).Location.X - 100,
-        ["grid column-gap"] = (page, length) => LaySecond(Grid(page, "100px 100px", box => box.ColumnGap = length), page).Location.X - 100,
         ["grid-template-columns"] = (page, length) => LaySecond(Grid(page, $"{length} 1fr"), page).Location.X,
         ["grid-template-columns: minmax()"] = (page, length) => LaySecond(Grid(page, $"minmax({length}, {length}) 1fr"), page).Location.X,
         ["grid-template-columns: fit-content()"] = (page, length) => LaySecond(Grid(page, $"fit-content({length}) 1fr", box => box.GridTemplateRows = "20px"), page, first => Words(first, "aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa")).Location.X,
@@ -151,7 +153,6 @@ public sealed class RootFontSizeTests
         ["grid-auto-rows"] = (page, length) => LaySecond(Grid(page, "100px", box => box.GridAutoRows = length), page).Location.Y,
         ["left in a grid area"] = (page, length) => LayInGridArea(page, box => box.Left = length).Location.X,
         ["width in a grid area"] = (page, length) => LayInGridArea(page, box => box.Width = length).Size.Width,
-        ["table max-width"] = (page, length) => LayTable(page, table => { table.Width = "500px"; table.MaxWidth = length; }).Table.Size.Width,
         ["overflow-clip-margin"] = (page, length) => Lay(page, box => box.OverflowClipMargin = length).ActualOverflowClipMargin,
         ["clip"] = (page, length) => ClipOf(page, $"rect({length}, auto, auto, auto)"),
         ["an image's size"] = (page, length) =>

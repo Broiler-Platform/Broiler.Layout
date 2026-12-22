@@ -171,8 +171,8 @@ internal sealed class CssBoxImage : CssBox
 
         if (!LayoutEnvironment.AvoidImagesLateLoading || async)
         {
-            var width = new CssLength(Width);
-            var height = new CssLength(Height);
+            var width = new CssLength(SpecifiedWidth);
+            var height = new CssLength(SpecifiedHeight);
             var layout = width.Number <= 0 || width.Unit != CssUnit.Px || height.Number <= 0 || height.Unit != CssUnit.Px;
 
             LayoutEnvironment.RequestRefresh(layout);

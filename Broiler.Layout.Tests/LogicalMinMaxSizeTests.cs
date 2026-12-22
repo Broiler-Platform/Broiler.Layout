@@ -81,6 +81,32 @@ public sealed class LogicalMinMaxSizeTests
         Assert.Equal("50px", box.MaxHeight);
     }
 
+    /// <summary>
+    /// A flow-relative minimum is one the author gave, so a flex item with it has no automatic one (CSS
+    /// Flexbox §4.5): with <c>min-inline-size: 0</c>, two items 400px wide with 400px of content share a
+    /// 400px row, as with <c>min-width: 0</c>. They were 400px wide each, and the second ran out of the row.
+    /// </summary>
+    [Theory]
+    [InlineData("min-width:0", 200)]
+    [InlineData("min-inline-size:0", 200)]
+    [InlineData("min-inline-size:stretch", 400)]
+    [InlineData("min-block-size:0", 400)]
+    public void A_Flow_Relative_Minimum_Replaces_The_Automatic_One(string minimum, float width)
+    {
+        var page = new LayoutTestPage("400px");
+        page.Block.Display = "flex";
+        var items = new CssBox[2];
+        for (int i = 0; i < items.Length; i++)
+        {
+            items[i] = LayoutTestPage.Styled(page.Block, "width:400px;" + minimum);
+            LayoutTestPage.Styled(items[i], "width:400px;height:10px");
+        }
+
+        page.Layout();
+
+        Assert.Equal([width, width], [items[0].Size.Width, items[1].Size.Width]);
+    }
+
     // And a box that declares neither still reports the initial values rather than an empty string.
     [Fact(Timeout = 600000)]
     public void A_Box_With_Neither_Keeps_The_Initial_Values()

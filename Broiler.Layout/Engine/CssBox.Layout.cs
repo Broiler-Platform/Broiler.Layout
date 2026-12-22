@@ -471,9 +471,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // the auto margins so the element is centered horizontally.
         // A ratio-derived width counts as a resolved one here: it leaves the same free space
         // for `margin: 0 auto` to split, and CSS Sizing 4 §4 does not exempt it.
+        // A flex item is not in normal flow. Its margins stay as they are specified, and its
+        // container gives its auto ones their share (CSS Flexbox §8.1). In a right-to-left container
+        // a percentage margin-left was rewritten below to the space left of the item, as a block's
+        // is, and the container then placed the item with that for a margin.
         if ((inlineSizeFromAspectRatio || (Width != CssConstants.Auto && !string.IsNullOrEmpty(Width)))
             && Float == CssConstants.None
-            && Position != CssConstants.Absolute && Position != CssConstants.Fixed)
+            && Position != CssConstants.Absolute && Position != CssConstants.Fixed
+            && !IsFlexItem())
         {
             double containingContentWidth = ContainingBlock.Size.Width
                 - ContainingBlock.ActualPaddingLeft - ContainingBlock.ActualPaddingRight
@@ -890,12 +895,36 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             resolved += ownPadBorder;
             Size = new SizeF((float)resolved, Size.Height);
         }
-        else if ((Width == CssConstants.Auto || string.IsNullOrEmpty(Width)) && !widthFromInsets)
+        else if ((Width == CssConstants.Auto || string.IsNullOrEmpty(Width)) && !widthFromInsets && !replacedSizeSettled)
         {
             // Margins reduce the box width only for auto-width elements.
-            // For explicit widths, margins affect position only (CSS1 box model).
-            Size = new SizeF((float)(width - ActualMarginLeft - ActualMarginRight), Size.Height);
+            // For explicit widths, margins affect position only (CSS1 box model), and so they do for a
+            // replaced box, whose auto width is its natural one.
+            //
+            // They come off the containing block's width before max-width and min-width hold the box
+            // to theirs (CSS2.1 §10.3.3, §10.4). They came off the limit: in 400px, a box with
+            // `max-width: 300px` and `margin: 0 20px` was 260px wide, where browsers make it 300px
+            // wide, and with `max-width: stretch` 320px, where they make it 360px wide.
+            double filled = basisWidth - ActualMarginLeft - ActualMarginRight;
+
+            Size = new SizeF((float)HoldToWidthLimits(filled, basisWidth), Size.Height);
         }
+    }
+
+    /// <summary>
+    /// <paramref name="borderBoxWidth"/> held to this box's <c>max-width</c> and <c>min-width</c>,
+    /// percentages of <paramref name="containingWidth"/> (CSS2.1 §10.4); <c>min-width</c> wins where they
+    /// conflict.
+    /// </summary>
+    private double HoldToWidthLimits(double borderBoxWidth, double containingWidth)
+    {
+        if (MaxWidth != "none" && !string.IsNullOrEmpty(MaxWidth))
+            borderBoxWidth = Math.Min(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(ResolveMaxWidthLength(containingWidth)));
+
+        if (MinWidth != "0" && !string.IsNullOrEmpty(MinWidth))
+            borderBoxWidth = Math.Max(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(ResolveMinWidthLength(containingWidth)));
+
+        return borderBoxWidth;
     }
 
     /// <summary>
@@ -1104,6 +1133,20 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             {
                 left = inlineStatic.X + ActualMarginLeft;
                 top = inlineStatic.Y + ActualMarginTop;
+            }
+
+            // CSS Flexbox §4.1: a flex container gives an out-of-flow child its static position.
+            // Asked here, every layout of the child finds it there, and not only the container's own
+            // (LayoutOutOfFlowFlexChildren): the line an inline-flex container is on lays the
+            // container's out-of-flow children out again (LayoutOutOfFlowInlineDescendants), and put
+            // them after the items before them, as it would in a block.
+            if (Position is CssConstants.Absolute or CssConstants.Fixed
+                && ParentBox is { } flexContainer && flexContainer.IsFlexContainer())
+            {
+                left = flexContainer.OutOfFlowFlexChildLeft(this);
+
+                if (flexContainer.IsRowFlexContainer())
+                    top = flexContainer.ClientTop + ActualMarginTop;
             }
 
             // --- Float positioning ---
@@ -1324,7 +1367,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     boxHeight = Math.Max(Size.Height, GetEmHeight());
 
                 PlaceBesideFloats(boxWidth, boxHeight,
-                    Width == CssConstants.Auto || string.IsNullOrEmpty(Width), ref left, ref top);
+                    Width == CssConstants.Auto || string.IsNullOrEmpty(Width) || StretchesAcross, ref left, ref top);
             }
 
             Location = new PointF((float)left, (float)top);
@@ -2271,8 +2314,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     internal void ResolveOverconstrainedAutoMargins(double cbWidth, double cbHeight)
     {
-        bool changed = false;
-
         bool hasLeft = Left != null && Left != CssConstants.Auto;
         bool hasRight = Right != null && Right != CssConstants.Auto;
         if (hasLeft && hasRight && IsSpecifiedMarginLeftAuto && IsSpecifiedMarginRightAuto
@@ -2286,9 +2327,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // read-back restores the used margin rather than double-counting the zoom.
             var m = (Math.Max(0, cbWidth - l - r - Size.Width) / 2 / EffectiveZoom)
                 .ToString("F4", CultureInfo.InvariantCulture) + "px";
-            MarginLeft = m;
-            MarginRight = m;
-            changed = true;
+            SetUsedAutoMargins(isWidth: true, m);
         }
 
         bool hasTop = Top != null && Top != CssConstants.Auto;
@@ -2301,13 +2340,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // Pre-zoom the stored margin (÷ EffectiveZoom) for the same reason as the inline axis above.
             var m = (Math.Max(0, cbHeight - t - b - boxHeight) / 2 / EffectiveZoom)
                 .ToString("F4", CultureInfo.InvariantCulture) + "px";
-            MarginTop = m;
-            MarginBottom = m;
-            changed = true;
+            SetUsedAutoMargins(isWidth: false, m);
         }
-
-        if (changed)
-            InvalidateActualMargins();
     }
 
     /// <summary>
@@ -2513,6 +2547,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // and align-self (block).
                 bool cbVertical = cb.WritingMode == "vertical-rl" || cb.WritingMode == "vertical-lr";
 
+                // A flex container's child has its static position across the page from the container
+                // already (OutOfFlowFlexChildLeft), by its align-self in a column, and its justify-self
+                // says nothing (CSS Flexbox §4.1). Aligned here as a block's child is, one with
+                // `align-self: end` in a right-to-left column stood at the column's start.
+                bool hasFlexStaticLeft = ParentBox is { } flexContainer && flexContainer.IsFlexContainer();
+
                 float newX = Location.X, newY = Location.Y;
 
                 // When align-self resolves the block axis to a non-stretch value,
@@ -2611,7 +2651,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                         newY = (float)(imcbTop + dy + ActualMarginTop);
                     }
-                    else if (!cbVertical && !hasL && !hasR && ParentBox != null)
+                    else if (!cbVertical && !hasL && !hasR && ParentBox != null && !hasFlexStaticLeft)
                     {
                         // Inline insets are auto → the box is at its static
                         // position; justify-self aligns it within the
@@ -2631,7 +2671,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                         newX = (float)(rectStart + dx + ActualMarginLeft);
                     }
                 }
-                else if (!cbVertical && !hasL && !hasR && ParentBox != null
+                else if (!cbVertical && !hasL && !hasR && ParentBox != null && !hasFlexStaticLeft
                          && cb.Direction == "rtl")
                 {
                     // justify-self:auto (default) + auto inline insets → the box
@@ -3187,7 +3227,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <see cref="OffsetLeft"/> carries a shift into the box's own words, its line-box rectangles
+    /// <see cref="OffsetLeft(double)"/> carries a shift into the box's own words, its line-box rectangles
     /// and its descendants, so a relative box nested inside another moves by both — which is what
     /// compounding offsets means, and it comes out the same whichever end of the chain is offset
     /// first, translations being additive. Each box's own offset is applied exactly once, because
@@ -3200,7 +3240,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// inline-<em>level</em> but is laid out as a block, so including it applied the offset twice
     /// and moved it by double: <c>CSS2/margin-padding-clear/margin-collapse-001</c>'s reference
     /// stacks two <c>position: relative</c> inline-blocks and is what caught it. Such a box still
-    /// moves with a relative <em>ancestor</em>, because <see cref="OffsetLeft"/> carries the
+    /// moves with a relative <em>ancestor</em>, because <see cref="OffsetLeft(double)"/> carries the
     /// ancestor's shift into every descendant regardless of display.
     /// </para>
     /// <para>
