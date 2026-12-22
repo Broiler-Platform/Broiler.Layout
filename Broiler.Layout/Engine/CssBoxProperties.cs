@@ -3331,14 +3331,38 @@ internal abstract partial class CssBoxProperties
             return;
 
         ActualWordSpacing = CssUtils.WhiteSpace(g, this);
+    }
 
-        if (WordSpacing == CssConstants.Normal)
-            return;
+    /// <summary>
+    /// What <c>word-spacing</c> adds to each space in the text of this box, with the box's zoom. A percentage is one of
+    /// the font size (CSS Text 4 §8.1).
+    /// </summary>
+    internal double UsedWordSpacing() =>
+        WordSpacing == CssConstants.Normal ? 0 : ParseLengthWithLineHeight(WordSpacing, GetEmHeight());
 
-        if (RegexParserUtils.Search(RegexParserUtils.CssLengthRegex(), WordSpacing) is { } len)
+    /// <summary>
+    /// The word spacing that is inherited from this box. A length in <c>em</c> goes by the font size of the element that
+    /// declares it, and is inherited as what it comes to: below <c>word-spacing: 1em</c> in 16px text, the words of a
+    /// 32px heading are 16px further apart, too. A percentage is inherited as it is (CSS Text 4 §8.1).
+    /// </summary>
+    /// <remarks>
+    /// The font size is the computed one, not that of <see cref="ActualFont"/>. Styles are inherited before the web fonts
+    /// of a page are loaded, and the box would keep the font it finds until then. Nor does the computed size have the
+    /// zoom, which each box applies to the length that it inherits.
+    /// </remarks>
+    private string InheritedWordSpacing()
+    {
+        // Nearly every box has the initial value, and one that inherited a length in em has it in px.
+        if (!WordSpacing.Contains("em", StringComparison.OrdinalIgnoreCase))
+            return WordSpacing;
+
+        double emHeight = ComputedFontSizePoints * CssMetrics.PtToPx;
+
+        return EmLengthRegex().Replace(WordSpacing, length =>
         {
-            ActualWordSpacing += ApplyZoomToLength(len, CssLengthParser.ParseLength(len, 1, GetEmHeight()));
-        }
+            double number = double.Parse(length.Groups["number"].ValueSpan, NumberStyles.Float, CultureInfo.InvariantCulture);
+            return (number * emHeight).ToString(CultureInfo.InvariantCulture) + "px";
+        });
     }
 
     protected void InheritStyle(CssBox? p, bool everything)
@@ -3368,6 +3392,7 @@ internal abstract partial class CssBoxProperties
         // transparent when the schemes genuinely did differ.
         ColorScheme = p.ColorScheme;
         _textIndent = p._textIndent;
+        _wordSpacing = p.InheritedWordSpacing();
         TextAlign = p.TextAlign;
         TextAlignLast = p.TextAlignLast;
         FontFamily = p.FontFamily;
@@ -3482,7 +3507,6 @@ internal abstract partial class CssBoxProperties
         IntrinsicReplacedSize = p.IntrinsicReplacedSize;
         ObjectFit = p.ObjectFit;
         ObjectPosition = p.ObjectPosition;
-        _wordSpacing = p._wordSpacing;
         Opacity = p.Opacity;
         BoxShadow = p.BoxShadow;
         MixBlendMode = p.MixBlendMode;
@@ -3545,4 +3569,8 @@ internal abstract partial class CssBoxProperties
 
     [GeneratedRegex(@"var\(\s*(--[A-Za-z0-9_-]+)\s*(?:,\s*([^)]+))?\)", RegexOptions.IgnoreCase)]
     private static partial Regex CssRegex();
+
+    /// <summary>A length in <c>em</c>, alone or in a calculation, but none in <c>rem</c>.</summary>
+    [GeneratedRegex(@"(?<![\w.])(?<number>(\d+\.?\d*|\.\d+)(e[+-]?\d+)?)em(?!\w)", RegexOptions.IgnoreCase)]
+    private static partial Regex EmLengthRegex();
 }

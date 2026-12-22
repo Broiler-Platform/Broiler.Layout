@@ -437,6 +437,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             }
         }
 
+        AddWordSpacingToKeptSpaces();
         _wordsSizeMeasured = true;
     }
 
@@ -463,6 +464,24 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             foreach (var child in box.Boxes)
                 stack.Push(child);
+        }
+    }
+
+    /// <summary>
+    /// Adds the <c>word-spacing</c> to the spaces that are words themselves: those that <c>pre</c> and <c>pre-wrap</c>
+    /// keep, and no-break ones between other spaces. The rest have it by <see cref="CssRect.ActualWordSpacing"/>.
+    /// </summary>
+    /// <remarks>It goes for spaces and no-break spaces, but not for those of a fixed width (CSS Text 4 §8.1).</remarks>
+    private void AddWordSpacingToKeptSpaces()
+    {
+        double spacing = UsedWordSpacing();
+        if (spacing == 0)
+            return;
+
+        foreach (var word in Words)
+        {
+            if (word.IsSpaces && word.Text is { } text)
+                word.Width += spacing * (text.AsSpan().Count(' ') + text.AsSpan().Count('\u00A0'));
         }
     }
 

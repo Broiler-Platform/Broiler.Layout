@@ -1877,12 +1877,13 @@ internal static class CssLayoutEngine
         if (box.Text.Length > 0 && box.Text.Span.IsWhiteSpace() && !box.IsImage && box.IsInline && box.Boxes.Count == 0 && box.Words.Count == 0
             && (line.ContentCount > 0 || !CollapsesSpaces(box)))
         {
-            curx += box.ActualWordSpacing;
+            double space = CssBoxHelper.LoneSpaceWidth(box);
+            curx += space;
 
             // Only collapsible white space goes at the end of a line (CSS Text 3 §4.1.3). A space
             // that break-spaces keeps stays before an empty box after it.
             if (CollapsesSpaces(box))
-                line.TrailingSpace += box.ActualWordSpacing;
+                line.TrailingSpace += space;
         }
 
         // hack to support specific absolute position elements

@@ -162,6 +162,18 @@ internal static class CssBoxHelper
         return true;
     }
 
+    /// <summary>
+    /// How wide the space in <paramref name="box"/> is, a text box that holds nothing else, as between
+    /// two inline-blocks: not less than nothing, whatever its <c>word-spacing</c>.
+    /// </summary>
+    /// <remarks>
+    /// CSS Text 4 §8.1 leaves the limits of negative values to the implementation, and browsers let no
+    /// run of text get narrower than nothing. Pages rely on that: they close the gaps between the
+    /// items of a menu with <c>word-spacing: -1em</c>, which is more than a space is wide, and the
+    /// items would overlap.
+    /// </remarks>
+    internal static double LoneSpaceWidth(CssBox box) => Math.Max(0, box.ActualWordSpacing);
+
     public static void GetMinimumWidth_LongestWord(CssBox box, ref double maxWidth, ref CssRect? maxWidthWord)
     {
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.IntrinsicVisits);
@@ -442,6 +454,12 @@ internal static class CssBoxHelper
                 lineHoldsContent = !word.IsLineBreak;
             }
 
+            // The space after the last word is removed where it ends the line. With a negative
+            // `word-spacing` it can be narrower than nothing, and the line would be measured too
+            // narrow for its words, so it is left out.
+            if (box.Words[^1].ActualWordSpacing < 0)
+                maxSum -= box.Words[^1].ActualWordSpacing;
+
             // CSS Text 3 §5.1: the edge of an element inside a word is no place to break a line
             // (SoftWrapOpportunities), so the widest thing that cannot be broken can reach from
             // this box's last word into the boxes after it. Only the words were measured: a float
@@ -515,9 +533,9 @@ internal static class CssBoxHelper
                 // removed there (see above), and takes no room, unless break-spaces keeps it.
                 if (IsCollapsedWhitespaceSeparator(childBox))
                 {
-                    double space = childBox.ActualWordSpacing;
+                    double space = LoneSpaceWidth(childBox);
                     if (double.IsNaN(space))
-                        space = box.ActualWordSpacing;
+                        space = LoneSpaceWidth(box);
                     if (!double.IsNaN(space) && (lineHoldsContent || childBox.WhiteSpace == "break-spaces"))
                         maxSum += space;
                     continue;
