@@ -2198,6 +2198,8 @@ internal static class CssLayoutEngine
         b.Location = new PointF((float)ibBorderLeft, (float)(cury + b.ActualMarginTop));
         b.Size = new SizeF((float)ibBoxWidth, 0);
         b.ActualBottom = b.Location.Y;
+        b.LeftHeightsToALaterLayout = false;
+        b.LaidOutAtItsHeight = b.Display is "flex" or "inline-flex" && !b.HeightPercentageResolvesToAuto();
 
         if (!isReplaced)
             PreResolvePercentageHeight(b, containerWidth);
@@ -2459,6 +2461,11 @@ internal static class CssLayoutEngine
         b.ActualBottom = b.Location.Y + ibHeight;
         b.Size = new SizeF(b.Size.Width, (float)ibHeight);
 
+        // As for a block (CssBox.PerformLayoutImp), once the box has its height: what is positioned
+        // against it, and was laid out with its content before, may depend on that. A box with
+        // `bottom: 0` in a child of an inline-block stood above the inline-block's top.
+        b.LayOutAbsposAgainstResolvedHeight(g);
+
         // --- Rotate a vertical writing-mode inline-block into physical space ---
         // An inline-block that is a vertical writing-mode root lays its content
         // out in the logical (horizontal) frame here (its Width/Height already
@@ -2690,9 +2697,10 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
-    /// Gives an inline-block whose height is a percentage of a definite height that height before
-    /// its content is laid out, as a block is given its own (CssBox.PreResolveDefiniteHeightForDescendants),
-    /// so that a percentage height in the content resolves against it.
+    /// Gives an inline-block, or a flex container laid out as one, whose height is a percentage of a
+    /// definite height that height before its content is laid out, as a block is given its own
+    /// (CssBox.PreResolveDefiniteHeightForDescendants), so that a percentage height in the content
+    /// resolves against it.
     /// </summary>
     /// <remarks>
     /// CSS 2.1 §10.5: a percentage height resolves against the height of the containing block.
@@ -2706,7 +2714,7 @@ internal static class CssLayoutEngine
     /// </remarks>
     private static void PreResolvePercentageHeight(CssBox b, double containerWidth)
     {
-        if (b.Display != CssConstants.InlineBlock
+        if (b.Display is not (CssConstants.InlineBlock or "flex" or "inline-flex")
             || string.IsNullOrEmpty(b.Height)
             || !b.Height.Contains('%')
             || !TryResolveAtomicInlineSpecifiedHeight(b, containerWidth, out double cssHeight))
