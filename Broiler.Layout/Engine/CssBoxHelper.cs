@@ -283,7 +283,7 @@ internal static class CssBoxHelper
     /// <paramref name="marginSum"/> and <paramref name="paddingSum"/> are the horizontal margins and
     /// the horizontal border and padding of the boxes on the path to the box being visited: each box
     /// adds its own on the way in and takes them off on the way out, and a word's minimum is measured
-    /// with the padding and border around it. <paramref name="rowMarginBase"/> is the part of
+    /// with those around it (CSS Sizing 3 §5.2). <paramref name="rowMarginBase"/> is the part of
     /// <paramref name="marginSum"/> outside the table cell the box is in, if any (see HoldToMinWidth).
     /// <para>
     /// <paramref name="paddingSum"/> used to be a running total that nothing took off, added to both
@@ -311,7 +311,7 @@ internal static class CssBoxHelper
             return;
 
         // What is around the box on its path, and so around each thing in it that cannot be broken.
-        double path = paddingSum;
+        double path = paddingSum + marginSum - rowMarginBase;
 
         // When measuring a grid item's content contribution, its own explicit
         // width is ignored (a percentage width resolves against the track being
@@ -390,9 +390,9 @@ internal static class CssBoxHelper
             // holding "aaa<b>bbb</b>" was as wide as "bbb", where browsers make it as wide as both.
             // The word is measured from where it starts, so each one once.
             //
-            // The run takes in the right border and padding of each inline box it walks out of,
-            // where they are, so they come off the path, which holds them for every box on it, and
-            // so do the left ones where the word is not the box's first. Counted twice,
+            // The run takes in the right margin, border and padding of each inline box it walks out
+            // of, where they are, so they come off the path, which holds them for every box on it,
+            // and so do the left ones where the word is not the box's first. Counted twice,
             // they made a table cell holding a <code> with 6px of padding on each side, then a
             // full stop, 72.25px wide, where browsers make it 66.27px.
             var last = box.Words[^1];
@@ -466,7 +466,7 @@ internal static class CssBoxHelper
                     // it the anonymous row it is in, has its minimum taken as any other child's.
                     double childMin = 0;
                     double cellWidth = MeasureOnOwnLines(childBox, ref childMin, ref paddingSum, ref marginSum, null, childRowMarginBase);
-                    double cellMin = Math.Max(0, childMin - paddingSum);
+                    double cellMin = Math.Max(0, childMin - (paddingSum + marginSum - childRowMarginBase));
 
                     if (sumsChildMinimums)
                         rowMin += cellMin;

@@ -99,6 +99,7 @@ public sealed class ShrinkToFitLinesTests
         ("<i style='display:inline-block'>aa</i> <i style='display:inline-block'>bb</i>", 40, 16),
         ("aa <i style='display:inline-block'>bbb<br/>b</i> cc", 72, 32),
         ("aa <i style='display:inline-block'><div>bbb </div><div>b</div></i> cc", 72, 32),
+        ("aaaa <i style='display:inline-block'><b style='margin-left:-4px'>bb</b></i> cc", 76, 16),
 
         // The margins, border and padding of an inline box, on its first and its last line.
         ("aa <b style='padding-left:5px;padding-right:5px'>bb</b> cc", 74, 16),
