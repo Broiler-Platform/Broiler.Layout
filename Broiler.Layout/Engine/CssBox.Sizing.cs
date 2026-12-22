@@ -85,7 +85,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     internal ReplacedBoxSizing.Bounds ResolveInlineSizeBounds()
     {
-        double cbWidth = ContainingBlock?.Size.Width ?? 0;
+        double cbWidth = PercentageSizeBasisWidth();
         double em = GetEmHeight();
 
         // CSS Sizing 3 §5.1: an inline-axis percentage resolves against a containing block width
@@ -210,7 +210,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>Moves a min/max bound out of the frame <c>box-sizing</c> names and into the content
     /// box, so it can clamp a content-box size. A no-op under the default <c>content-box</c>.</summary>
-    private ReplacedBoxSizing.Bounds ToContentBoxBounds(ReplacedBoxSizing.Bounds bounds, double borderAndPadding)
+    internal ReplacedBoxSizing.Bounds ToContentBoxBounds(ReplacedBoxSizing.Bounds bounds, double borderAndPadding)
     {
         if (borderAndPadding <= 0 || !UsesBorderBoxSizing)
             return bounds;
@@ -221,21 +221,41 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
+    /// The width a percentage <c>width</c>, <c>min-width</c> or <c>max-width</c> of this box refers to
+    /// (CSS2.1 §10.1, §10.2): its containing block's content box, or the padding box a positioned box is
+    /// placed in. Not above 0 before the containing block has a width.
+    /// </summary>
+    /// <remarks>
+    /// The limits of an image, and its width, took the border box: in a 400px block with 20px of
+    /// padding, a wide image with <c>max-width: 100%</c> came out 440px wide and ran out of the block,
+    /// where browsers make it 400px wide.
+    /// </remarks>
+    internal double PercentageSizeBasisWidth() =>
+        Position is CssConstants.Absolute or CssConstants.Fixed
+            ? PositionedContainingBlockWidth()
+            : ContainingBlock?.AvailableWidth ?? 0;
+
+    /// <summary>
     /// The used content width this box's specified <c>width</c> names, or <see langword="false"/>
-    /// when there is none to use — <c>auto</c>, empty, or an intrinsic-sizing keyword. A replaced
+    /// when there is none to use — <c>auto</c>, empty, an intrinsic-sizing keyword, or <c>stretch</c>
+    /// before the containing block has a width, as while its content is measured for one. A replaced
     /// box then takes its inline axis from its natural size, or from the block axis through its
     /// ratio.
     /// </summary>
-    private bool TryResolveSpecifiedReplacedContentWidth(double availableInlineSize, out double contentWidth)
+    internal bool TryResolveSpecifiedReplacedContentWidth(double availableInlineSize, out double contentWidth)
     {
         contentWidth = 0;
 
-        if (Width == CssConstants.Auto || string.IsNullOrEmpty(Width) || IsIntrinsicSizingWidthKeyword(Width))
+        if (Width == CssConstants.Auto || string.IsNullOrEmpty(Width) || IsIntrinsicSizingWidthKeyword(Width)
+            || StretchesWidth && availableInlineSize <= 0)
             return false;
 
         double specified = CssLengthParser.ParseLength(Width, availableInlineSize, GetEmHeight());
-        if (double.IsNaN(specified) || double.IsInfinity(specified) || specified < 0)
+        if (double.IsNaN(specified) || double.IsInfinity(specified) || specified < 0 && !IsPercentageWidth(Width))
             return false;
+
+        // A function of a percentage that comes to less than nothing is nothing, not auto.
+        specified = Math.Max(0, specified);
 
         contentWidth = UsesBorderBoxSizing
             ? Math.Max(0, specified - ActualBorderLeftWidth - ActualBorderRightWidth
@@ -1029,16 +1049,17 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         || string.Equals(width, "fit-content", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// CSS Sizing 3 §5.1: <c>true</c> when <paramref name="width"/> is a plain
-    /// percentage (e.g. <c>100%</c>). Such a width resolves against the size being
-    /// computed during a container's intrinsic (shrink-to-fit / max-content) pass,
-    /// so it must be treated as <c>auto</c> there rather than resolved against the
-    /// container's tentative width.
+    /// CSS Sizing 3 §5.1: <c>true</c> when <paramref name="width"/> is a percentage
+    /// (e.g. <c>100%</c>) or a function of one (<c>calc(100% - 20px)</c>). Such a width
+    /// resolves against the size being computed during a container's intrinsic
+    /// (shrink-to-fit / max-content) pass, so it must be treated as <c>auto</c> there
+    /// rather than resolved against the container's tentative width.
     /// </summary>
-    private static bool IsPercentageWidth(string width) =>
-        !string.IsNullOrEmpty(width)
-        && width.EndsWith('%')
-        && !width.Contains('(');
+    /// <remarks>
+    /// Only a plain percentage was: a float around a block with <c>width: calc(100% - 40px)</c> and a
+    /// 60px word came out 960px wide in a 1000px page, where browsers make it 60px wide.
+    /// </remarks>
+    internal static bool IsPercentageWidth(string? width) => width is not null && width.Contains('%');
 
     /// <summary>
     /// CSS Sizing 3 §5: Resolves an intrinsic-keyword width to a used
