@@ -468,6 +468,13 @@ internal static class CssBoxHelper
             maxSum += flexMax;
             min = Math.Max(min, paddingSum + flexMin);
         }
+        else if (box.TryGetGridIntrinsicContentWidths(out double gridMin, out double gridMax))
+        {
+            // CSS Grid §5.2: nor do the items of a grid each start a line of their own, but those in
+            // one column share its width, and the columns add up.
+            maxSum += gridMax;
+            min = Math.Max(min, paddingSum + gridMin);
+        }
         else
         {
             // A table row's cells sit side by side and nothing wraps between them, so its minimum is

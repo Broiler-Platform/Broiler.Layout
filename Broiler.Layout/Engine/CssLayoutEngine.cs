@@ -1337,12 +1337,17 @@ internal static class CssLayoutEngine
         var localCurx = curx;
         var localMaxRight = maxRight;
         var localmaxbottom = maxbottom;
+        bool isGrid = box.Display is "grid" or "inline-grid";
 
         foreach (CssBox b in box.Boxes)
         {
             // CSS2.1 §9.2.4: display:none elements generate no boxes and
             // must not participate in layout — skip them entirely.
             if (b.Display == CssConstants.None)
+                continue;
+
+            // The grid lays it out once it knows its area (CssBox.GridItems.cs).
+            if (isGrid && b.IsLaidOutInItsGridArea)
                 continue;
 
             // CSS2.1 §9.5: Floated elements are out of normal flow and
@@ -2021,9 +2026,9 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
-    /// Whether <paramref name="box"/>, or a flex item it is in, is an item its column flex
+    /// The nearest of <paramref name="box"/> and the flex items it is in that its column flex
     /// container will lay out again at its stretched width, so that this layout of the box is a
-    /// first one the stretch redoes.
+    /// first one the stretch redoes, or null.
     /// </summary>
     /// <remarks>
     /// Inside such an item as well as for the item itself, the column passes wait for the layout
@@ -2033,15 +2038,15 @@ internal static class CssLayoutEngine
     /// and eight times as many for every six more. The stretch sets the item's width while it lays
     /// it out again, so in that layout the item no longer reads as one to stretch.
     /// </remarks>
-    private static bool IsLaidOutAgainByAStretch(CssBox box)
+    private static CssBox? ItemLaidOutAgainByAStretch(CssBox box)
     {
         for (var item = box; item.ParentBox is { } container; item = container)
         {
             if (container.WillStretchColumnItem(item))
-                return true;
+                return item;
         }
 
-        return false;
+        return null;
     }
 
     /// <summary>
@@ -2225,6 +2230,8 @@ internal static class CssLayoutEngine
         if (!isReplaced)
             PreResolvePercentageHeight(b, containerWidth);
 
+        b.HasUnfinishedContent = false;
+
         // --- Lay out children inside the inline-block ---
         // CSS Flexbox §5.4: a flex container lays its items out, and paints them, in order-modified
         // document order, and a grid container places its items in it. LayoutBlockChildren sorts a
@@ -2271,12 +2278,17 @@ internal static class CssLayoutEngine
             }
             else
             {
-                foreach (var child in b.Boxes)
-                    child.PerformLayout(g);
-
                 double childMaxBottom = b.Location.Y;
+
                 foreach (var child in b.Boxes)
+                {
+                    // The grid lays it out once it knows its area (CssBox.GridItems.cs).
+                    if (child.IsLaidOutInItsGridArea)
+                        continue;
+
+                    child.PerformLayout(g);
                     childMaxBottom = Math.Max(childMaxBottom, child.ActualBottom);
+                }
 
                 b.ActualBottom = childMaxBottom;
             }
@@ -2326,11 +2338,20 @@ internal static class CssLayoutEngine
             // passes, and running them here too would lay out each level of nested column
             // containers twice, a twelve-level nest 6,145 times instead of 26. Every other one
             // runs them here, as nothing else will: one its container aligns `flex-start` or
-            // `center`, one with a width or an `auto` margin of its own, and one in a grid, which
-            // stretches an item without laying it out again. Those had no row gaps, no flexing,
-            // no alignment of their items and no `column-reverse`.
-            if (b.IsColumnFlexContainer() && (b.Display == "inline-flex" || !IsLaidOutAgainByAStretch(b)))
-                b.FinishFlexColumnLayout(g);
+            // `center`, and one with a width or an `auto` margin of its own. Those had no row
+            // gaps, no flexing, no alignment of their items and no `column-reverse`. One in a grid
+            // is laid out in its grid area, through block layout, and does not come this way.
+            //
+            // A column that wraps does not lay an item again that is as wide as its line already,
+            // unless it knows that the item is not finished: aligned `flex-start` on such a line,
+            // a nested column never had them.
+            if (b.IsColumnFlexContainer())
+            {
+                if (b.Display != "inline-flex" && ItemLaidOutAgainByAStretch(b) is { } stretched)
+                    stretched.HasUnfinishedContent = true;
+                else
+                    b.FinishFlexColumnLayout(g);
+            }
         }
         else if (b.Boxes.Count > 0)
         {
@@ -2481,6 +2502,9 @@ internal static class CssLayoutEngine
 
         b.ActualBottom = b.Location.Y + ibHeight;
         b.Size = new SizeF(b.Size.Width, (float)ibHeight);
+
+        if (b.Display is "grid" or "inline-grid")
+            b.FinishOutOfFlowGridChildren(g);
 
         // --- Rotate a vertical writing-mode inline-block into physical space ---
         // An inline-block that is a vertical writing-mode root lays its content

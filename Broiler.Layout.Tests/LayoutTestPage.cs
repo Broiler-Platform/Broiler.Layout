@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Globalization;
 using Broiler.CSS;
 using Broiler.Graphics.Color;
 using Broiler.Graphics.Text;
@@ -83,6 +84,13 @@ internal sealed class LayoutTestPage
         box.ParseToWords();
         return box;
     }
+
+    /// <summary>
+    /// Where <paramref name="boxes"/> are, each as <c>left,top,width,height</c> of its border box from the top
+    /// left of the page, to a tenth of a pixel.
+    /// </summary>
+    internal static string Boxes(params CssBox[] boxes) => string.Join(" ", boxes.Select(box => string.Create(
+        CultureInfo.InvariantCulture, $"{box.Location.X:0.#},{box.Location.Y:0.#},{box.Size.Width:0.#},{box.Size.Height:0.#}")));
 
     /// <summary>Lays the page out, and fails if layout reports an error, which it goes on after.</summary>
     internal void Layout()

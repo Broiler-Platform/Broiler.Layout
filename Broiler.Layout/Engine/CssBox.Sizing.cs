@@ -164,10 +164,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// containing block takes the property's initial value — <c>0</c> for <c>min-height</c>,
     /// <c>none</c> for <c>max-height</c> — so an unresolvable percentage never clamps anything.
     /// </summary>
-    internal ReplacedBoxSizing.Bounds ResolveBlockSizeBounds()
+    /// <param name="percentBasis">What a percentage refers to where that is not the containing block's height
+    /// as the box finds it: for a grid item, the height of its area.</param>
+    internal ReplacedBoxSizing.Bounds ResolveBlockSizeBounds(double? percentBasis = null)
     {
         double em = GetEmHeight();
-        double? percentBasis = null;
 
         double min = 0;
         if (IsSizeConstraintLength(MinHeight)
@@ -536,8 +537,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // sum (+ gaps + own border/padding) as both min- and max-content, rather
         // than the intrinsic width of its inline content — so a shrink-to-fit grid
         // (or a nested grid item) sizes to its tracks, not its (often empty) text.
-        if (TryComputeGridIntrinsicContentWidth(useMax: false, out double gridMin)
-            && TryComputeGridIntrinsicContentWidth(useMax: true, out double gridMax))
+        if (TryComputeGridIntrinsicContentWidth(out double gridMin, out double gridMax))
         {
             double pb = ActualBorderLeftWidth + ActualBorderRightWidth
                       + ActualPaddingLeft + ActualPaddingRight;
@@ -596,13 +596,17 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // track sum (+ gaps), not the max-content of its inline content — an empty
         // or small-item grid would otherwise collapse (fit-content / float /
         // inline-grid grids). Content-box width; the caller adds border/padding.
-        if (TryComputeGridIntrinsicContentWidth(useMax: true, out double gridMaxContent))
+        if (TryComputeGridIntrinsicContentWidth(out _, out double gridMaxContent))
             return gridMaxContent;
 
         // CSS Flexbox §9.9.1: a row flex container's items sit side by side, so they add up. The
         // walk below takes each blockified item for a line of its own, and the widest one.
         if (TryGetFlexRowIntrinsicContentWidths(out _, out double flexMaxContent))
             return flexMaxContent;
+
+        // Nor does it add up the columns of a grid (CSS Grid §5.2).
+        if (TryGetGridIntrinsicContentWidths(out _, out double columnsMaxContent))
+            return columnsMaxContent;
 
         double maxLineWidth = 0;
         // Running width of a horizontal run of adjacent floated children. At
@@ -1116,6 +1120,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // where the loop below takes each blockified item for a line of its own.
         if (TryGetFlexRowIntrinsicContentWidths(out double flexMinContent, out double flexMaxContent))
             return useMin ? flexMinContent : flexMaxContent;
+
+        if (TryGetGridIntrinsicContentWidths(out double gridMinContent, out double gridMaxContent))
+            return useMin ? gridMinContent : gridMaxContent;
 
         double maxLineWidth = 0;
 

@@ -510,6 +510,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // document's boxes, and re-walking them would find nothing pending but pay for the walk.
             if (ParentBox == null)
             {
+                _pageLayout = new object();
+
                 PrefetchDocumentImages(this, g);
 
                 // The quirks-mode "tables inherit color from body" rule, which needs the whole
@@ -606,6 +608,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         catch (Exception ex)
         {
             LayoutEnvironment.ReportLayoutError("Exception in box layout", ex);
+        }
+        finally
+        {
+            _pageLayout = null;
         }
     }
 

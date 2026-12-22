@@ -10,8 +10,9 @@ internal partial class CssBox
     /// The sides of the rectangle this absolutely or fixed positioned box is aligned in across the page
     /// while its <c>left</c> and <c>right</c> are both <c>auto</c>, and whether it starts at the right one
     /// (CSS2.1 §10.3.7; CSS Position 3, the static position rectangle): for a box among inline content its
-    /// place on its line, where both are the same, and for any other the content box of the block it is
-    /// in. The direction is that of the line or the block, not of the box or its containing block.
+    /// place on its line, where both are the same, for a child of a grid what would be its area as the
+    /// grid's only item, and for any other the content box of the block it is in. The direction is that of
+    /// the line or the block, not of the box or its containing block.
     /// </summary>
     /// <remarks>
     /// It was the content box of the box's parent. Layout gives an inline box no place or size, so a box
@@ -31,6 +32,12 @@ internal partial class CssBox
             && !IsVerticalWritingMode(block.WritingMode)
             && block.ActualRight < 90999;
 
+        if (GridOfOutOfFlowChild is { } grid)
+        {
+            var area = grid.AreaOfOnlyItem(this);
+            return (area.Left, area.Right, startsAtRight);
+        }
+
         return (block.ClientLeft, block.ClientRight, startsAtRight);
     }
 
@@ -43,6 +50,66 @@ internal partial class CssBox
         var (left, right, startsAtRight) = StaticPositionSides();
         double width = ActualMarginLeft + WidthAcross() + ActualMarginRight;
         return left + AlignAtStaticPosition(right - left, width, startsAtRight) + ActualMarginLeft;
+    }
+
+    /// <summary>
+    /// Where this out-of-flow child of a grid has its top border edge while its <c>top</c> and <c>bottom</c>
+    /// are both <c>auto</c>: aligned by its <c>align-self</c>, or the grid's <c>align-items</c>, in the height
+    /// the grid has now.
+    /// </summary>
+    private double StaticPositionTop(CssBox grid)
+    {
+        var area = grid.AreaOfOnlyItem(this);
+        double height = ActualMarginTop + (WillBeVerticalTransposed() ? Size.Width : Size.Height) + ActualMarginBottom;
+
+        return area.Top + ActualMarginTop + GridAxisAlignmentOffset(
+            AlignSelf, grid.AlignItems, area.Bottom - area.Top - height,
+            startIsFar: false, selfStartIsFar: IsVerticalWritingMode(WritingMode) && Direction == CssConstants.Rtl);
+    }
+
+    /// <summary>
+    /// Lays out the out-of-flow children of this grid that go by its height, and aligns those at their static
+    /// position in it, now that it has one. For a grid on a line, or in a flex container that lays it out as if
+    /// it was on one (<see cref="CssLayoutEngine.FlowInlineBlock"/>).
+    /// </summary>
+    internal void FinishOutOfFlowGridChildren(ILayoutEnvironment g)
+    {
+        LayOutAbsposAgainstResolvedHeight(g);
+        AlignOutOfFlowGridChildren();
+    }
+
+    /// <summary>
+    /// Aligns the out-of-flow children of this grid that are at their static position in its height, now that
+    /// it has one (CSS Grid §9.2).
+    /// </summary>
+    private void AlignOutOfFlowGridChildren()
+    {
+        if (Display is not ("grid" or "inline-grid"))
+            return;
+
+        foreach (var child in Boxes)
+        {
+            if (child.Display != CssConstants.None && child.GridOfOutOfFlowChild is not null)
+                child.AlignInItsGridAreaHeight();
+        }
+    }
+
+    /// <summary>
+    /// Moves this out-of-flow child of a grid, laid out already, to where its alignment has it down the page
+    /// while its <c>top</c> and <c>bottom</c> are both <c>auto</c>.
+    /// </summary>
+    private void AlignInItsGridAreaHeight()
+    {
+        if (GridOfOutOfFlowChild is not { } grid
+            || Top is not (null or CssConstants.Auto) || Bottom is not (null or CssConstants.Auto))
+        {
+            return;
+        }
+
+        double dy = StaticPositionTop(grid) - Location.Y;
+
+        if (Math.Abs(dy) > 0.01)
+            OffsetTop(dy);
     }
 
     /// <summary>
@@ -92,10 +159,17 @@ internal partial class CssBox
     /// <c>start</c> and <c>end</c> are those of the text around the box, <c>self-start</c> and
     /// <c>self-end</c> its own. The box is at the start without <c>justify-self</c>, where nothing aligns it
     /// (<see cref="Engine.InlineStaticPosition.IsAligned"/>), and in a vertical containing block, where
-    /// <c>justify-self</c> says how far down the page it goes.
+    /// <c>justify-self</c> says how far down the page it goes. A child of a grid is aligned as its items are,
+    /// by the grid's <c>justify-items</c> where it has no <c>justify-self</c>.
     /// </remarks>
     private double AlignAtStaticPosition(double rectangleWidth, double width, bool startsAtRight)
     {
+        if (GridOfOutOfFlowChild is { } grid)
+        {
+            return GridAxisAlignmentOffset(
+                JustifySelf, grid.JustifyItems, rectangleWidth - width, startsAtRight, selfStartIsFar: StartsAtRight);
+        }
+
         string alignment = JustifySelf?.Trim().ToLowerInvariant() ?? CssConstants.Auto;
 
         if (alignment is CssConstants.Auto or CssConstants.Normal or "stretch" or "anchor-center"
