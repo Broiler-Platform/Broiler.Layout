@@ -2701,14 +2701,14 @@ internal static class CssLayoutEngine
 
         if (!b.Height.Contains('%'))
         {
-            cssHeight = CssLengthParser.ParseLength(b.Height, containerWidth, b.GetEmHeight());
+            cssHeight = b.ParseUsedHeight(b.Height, containerWidth);
             return true;
         }
 
         if (!b.TryGetPercentageBlockSizeBasis(out double basis))
             return false;
 
-        cssHeight = CssLengthParser.ParseLength(b.Height, basis, b.GetEmHeight());
+        cssHeight = b.ParseUsedHeight(b.Height, basis);
         return true;
     }
 

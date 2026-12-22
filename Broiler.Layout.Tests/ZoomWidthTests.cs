@@ -435,7 +435,7 @@ public sealed class ZoomWidthTests
 
     /// <summary>
     /// A percentage height in a cell is one of the cell's height, 160px in a table with <c>height: 5em</c>. Layout states
-    /// that height as the cell's own with the zoom in it, as such a percentage takes it without zooming it.
+    /// that height as the cell's own, without the zoom, which the percentage puts back in.
     /// </summary>
     [Theory]
     [InlineData("100%", 160)]

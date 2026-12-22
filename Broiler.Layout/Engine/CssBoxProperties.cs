@@ -3022,14 +3022,16 @@ internal abstract partial class CssBoxProperties
     {
         if (!NativeZoom.Enabled)
             return resolved;
-        if (EffectiveZoom == 1.0 && OwnZoom == 1.0)
-            return resolved;
 
         var t = length?.Trim();
         if (string.IsNullOrEmpty(t) || t == "0" || t.Equals("auto", StringComparison.OrdinalIgnoreCase))
             return resolved;
         if (t.Contains('('))
             return resolved; // calc()/math — handled by CssLengthParser (increment 3 calc patch)
+
+        // Last, as it is a walk to the root, and most lengths are 0.
+        if (EffectiveZoom == 1.0 && OwnZoom == 1.0)
+            return resolved;
 
         var lower = t.ToLowerInvariant();
         if (lower.EndsWith('%'))
@@ -3096,6 +3098,13 @@ internal abstract partial class CssBoxProperties
         ParseUsedLength(width, basis, percentAgainstContainingBlock: false);
 
     /// <summary>
+    /// Resolves a <c>height</c>, <c>min-height</c> or <c>max-height</c> of this box, zoomed as
+    /// <see cref="ParseUsedWidth"/> zooms a width.
+    /// </summary>
+    internal double ParseUsedHeight(string? height, double basis) =>
+        ParseUsedLength(height, basis, percentAgainstContainingBlock: false);
+
+    /// <summary>
     /// True when a length must be parsed under the CSS length parser's element-<c>zoom</c> scope
     /// (<see cref="Broiler.CSS.CssLengthParser.SetElementZoom"/>): a <c>calc()</c>/<c>min()</c>/<c>max()</c>
     /// mixes units that the post-hoc <see cref="ApplyZoomToLength"/> cannot scale (absolute vs <c>%</c> vs
@@ -3106,9 +3115,9 @@ internal abstract partial class CssBoxProperties
     /// </summary>
     private bool NeedsCalcZoomScope(string? length)
         => NativeZoom.Enabled
-           && (EffectiveZoom != 1.0 || OwnZoom != 1.0)
            && !string.IsNullOrEmpty(length)
-           && length.Contains('(');
+           && length.Contains('(')
+           && (EffectiveZoom != 1.0 || OwnZoom != 1.0);
 
     /// <param name="percentAgainstContainingBlock">
     /// Set when <paramref name="hundredPercent"/> is the containing block's (ancestor-zoomed) size —
