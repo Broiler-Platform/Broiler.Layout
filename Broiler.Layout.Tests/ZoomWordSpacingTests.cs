@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using Broiler.CSS;
 using Broiler.Layout.Engine;
 using Xunit;
 
@@ -151,6 +152,63 @@ public sealed class ZoomWordSpacingTests
         box.MeasureWordSpacing(Env);
 
         Assert.Equal(10, box.ActualWordSpacing, 4);
+    }
+
+    /// <summary>
+    /// The viewport is not known, either, when styles are inherited: a <c>vw</c> is 0 then. An <c>em</c> of text sized
+    /// by it is 32px here.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void An_Em_Of_Text_Sized_By_The_Viewport_Is_Resolved_When_That_Is_Known()
+    {
+        double textOfItsOwn = 0, textInside = 0;
+
+        // The viewport is one for each thread, and a new one has none, like the first page in a process.
+        var thread = new Thread(() =>
+        {
+            var declaring = Box("1");
+            declaring.FontSize = "4vw";
+            declaring.WordSpacing = "calc(1em + 4px)";
+            var ownText = Inheriting(declaring);
+            var inside = Inheriting(declaring);
+            inside.FontSize = "16px";
+            var insideText = Inheriting(inside);
+
+            CssLengthParser.SetViewportSize(800, 600);
+            ownText.MeasureWordSpacing(Env);
+            insideText.MeasureWordSpacing(Env);
+            (textOfItsOwn, textInside) = (ownText.ActualWordSpacing, insideText.ActualWordSpacing);
+        });
+        thread.Start();
+        thread.Join();
+
+        Assert.Equal(36, textOfItsOwn, 4);
+        Assert.Equal(36, textInside, 4);
+    }
+
+    /// <summary>
+    /// An inline element that holds a block is replaced by copies of itself before and after the block. What was in it
+    /// still goes by its font size, 16px here.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void An_Em_Is_That_Of_An_Element_Taken_Out_Of_The_Tree()
+    {
+        var root = Box("1");
+        var declaring = Inheriting(root);
+        declaring.WordSpacing = "1em";
+        var block = Inheriting(declaring);
+        block.FontSize = "32px";
+        var text = Inheriting(block);
+        var copy = new CssBox(root, null, BaseUrl);
+        copy.InheritStyle(declaring, everything: true);
+
+        block.ParentBox = root;
+        declaring.ParentBox = null;
+        text.MeasureWordSpacing(Env);
+        copy.MeasureWordSpacing(Env);
+
+        Assert.Equal(16, text.ActualWordSpacing, 4);
+        Assert.Equal(16, copy.ActualWordSpacing, 4);
     }
 
     /// <summary>

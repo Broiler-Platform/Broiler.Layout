@@ -190,6 +190,11 @@ internal abstract partial class CssBoxProperties
     private BColor _actualBackgroundColor = BColor.Empty;
     private ILayoutFont? _actualFont;
 
+    /// <summary>
+    /// The box that declares the <see cref="WordSpacing"/> which this one inherited, or null where it is its own.
+    /// </summary>
+    private CssBoxProperties? _wordSpacingDeclarer;
+
     #endregion
 
 
@@ -1442,7 +1447,11 @@ internal abstract partial class CssBoxProperties
     public string WordSpacing
     {
         get { return _wordSpacing; }
-        set { _wordSpacing = value; }
+        set
+        {
+            _wordSpacing = value;
+            _wordSpacingDeclarer = null;
+        }
     }
 
     public string WordBreak { get; set; } = "normal";
@@ -3334,35 +3343,36 @@ internal abstract partial class CssBoxProperties
     }
 
     /// <summary>
-    /// What <c>word-spacing</c> adds to each space in the text of this box, with the box's zoom. A percentage is one of
-    /// the font size (CSS Text 4 §8.1).
-    /// </summary>
-    internal double UsedWordSpacing() =>
-        WordSpacing == CssConstants.Normal ? 0 : ParseLengthWithLineHeight(WordSpacing, GetEmHeight());
-
-    /// <summary>
-    /// The word spacing that is inherited from this box. A length in <c>em</c> goes by the font size of the element that
-    /// declares it, and is inherited as what it comes to: below <c>word-spacing: 1em</c> in 16px text, the words of a
-    /// 32px heading are 16px further apart, too. A percentage is inherited as it is (CSS Text 4 §8.1).
+    /// What <c>word-spacing</c> adds to each space in the text of this box, with the box's zoom.
     /// </summary>
     /// <remarks>
-    /// The font size is the computed one, not that of <see cref="ActualFont"/>. Styles are inherited before the web fonts
-    /// of a page are loaded, and the box would keep the font it finds until then. Nor does the computed size have the
-    /// zoom, which each box applies to the length that it inherits.
+    /// A percentage is one of the font size of this box, but an <c>em</c> is that of the box that declares it (CSS Text 4
+    /// §8.1): below <c>word-spacing: 1em</c> in 16px text, the words of a 32px heading are 16px further apart, too.
+    /// <para>
+    /// It is resolved here and not when it is inherited, because the viewport is not known by then, and the font size can
+    /// go by that. It goes by the computed font size and not by the font: an inline element that holds a block is taken
+    /// out of the tree and replaced by copies, and has no parent to get a font from.
+    /// </para>
     /// </remarks>
-    private string InheritedWordSpacing()
+    internal double UsedWordSpacing()
     {
-        // Nearly every box has the initial value, and one that inherited a length in em has it in px.
-        if (!WordSpacing.Contains("em", StringComparison.OrdinalIgnoreCase))
-            return WordSpacing;
+        // Nearly every box has the initial value.
+        if (WordSpacing == CssConstants.Normal)
+            return 0;
 
-        double emHeight = ComputedFontSizePoints * CssMetrics.PtToPx;
+        string spacing = WordSpacing;
 
-        return EmLengthRegex().Replace(WordSpacing, length =>
+        if (_wordSpacingDeclarer is { } declarer)
         {
-            double number = double.Parse(length.Groups["number"].ValueSpan, NumberStyles.Float, CultureInfo.InvariantCulture);
-            return (number * emHeight).ToString(CultureInfo.InvariantCulture) + "px";
-        });
+            spacing = EmLengthRegex().Replace(spacing, length =>
+            {
+                double number = double.Parse(length.Groups["number"].ValueSpan, NumberStyles.Float, CultureInfo.InvariantCulture);
+                double px = number * declarer.ComputedFontSizePoints * CssMetrics.PtToPx;
+                return px.ToString(CultureInfo.InvariantCulture) + "px";
+            });
+        }
+
+        return ParseLengthWithLineHeight(spacing, GetEmHeight());
     }
 
     protected void InheritStyle(CssBox? p, bool everything)
@@ -3392,7 +3402,8 @@ internal abstract partial class CssBoxProperties
         // transparent when the schemes genuinely did differ.
         ColorScheme = p.ColorScheme;
         _textIndent = p._textIndent;
-        _wordSpacing = p.InheritedWordSpacing();
+        _wordSpacing = p._wordSpacing;
+        _wordSpacingDeclarer = p._wordSpacingDeclarer ?? p;
         TextAlign = p.TextAlign;
         TextAlignLast = p.TextAlignLast;
         FontFamily = p.FontFamily;
