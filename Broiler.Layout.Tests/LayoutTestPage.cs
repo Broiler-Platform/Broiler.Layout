@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Globalization;
 using Broiler.CSS;
 using Broiler.Graphics.Color;
 using Broiler.Graphics.Text;
@@ -59,6 +60,33 @@ internal sealed class LayoutTestPage
             CssUtils.SetPropertyValue(box, declaration[..colon], declaration[(colon + 1)..]);
         }
     }
+
+    /// <summary>
+    /// Adds a block with the declarations of <paramref name="style"/> to a box, and <paramref name="content"/>
+    /// to that block. The calls are nested as the boxes are.
+    /// </summary>
+    internal static Action<CssBox> Item(string style, params Action<CssBox>[] content) => parent =>
+    {
+        var box = Styled(parent, style);
+        foreach (var add in content)
+            add(box);
+    };
+
+    /// <summary>
+    /// How far each box in <paramref name="box"/> is from the top of its content box, and how tall it is, as
+    /// <c>0+10 10+80</c>, with the same of what is in it in brackets after it.
+    /// </summary>
+    internal static string Heights(CssBox box) =>
+        string.Join(" ", box.Boxes.Where(child => child.HtmlTag is not null).Select(child =>
+        {
+            string content = Heights(child);
+            string height = $"{Rounded(child.Location.Y - box.ClientTop)}+{Rounded(child.Size.Height)}";
+            return content.Length == 0 ? height : $"{height}({content})";
+        }));
+
+    /// <summary><paramref name="value"/> to a tenth of a pixel, and never as <c>-0</c>.</summary>
+    internal static string Rounded(double value) =>
+        (Math.Round(value, 1, MidpointRounding.AwayFromZero) + 0.0).ToString(CultureInfo.InvariantCulture);
 
     /// <summary>A float in <paramref name="parent"/>, after what it holds.</summary>
     internal static CssBox Float(CssBox parent, string side, int width, int height, Action<CssBox>? style = null) =>

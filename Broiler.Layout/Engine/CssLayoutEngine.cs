@@ -99,7 +99,7 @@ internal static class CssLayoutEngine
     {
         for (var cb = box.ContainingBlock; cb?.ParentBox != null; cb = cb.ContainingBlock)
         {
-            bool heightIsAuto = cb.Height == CssConstants.Auto || string.IsNullOrEmpty(cb.Height);
+            bool heightIsAuto = cb.HasAutoHeight;
 
             // A stated, non-percentage height is the basis the walk would stop at, so nothing
             // beyond it matters.
@@ -2437,6 +2437,8 @@ internal static class CssLayoutEngine
             ibHeight = Math.Max(0, b.ActualBottom - b.Location.Y);
 
         }
+
+        b.HeightBeforeItsLimits = ibHeight;
 
         // CSS 2.1 §10.7: clamp the block axis to min-height / max-height. ibHeight is a border-box
         // height, so a content-box bound has the box's own border and padding added to it.

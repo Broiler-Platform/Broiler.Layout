@@ -180,6 +180,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.BoxesLaidOut);
 
         ResetCollapsedMarginState();
+        HeightBeforeItsLimits = null;
         LeftHeightsToALaterLayout = false;
         LaidOutAtItsHeight = IsFlexContainer() ? !HeightPercentageResolvesToAuto() : !Height.Contains('%');
 
@@ -733,8 +734,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             && VerticalFlowPrototype.Enabled
             && IsVerticalWritingMode(WritingMode)
             && (ParentBox == null || !IsVerticalWritingMode(ParentBox.WritingMode))
-            && ContainingBlock is { ParentBox: not null } orthoCb
-            && (string.IsNullOrEmpty(orthoCb.Height) || orthoCb.Height == CssConstants.Auto))
+            && ContainingBlock is { ParentBox: not null, HasAutoHeight: true })
         {
             // CSS Writing Modes 4 §7.3 (auto-sizing in orthogonal flows):
             // a box establishing an orthogonal flow — here a vertical
@@ -2236,6 +2236,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // the anonymous block a block-inside-inline split leaves around a `display: block` <img>
         // and so treated its `max-height: 100%` as `none` (WPT
         // css-sizing/block-image-percentage-max-height-inside-inline).
+        HeightBeforeItsLimits = ActualBottom - Location.Y;
+
         var bounds = ResolveBlockSizeBounds();
         if (bounds.IsUnconstrained)
             return;
@@ -3374,6 +3376,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (cb?.ParentBox == null || cb.HasDefiniteAspectRatioBlockHeight() || cb.TryGetInsetDerivedContentHeight(out _))
             return false;
 
-        return cb.Height == CssConstants.Auto || string.IsNullOrEmpty(cb.Height);
+        return cb.HasIndefiniteHeight;
     }
 }

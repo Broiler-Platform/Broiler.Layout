@@ -83,6 +83,37 @@ public sealed class FlexColumnItemLayoutTests
     }
 
     /// <summary>
+    /// Where its height makes it narrower than its content, 20px with 80px in it here, such a box is as wide as
+    /// that needs, if it has a <c>height</c> (CSS Sizing 4 §5.2.2.1): not one without, nor one that scrolls or
+    /// has a <c>min-width</c>, and no wider than its <c>max-width</c>. It was 20px wide in all of them. And
+    /// of no height it has no width. It was as wide as the column.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("height:20px", "80x20")]
+    [InlineData("height:10px;flex-basis:20px", "80x20")]
+    [InlineData("height:10px;flex-grow:1;max-height:20px", "80x20")]
+    [InlineData("height:20px;overflow:hidden", "20x20")]
+    [InlineData("height:20px;min-width:0", "20x20")]
+    [InlineData("height:20px;max-width:50px", "50x20")]
+    [InlineData("height:120px", "120x120")]
+    [InlineData("flex-shrink:1;margin-top:80px", "20x20")]
+    [InlineData("height:0", "80x0")]
+    [InlineData("flex-basis:0px", "0x0")]
+    public void A_Box_With_An_Aspect_Ratio_Is_As_Wide_As_Its_Content_Needs(string style, string size)
+    {
+        foreach (string display in (string[])["flex", "inline-flex"])
+        {
+            var (page, column) = Column(display, "align-items:flex-start");
+            var item = LayoutTestPage.Styled(column, $"aspect-ratio:1 / 1;min-height:0;flex-shrink:0;{style}");
+            LayoutTestPage.Styled(item, "width:80px;height:5px");
+
+            page.Layout();
+
+            Assert.Equal(size, Size(item));
+        }
+    }
+
+    /// <summary>
     /// An image of 34px by 47px stretched across a column is 200px by 276px, and one with
     /// <c>width: 100px</c> 138px tall. In a column too short for that they shrank into it, as far as the
     /// 47px it is tall by itself, and the stretched one lost its width. One of 26px by 42px with
