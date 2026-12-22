@@ -371,7 +371,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             double boxWidth = child.ActualRight - child.Location.X;
             double freeSpace = columnWidth - boxWidth - child.ActualMarginLeft - child.ActualMarginRight;
 
-            double justifyDx = GridAxisAlignmentOffset(js, "normal", freeSpace, IsRightToLeft(), child.IsRightToLeft());
+            // The column is taken to be as wide as the grid, and in browsers it is as wide as its widest
+            // item at the least, unless it has a width: an item too wide for the grid fills it there.
+            double justifyDx = JustifyInArea(child, js, "normal", boxWidth, freeSpace, mayReachOut: false);
 
             if (Math.Abs(justifyDx) > 0.5)
                 child.OffsetLeftInFlow(justifyDx);

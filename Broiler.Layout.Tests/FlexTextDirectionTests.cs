@@ -49,6 +49,32 @@ public sealed class FlexTextDirectionTests
     }
 
     /// <summary>
+    /// Three items of 50px, and three of 200px that do not shrink, in a right-to-left container of
+    /// 300px at the left of the page: <c>left..right</c>. Those too wide reach out at the left.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("", "250..300 200..250 150..200", "100..300 -100..100 -300..-100")]
+    [InlineData("justify-content:center", "175..225 125..175 75..125", "250..450 50..250 -150..50")]
+    [InlineData("flex-direction:row-reverse", "0..50 50..100 100..150", "0..200 200..400 400..600")]
+    [InlineData("flex-wrap:wrap", "250..300 200..250 150..200", "100..300 100..300 100..300")]
+    [InlineData("flex-direction:column;align-items:flex-start", "250..300 250..300 250..300", "100..300 100..300 100..300")]
+    [InlineData("flex-direction:column;align-items:center", "125..175 125..175 125..175", "50..250 50..250 50..250")]
+    public void A_Right_To_Left_Container_Starts_At_Its_Right(string style, params string[] places)
+    {
+        foreach (var (width, expected) in ((string, string)[])[("50px", places[0]), ("200px", places[1])])
+        {
+            var page = new LayoutTestPage("1024px");
+            var container = MeasuredBoxes.Add(page.Block, "width:300px;direction:rtl;display:flex;" + style);
+            var items = Enumerable.Range(0, 3)
+                .Select(_ => MeasuredBoxes.Add(container, $"width:{width};height:10px;flex-shrink:0")).ToArray();
+
+            page.Layout();
+
+            Assert.Equal(expected, MeasuredBoxes.Across(items));
+        }
+    }
+
+    /// <summary>
     /// <c>flex-start</c> and <c>flex-end</c>, and in a flex container <c>flow-start</c> and
     /// <c>flow-end</c>, are the ends the items are laid out from and towards, <c>start</c> and
     /// <c>end</c> those of the text, whatever <c>row-reverse</c> does, and <c>left</c> and

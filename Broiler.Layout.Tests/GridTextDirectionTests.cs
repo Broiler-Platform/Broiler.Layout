@@ -27,23 +27,51 @@ public sealed class GridTextDirectionTests
 
     /// <summary>
     /// CSS Box Alignment 3 §4.2: <c>left</c> and <c>right</c> are the same sides in either direction,
-    /// and <c>start</c> and <c>end</c> those of the text. Fixed columns too wide for the grid overflow it
-    /// where they are not aligned, which they did only at the end.
+    /// and <c>start</c> and <c>end</c> those of the text.
     /// </summary>
     [Theory(Timeout = 600000)]
-    [InlineData("start", "0..50 50..110", "250..300 190..250", "0..200 200..400", "100..300 -100..100")]
-    [InlineData("end", "190..240 240..300", "60..110 0..60", "-100..100 100..300", "200..400 0..200")]
-    [InlineData("left", "0..50 50..110", "60..110 0..60", "0..200 200..400", "200..400 0..200")]
-    [InlineData("right", "190..240 240..300", "250..300 190..250", "-100..100 100..300", "100..300 -100..100")]
-    [InlineData("center", "95..145 145..205", "155..205 95..155", "-50..150 150..350", "150..350 -50..150")]
-    [InlineData("safe center", "95..145 145..205", "155..205 95..155", "0..200 200..400", "100..300 -100..100")]
-    [InlineData("space-between", "0..50 240..300", "250..300 0..60", "0..200 200..400", "100..300 -100..100")]
-    public void Justify_Content_Aligns_The_Columns(string justifyContent, string ltr, string rtl, string tooWideLtr, string tooWideRtl)
+    [InlineData("start", "0..50 50..110", "250..300 190..250")]
+    [InlineData("end", "190..240 240..300", "60..110 0..60")]
+    [InlineData("left", "0..50 50..110", "60..110 0..60")]
+    [InlineData("right", "190..240 240..300", "250..300 190..250")]
+    [InlineData("center", "95..145 145..205", "155..205 95..155")]
+    [InlineData("safe center", "95..145 145..205", "155..205 95..155")]
+    [InlineData("space-between", "0..50 240..300", "250..300 0..60")]
+    public void Justify_Content_Aligns_The_Columns(string justifyContent, string ltr, string rtl)
     {
         Assert.Equal(ltr, Items("ltr", $"grid-template-columns:50px 60px;justify-content:{justifyContent}", "", ""));
         Assert.Equal(rtl, Items("rtl", $"grid-template-columns:50px 60px;justify-content:{justifyContent}", "", ""));
-        Assert.Equal(tooWideLtr, Items("ltr", $"grid-template-columns:200px 200px;justify-content:{justifyContent}", "", ""));
-        Assert.Equal(tooWideRtl, Items("rtl", $"grid-template-columns:200px 200px;justify-content:{justifyContent}", "", ""));
+    }
+
+    /// <summary>
+    /// A grid in a box as wide as its content is as wide as its columns, and leaves nothing to align them
+    /// in. The layout makes some of these narrower, one in an inline-block or a table cell as wide as its
+    /// widest item. Its columns are at the start of the text all the same, and so where browsers have
+    /// them, and not beside the box, where they would be if they were aligned in it. In a right-to-left
+    /// cell they had been, at the left of the page.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("ltr", "center", "0..20 80..100")]
+    [InlineData("ltr", "end", "0..20 80..100")]
+    [InlineData("rtl", "center", "280..300 200..220")]
+    [InlineData("rtl", "end", "280..300 200..220")]
+    public void Columns_Of_A_Grid_As_Wide_As_They_Are_Go_From_The_Start(string direction, string justifyContent, string places)
+    {
+        foreach (string around in (string[])["display:inline-block;vertical-align:top", "display:flex", "display:flex;width:100px", "display:table"])
+        {
+            var page = new LayoutTestPage("1024px");
+            var box = Add(Add(page.Block, $"width:300px;direction:{direction}"), around);
+
+            if (around == "display:table")
+                box = Add(Add(box, "display:table-row"), "display:table-cell");
+
+            var grid = Add(box, $"display:grid;grid-template-columns:80px 40px 70px;justify-content:{justifyContent}");
+            var items = Enumerable.Range(0, 2).Select(_ => Add(grid, "width:20px;height:10px")).ToArray();
+
+            page.Layout();
+
+            Assert.Equal(places, Across(items));
+        }
     }
 
     /// <summary>
@@ -65,6 +93,51 @@ public sealed class GridTextDirectionTests
             Assert.Equal(places, Items(direction, "grid-template-columns:100px 100px;grid-template-rows:20px",
                 $"width:40px;justify-self:{justifySelf}", $"width:140px;justify-self:{justifySelf}"));
         }
+    }
+
+    /// <summary>
+    /// So is one without a width that cannot be narrower than it is, here by a box of 150px in it or by
+    /// its <c>min-width</c>.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("start", "0..150 0..150 0..130", "150..300 150..300 170..300")]
+    [InlineData("end", "-50..100 -50..100 -30..100", "200..350 200..350 200..330")]
+    [InlineData("center", "-25..125 -25..125 -15..115", "175..325 175..325 185..315")]
+    public void An_Item_That_Has_To_Be_Too_Wide_Is_Aligned(string justifyItems, string ltr, string rtl)
+    {
+        foreach (var (direction, places) in ((string, string)[])[("ltr", ltr), ("rtl", rtl)])
+        {
+            var (page, grid) = Grid(direction, $"grid-template-columns:100px 100px;grid-template-rows:20px 20px;justify-items:{justifyItems}");
+            var item = Add(grid, "grid-column:1");
+            var inner = Add(item, "width:150px;height:10px");
+            var held = Add(grid, "grid-column:1;min-width:130px;height:10px");
+
+            page.Layout();
+
+            Assert.Equal(places, Across(item, inner, held));
+        }
+    }
+
+    /// <summary>
+    /// One whose line browsers break to make it fit is as long as the line here, too wide by the layout's
+    /// own doing. It is at the start, and its content begins where it does in browsers: aligned by that
+    /// width, it would begin 30px out of the column. In right-to-left text it began at the column's left.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("ltr", "end", "0..60")]
+    [InlineData("ltr", "center", "0..60")]
+    [InlineData("rtl", "end", "240..300")]
+    [InlineData("rtl", "center", "240..300")]
+    public void An_Item_That_Could_Be_Narrower_Is_At_The_Start(string direction, string justifyItems, string places)
+    {
+        var (page, grid) = Grid(direction, $"grid-template-columns:100px 60px;grid-template-rows:30px;justify-items:{justifyItems}");
+        var item = Add(grid);
+        var first = Add(item, "display:inline-block;vertical-align:top;width:60px;height:10px");
+        Add(item, "display:inline-block;vertical-align:top;width:70px;height:10px");
+
+        page.Layout();
+
+        Assert.Equal(places, Across(first));
     }
 
     /// <summary>

@@ -413,6 +413,7 @@ internal partial class CssBox
         // for an indefinite height, when a percentage row shrank below the locked
         // intrinsic height above.
         double rowContainerSize = rowDefinite ? definiteHeight : intrinsicRowHeight;
+
         // CSS Writing Modes §3: an `rtl` inline (column) axis runs right→left, so a
         // cell's physical x mirrors within the content box. Mirroring the resolved
         // (LTR) column edges also flips justify-content start↔end correctly, and
@@ -430,18 +431,12 @@ internal partial class CssBox
             };
         }
 
-        // What is too large for its area or for the grid is only known to be so where the tracks are
-        // of a fixed size: any other is at least as large as what is in it, and this pass can have made
-        // it narrower than that, or wider than it is.
-        bool fixedColumns = HasOnlyFixedTracks(colSpecs), fixedRows = HasOnlyFixedTracks(rowSpecs);
-
-        double[] colStartEdge = BuildTrackEdgesAligned(
-            colSizes, colGap, contentWidth, justifyContent, fixedColumns, out double[] colEndEdge);
-        double[] rowStartEdge = BuildTrackEdgesAligned(
-            rowSizes, rowGap, rowContainerSize, AlignContent, fixedRows, out double[] rowEndEdge);
+        double[] colStartEdge = BuildTrackEdgesAligned(colSizes, colGap, contentWidth, justifyContent, out double[] colEndEdge);
+        double[] rowStartEdge = BuildTrackEdgesAligned(rowSizes, rowGap, rowContainerSize, AlignContent, out double[] rowEndEdge);
 
         double contentLeft = Location.X + ActualBorderLeftWidth + ActualPaddingLeft;
         double contentTop = Location.Y + ActualBorderTopWidth + ActualPaddingTop;
+        bool fixedColumns = colSizes.Length <= colSpecs.Count && HasOnlyFixedTracks(colSpecs);
 
         foreach (var p in placements)
         {
@@ -895,6 +890,13 @@ internal partial class CssBox
     /// items — the common check-layout case — carry no content to reflow, so the
     /// border box is set directly (mirroring <see cref="ApplyGridAutoPlacement"/>).
     /// </summary>
+    /// <remarks>
+    /// CSS Box Alignment 3 §4.4: an item too wide for its area is aligned in it as any other, and one at
+    /// the end of its area reaches out at the start. That is only for one that is sure to be too wide,
+    /// <paramref name="hasFixedWidth"/> saying whether the area's width is given: a column of another kind
+    /// is at least as wide as what is in it, but this pass can have made it narrower, and can have left an
+    /// item as wide as it was measured. Then the item is at the start, where its content begins.
+    /// </remarks>
     private void PlaceItemInArea(
         CssBox item, double areaLeft, double areaTop, double areaWidth, double areaHeight, bool hasFixedWidth = false)
     {
@@ -981,14 +983,12 @@ internal partial class CssBox
             double free = (areaWidth - marginL - marginR) - newWidth;
             bool autoLeft = item.IsSpecifiedMarginLeftAuto, autoRight = item.IsSpecifiedMarginRightAuto;
 
-            // Auto margins take the free space before justify-self aligns anything (CSS Grid §10.2).
-            // Where there is none, the item is at the start, whatever justify-self says.
-            if (free < 0 && (autoLeft || autoRight || !hasFixedWidth))
-                targetLeft += IsRightToLeft() ? free : 0;
-            else if (autoLeft || autoRight)
+            // Auto margins take the free space before justify-self aligns anything (CSS Grid §10.2), and
+            // where there is none, the item is at the start.
+            if (free > 0.5 && (autoLeft || autoRight))
                 targetLeft += autoLeft && autoRight ? free / 2 : autoLeft ? free : 0;
             else
-                targetLeft += GridAxisAlignmentOffset(item.JustifySelf, JustifyItems, free, IsRightToLeft(), item.IsRightToLeft());
+                targetLeft += JustifyInArea(item, item.JustifySelf, JustifyItems, newWidth, free, hasFixedWidth && !autoLeft && !autoRight);
         }
 
         if (!heightFills)
@@ -1971,6 +1971,34 @@ internal partial class CssBox
     }
 
     /// <summary>
+    /// How far from the left of its area this grid puts <paramref name="item"/>, whose border box is
+    /// <paramref name="width"/> wide and leaves <paramref name="free"/> of the area: where its
+    /// self-alignment says, or, where it is too wide and may not be aligned (see
+    /// <see cref="PlaceItemInArea"/>), at the start.
+    /// </summary>
+    private double JustifyInArea(CssBox item, string self, string items, double width, double free, bool mayReachOut)
+    {
+        bool rtl = IsRightToLeft();
+
+        return free > 0.5 || (mayReachOut && IsNoWiderThanItMustBe(item, width))
+            ? GridAxisAlignmentOffset(self, items, free, rtl, item.IsRightToLeft())
+            : rtl ? free : 0;
+    }
+
+    /// <summary>
+    /// Whether the width of <paramref name="item"/>'s border box, <paramref name="width"/>, is the one its
+    /// style gives it, or the least its content lets it have.
+    /// </summary>
+    private static bool IsNoWiderThanItMustBe(CssBox item, double width)
+    {
+        if (!string.IsNullOrEmpty(item.Width) && item.Width != CssConstants.Auto && !IsIntrinsicSizingWidthKeyword(item.Width))
+            return true;
+
+        GridItemInlineContribution(item, out double least, out _);
+        return width <= Math.Max(least, item.HoldToWidthLimits(0, item.GridAreaWidth ?? 0)) + 0.5;
+    }
+
+    /// <summary>
     /// How far into its area a grid item that leaves <paramref name="free"/> of it stands, by its
     /// self-alignment, or how far before it, where the item is too large and that is negative: one at
     /// the end reaches out at the start, and one in the centre at both, unless it is to be
@@ -2911,12 +2939,10 @@ internal partial class CssBox
     /// value (<c>justify-content</c> for columns, <c>align-content</c> for rows) when
     /// the tracks leave free space. Positional values (start/center/end) offset the
     /// set; distribution values (space-between/around/evenly) also widen the spacing
-    /// between tracks. With no free space this matches <see cref="BuildTrackEdges"/>,
-    /// unless the tracks are <paramref name="fixedTracks"/>, which overflow the container
-    /// where they are not aligned.
+    /// between tracks. With no free space this matches <see cref="BuildTrackEdges"/>.
     /// </summary>
     private static double[] BuildTrackEdgesAligned(double[] sizes, double gap,
-        double containerSize, string contentAlign, bool fixedTracks, out double[] endEdge)
+        double containerSize, string contentAlign, out double[] endEdge)
     {
         int count = Math.Max(sizes.Length, 1);
         var startEdge = new double[count];
@@ -2927,7 +2953,7 @@ internal partial class CssBox
         double free = containerSize - sum - (count - 1) * gap;
 
         double leading = 0, between = gap;
-        if (free > 0.5 || (fixedTracks && free < -0.5))
+        if (free > 0.5)
             ResolveContentDistribution(contentAlign, free, count, gap, out leading, out between);
 
         double cursor = leading;
@@ -2961,9 +2987,7 @@ internal partial class CssBox
     /// (the base <paramref name="gap"/> plus any distributed free space). Only the
     /// physical (LTR / top-to-bottom) mapping is handled; <c>normal</c>/<c>stretch</c>
     /// and unrecognised values pack at the start (track growth for stretch is done
-    /// during sizing, not here). Tracks that overflow the container do so where they are not
-    /// aligned: at the start under <c>end</c> and at both sides under <c>center</c>, unless
-    /// they are to be <c>safe</c>, and there is nothing to space them by (§5.3).
+    /// during sizing, not here).
     /// </summary>
     private static void ResolveContentDistribution(string value, double free, int count,
         double gap, out double leading, out double between)
@@ -2972,9 +2996,6 @@ internal partial class CssBox
         between = gap;
 
         string v = (value ?? "").Trim().ToLowerInvariant();
-
-        if (free < 0 && (v.StartsWith("safe ") || v.StartsWith("space-")))
-            return;
 
         if (v.StartsWith("safe ")) v = v[5..].Trim();
         else if (v.StartsWith("unsafe ")) v = v[7..].Trim();
