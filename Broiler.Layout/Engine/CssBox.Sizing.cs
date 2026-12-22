@@ -443,8 +443,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// cyclic percentage width for auto, as <see cref="ComputeShrinkToFitWidth"/> does. A float,
     /// or an absolutely positioned box, takes the width it has room for before it measures its
     /// content, and a percentage resolved against that made it as much wider.
+    /// <para>
+    /// Nor does what a side margin came to in an earlier layout count into the measurement, but the
+    /// margin as it is specified: see <see cref="CssBoxProperties.SetSolvedSideMargins"/>.
+    /// </para>
     /// </remarks>
-    private bool IsInsideContentMeasurement()
+    protected override bool IsInsideContentMeasurement()
     {
         if (_contentMeasurements == 0)
             return false;
