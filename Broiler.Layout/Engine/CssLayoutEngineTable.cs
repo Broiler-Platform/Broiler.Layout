@@ -3,6 +3,7 @@ using Broiler.Layout.Diagnostics;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 
 
 namespace Broiler.Layout.Engine;
@@ -36,9 +37,15 @@ internal sealed class CssLayoutEngineTable
     private double[]? _columnMinWidths;
     private double[] _columnMaxWidths = [];
 
-    // The widths the columns were given by their cells or their <col>s, NaN for the others, as
-    // CalculateCountAndWidth found them before the others were given theirs.
-    private double[] _specifiedColumnWidths = [];
+    // What the columns were given by their column elements and their cells (see
+    // CalculateCountAndWidth): the widest length, and the largest percentage of the table, as a
+    // fraction; NaN where they were given none. A column given both goes by the percentage.
+    private double[] _columnLengths = [];
+    private double[] _columnPercentages = [];
+
+    // Whether a cell starts in the column. One that none starts in and that was given no width
+    // holds nothing of its own, and takes no part in sharing widths out, as in browsers.
+    private bool[] _cellStarts = [];
 
     private CssLayoutEngineTable(CssBox tableBox) => _tableBox = tableBox;
 
@@ -149,10 +156,7 @@ internal sealed class CssLayoutEngineTable
         }
         else
         {
-            DetermineMissingColumnWidths(availCellSpace);
-
-            // Check for minimum sizes (increment widths if necessary)
-            EnforceMinimumSize();
+            DetermineColumnWidths(availCellSpace);
 
             // While table width is larger than it should, and width is reducible
             EnforceMaximumSize();
@@ -211,24 +215,16 @@ internal sealed class CssLayoutEngineTable
                     break;
                 
                 case CssConstants.TableColumnGroup:
-                    if (box.Boxes.Count == 0)
+                    // The columns in it, not the white space around them; or its own, with none in it.
+                    var columns = box.Boxes.FindAll(static child => child.Display == CssConstants.TableColumn);
+                    if (columns.Count == 0)
+                        columns.Add(box);
+
+                    foreach (CssBox column in columns)
                     {
-                        int gspan = GetSpan(box);
-                        for (int i = 0; i < gspan; i++)
-                        {
-                            _columns.Add(box);
-                        }
-                    }
-                    else
-                    {
-                        foreach (CssBox bb in box.Boxes)
-                        {
-                            int bbspan = GetSpan(bb);
-                            for (int i = 0; i < bbspan; i++)
-                            {
-                                _columns.Add(bb);
-                            }
-                        }
+                        int span = GetSpan(column);
+                        for (int i = 0; i < span; i++)
+                            _columns.Add(column);
                     }
                     break;
             }
@@ -518,9 +514,20 @@ internal sealed class CssLayoutEngineTable
     {
         // Columns. Count the effective grid columns, not just the number of
         // physical cell boxes, because a one-cell row can span several columns.
-        _columnCount = _columns.Count;
         foreach (CssBox row in _allRows)
             _columnCount = Math.Max(_columnCount, GetColumnSpanCount(row));
+
+        // A column element past the last cell makes a column of its own only if it gives it a width.
+        if (!IsFixedLayout)
+        {
+            for (int i = _columns.Count - 1; i >= _columnCount; i--)
+            {
+                if (GetColumnElementWidth(_columns[i]) is (double.NaN, double.NaN))
+                    _columns.RemoveAt(i);
+            }
+        }
+
+        _columnCount = Math.Max(_columnCount, _columns.Count);
 
         //Initialize column widths array with NaNs
         _columnWidths = new double[_columnCount];
@@ -529,93 +536,36 @@ internal sealed class CssLayoutEngineTable
 
         double availCellSpace = GetAvailableCellWidth();
 
-        if (_columns.Count > 0)
+        // CSS 2.1 §17.5.2.2: a column is at least as wide as its column element and as each cell in
+        // it, so both count. Browsers take a column element for one more cell with that width and
+        // nothing in it. A cell spanning columns gives its width to them together (see
+        // MeasureColumns).
+        _columnLengths = (double[])_columnWidths.Clone();
+        _columnPercentages = (double[])_columnWidths.Clone();
+        _cellStarts = new bool[_columnCount];
+
+        for (int i = 0; i < _columns.Count; i++)
+            GiveWidth(i, GetColumnElementWidth(_columns[i]));
+
+        foreach (CssBox row in _allRows)
         {
-            // Fill ColumnWidths array by scanning column widths
-            for (int i = 0; i < _columns.Count; i++)
+            int column = 0;
+
+            foreach (CssBox cell in row.Boxes)
             {
-                CssLength len = new(_columns[i].Width); //Get specified width
+                int colspan = GetColSpan(cell);
 
-                if (len.Number <= 0) //If some width specified
-                    continue;
+                if (cell.Display == CssConstants.TableCell)
+                {
+                    _cellStarts[column] = true;
 
-                if (len.IsPercentage) //Get width as a percentage
-                {
-                    // len.Number already holds the percentage as a fraction (parsed
-                    // against a 100%-basis of 1), so scale it here instead of
-                    // re-parsing the same string via ParseNumber.
-                    _columnWidths[i] = len.Number * availCellSpace;
+                    if (colspan == 1)
+                        GiveWidth(column, GetOwnWidth(cell));
                 }
-                else if (len.Unit == CssUnit.Px || len.Unit == CssUnit.None)
-                {
-                    _columnWidths[i] = len.Number; //Get width as an absolute-pixel value
-                }
+
+                column += colspan;
             }
         }
-        else
-        {
-            // Fill ColumnWidths array by scanning width in table-cell definitions
-            foreach (CssBox row in _allRows)
-            {
-                //Check for column width in table-cell definitions
-                int columnIndex = 0;
-                foreach (CssBox cell in row.Boxes)
-                {
-                    int colspan = GetColSpan(cell);
-                    int endColumn = Math.Min(_columnWidths.Length, columnIndex + colspan);
-                    if (columnIndex >= _columnWidths.Length)
-                        break;
-
-                    if (cell.Display != CssConstants.TableCell)
-                    {
-                        columnIndex += colspan;
-                        continue;
-                    }
-
-                    if (columnIndex >= 20)
-                    {
-                        bool spanAlreadyResolved = true;
-                        for (int j = columnIndex; j < endColumn; j++)
-                        {
-                            if (double.IsNaN(_columnWidths[j]))
-                            {
-                                spanAlreadyResolved = false;
-                                break;
-                            }
-                        }
-
-                        if (spanAlreadyResolved)
-                        {
-                            columnIndex += colspan;
-                            continue;
-                        }
-                    }
-
-                    double len = CssLengthParser.ParseLength(cell.Width, availCellSpace, cell.GetEmHeight());
-
-                    if (len <= 0) //If some width specified
-                    {
-                        columnIndex += colspan;
-                        continue;
-                    }
-
-                    // CSS 2.1 §17.5.2.2: a column is as wide as its cells' border boxes, and a cell's
-                    // width is its content box's, as any box's is, unless its box-sizing says
-                    // otherwise. It was taken for the border box: a cell 50px wide with 5px of
-                    // padding made a 50px column, where browsers make it 60px.
-                    len = cell.ResolveSpecifiedWidthToBorderBox(len);
-
-                    len /= Convert.ToSingle(colspan);
-
-                    for (int j = columnIndex; j < endColumn; j++)
-                        _columnWidths[j] = double.IsNaN(_columnWidths[j]) ? len : Math.Max(_columnWidths[j], len);
-
-                    columnIndex += colspan;
-                }
-            }
-        }
-
-        _specifiedColumnWidths = (double[])_columnWidths.Clone();
 
         return availCellSpace;
     }
@@ -628,6 +578,60 @@ internal sealed class CssLayoutEngineTable
             count += GetColSpan(cell);
         
         return count;
+    }
+
+    /// <summary>
+    /// The width <paramref name="box"/>, a cell or a column element, has of its own: a length, for
+    /// a cell that of its border box, or a percentage of the table, as a fraction; NaN for the one
+    /// it is not, and both for <c>auto</c>.
+    /// </summary>
+    /// <remarks>
+    /// A percentage may come from a function, as <c>calc(100% / 3)</c>. One that mixes it with a
+    /// length, as <c>calc(100% - 20px)</c>, is <c>auto</c> here, as browsers have it.
+    /// </remarks>
+    private static (double Length, double Percentage) GetOwnWidth(CssBox box)
+    {
+        string width = box.Width;
+        if (string.IsNullOrEmpty(width) || width == CssConstants.Auto)
+            return (double.NaN, double.NaN);
+
+        double em = box.GetEmHeight();
+        double length = CssLengthParser.ParseLength(width, 1, em);
+        if (!(length > 0))
+            return (double.NaN, double.NaN);
+
+        if (width.Contains('%'))
+        {
+            bool mixed = width.Contains('(') && Math.Abs(CssLengthParser.ParseLength(width, 1000, em) - 1000 * length) > 0.01;
+            return (double.NaN, mixed ? double.NaN : length);
+        }
+
+        // CSS 2.1 §17.5.2.2: a column is as wide as its cells' border boxes, and a cell's
+        // width is its content box's, as any box's is, unless its box-sizing says
+        // otherwise. It was taken for the border box: a cell 50px wide with 5px of
+        // padding made a 50px column, where browsers make it 60px.
+        return (box.Display == CssConstants.TableCell ? box.ResolveSpecifiedWidthToBorderBox(length) : length, double.NaN);
+    }
+
+    /// <summary>
+    /// The width a column element gives each of its columns: its own (see <see cref="GetOwnWidth"/>),
+    /// or, for a <c>&lt;col&gt;</c> without a length, that of the column group it is in.
+    /// </summary>
+    private static (double Length, double Percentage) GetColumnElementWidth(CssBox column)
+    {
+        var width = GetOwnWidth(column);
+
+        if (double.IsNaN(width.Length) && column.ParentBox is { Display: CssConstants.TableColumnGroup } group)
+            width.Length = GetOwnWidth(group).Length;
+
+        return width;
+    }
+
+    /// <summary>Gives a column the width of a column element or a cell in it, where it is wider than what it has.</summary>
+    private void GiveWidth(int column, (double Length, double Percentage) width)
+    {
+        _columnLengths[column] = double.MaxNumber(_columnLengths[column], width.Length);
+        _columnPercentages[column] = double.MaxNumber(_columnPercentages[column], width.Percentage);
     }
 
     /// <summary>
@@ -725,65 +729,106 @@ internal sealed class CssLayoutEngineTable
         return double.IsNaN(width) ? 0 : width;
     }
 
-    private void DetermineMissingColumnWidths(double availCellSpace)
+    /// <summary>
+    /// Shares the table's width out over its columns by the automatic table layout algorithm: its
+    /// own, or for an auto width, the one its columns take (see <see cref="GetAutoWidth"/>).
+    /// </summary>
+    /// <remarks>
+    /// CSS Tables 3: a table shares its width out over its columns as it shares out a spanning cell's
+    /// (see <see cref="ShareOut"/>), from their minimums. What some columns left once they reached
+    /// their maximums was split evenly over the columns without a width instead. In a 1024px page, a
+    /// table with <c>width: 100%</c> gave "Some longer text here" and "short" 572.93px and 451.07px,
+    /// where browsers give them 835.22px and 188.78px, and an empty column beside a y took 96px of
+    /// 200px, where browsers give it none. A table narrower than its columns' widths took theirs:
+    /// with <c>width: 60px</c>, two 50px columns made it 100px wide, where browsers keep it 60px
+    /// wide, with 30px columns.
+    /// </remarks>
+    private void DetermineColumnWidths(double availCellSpace)
     {
-        double occupedSpace = 0f;
+        if (_columnCount == 0)
+            return;
 
-        // CSS Tables 3: a table with a width of its own shares it out over its columns as it shares
-        // out a spanning cell's (see ShareOut), from their minimums: the columns with a width of
-        // their own up to it, then the others up to their maximums, then past those, the others in
-        // proportion to their maximums. What some columns left once they reached their maximums was
-        // split evenly over the columns without a width instead. In a 1024px page, a table with
-        // `width: 100%` gave "Some longer text here" and "short" 572.93px and 451.07px, where
-        // browsers give them 835.22px and 188.78px, and an empty column beside a y took 96px of
-        // 200px, where browsers give it none. A table narrower than its columns' widths took
-        // theirs: with `width: 60px`, two 50px columns made it 100px wide, where browsers keep it
-        // 60px wide, with 30px columns.
-        if (_widthSpecified)
+        double[] mins = GetColumnMinWidths();
+        var widths = (double[])mins.Clone();
+
+        ShareOut(_widthSpecified ? availCellSpace : GetAutoWidth(availCellSpace), 0, _columnCount - 1, mins, _columnMaxWidths, widths);
+        _columnWidths = widths;
+    }
+
+    /// <summary>
+    /// The width the columns of a table with an auto width take together: their maximums, or as
+    /// much more as it takes for each percentage to hold its column's maximum, and for what the
+    /// percentages leave to hold the maximums of the other columns, but no more than
+    /// <paramref name="availCellSpace"/>, the room there is for them.
+    /// </summary>
+    /// <remarks>
+    /// The percentages were taken of the room there is: in a 1000px block, a 50% column beside
+    /// another, each holding an x, was 500px wide, where browsers make both as wide as the x. And a
+    /// column given a length kept it where the lengths took more than the room: in a 100px block,
+    /// columns of 60px and 80px made the table 140px wide, where browsers make it 100px wide.
+    /// </remarks>
+    private double GetAutoWidth(double availCellSpace)
+    {
+        double[] mins = GetColumnMinWidths(), maxes = _columnMaxWidths;
+        double width = 0, lengths = 0, others = 0, percentages = 0, forPercentages = 0;
+
+        for (int i = 0; i < _columnCount; i++)
         {
-            var widths = (double[])GetColumnMinWidths().Clone();
+            width += maxes[i];
+            lengths += Kind(i) == LengthKind ? maxes[i] : mins[i];
 
-            if (widths.Length > 0)
-                ShareOut(availCellSpace, 0, widths.Length - 1, widths, _columnMaxWidths);
-
-            _columnWidths = widths;
-        }
-        else
-        {
-            //Get the minimum and maximum full length of NaN boxes
-            GetColumnsMinMaxWidthByContent(true, out double[] minFullWidths, out double[] maxFullWidths);
-
-            for (int i = 0; i < _columnWidths.Length; i++)
+            if (!HasPercentage(i))
             {
-                if (double.IsNaN(_columnWidths[i]))
-                    _columnWidths[i] = minFullWidths[i];
-                occupedSpace += _columnWidths[i];
+                others += maxes[i];
+                continue;
             }
 
-            // CSS 2.1 §17.5.2.2: the table is as wide as its columns' content, or as the room there is
-            // if that is less. CSS Tables 3 shares the room left over the columns in proportion to how
-            // much wider their content would have them, each up to its maximum. The room was spread one
-            // column at a time instead, each taking what was left divided by the columns still to come,
-            // so what a column could not take went unused: in a 1024px page, a table with an auto width
-            // holding text and a 600px image was 853.36px wide, where browsers make it 1024px and give
-            // the text 424px.
-            double room = availCellSpace - occupedSpace;
-            double growth = 0;
+            percentages += _columnPercentages[i];
 
-            for (int i = 0; i < _columnWidths.Length; i++)
-                growth += Math.Max(0, maxFullWidths[i] - _columnWidths[i]);
+            if (maxes[i] > 0)
+                forPercentages = Math.Max(forPercentages, maxes[i] / _columnPercentages[i]);
+        }
 
-            if (room > 0 && growth > 0)
+        if (others > 0)
+            forPercentages = Math.Max(forPercentages, percentages < 1 ? others / (1 - percentages) : double.PositiveInfinity);
+
+        width = Math.Min(Math.Max(width, forPercentages), availCellSpace);
+
+        // A box as wide as its content measures a table in it by the widest of its rows, not by its
+        // columns, and may leave it less room than their lengths take together. Narrowed to that,
+        // they would come out narrower than browsers make them, so there they are kept.
+        return width < lengths && !IsRoomDefinite() ? lengths : width;
+    }
+
+    /// <summary>
+    /// Whether the room the table has is sure not to depend on the table: it is in blocks in the
+    /// flow only, each as wide as what it is in, up to one with a length for its width or the root.
+    /// </summary>
+    private bool IsRoomDefinite()
+    {
+        // Its room would be that of its containing block, but it is measured as that of its parent.
+        if (CssBoxHelper.IsOutOfFlowPositioned(_tableBox))
+            return false;
+
+        for (CssBox? box = _tableBox.ParentBox; box?.ParentBox is { } parent; box = parent)
+        {
+            // A flex or grid item's width is, while it is laid out, the one found for it, often from
+            // its content.
+            if (parent.Display is "flex" or "inline-flex" or "grid" or "inline-grid")
+                return false;
+
+            if (!string.IsNullOrEmpty(box.Width) && box.Width != CssConstants.Auto && !box.Width.Contains('%'))
+                return !double.IsNaN(GetOwnWidth(box).Length);
+
+            if (box.Display is not (CssConstants.Block or CssConstants.ListItem or "flow-root")
+                || box.Float != CssConstants.None
+                || CssBoxHelper.IsOutOfFlowPositioned(box))
             {
-                double share = Math.Min(1, room / growth);
-
-                for (int i = 0; i < _columnWidths.Length; i++)
-                {
-                    if (maxFullWidths[i] > _columnWidths[i])
-                        _columnWidths[i] += (maxFullWidths[i] - _columnWidths[i]) * share;
-                }
+                return false;
             }
         }
+
+        return true;
     }
 
     private void EnforceMaximumSize()
@@ -824,106 +869,13 @@ internal sealed class CssLayoutEngineTable
         foreach (double width in _columnWidths)
             columns += width;
 
-        var widths = (double[])GetColumnMinWidths().Clone();
+        double[] mins = GetColumnMinWidths();
+        var widths = (double[])mins.Clone();
 
         if (widths.Length > 0)
-            ShareOut(maxWidth - (widthSum - columns), 0, widths.Length - 1, widths, _columnMaxWidths);
+            ShareOut(maxWidth - (widthSum - columns), 0, widths.Length - 1, mins, _columnMaxWidths, widths);
 
         _columnWidths = widths;
-    }
-
-    /// <summary>
-    /// Check for minimum sizes (increment widths if necessary)
-    /// </summary>
-    private void EnforceMinimumSize()
-    {
-        if (_widthSpecified)
-        {
-            WidenColumnsToMinimumsWithinWidth();
-            return;
-        }
-
-        foreach (CssBox row in _allRows)
-        {
-            foreach (CssBox cell in row.Boxes)
-            {
-                int colspan = GetColSpan(cell);
-                int col = GetCellRealColumnIndex(row, cell);
-                int affectcol = col + colspan - 1;
-
-                if (_columnWidths.Length <= col || _columnWidths[col] >= GetColumnMinWidths()[col])
-                    continue;
-
-                double diff = GetColumnMinWidths()[col] - _columnWidths[col];
-                _columnWidths[affectcol] = GetColumnMinWidths()[affectcol];
-
-                if (col < _columnWidths.Length - 1)
-                    _columnWidths[col + 1] -= diff;
-            }
-        }
-    }
-
-    /// <summary>
-    /// CSS 2.1 §17.5.2.2: a table with a width of its own is that wide, or as wide as its columns'
-    /// minimums if they need more. Each column narrower than its minimum is widened to it, and the
-    /// columns wider than theirs give that room back, each in proportion to what it can spare: the
-    /// columns without a width of their own first, as CSS Tables 3 narrows a table's columns, then
-    /// the others. The table grows only by what they cannot spare.
-    /// </summary>
-    /// <remarks>
-    /// Widening a column took the room from the next column alone, so the table grew whenever that
-    /// column had none to spare: in a 1024px page, a table with <c>width: 100%</c> holding text and
-    /// a 600px image was 1112px wide, the text's column as wide as before, where browsers keep the
-    /// table 1024px wide and give the text's column 424px.
-    /// </remarks>
-    private void WidenColumnsToMinimumsWithinWidth()
-    {
-        double[] minWidths = GetColumnMinWidths();
-        double needed = 0;
-
-        for (int i = 0; i < _columnWidths.Length; i++)
-        {
-            if (_columnWidths[i] < minWidths[i])
-            {
-                needed += minWidths[i] - _columnWidths[i];
-                _columnWidths[i] = minWidths[i];
-            }
-        }
-
-        needed = GiveBackRoom(needed, minWidths, specified: false);
-        GiveBackRoom(needed, minWidths, specified: true);
-    }
-
-    /// <summary>
-    /// Narrows the columns with a width of their own, or those without, that are wider than their
-    /// minimums, each in proportion to what it can spare, by <paramref name="needed"/> together or
-    /// as much as they can spare, and returns what they could not.
-    /// </summary>
-    private double GiveBackRoom(double needed, double[] minWidths, bool specified)
-    {
-        if (needed <= 0)
-            return 0;
-
-        double spare = 0;
-
-        for (int i = 0; i < _columnWidths.Length; i++)
-        {
-            if (IsSpecified(i) == specified && _columnWidths[i] > minWidths[i])
-                spare += _columnWidths[i] - minWidths[i];
-        }
-
-        if (spare <= 0)
-            return needed;
-
-        double given = Math.Min(1, needed / spare);
-
-        for (int i = 0; i < _columnWidths.Length; i++)
-        {
-            if (IsSpecified(i) == specified && _columnWidths[i] > minWidths[i])
-                _columnWidths[i] -= (_columnWidths[i] - minWidths[i]) * given;
-        }
-
-        return Math.Max(0, needed - spare);
     }
 
     /// <summary>
@@ -955,10 +907,18 @@ internal sealed class CssLayoutEngineTable
         if (needed <= columns + 0.01)
             return;
 
+        // The fixed algorithm sizes the columns of its tables at this width as at any other.
+        if (IsFixedLayout)
+        {
+            DetermineFixedColumnWidths(needed);
+            return;
+        }
+
         // From the columns' minimums: their widths may lie past their maximums already, shared
         // out evenly over a table's own width, and the share-out would add to that.
-        var widths = (double[])GetColumnMinWidths().Clone();
-        ShareOut(needed, 0, widths.Length - 1, widths, _columnMaxWidths);
+        double[] mins = GetColumnMinWidths();
+        var widths = (double[])mins.Clone();
+        ShareOut(needed, 0, widths.Length - 1, mins, _columnMaxWidths, widths);
         _columnWidths = widths;
     }
 
@@ -1147,8 +1107,9 @@ internal sealed class CssLayoutEngineTable
             maxRight + horizontalSpacing + _tableBox.ActualPaddingRight + _tableBox.ActualBorderRightWidth,
             _tableBox.Location.X + Math.Min(_tableBox.ActualWidth, GetMaxTableWidth()));
 
-        if (_columnCount == 0)
-            _tableBox.ActualRight = Math.Max(_tableBox.ActualRight, _tableBox.Location.X + captionWidth);
+        // Nor does the table end before its columns, which may go on past its last cell, or, where it
+        // has none, before its captions.
+        _tableBox.ActualRight = Math.Max(_tableBox.ActualRight, _tableBox.Location.X + captionWidth);
 
         _tableBox.ActualBottom = Math.Max(maxBottom, starty) + verticalSpacing + _tableBox.ActualPaddingBottom + _tableBox.ActualBorderBottomWidth;
 
@@ -1867,24 +1828,6 @@ internal sealed class CssLayoutEngineTable
         }
     }
 
-    private void GetColumnsMinMaxWidthByContent(bool onlyNans, out double[] minFullWidths, out double[] maxFullWidths)
-    {
-        MeasureColumns();
-
-        minFullWidths = (double[])_columnMinWidths!.Clone();
-        maxFullWidths = (double[])_columnMaxWidths.Clone();
-
-        if (!onlyNans)
-            return;
-
-        // The columns given a width already keep it.
-        for (int i = 0; i < _columnWidths.Length; i++)
-        {
-            if (!double.IsNaN(_columnWidths[i]))
-                minFullWidths[i] = maxFullWidths[i] = 0;
-        }
-    }
-
     private double GetAvailableCellWidth() => GetAvailableTableWidth() - GetHorizontalSpacing() * (_columnCount + 1) - _tableBox.ActualBorderLeftWidth - _tableBox.ActualBorderRightWidth
         - _tableBox.ActualPaddingLeft - _tableBox.ActualPaddingRight;
 
@@ -1951,7 +1894,6 @@ internal sealed class CssLayoutEngineTable
         var mins = new double[count];
         var maxes = new double[count];
         var spanning = new List<(CssBox Cell, int First, int Last)>();
-        int widestSpan = 0;
 
         foreach (CssBox row in _allRows)
         {
@@ -1966,7 +1908,6 @@ internal sealed class CssLayoutEngineTable
                 if (first < last)
                 {
                     spanning.Add((cell, first, last));
-                    widestSpan = Math.Max(widestSpan, last - first);
                     continue;
                 }
 
@@ -1976,27 +1917,40 @@ internal sealed class CssLayoutEngineTable
             }
         }
 
-        // A column given a width of its own is that wide at most, unless its cells need more.
+        // A column given a length is that wide at most, unless its cells need more.
         for (int i = 0; i < count; i++)
-            maxes[i] = Math.Max(mins[i], IsSpecified(i) ? _specifiedColumnWidths[i] : maxes[i]);
+            maxes[i] = Math.Max(mins[i], double.IsNaN(_columnLengths[i]) ? maxes[i] : _columnLengths[i]);
 
-        for (int span = 1; span <= widestSpan; span++)
+        foreach (var (cell, first, last) in spanning.OrderBy(static s => s.Last - s.First).ThenBy(static s => s.First))
         {
-            foreach (var (cell, first, last) in spanning)
-            {
-                if (last - first != span)
-                    continue;
+            MeasureCell(cell, out double min, out double max);
+            double spacing = (last - first) * GetHorizontalSpacing();
+            var (length, percentage) = GetOwnWidth(cell);
+            bool hasLength = !double.IsNaN(length);
 
-                MeasureCell(cell, out double min, out double max);
-                double spacing = span * GetHorizontalSpacing();
+            if (hasLength)
+                max = Math.Max(min, length);
 
-                ShareOut(min - spacing, first, last, mins, maxes);
+            if (!double.IsNaN(percentage))
+                SharePercentageOut(percentage, first, last, maxes);
 
-                for (int i = first; i <= last; i++)
-                    maxes[i] = Math.Max(maxes[i], mins[i]);
+            ShareOut(min - spacing, first, last, mins, maxes, mins);
 
-                ShareOut(max - spacing, first, last, maxes, maxes);
-            }
+            for (int i = first; i <= last; i++)
+                maxes[i] = Math.Max(maxes[i], mins[i]);
+
+            ShareOut(max - spacing, first, last, mins, maxes, maxes, widensLengths: hasLength);
+        }
+
+        // The percentages together are 100% at most, and the later columns get what is left of it.
+        double left = 1;
+        for (int i = 0; i < count; i++)
+        {
+            if (!HasPercentage(i))
+                continue;
+
+            _columnPercentages[i] = Math.Min(_columnPercentages[i], left);
+            left -= _columnPercentages[i];
         }
 
         _columnMinWidths = mins;
@@ -2021,84 +1975,108 @@ internal sealed class CssLayoutEngineTable
     }
 
     /// <summary>
-    /// Widens the columns <paramref name="first"/> to <paramref name="last"/>, as measured in
-    /// <paramref name="widths"/>, until together they are <paramref name="width"/> wide. The width
-    /// is shared out as CSS Tables 3 shares a table's width out over its columns: first the columns
-    /// given a width of their own, up to it, then the others, up to their maximums in
-    /// <paramref name="maxes"/>, each in proportion to what it has yet to take; past that, the
-    /// columns without a width of their own, in proportion to their maximums.
+    /// Shares the percentage of a cell spanning the columns <paramref name="first"/> to
+    /// <paramref name="last"/> out over those of them without one: what the others leave of it, in
+    /// proportion to their maximums, or evenly if none has any content.
     /// </summary>
-    private void ShareOut(double width, int first, int last, double[] widths, double[] maxes)
+    private void SharePercentageOut(double percentage, int first, int last, double[] maxes)
     {
-        double current = 0, specifiedGuess = 0, maxGuess = 0;
+        double sum = 0;
+        int columns = 0;
 
         for (int i = first; i <= last; i++)
         {
-            current += widths[i];
-            specifiedGuess += IsSpecified(i) ? maxes[i] : widths[i];
-            maxGuess += maxes[i];
+            if (HasPercentage(i))
+            {
+                percentage -= _columnPercentages[i];
+                continue;
+            }
+
+            if (Kind(i) == NoKind)
+                continue;
+
+            sum += maxes[i];
+            columns++;
         }
 
-        if (width <= current)
+        // Shares of one percentage may add up to a little less than it.
+        if (percentage < 1e-9)
             return;
-
-        double[] excessShares = width > maxGuess ? GetExcessShares(first, last, maxes) : [];
 
         for (int i = first; i <= last; i++)
         {
-            double share;
-
-            if (width <= specifiedGuess)
-                share = IsSpecified(i) ? widths[i] + (maxes[i] - widths[i]) * (width - current) / (specifiedGuess - current) : widths[i];
-            else if (width <= maxGuess)
-                share = IsSpecified(i) ? maxes[i] : widths[i] + (maxes[i] - widths[i]) * (width - specifiedGuess) / (maxGuess - specifiedGuess);
-            else
-                share = maxes[i] + (width - maxGuess) * excessShares[i - first];
-
-            widths[i] = Math.Max(widths[i], share);
+            if (Kind(i) is LengthKind or OtherKind)
+                _columnPercentages[i] = percentage * (sum > 0 ? maxes[i] / sum : 1.0 / columns);
         }
     }
 
     /// <summary>
-    /// The shares of the columns <paramref name="first"/> to <paramref name="last"/> in what a
-    /// spanning cell needs beyond their maximums: the columns without a width of their own take
-    /// it, in proportion to their maximums, or evenly if none has any content; with no such
-    /// column, the others take it likewise.
+    /// Widens the columns <paramref name="first"/> to <paramref name="last"/> in
+    /// <paramref name="widths"/> until together they are <paramref name="width"/> wide. The width
+    /// is shared out as CSS Tables 3 shares a table's width out over its columns: from their
+    /// minimums in <paramref name="mins"/>, first the columns given a percentage, up to that of
+    /// <paramref name="width"/>, then those given a length, up to it, then the others, up to their
+    /// maximums in <paramref name="maxes"/>, each in proportion to what it has yet to take. Past
+    /// that, the others take the rest, in proportion to their maximums, or evenly if none has any
+    /// content; with no such column, those given a length take it likewise, unless
+    /// <paramref name="widensLengths"/> is false; and with none of those either, those given a
+    /// percentage, in proportion to it.
     /// </summary>
-    private double[] GetExcessShares(int first, int last, double[] maxes)
+    private void ShareOut(double width, int first, int last, double[] mins, double[] maxes, double[] widths, bool widensLengths = true)
     {
-        var shares = new double[last - first + 1];
+        // For each kind of column, in the order they are served: how many there are, what they have
+        // yet to take, and what they take the rest in proportion to.
+        Span<int> count = stackalloc int[4];
+        Span<double> wanted = stackalloc double[4];
+        Span<double> weight = stackalloc double[4];
+        double room = width;
 
-        foreach (bool specified in new[] { false, true })
+        for (int i = first; i <= last; i++)
         {
-            double sum = 0;
-            int columns = 0;
-
-            for (int i = first; i <= last; i++)
-            {
-                if (IsSpecified(i) != specified)
-                    continue;
-
-                sum += maxes[i];
-                columns++;
-            }
-
-            if (columns == 0)
-                continue;
-
-            for (int i = first; i <= last; i++)
-            {
-                if (IsSpecified(i) == specified)
-                    shares[i - first] = sum > 0 ? maxes[i] / sum : 1.0 / columns;
-            }
-
-            break;
+            int kind = Kind(i);
+            room -= mins[i];
+            count[kind]++;
+            wanted[kind] += Goal(i) - mins[i];
+            weight[kind] += Weight(i);
         }
 
-        return shares;
+        if (!(room > 0))
+            return;
+
+        // The part of it each kind gets: all of it, until the room runs out.
+        Span<double> part = stackalloc double[4];
+
+        for (int kind = 0; kind < 3; kind++)
+        {
+            part[kind] = wanted[kind] > 0 ? Math.Min(1, room / wanted[kind]) : 0;
+            room = Math.Max(0, room - wanted[kind]);
+        }
+
+        int widened = count[OtherKind] > 0 ? OtherKind : widensLengths && count[LengthKind] > 0 ? LengthKind : PercentageKind;
+
+        for (int i = first; i <= last; i++)
+        {
+            int kind = Kind(i);
+            double share = mins[i] + (Goal(i) - mins[i]) * part[kind];
+
+            if (kind == widened)
+                share += room * (weight[kind] > 0 ? Weight(i) / weight[kind] : 1.0 / count[kind]);
+
+            widths[i] = Math.Max(widths[i], share);
+        }
+
+        double Goal(int i) => HasPercentage(i) ? Math.Max(mins[i], _columnPercentages[i] * width) : maxes[i];
+        double Weight(int i) => HasPercentage(i) ? _columnPercentages[i] : maxes[i];
     }
 
-    private bool IsSpecified(int column) => !double.IsNaN(_specifiedColumnWidths[column]);
+    private const int PercentageKind = 0, LengthKind = 1, OtherKind = 2, NoKind = 3;
+
+    private int Kind(int column) =>
+        HasPercentage(column) ? PercentageKind
+        : !double.IsNaN(_columnLengths[column]) ? LengthKind
+        : _cellStarts[column] ? OtherKind : NoKind;
+
+    private bool HasPercentage(int column) => !double.IsNaN(_columnPercentages[column]);
 
     // CSS 2.1 §17.6.2: the collapsing border model has no spacing between the cells, which share
     // their borders instead (see ResolveCollapsedBorders). It had -1px, which overlapped cells with
