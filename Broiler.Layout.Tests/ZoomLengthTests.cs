@@ -142,6 +142,18 @@ public sealed class ZoomLengthTests
         WithNativeZoom(() => Assert.Equal(50, box.ActualCornerNw, 3));
     }
 
+    [Theory(Timeout = 600000)]
+    [InlineData("calc(1rem + 4px)", 40)]  // (16 + 4) × 2
+    [InlineData("max(10px, 1.5em)", 48)]  // 1.5 × the 32px of the zoomed font, not twice that
+    [InlineData("calc(25% + 4px)", 58)]   // 25% of the zoomed 200px, + 4 × 2
+    public void BorderRadius_Calculation_Scales_Each_Term_Once(string radius, double expected)
+    {
+        var box = Box(Root(), "2");
+        box.CornerNwRadius = radius;
+
+        WithNativeZoom(() => Assert.Equal(expected, box.ActualCornerNw, 3));
+    }
+
     [Fact(Timeout = 600000)]
     public void BorderRadius_Disabled_Unscaled()
     {
