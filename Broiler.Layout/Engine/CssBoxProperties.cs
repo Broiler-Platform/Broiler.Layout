@@ -7,7 +7,6 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
-using System.Linq;
 using System.Text.RegularExpressions;
 
 
@@ -2960,15 +2959,12 @@ internal abstract partial class CssBoxProperties
 
     /// <summary>One of the two lengths of <see cref="BorderSpacing"/>, or the one that it has for both.</summary>
     /// <remarks>
-    /// The expression finds lengths by their units. It does not know <c>rem</c>, and in <c>calc(1rem + 4px)</c> it
-    /// finds the <c>4px</c>, so a value with one of these is split at its white space. Any other is left to the
-    /// expression, which passes over a <c>0</c> without a unit, and over <c>vw</c>.
+    /// They were found by their units, which passed over a <c>0</c> without one, and over <c>rem</c> and <c>vw</c>:
+    /// with <c>0 10px</c>, the cells were 10px apart both ways.
     /// </remarks>
     private double ParseBorderSpacing(bool vertical)
     {
-        IReadOnlyList<string> lengths = BorderSpacing.Contains('(') || MayBeInRootEms(BorderSpacing)
-            ? CssUtils.SplitOutsideFunctions(BorderSpacing)
-            : [.. RegexParserUtils.Match(RegexParserUtils.CssLengthRegex(), BorderSpacing).Select(match => match.Value)];
+        var lengths = CssUtils.SplitOutsideFunctions(BorderSpacing);
 
         if (lengths.Count == 0)
             return 0;

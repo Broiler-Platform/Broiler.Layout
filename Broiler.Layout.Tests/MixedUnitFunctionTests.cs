@@ -216,16 +216,27 @@ public sealed class MixedUnitFunctionTests
     [InlineData("0 calc(1vw + 4px)", 0, 12)]
     [InlineData("calc(1rem + 4px)3px", 20, 3)] // As minifiers write it.
     [InlineData("calc(1rem - 20px)", 0, 0)]
-    // rem alone was 0, and the length beside it counted for both.
+    // Plain lengths. A 0 without a unit and these units were passed over: alone they were 0, and beside another
+    // length, that counted for both.
+    [InlineData("0 10px", 0, 10)]
+    [InlineData("10px 0", 10, 0)]
     [InlineData("1rem", 16, 16)]
     [InlineData("0.5REM 3px", 8, 3)]
     [InlineData("3px 1rem", 3, 16)]
     [InlineData("0 1rem", 0, 16)]
-    // Without either, as before.
+    [InlineData("2vw", 16, 16)]
+    [InlineData("3px 1vh", 3, 6)]
+    [InlineData("1vmin 1vmax", 6, 8)]
+    [InlineData("25.4Q 3px", 24, 3)]
+    [InlineData("1lh 2rlh", 16, 32)] // The lines here are 16px tall.
+    [InlineData("5", 5, 5)] // Valid in quirks mode.
+    // These were right.
     [InlineData("0", 0, 0)]
     [InlineData("3px", 3, 3)]
+    [InlineData("2px 4px", 2, 4)]
     [InlineData("2px 1em", 2, 16)]
     [InlineData("9pt 0.5in", 12, 48)]
+    [InlineData("  2px\n\t4px ", 2, 4)]
     public void The_Spacing_Of_Borders(string value, double across, double down)
     {
         var page = new LayoutTestPage("600px");
