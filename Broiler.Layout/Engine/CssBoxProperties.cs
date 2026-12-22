@@ -2914,12 +2914,19 @@ internal abstract partial class CssBoxProperties
 
         if (NeedsCalcZoomScope(length))
         {
+            // Before the zoom scope: where this is the first length to need them, these parse the font size
+            // and the line heights, of this box and of those above it. Inside the scope they would be zoomed
+            // there and once more by the box they belong to, and stay cached like that.
+            double emHeight = GetEmHeight();
+            double lineHeight = ActualLineHeight;
+            double rootLineHeight = GetRootLineHeight();
+
             CssLengthParser.SetElementZoom(EffectiveZoom, percentAgainstContainingBlock ? OwnZoom : 1.0);
             try
             {
                 return ApplyZoomToLength(length, CssLengthParser.ParseLength(
-                    length, hundredPercent, GetEmHeight(), null, false, false,
-                    ActualLineHeight, GetRootLineHeight()), percentAgainstContainingBlock);
+                    length, hundredPercent, emHeight, null, false, false,
+                    lineHeight, rootLineHeight), percentAgainstContainingBlock);
             }
             finally { CssLengthParser.SetElementZoom(1.0, 1.0); }
         }

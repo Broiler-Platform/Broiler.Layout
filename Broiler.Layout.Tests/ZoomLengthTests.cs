@@ -77,6 +77,50 @@ public sealed class ZoomLengthTests
             Assert.Equal(2.0, zoomed.ActualPaddingLeft / plain.ActualPaddingLeft, 3));
     }
 
+    [Theory(Timeout = 600000)]
+    [InlineData("calc(1em + 4px)", 40)]   // (16 + 4) × 2
+    [InlineData("calc(1lh + 4px)", 48)]   // (20 + 4) × 2, by the line height of the box
+    [InlineData("calc(1rlh + 4px)", 68)]  // (30 + 4) × 2, by that of the root
+    public void Calculation_Scales_Each_Term_Once_As_The_First_Length_Resolved(string padding, double expected)
+    {
+        // The parser zooms the terms of a calculation. The font size and the line heights, which this
+        // padding is the first to need, were parsed while it did, so they were zoomed there and by their
+        // own box, and stayed cached like that: on the box, and on the root, which has no zoom.
+        var root = Root();
+        root.LineHeight = "30px";
+        Box(root); // the root has no tag, so an only child would count as the root element
+        var box = Box(root, "2");
+        box.LineHeight = "20px";
+        box.PaddingLeft = padding;
+
+        WithNativeZoom(() =>
+        {
+            Assert.Equal(expected, box.ActualPaddingLeft, 3);
+
+            Assert.Equal(32, box.GetEmHeight(), 3);
+            Assert.Equal(40, box.ActualLineHeight, 3);
+            Assert.Equal(16, root.GetEmHeight(), 3);
+            Assert.Equal(30, root.ActualLineHeight, 3);
+        });
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("10px")]
+    [InlineData("2em")]
+    [InlineData("calc(1em + 4px)")]
+    public void Calculation_Scales_Each_Term_Once_After_Another_Length(string margin)
+    {
+        var box = Box(Root(), "2");
+        box.MarginTop = margin;
+        box.PaddingLeft = "calc(1em + 4px)";
+
+        WithNativeZoom(() =>
+        {
+            _ = box.ActualMarginTop;
+            Assert.Equal(40, box.ActualPaddingLeft, 3);
+        });
+    }
+
     [Fact(Timeout = 600000)]
     public void OutlineWidth_And_Offset_Scale_By_EffectiveZoom()
     {
