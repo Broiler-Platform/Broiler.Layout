@@ -1714,7 +1714,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
               - child.ActualPaddingLeft - child.ActualPaddingRight
               - child.ActualBorderLeftWidth - child.ActualBorderRightWidth;
 
-        child.Width = FormatCssPx(Math.Max(0, cssWidth));
+        child.Width = FormatCssPx(child.StatedWidth(Math.Max(0, cssWidth)));
         child.Height = CssConstants.Auto;
         child.PerformLayout(g);
         child.Width = savedWidth;
@@ -2091,15 +2091,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                   - child.ActualPaddingLeft - child.ActualPaddingRight
                   - child.ActualBorderLeftWidth - child.ActualBorderRightWidth;
 
-            child.Width = FormatCssPx(Math.Max(0, cssWidth));
+            child.Width = FormatCssPx(child.StatedWidth(Math.Max(0, cssWidth)));
         }
         else if (FillsItsContainerWhenLaidOutAsABlock(child))
         {
-            child.Width = FormatCssPx(Math.Max(0, child.UsesBorderBoxSizing
+            child.Width = FormatCssPx(child.StatedWidth(Math.Max(0, child.UsesBorderBoxSizing
                 ? child.Size.Width
                 : child.Size.Width
                   - child.ActualPaddingLeft - child.ActualPaddingRight
-                  - child.ActualBorderLeftWidth - child.ActualBorderRightWidth));
+                  - child.ActualBorderLeftWidth - child.ActualBorderRightWidth)));
         }
 
         if (targetOuterHeight is { } outerHeight)
@@ -2283,7 +2283,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         string savedWidth = child.SpecifiedWidth;
 
-        child.Width = FormatCssPx(Math.Max(0, cssWidth));
+        child.Width = FormatCssPx(child.StatedWidth(Math.Max(0, cssWidth)));
         child.PerformLayout(g);
         child.Width = savedWidth;
     }
