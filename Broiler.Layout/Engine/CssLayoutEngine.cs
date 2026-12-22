@@ -1454,12 +1454,16 @@ internal static class CssLayoutEngine
                     // whose characters are 8px wide, and of an inline-block as wide as its text, where
                     // browsers keep it on one, 56px wide.
                     //
-                    // Where the text starts with a space that takes room, the one at its end stands in
-                    // for that, as curx is not past it yet.
+                    // The space before the first word, which curx is not past yet, has to fit as well
+                    // where the line may break before it: " bar" after "foo" and a <wbr> went past the
+                    // edge of a 50px block. After text it may not (§5.1), and browsers let the box
+                    // overflow the line there. It is broken here all the same, and what fits is held to
+                    // the words and the space at their end, as before.
+                    bool breaksBefore = spaceBefore == 0 || SoftWrapOpportunities.FollowsBreak(b);
                     double closingEdges = 0;
-                    bool lineEnds = !lineBreak && last.HasSpaceAfter && spaceBefore == 0
+                    bool lineEnds = !lineBreak && last.HasSpaceAfter && breaksBefore
                         && SoftWrapOpportunities.LineEndsAfter(b, out closingEdges);
-                    double space = lineBreak || lineEnds ? 0 : last.ActualWordSpacing;
+                    double space = (breaksBefore ? spaceBefore : 0) + (lineBreak || lineEnds ? 0 : last.ActualWordSpacing);
 
                     if (!lineBreak && LineHoldsContent(line) && (lineEnds || !SoftWrapOpportunities.After(last)))
                     {

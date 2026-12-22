@@ -304,6 +304,49 @@ internal static class SoftWrapOpportunities
     }
 
     /// <summary>
+    /// Whether a box placed whole, as an image or an inline-block is, or a <c>&lt;wbr&gt;</c> comes
+    /// before <paramref name="box"/> in its inline formatting context, and not text: the line may break
+    /// after it whatever the box starts with.
+    /// </summary>
+    internal static bool FollowsBreak(CssBox box)
+    {
+        for (var node = box; SharesLines(node) && node.ParentBox is { } parent; node = parent)
+        {
+            for (int i = IndexIn(parent, node) - 1; i >= 0; i--)
+            {
+                if (EndsInBreak(parent.Boxes[i]) is { } breaks)
+                    return breaks;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether the last thing in the flow in <paramref name="box"/> is a box placed whole or a
+    /// <c>&lt;wbr&gt;</c>, and not text; null when it holds neither.
+    /// </summary>
+    private static bool? EndsInBreak(CssBox box)
+    {
+        if (IsPositioned(box) || box.Display == CssConstants.None || box.Float != CssConstants.None)
+            return null;
+
+        if (MakesOpportunity(box))
+            return true;
+
+        if (box.Words.Count > 0)
+            return box.Words[^1].IsImage;
+
+        for (int i = box.Boxes.Count - 1; i >= 0; i--)
+        {
+            if (EndsInBreak(box.Boxes[i]) is { } breaks)
+                return breaks;
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// How far the content after <paramref name="box"/>'s last word reaches before a line may break
     /// in it, or its inline formatting context ends: the right margin, border and padding of each
     /// inline box that ends there, the box's own first, the left ones of each that begins there, and

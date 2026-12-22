@@ -271,9 +271,35 @@ public sealed class CollapsibleSpaceTests
         Assert.Equal("foo@0 / bar@0 baz@32", Words(Layout("width:59px", markup)));
 
     /// <summary>
-    /// Control, which passes before and after: a box that does not wrap and starts with a space that
-    /// takes room is measured with one of its two spaces, and goes to the next line where it would
-    /// run past the block's edge. (Browsers do not break the line at that space, and take "b c" along.)
+    /// A box that does not wrap and starts with a space: after a <c>&lt;wbr&gt;</c> or an inline-block the
+    /// line may break before it, so the space has to fit too. "bar" is on the first line of a block
+    /// <paramref name="needed"/> wide, and on the second of one a pixel narrower. It stayed on the first
+    /// until the space alone did not fit, and ran past the block's edge.
+    /// </summary>
+    [Theory]
+    [InlineData($"foo<wbr>{NoWrap} bar</span>", 56, "foo@0 bar@32")]
+    [InlineData($"foo<wbr>{NoWrap} bar </span>", 56, "foo@0 bar@32")]
+    [InlineData($"foo<wbr><i></i>{NoWrap} bar</span>", 56, "foo@0 bar@32")]
+    [InlineData("foo<wbr><span style='white-space:nowrap;padding-right:4px'> bar </span>", 60, "foo@0 bar@32")]
+    [InlineData($"foo <b>{InlineBlock}</b>{NoWrap} bar</span>", 74, "foo@0 bar@50")]
+    public void The_Space_A_Box_Starts_With_Has_To_Fit(string markup, int needed, string expected)
+    {
+        Assert.Equal(expected, Words(Layout($"width:{needed}px", markup)));
+        Assert.Equal("foo@0 / bar@0", Words(Layout($"width:{needed - 1}px", markup)));
+    }
+
+    /// <summary>
+    /// Control, which passes before and after: after text a line may not break at a space in a box that
+    /// does not wrap, and "bar" stays beside "foo", past the edge of a 50px block, as in browsers.
+    /// </summary>
+    [Fact]
+    public void Control_A_Space_In_The_Box_After_Text_Is_No_Break() =>
+        Assert.Equal("foo@0 bar@32", Words(Layout("width:50px", $"foo{NoWrap} bar</span>")));
+
+    /// <summary>
+    /// Control, which passes before and after: a box that does not wrap, after text, and starts and
+    /// ends with a space is measured with one of the two, and goes to the next line where it would run
+    /// past the block's edge. (Browsers do not break the line at that space, and take "b c" along.)
     /// </summary>
     [Fact]
     public void Control_A_Box_That_Starts_With_A_Space_Does_Not_Run_Past_The_Edge() =>
