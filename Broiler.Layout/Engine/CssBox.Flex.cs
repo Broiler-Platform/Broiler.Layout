@@ -618,7 +618,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (double.IsNaN(preferred) || preferred < 0)
                 preferred = 0;
 
-            borderBoxWidth = preferred + child.ActualBorderLeftWidth + child.ActualBorderRightWidth;
+            // The measurement is a border-box width. The item's borders were added to it once more,
+            // so an item with borders and no width of its own was too wide by them even in a row
+            // with room for it.
+            borderBoxWidth = preferred;
         }
 
         return Math.Max(0, borderBoxWidth);
@@ -733,9 +736,44 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (ratio <= 0)
             return false;
 
-        borderBoxWidth = child.ResolveSpecifiedWidthToBorderBox(crossContentHeight * ratio);
+        borderBoxWidth = child.TransferToBorderBox(
+            crossContentHeight, BlockEdges(child), InlineEdges(child), ratio);
         return borderBoxWidth > 0;
     }
+
+    /// <summary>
+    /// The border-box size this box's preferred aspect ratio gives it along one axis for its size
+    /// across it.
+    /// </summary>
+    /// <param name="crossContentSize">The size of its content box across the axis.</param>
+    /// <param name="crossEdges">Its border and padding across the axis.</param>
+    /// <param name="edges">Its border and padding along the axis.</param>
+    /// <param name="ratio">The ratio of the size along the axis to the one across it.</param>
+    /// <remarks>
+    /// CSS Sizing 4 §4: a declared ratio is that of the box <c>box-sizing</c> names. A natural one,
+    /// or one with <c>auto</c>, is always that of the content box, so the border and padding go on
+    /// top of what it gives. Under <c>box-sizing: border-box</c> they were left out, as if that were
+    /// a size the author gave, which has them in it: a 2:1 image with 10px of padding was 60px wide
+    /// in a row 50px tall, where browsers make it 80px wide.
+    /// </remarks>
+    private double TransferToBorderBox(double crossContentSize, double crossEdges, double edges, double ratio)
+    {
+        bool isOfTheBorderBox = UsesBorderBoxSizing
+            && TryParseAspectRatio(AspectRatio, out double declared) && declared > 0
+            && !AspectRatio.Contains(CssConstants.Auto, StringComparison.OrdinalIgnoreCase);
+
+        return isOfTheBorderBox
+            ? (crossContentSize + crossEdges) * ratio
+            : crossContentSize * ratio + edges;
+    }
+
+    /// <summary>The border and padding at the left and right of <paramref name="box"/>.</summary>
+    private static double InlineEdges(CssBox box) =>
+        box.ActualBorderLeftWidth + box.ActualBorderRightWidth + box.ActualPaddingLeft + box.ActualPaddingRight;
+
+    /// <summary>The border and padding at the top and bottom of <paramref name="box"/>.</summary>
+    private static double BlockEdges(CssBox box) =>
+        box.ActualBorderTopWidth + box.ActualBorderBottomWidth + box.ActualPaddingTop + box.ActualPaddingBottom;
 
     private static double ParseFlexLengthOrZero(CssBox box, string value, double percentBase)
     {
@@ -799,9 +837,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // method a different question — so the correction lives here.
             if (child.TryGetNaturalReplacedSize(out SizeF naturalItem) && naturalItem.Width > 0)
             {
-                contentSuggestion = naturalItem.Width
-                    + child.ActualBorderLeftWidth + child.ActualBorderRightWidth
-                    + child.ActualPaddingLeft + child.ActualPaddingRight;
+                contentSuggestion = naturalItem.Width + InlineEdges(child);
             }
 
             // §4.5 *transferred size suggestion*: when the item has a preferred aspect ratio and a
@@ -817,18 +853,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 contentSuggestion = transferred;
             }
 
-            double minContentWidth = contentSuggestion;
+            // Every suggestion is a border-box width. The item's borders were added to the smallest
+            // once more, so it could not shrink below its content and twice its borders, and a
+            // triangle, `width: 0` between 10px borders, was 40px wide, where browsers make it 20px.
+            double minBorderBoxWidth = contentSuggestion;
 
             if (TryGetSpecifiedSizeSuggestion(child, containerContentWidth, out double specified)
-                && specified < minContentWidth)
+                && specified < minBorderBoxWidth)
             {
-                minContentWidth = specified;
+                minBorderBoxWidth = specified;
             }
 
-            if (!double.IsNaN(minContentWidth) && minContentWidth > 0)
+            if (!double.IsNaN(minBorderBoxWidth) && minBorderBoxWidth > 0)
             {
-                double minBorderBoxWidth = minContentWidth + child.ActualBorderLeftWidth + child.ActualBorderRightWidth;
-
                 // §4.5 again: the content-based minimum is further clamped by the maximum main
                 // size when that is definite. Applied after the maximum, the minimum overrode it:
                 // content wider than an item's `max-width` widened the item instead of overflowing
@@ -855,7 +892,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 borderBoxWidth = minWidth;
         }
 
-        return Math.Max(0, borderBoxWidth);
+        // §9.2 step 3 and §9.7 step 4 floor the content box at zero, too. The width can be less than
+        // the border and padding where `box-sizing: border-box` has them in it, or `min-width: 0`
+        // lets the item shrink to nothing, and the item is as wide as they are then. Not a table:
+        // one given no width at all keeps the width of its cells, which its own layout gives it.
+        return Math.Max(child.Display == CssConstants.Table ? 0 : InlineEdges(child), borderBoxWidth);
     }
 
     /// <summary>
@@ -905,7 +946,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 ? maxContent
                 : Math.Min(maxContent, Math.Max(minContent, containerContentWidth));
 
-        borderBoxWidth = used + child.ActualBorderLeftWidth + child.ActualBorderRightWidth;
+        // The measurements are border-box widths, and the borders were added to them once more.
+        borderBoxWidth = used;
         return true;
     }
 
@@ -1564,7 +1606,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // (which is the height the container already squashed it to), and its *transferred size
             // suggestion* — its definite cross size through the aspect ratio — bounds that.
             if (child.TryGetNaturalReplacedSize(out SizeF naturalItem) && naturalItem.Height > 0)
-                minBorderBoxHeight = child.ResolveSpecifiedHeightToBorderBox(naturalItem.Height);
+                minBorderBoxHeight = naturalItem.Height + BlockEdges(child);
 
             if (TryGetColumnTransferredSizeSuggestion(child, out double transferred)
                 && transferred < minBorderBoxHeight)
@@ -1625,8 +1667,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (ratio <= 0)
             return false;
 
-        double inlineEdges = child.ActualBorderLeftWidth + child.ActualBorderRightWidth
-                           + child.ActualPaddingLeft + child.ActualPaddingRight;
+        double inlineEdges = InlineEdges(child);
         double crossContentWidth = child.Size.Width - inlineEdges;
 
         if (crossContentWidth <= 0)
@@ -1639,7 +1680,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (crossContentWidth <= 0)
             return false;
 
-        borderBoxHeight = child.ResolveSpecifiedHeightToBorderBox(crossContentWidth / ratio);
+        borderBoxHeight = child.TransferToBorderBox(
+            crossContentWidth, inlineEdges, BlockEdges(child), 1 / ratio);
         return borderBoxHeight > 0;
     }
 
