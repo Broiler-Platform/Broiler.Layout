@@ -865,7 +865,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             double margins = principalLineLength is null ? ActualMarginLeft + ActualMarginRight : ActualMarginTop + ActualMarginBottom;
             double filled = basisWidth - margins;
 
-            Size = new SizeF((float)HoldToWidthLimits(filled, basisWidth), Size.Height);
+            // Whatever the margins and the limits leave, the box has its border and padding: the width of
+            // its content is not negative (CSS2.1 §10.2).
+            double edges = ActualBorderLeftWidth + ActualBorderRightWidth + ActualPaddingLeft + ActualPaddingRight;
+
+            Size = new SizeF((float)Math.Max(edges, HoldToWidthLimits(filled, basisWidth)), Size.Height);
         }
 
         if (containingContentWidth is { } containingContent)

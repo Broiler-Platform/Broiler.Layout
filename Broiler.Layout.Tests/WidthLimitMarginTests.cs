@@ -44,6 +44,26 @@ public sealed class WidthLimitMarginTests
     }
 
     /// <summary>
+    /// Margins that leave the block no room still leave it its border and padding, as the width of its
+    /// content is not negative (CSS2.1 §10.2). With 250px on either side it was -100px wide.
+    /// </summary>
+    [Theory]
+    [InlineData("", 0)]
+    [InlineData("padding:0 5px", 10)]
+    [InlineData("padding:0 5px;border-left-width:3px;border-left-style:solid", 13)]
+    [InlineData("padding:0 5px;overflow:hidden", 10)]
+    [InlineData("padding:0 5px;min-width:20px", 30)]
+    [InlineData("padding:0 5px;max-width:2px;box-sizing:border-box", 10)]
+    public void Margins_Leave_A_Block_Its_Border_And_Padding(string style, float width)
+    {
+        var page = new LayoutTestPage("400px");
+        page.Add($"<div id='x' style='margin:0 250px;{style}'>w</div>");
+        page.Layout();
+
+        Assert.Equal(width, page["x"].Size.Width, 1);
+    }
+
+    /// <summary>
     /// A replaced block doesn't fill its containing block, so its margins take nothing off it: a 40px wide
     /// canvas stays that wide. It was 0px wide.
     /// </summary>
