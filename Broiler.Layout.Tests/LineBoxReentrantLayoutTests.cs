@@ -96,6 +96,23 @@ public sealed class LineBoxReentrantLayoutTests
         Assert.Equal([0, 25.75, 51.5, 77.25, 103], paragraph.LineBoxes[0].Words.Select(word => word.Left));
     }
 
+    // ...and so is the place of a positioned box beside one of them, here "bb".
+    [Fact(Timeout = 600000)]
+    public void A_Positioned_Box_On_A_Justified_Line_Re_Entered_Is_Moved_Once()
+    {
+        var environment = new ReentrantLayoutEnvironment { ReenterOn = "cc" };
+        var (root, paragraph) = Paragraph(environment, "aa ", "", "bb ", "cc ", "dd ", "eeeeee ", "ff");
+        paragraph.Width = "151px";
+        paragraph.TextAlign = CssConstants.Justify;
+        paragraph.Boxes[1].Position = CssConstants.Absolute;
+        environment.Reenter = () => root.PerformLayout(environment);
+
+        root.PerformLayout(environment);
+
+        Assert.True(environment.ReenterFired, "the callback never re-entered, so nothing was tested");
+        Assert.Equal(25.75, paragraph.Boxes[1].InlineStaticPosition?.X);
+    }
+
     // The guard against fixing it by making the pass tolerant of anything: an ordinary
     // layout, with nothing re-entering, still projects every rectangle exactly once.
     [Fact(Timeout = 600000)]

@@ -250,6 +250,45 @@ public sealed class JustifiedLineTests
     }
 
     /// <summary>
+    /// A positioned box with neither <c>left</c> nor <c>right</c> is where it would be in the flow (CSS 2.1
+    /// §10.3.7), and there it keeps to the word it is next to, as an empty box does. The numbers are how far its
+    /// left is from that of the block; it is 20px wide, and at the left of its place in right-to-left text.
+    /// </summary>
+    [Theory]
+    [InlineData("aa bb *cc dd eeeeee ff", "", 51.5)]
+    [InlineData("aa bb* cc dd eeeeee ff", "", 41.7)]
+    [InlineData("aa bb cc dd eeeeee* ff", "", 151)]
+    [InlineData("aa bb cc dd eeeee *ffffffffff", "", 151)]
+    [InlineData("aa bb cc dd eeee <b> *</b>ffffffffff", "", 151)]
+    [InlineData("aa <b style='word-spacing:6px'>bb *cc dd</b> eeee ff", "", 59.5)]
+    [InlineData("aa <b style='padding-left:5px;padding-right:5px'>bb*</b> cc dd eeee ffff", "", 48.3)]
+    [InlineData("aa <i style='display:inline-block;width:20px;height:10px'/> *bb cc eeeee ff", "", 57.5)]
+    [InlineData("東*京 aa bb cccccccc ff", "", 11)]
+    [InlineData("aa  *bb cc dd eeeee ff", "white-space:pre-wrap", 34.8)]
+    [InlineData("aa bb cc dd eeee*    ff", "white-space:pre-wrap", 151)]
+    [InlineData("אא בב *גג דד הההההה וו", "direction:rtl", 79.5)]
+    [InlineData("אא בב גג דד ההההה *וווווווווו", "direction:rtl", -20)]
+    [InlineData("אאאאאאאאאאאא* בבבבבבבבבבבב", "direction:rtl", 35)]
+    public void A_Positioned_Box_Keeps_To_Its_Word(string content, string style, double left) =>
+        AssertPositionedBox(left, content, style);
+
+    /// <summary>
+    /// A box left alone on its line, as the text does not fit beside a float there, stays where that starts,
+    /// though the line with the text is stretched.
+    /// </summary>
+    [Fact]
+    public void A_Positioned_Box_Alone_On_Its_Line_Is_At_The_Start() =>
+        AssertPositionedBox(11, "<s style='display:block;float:right;width:120px;height:20px'/>*אאאא בבבבב גגגג דדדד הההה", "direction:rtl");
+
+    private static void AssertPositionedBox(double left, string content, string style)
+    {
+        var block = new InlineTestBlock(
+            content.Replace("*", "<u style='position:absolute;width:20px;height:10px'/>"), Justify + style);
+
+        Assert.Equal(left, block.Element("u").Location.X - block.Block.ClientLeft, 0.1);
+    }
+
+    /// <summary>
     /// A line with no space on it, as one with a single word, is not stretched. "bbb" went to the end of
     /// the line, 127px along.
     /// </summary>

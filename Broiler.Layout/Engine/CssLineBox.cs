@@ -54,6 +54,15 @@ internal sealed class CssLineBox
     internal List<InlineBoxOpening> Openings { get; } = [];
 
     /// <summary>
+    /// The absolutely and fixed positioned boxes the flow came to on the line, in that order, with their
+    /// places on it (<see cref="InlineStaticPositions"/>).
+    /// </summary>
+    internal List<OutOfFlowBox> OutOfFlowBoxes { get; } = [];
+
+    /// <summary>Whether the line runs from right to left; set once the line is flowed.</summary>
+    internal bool IsRightToLeft { get; set; }
+
+    /// <summary>
     /// What justifying the line has to know of what the flow puts on it; null on the lines of a block
     /// that justifies none.
     /// </summary>
