@@ -208,8 +208,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 line.Baseline = baseline + amount;
         }
 
-        if (InlineStaticPosition is { } staticPosition)
-            InlineStaticPosition = new PointF(staticPosition.X, (float)(staticPosition.Y + amount));
+        if (movedInFlow != null && movedInFlow != this)
+            MoveInlineStaticPosition(0, amount);
 
         Location = new PointF(Location.X, (float)(Location.Y + amount));
     }
@@ -247,14 +247,26 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         _listItemBox?.OffsetLeft(amount, movedInFlow);
 
-        // An out-of-flow box keeps where its line had it for a layout that comes after, once its
-        // containing block has a height, and that moves with the box: in the second item of a row,
-        // or any item of a right-to-left one, a box with only a `bottom` was laid out again where
-        // the item had been before the row placed it.
-        if (InlineStaticPosition is { } staticPosition)
-            InlineStaticPosition = new PointF((float)(staticPosition.X + amount), staticPosition.Y);
+        if (movedInFlow != null && movedInFlow != this)
+            MoveInlineStaticPosition(amount, 0);
 
         Location = new PointF((float)(Location.X + amount), Location.Y);
+    }
+
+    /// <summary>
+    /// Moves where this box's line had it (<see cref="CssBoxProperties.InlineStaticPosition"/>) along
+    /// with the box holding the line, when that is moved in its parent's flow.
+    /// </summary>
+    /// <remarks>
+    /// An out-of-flow box is laid out again from there once its containing block has a height: in the
+    /// second item of a row, or any item of a right-to-left one, a box with only a <c>bottom</c> was
+    /// put where the item had been before the row placed it. What moves the box itself, as its own
+    /// <c>align-self</c> does, moves it away from that position, and leaves the position where it is.
+    /// </remarks>
+    private void MoveInlineStaticPosition(double dx, double dy)
+    {
+        if (InlineStaticPosition is { } position)
+            InlineStaticPosition = new PointF((float)(position.X + dx), (float)(position.Y + dy));
     }
 
     internal void OffsetRectangle(CssLineBox lineBox, double gap)

@@ -553,7 +553,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (IsRowFlexContainer())
         {
             var mainAxis = FlexRowMainAxis(contentWidth);
-            ResolveJustifyContent(1, contentWidth - outerWidth, 0, mainAxis, out double offset, out _);
+            var (align, safe) = ParseJustifyContent(mainAxis);
+
+            // These centre a lone item, and one in the flow only as long as it does not overflow the
+            // start. Browsers do not ask that of a static position.
+            if (align is "space-around" or "space-evenly")
+                align = "center";
+
+            ResolveContentDistribution(
+                align, safe, 1, contentWidth - outerWidth, 0, mainAxis, out double offset, out _);
             return mainAxis.NearEdge(offset, outerWidth) + child.ActualMarginLeft;
         }
 
@@ -2298,19 +2306,28 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// CSS Flexbox §8.2: how far from main-start <c>justify-content</c> puts the first of a line's
     /// items, and the gap between each two.
     /// </summary>
+    private void ResolveJustifyContent(
+        int itemCount, double freeSpace, double baseGap, FlexAxis axis, out double itemOffset, out double itemGap)
+    {
+        var (align, safe) = ParseJustifyContent(axis);
+        ResolveContentDistribution(align, safe, itemCount, freeSpace, baseGap, axis, out itemOffset, out itemGap);
+    }
+
+    /// <summary>
+    /// <c>justify-content</c> along this container's main axis, and whether it is <c>safe</c>.
+    /// </summary>
     /// <remarks>
     /// <c>left</c> and <c>right</c> name the ends of a row's line, whichever way its text runs. A
     /// column has no such ends, and they are <c>start</c> there (CSS Box Alignment 3 §4.1).
     /// </remarks>
-    private void ResolveJustifyContent(
-        int itemCount, double freeSpace, double baseGap, FlexAxis axis, out double itemOffset, out double itemGap)
+    private (string Keyword, bool Safe) ParseJustifyContent(FlexAxis axis)
     {
         var (align, safe) = ParseBoxAlignment(JustifyContent);
 
         if (align is "left" or "right")
             align = IsRowFlexContainer() && (align == "right") != axis.StartIsFar ? "end" : "start";
 
-        ResolveContentDistribution(align, safe, itemCount, freeSpace, baseGap, axis, out itemOffset, out itemGap);
+        return (align, safe);
     }
 
     /// <summary>
@@ -2386,14 +2403,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         bool atFarEdge = keyword switch
         {
-            "start" or "baseline" or "first baseline" => axis.StartIsFar,
+            "start" => axis.StartIsFar,
             "end" => !axis.StartIsFar,
             "self-start" => selfStartIsFar,
             "self-end" => !selfStartIsFar,
             "flex-end" => !axis.FlexStartIsFar,
 
-            // flex-start, and what is at it for want of anything else: normal, and an item that
-            // stretch cannot make as large as its line.
+            // flex-start, and what is at it for want of anything else: normal, an item that
+            // stretch cannot make as large as its line, and lines aligned by their baselines.
             _ => axis.FlexStartIsFar,
         };
 
@@ -2566,6 +2583,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
 
         string align = ResolveFlexItemAlignment(child, out bool safe);
+
+        // §8.3: items aligned by their baselines stand at cross-start, and by their last ones at
+        // cross-end, which wrap-reverse swaps. The baselines themselves are not compared yet. A
+        // positioned child has none to share, and stands at its start or end instead.
+        bool inFlow = IsInFlowFlexItem(child);
+        align = align switch
+        {
+            "baseline" or "first baseline" => inFlow ? "flex-start" : "start",
+            "last baseline" => inFlow ? "flex-end" : "end",
+            _ => align,
+        };
+
         return ResolveAlignmentOffset(align, safe, freeSpace, axis, selfStartIsFar);
     }
 

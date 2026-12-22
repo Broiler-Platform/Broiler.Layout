@@ -146,6 +146,7 @@ public sealed class FlexColumnTextDirectionTests
     [InlineData("start", "0", "180")]
     [InlineData("end", "180", "0")]
     [InlineData("self-end", "180", "0")]
+    [InlineData("last baseline", "180", "0")]
     [InlineData("center", "90", "90")]
     public void A_Positioned_Child_Is_Where_A_Lone_Item_Would_Be(string alignSelf, string ltr, string rtl) =>
         AssertColumns(ltr, rtl, column =>

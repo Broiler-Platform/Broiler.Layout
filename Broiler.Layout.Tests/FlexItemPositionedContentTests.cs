@@ -91,6 +91,31 @@ public sealed class FlexItemPositionedContentTests
         AssertAt(left, flexDirection == "column" ? 42 : 22, box, container);
     }
 
+    /// <summary>
+    /// A box that aligns itself moves away from its place in the text, and leaves the place where it is.
+    /// In an inline-block whose lines have no height, an 8px tall box is 8px above its place with
+    /// <c>align-self: end</c>. The place moved with the box, and the next layout moved it 8px more.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("auto", 0)]
+    [InlineData("center", -4)]
+    [InlineData("end", -8)]
+    public void A_Box_That_Aligns_Itself_Moves_Once(string alignSelf, double top)
+    {
+        var (page, container) = Container("ltr", "row");
+        var block = LayoutTestPage.Box(Item(container, 100), box =>
+        {
+            (box.Display, box.Width, box.Height) = (CssConstants.InlineBlock, "80px", "60px");
+            (box.Position, box.LineHeight) = (CssConstants.Relative, "0");
+        });
+        LayoutTestPage.Words(block, "ab");
+        var box = Positioned(block, box => (box.Display, box.AlignSelf) = (CssConstants.Inline, alignSelf));
+
+        page.Layout();
+
+        AssertAt(16, top, box, block);
+    }
+
     private static (LayoutTestPage Page, CssBox Container) Container(string direction, string flexDirection)
     {
         var page = new LayoutTestPage("800px");

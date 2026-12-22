@@ -212,6 +212,33 @@ public sealed class FlexTextDirectionTests
         }
     }
 
+    /// <summary>
+    /// One that is larger than the row, 240px in 200px, is centred by <c>space-around</c> and
+    /// <c>space-evenly</c>, which keep an item in the flow at the start.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("space-between", "0", "-40", "-40", "0")]
+    [InlineData("space-around", "-20", "-20", "-20", "-20")]
+    [InlineData("space-evenly", "-20", "-20", "-20", "-20")]
+    public void A_Positioned_Child_Larger_Than_The_Row_Overflows_It(string justifyContent, params string[] lefts)
+    {
+        for (int i = 0; i < Rows.Length; i++)
+        {
+            var page = new LayoutTestPage("800px");
+            var row = Row(page, Rows[i].Direction, Rows[i].FlexDirection, [], box =>
+            {
+                box.Position = CssConstants.Relative;
+                box.JustifyContent = justifyContent;
+            });
+            var child = LayoutTestPage.Box(row, box =>
+                (box.Position, box.Width, box.Height) = (CssConstants.Absolute, "240px", "12px"));
+
+            page.Layout();
+
+            Assert.Equal(lefts[i], Left(child, row));
+        }
+    }
+
     /// <summary>A second layout of the same boxes puts them where the first did.</summary>
     [Fact(Timeout = 600000)]
     public void Laying_A_Row_Out_Again_Changes_Nothing()

@@ -69,12 +69,14 @@ public sealed class FlexRowWrapTests
     [InlineData("wrap", "flex-start", "0 0 0 24")]
     [InlineData("wrap", "flex-end", "10 0 10 24")]
     [InlineData("wrap", "center", "5 0 5 24")]
+    [InlineData("wrap", "last baseline", "10 0 10 24")]
     [InlineData("wrap-reverse", "normal", "24 14 24 0")]
     [InlineData("wrap-reverse", "flex-start", "24 14 24 0")]
     [InlineData("wrap-reverse", "flex-end", "14 14 14 0")]
     [InlineData("wrap-reverse", "start", "14 14 14 0")]
     [InlineData("wrap-reverse", "end", "24 14 24 0")]
     [InlineData("wrap-reverse", "center", "19 14 19 0")]
+    [InlineData("wrap-reverse", "baseline", "24 14 24 0")]
     public void Wrap_Reverse_Stacks_The_Lines_From_The_Bottom(string wrap, string alignItems, string tops)
     {
         foreach (string direction in (string[])["ltr", "rtl"])
@@ -105,6 +107,7 @@ public sealed class FlexRowWrapTests
     [InlineData("wrap-reverse", "space-between", "84 74 84 0", "10 0 10 -14")]
     [InlineData("wrap-reverse", "space-evenly", "64 54 64 20", "24 14 24 0")]
     [InlineData("wrap-reverse", "stretch", "84 74 84 30", "10 0 10 -14")]
+    [InlineData("wrap-reverse", "baseline", "84 74 84 60", "10 0 10 -14")]
     public void Align_Content_Places_The_Lines(string wrap, string alignContent, string tall, string low)
     {
         foreach (var (height, tops) in ((string, string)[])[("94px", tall), ("20px", low)])
