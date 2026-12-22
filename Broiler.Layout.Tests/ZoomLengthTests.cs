@@ -31,6 +31,15 @@ public sealed class ZoomLengthTests
         return b;
     }
 
+    private static CssBox ZoomedRoot(string fontSize)
+    {
+        var root = Root();
+        root.Zoom = "2";
+        root.FontSize = fontSize;
+        Box(root); // the root has no tag, so an only child would count as the root element
+        return root;
+    }
+
     private static void WithNativeZoom(Action body)
     {
         var prev = NativeZoom.Enabled;
@@ -313,6 +322,70 @@ public sealed class ZoomLengthTests
         });
     }
 
+    [Theory(Timeout = 600000)]
+    [InlineData("medium", "1rem", 32)]             // 16 × 2, by the initial font size
+    [InlineData("medium", "5rem", 160)]            // 80 × 2
+    // Right before, too.
+    [InlineData("medium", "calc(1rem + 4px)", 40)] // (16 + 4) × 2
+    [InlineData("16px", "1rem", 32)]               // 16 × 2
+    [InlineData("125%", "1rem", 40)]               // 20 × 2
+    public void RemLength_Scales_Once_Below_A_Zoomed_Root(string rootFontSize, string length, double expected)
+    {
+        var root = ZoomedRoot(rootFontSize);
+        root.Display = "block";
+        var padded = Box(root);
+        padded.Display = "block";
+        padded.PaddingLeft = length;
+        var wide = Box(root);
+        wide.Display = "block";
+        wide.Width = length;
+
+        WithNativeZoom(() =>
+        {
+            root.PerformLayout(root.LayoutEnvironment);
+            Assert.Equal(expected, padded.ActualPaddingLeft, 3);
+            Assert.Equal(expected, wide.Size.Width, 3);
+        });
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("medium")]
+    [InlineData("xx-small")]
+    [InlineData("small")]
+    [InlineData("large")]
+    [InlineData("xx-large")]
+    [InlineData("larger")]
+    [InlineData("smaller")]
+    [InlineData("math")]
+    [InlineData("")]     // not set, which counts as medium
+    // Right before, too.
+    [InlineData("16px")]
+    [InlineData("125%")]
+    public void RemLength_Scales_Once_By_Each_Zoom_From_The_Root_Down(string rootFontSize)
+    {
+        // What 1rem is without any zoom, so that this does not go by the size a keyword stands for.
+        var plainRoot = Root();
+        plainRoot.FontSize = rootFontSize;
+        plainRoot.PaddingLeft = "1rem";
+        double rem = plainRoot.ActualPaddingLeft;
+
+        // A keyword is no length, so the font of the root gives its size, and that has the root's zoom.
+        var root = ZoomedRoot(rootFontSize);
+        var parent = Box(root);
+        var box = Box(parent, "1.5");
+        var inner = Box(box, "3");
+        foreach (var b in new[] { root, parent, box, inner })
+            b.PaddingLeft = "1rem";
+
+        WithNativeZoom(() =>
+        {
+            Assert.Equal(rem * 9, inner.ActualPaddingLeft, 3); // × 2 × 1.5 × 3
+            Assert.Equal(rem * 3, box.ActualPaddingLeft, 3);   // × 2 × 1.5
+            Assert.Equal(rem * 2, parent.ActualPaddingLeft, 3);
+            Assert.Equal(rem * 2, root.ActualPaddingLeft, 3);
+        });
+    }
+
     [Fact(Timeout = 600000)]
     public void OutlineWidth_And_Offset_Scale_By_EffectiveZoom()
     {
@@ -420,6 +493,17 @@ public sealed class ZoomLengthTests
 
         Assert.Equal(10, box.ActualPaddingLeft, 3);
         Assert.Equal(3, box.ActualBorderLeftWidth, 3);
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("medium", 16)]
+    [InlineData("125%", 20)]
+    public void Disabled_LeavesRemLengths_Unscaled(string rootFontSize, double expected)
+    {
+        var box = Box(ZoomedRoot(rootFontSize), "1.5");
+        box.PaddingLeft = "1rem";
+
+        Assert.Equal(expected, box.ActualPaddingLeft, 3);
     }
 
     private sealed class EchoFontEnvironment : ILayoutEnvironment

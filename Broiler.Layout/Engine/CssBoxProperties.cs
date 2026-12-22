@@ -3080,6 +3080,11 @@ internal abstract partial class CssBoxProperties
         return fontHeight > 0 ? Math.Ceiling(fontHeight) : GetEmHeight() * CssMetrics.NormalLineHeightFactor;
     }
 
+    /// <summary>
+    /// The font size of the root element in pixels, which lengths in <c>rem</c> go by, without the root's zoom:
+    /// such a length is zoomed like an absolute one, and the <see cref="EffectiveZoom"/> of its box has the root's
+    /// in it.
+    /// </summary>
     private double GetRootEmHeight()
     {
         var root = GetEffectiveRootBoxProperties();
@@ -3101,7 +3106,8 @@ internal abstract partial class CssBoxProperties
                 return resolved;
         }
 
-        return root.GetEmHeight();
+        // A keyword, such as the initial medium, is no length. The font has its size, times the root's zoom.
+        return root.GetEmHeight() / root.EffectiveZoom;
     }
 
     private CssBoxProperties GetEffectiveRootBoxProperties()
