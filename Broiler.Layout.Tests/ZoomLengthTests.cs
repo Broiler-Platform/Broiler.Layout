@@ -9,7 +9,8 @@ namespace Broiler.Layout.Tests;
 /// Pins the native CSS <c>zoom</c> length increment: absolute (<c>px</c>/…) and <c>rem</c> used lengths
 /// scale by <see cref="CssBoxProperties.EffectiveZoom"/> (padding, margin, border width, box size);
 /// font-relative (<c>em</c>) lengths scale through the zoomed font metrics (once, not twice); percentages
-/// resolve against their zoomed basis and are not re-scaled here. Gated by <see cref="NativeZoom"/>.
+/// resolve against their zoomed basis and are not re-scaled here; the terms of a calculation each scale by
+/// their unit, in the parser. Gated by <see cref="NativeZoom"/>.
 /// </summary>
 public sealed class ZoomLengthTests
 {
@@ -134,6 +135,101 @@ public sealed class ZoomLengthTests
             Assert.Equal(40, box.ResolveColumnGap(), 3);
             Assert.Equal(40, box.ActualPaddingLeft, 3);
         });
+    }
+
+    /// <summary>Lengths of a box that can be a calculation, by property, and the used value of each.</summary>
+    private static readonly Dictionary<string, Func<CssBox, double>> UsedLengths = new()
+    {
+        ["line-height"] = box => box.ActualLineHeight,
+        ["border-top-width"] = box => box.ActualBorderTopWidth,
+        ["border-right-width"] = box => box.ActualBorderRightWidth,
+        ["border-bottom-width"] = box => box.ActualBorderBottomWidth,
+        ["border-left-width"] = box => box.ActualBorderLeftWidth,
+        ["outline-width"] = box => box.ActualOutlineWidth,
+        ["outline-offset"] = box => box.ActualOutlineOffset,
+        ["padding-left"] = box => box.ActualPaddingLeft,
+    };
+
+    /// <summary>A box with a 16px font and <paramref name="zoom"/>, and with <paramref name="length"/> for all of them.</summary>
+    private static CssBox BoxOf(string length, string zoom)
+    {
+        var box = Box(Root(), zoom);
+        box.BorderTopStyle = box.BorderRightStyle = box.BorderBottomStyle = box.BorderLeftStyle = box.OutlineStyle = "solid";
+
+        foreach (string property in UsedLengths.Keys)
+            CssUtils.SetPropertyValue(box, property, length);
+
+        return box;
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("calc(1em + 4px)", 40)]    // (16 + 4) × 2
+    [InlineData("calc(2px + 2px)", 8)]     // (2 + 2) × 2
+    [InlineData("calc(1rem + 4px)", 40)]
+    [InlineData("max(10px, 0.5em)", 20)]   // the larger of 10 × 2 and 0.5 × 32
+    [InlineData("3px", 6)]                 // from here on controls, which were right before, too
+    [InlineData("1em", 32)]
+    public void Borders_And_Outlines_Scale_Each_Term_Once(string length, double expected)
+    {
+        // Of a calculation only the font was zoomed: calc(1em + 4px) was 36px, and calc(2px + 2px) 4px.
+        var box = BoxOf(length, "2");
+
+        WithNativeZoom(() => Assert.All(UsedLengths, used => Assert.Equal(expected, used.Value(box), 3)));
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("line-height")]
+    [InlineData("border-top-width")]
+    [InlineData("border-right-width")]
+    [InlineData("border-bottom-width")]
+    [InlineData("border-left-width")]
+    [InlineData("outline-width")]
+    [InlineData("outline-offset")]
+    [InlineData("padding-left")]
+    public void Calculations_Scale_Each_Term_Once_Whichever_Is_Resolved_First(string first)
+    {
+        // The first one resolves the font. If the parser had its zoom set by then, that would be zoomed twice, and
+        // every length after it would be 72px instead of 40px.
+        var box = BoxOf("calc(1em + 4px)", "2");
+
+        WithNativeZoom(() =>
+        {
+            Assert.Equal(40, UsedLengths[first](box), 3);
+            Assert.Equal(32, box.GetEmHeight(), 3);
+            Assert.All(UsedLengths, used => Assert.Equal(40, used.Value(box), 3));
+        });
+    }
+
+    [Fact(Timeout = 600000)]
+    public void Calculations_Disabled_Unscaled()
+    {
+        var box = BoxOf("calc(1em + 4px)", "2");
+
+        Assert.All(UsedLengths, used => Assert.Equal(20, used.Value(box), 3));
+    }
+
+    [Theory(Timeout = 600000)]
+    [InlineData("vertical-rl")]
+    [InlineData("vertical-lr")]
+    public void Borders_Scale_In_A_Vertical_Writing_Mode(string writingMode)
+    {
+        // Layout reads the borders of such a box by another way, which had no zoom at all: the box was 136px by 61px.
+        var root = Root();
+        root.Display = "block";
+        var box = Box(root, "2");
+        box.Display = "block";
+        box.WritingMode = writingMode;
+        box.Width = "50px";
+        box.Height = "30px";
+        box.BorderLeftWidth = "calc(1em + 4px)";
+        box.BorderLeftStyle = "solid";
+        box.BorderTopWidth = "1px";
+        box.BorderTopStyle = "solid";
+
+        WithNativeZoom(() => root.PerformLayout(root.LayoutEnvironment!));
+
+        Assert.Equal(140, box.Size.Width, 1);  // ((16 + 4) + 50) × 2
+        Assert.Equal(62, box.Size.Height, 1);  // (1 + 30) × 2
     }
 
     [Theory(Timeout = 600000)]

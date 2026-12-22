@@ -331,7 +331,7 @@ internal abstract partial class CssBoxProperties
                 else
                     // Paint-only used length: scale by zoom exactly like the border widths (absolute /
                     // thin·medium·thick keyword × EffectiveZoom, em rides the already-zoomed font).
-                    _actualOutlineWidth = ApplyZoomToLength(OutlineWidth, CssLengthParser.GetActualBorderWidth(OutlineWidth, GetEmHeight()));
+                    _actualOutlineWidth = ParseBorderWidth(OutlineWidth);
             }
 
             return _actualOutlineWidth;
@@ -344,10 +344,8 @@ internal abstract partial class CssBoxProperties
         get
         {
             if (double.IsNaN(_actualOutlineOffset))
-                _actualOutlineOffset = string.IsNullOrEmpty(OutlineOffset)
-                    ? 0
-                    // Paint-only used length (may be negative); absolute × EffectiveZoom, em rides the font.
-                    : ApplyZoomToLength(OutlineOffset, CssLengthParser.ParseLength(OutlineOffset, 0, GetEmHeight()));
+                // Paint-only used length (may be negative); absolute × EffectiveZoom, em rides the font.
+                _actualOutlineOffset = ParseUsedLength(OutlineOffset, 0);
 
             return _actualOutlineOffset;
         }
@@ -2084,7 +2082,7 @@ internal abstract partial class CssBoxProperties
         {
             if (double.IsNaN(_actualBorderTopWidth))
             {
-                _actualBorderTopWidth = SnapAsBorderWidth(ApplyZoomToLength(BorderTopWidth, CssLengthParser.GetActualBorderWidth(BorderTopWidth, GetEmHeight())));
+                _actualBorderTopWidth = SnapAsBorderWidth(ParseBorderWidth(BorderTopWidth));
 
                 if (string.IsNullOrEmpty(_borderTopStyle) || _borderTopStyle == CssConstants.None)
                     _actualBorderTopWidth = 0f;
@@ -2115,7 +2113,7 @@ internal abstract partial class CssBoxProperties
         {
             if (double.IsNaN(_actualBorderLeftWidth))
             {
-                _actualBorderLeftWidth = SnapAsBorderWidth(ApplyZoomToLength(BorderLeftWidth, CssLengthParser.GetActualBorderWidth(BorderLeftWidth, GetEmHeight())));
+                _actualBorderLeftWidth = SnapAsBorderWidth(ParseBorderWidth(BorderLeftWidth));
 
                 if (string.IsNullOrEmpty(_borderLeftStyle) || _borderLeftStyle == CssConstants.None)
                     _actualBorderLeftWidth = 0f;
@@ -2146,7 +2144,7 @@ internal abstract partial class CssBoxProperties
         {
             if (double.IsNaN(_actualBorderBottomWidth))
             {
-                _actualBorderBottomWidth = SnapAsBorderWidth(ApplyZoomToLength(BorderBottomWidth, CssLengthParser.GetActualBorderWidth(BorderBottomWidth, GetEmHeight())));
+                _actualBorderBottomWidth = SnapAsBorderWidth(ParseBorderWidth(BorderBottomWidth));
 
                 if (string.IsNullOrEmpty(_borderBottomStyle) || _borderBottomStyle == CssConstants.None)
                     _actualBorderBottomWidth = 0f;
@@ -2177,7 +2175,7 @@ internal abstract partial class CssBoxProperties
         {
             if (double.IsNaN(_actualBorderRightWidth))
             {
-                _actualBorderRightWidth = SnapAsBorderWidth(ApplyZoomToLength(BorderRightWidth, CssLengthParser.GetActualBorderWidth(BorderRightWidth, GetEmHeight())));
+                _actualBorderRightWidth = SnapAsBorderWidth(ParseBorderWidth(BorderRightWidth));
 
                 if (string.IsNullOrEmpty(_borderRightStyle) || _borderRightStyle == CssConstants.None)
                     _actualBorderRightWidth = 0f;
@@ -2432,7 +2430,26 @@ internal abstract partial class CssBoxProperties
     {
         if (string.IsNullOrEmpty(styleValue) || styleValue == CssConstants.None)
             return 0f;
-        return SnapAsBorderWidth(CssLengthParser.GetActualBorderWidth(widthValue, GetEmHeight()));
+        return SnapAsBorderWidth(ParseBorderWidth(widthValue));
+    }
+
+    /// <summary>
+    /// Resolves the width of a border or an outline, a length or a keyword, and applies native <c>zoom</c> the
+    /// same way <see cref="ParseUsedLength"/> does.
+    /// </summary>
+    private double ParseBorderWidth(string width)
+    {
+        // Before the zoom scope, as in ParseUsedLength.
+        double emHeight = GetEmHeight();
+
+        if (NeedsCalcZoomScope(width))
+        {
+            CssLengthParser.SetElementZoom(EffectiveZoom, 1.0);
+            try { return ApplyZoomToLength(width, CssLengthParser.GetActualBorderWidth(width, emHeight)); }
+            finally { CssLengthParser.SetElementZoom(1.0, 1.0); }
+        }
+
+        return ApplyZoomToLength(width, CssLengthParser.GetActualBorderWidth(width, emHeight));
     }
 
     /// <summary>
