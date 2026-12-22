@@ -35,7 +35,6 @@ internal abstract partial class CssBoxProperties
     private string _color = "black";
     private string _cornerRadius = "0";
     private string _fontSize = "medium";
-    private CalculatedFontSize? _calculatedFontSize;
     private string _left = "auto";
     private string _lineHeight = "normal";
     private string _paddingLeft = "0";
@@ -190,6 +189,24 @@ internal abstract partial class CssBoxProperties
     private BColor _actualTextDecorationColor = BColor.Empty;
     private BColor _actualBackgroundColor = BColor.Empty;
     private ILayoutFont? _actualFont;
+
+    /// <summary>
+    /// What <c>smaller</c> and <c>larger</c> make of the keyword in <see cref="_fontSize"/>: 1/1.2 for the former in
+    /// <c>medium</c> text.
+    /// </summary>
+    private double _fontSizeScale = 1;
+
+    /// <summary>
+    /// The box whose font size the one in <see cref="_fontSize"/> is relative to, as long as it waits for the viewport
+    /// (<see cref="FontSize"/>): the parent of the box that declares it, for the boxes that inherit it as well.
+    /// </summary>
+    private CssBoxProperties? _fontSizeBasis;
+
+    /// <summary>
+    /// The root element that a <c>rem</c> in <see cref="_fontSize"/> goes by, for as long. The box that declares the size
+    /// may be out of the tree by then, as an inline box with a block in it is.
+    /// </summary>
+    private CssBoxProperties? _fontSizeRoot;
 
     #endregion
 
@@ -1143,111 +1160,27 @@ internal abstract partial class CssBoxProperties
 
     /// <summary>
     /// The CSS <em>computed</em> font size in points — unaffected by <c>zoom</c> (which scales only used
-    /// values, CSS Viewport). Font-size <c>%</c>/<c>em</c>/<c>larger</c>/<c>smaller</c> and inheritance
-    /// resolve against this, so the ancestor zoom is applied exactly once (via
-    /// <see cref="EffectiveZoom"/>) to the <em>used</em> size (<see cref="ActualFont"/>.Size) rather than
-    /// compounding through the font-size chain. Only consulted on the native-zoom path (parent
-    /// EffectiveZoom ≠ 1); off it, the existing <c>ActualFont.Size</c>-based resolution is unchanged.
+    /// values, CSS Viewport). Relative font sizes and inheritance resolve against this, so the ancestor zoom
+    /// is applied exactly once (via <see cref="EffectiveZoom"/>) to the <em>used</em> size
+    /// (<see cref="ActualFont"/>.Size) rather than compounding through the font-size chain.
     /// </summary>
-    internal double ComputedFontSizePoints => ResolveFontSizeToPoints(
-        FontSizeGoesByParent && GetParent() is { } parent ? parent.ComputedFontSizePoints : CssConstants.FontSize);
-
-    /// <summary><see cref="FontSize"/> in points, for a parent of the given size, before <c>zoom</c>.</summary>
-    private double ResolveFontSizeToPoints(double parentSizePoints) =>
-        _calculatedFontSize is { } calculated
-            ? ResolveFontSizeToPoints(calculated)
-            : ResolveFontSizeToPoints(FontSize, parentSizePoints, RootEmHeightForFontSize(FontSize));
-
-    private double ResolveFontSizeToPoints(CalculatedFontSize size) =>
-        ResolveFontSizeToPoints(
-            size.Value,
-            size.Parent is { } parent ? ResolveFontSizeToPoints(parent) : CssConstants.FontSize,
-            size.IsOfRoot ? null : RootEmHeightForFontSize(size.Value));
-
-    private double ResolveFontSizeToPoints(string fontSize, double parentSizePoints, double? rootEmHeight)
+    internal double ComputedFontSizePoints
     {
-        if (string.IsNullOrEmpty(fontSize))
-            return CssConstants.FontSize;
+        get
+        {
+            if (string.IsNullOrEmpty(_fontSize))
+                return CssConstants.FontSize;
 
-        double size = KeywordFontSizePoints(fontSize) is { } keywordSize
-            ? keywordSize * MonospaceKeywordScale
-            : fontSize switch
-            {
-                CssConstants.Smaller => parentSizePoints - 2,
-                CssConstants.Larger => parentSizePoints + 2,
-                _ when IsMathFontSize(fontSize) => parentSizePoints,
-                _ => ResolveFontSizeLengthToPoints(fontSize, parentSizePoints, rootEmHeight),
-            };
+            double size = KeywordFontSizePoints(_fontSize) is { } keywordSize
+                ? keywordSize * _fontSizeScale * MonospaceKeywordScale
+                : ResolveFontSize(_fontSize, _fontSizeBasis, _fontSizeRoot);
 
-        // CSS 2.1 §15.4: font-size: 0 results in a zero-size em box.
-        // Use a tiny positive value so the font object remains valid
-        // while producing near-zero word dimensions in the layout engine.
-        return size <= 0 ? 0.001 : size;
+            // CSS 2.1 §15.4: font-size: 0 results in a zero-size em box.
+            // Use a tiny positive value so the font object remains valid
+            // while producing near-zero word dimensions in the layout engine.
+            return size <= 0 ? 0.001 : size;
+        }
     }
-
-    /// <summary>
-    /// A font size that is worked out when it is asked for, and not when it is declared: one in a math function,
-    /// and one that goes by such a size. It may go by the size of the viewport, which the host sets only after the
-    /// styles.
-    /// </summary>
-    /// <remarks>
-    /// A box inherits it together with what it goes by where it is declared. The parent of that box has the size
-    /// that came out already: with <c>calc(1em + 4px)</c> in 16px text, everything inside is 20px, however deep.
-    /// </remarks>
-    /// <param name="Value">The size as it is declared.</param>
-    /// <param name="IsOfRoot">Whether the root element declares it, for which <c>rem</c> is the initial size.</param>
-    /// <param name="Parent">The size that <c>em</c> and percentages in it go by. Null for the initial one.</param>
-    private sealed record CalculatedFontSize(string Value, bool IsOfRoot, CalculatedFontSize? Parent);
-
-    /// <summary>
-    /// Whether the font size <paramref name="value"/> of this box is a <see cref="CalculatedFontSize"/>. One in a
-    /// function that the parser cannot evaluate is not.
-    /// </summary>
-    private bool IsCalculatedFontSize(string value) => value.Contains('(')
-        ? CssLengthParser.IsValidLength(value)
-        : (GoesByParentFontSize(value) && GetParent()?._calculatedFontSize is not null)
-            || (MayBeInRootEms(value) && GetEffectiveRootBoxProperties()._calculatedFontSize is not null);
-
-    private CalculatedFontSize ToCalculatedFontSize(string value) => new(
-        value,
-        IsOfRoot: MayBeInRootEms(value) && ReferenceEquals(GetEffectiveRootBoxProperties(), this),
-        Parent: GoesByParentFontSize(value) ? GetParent()?.CalculatedFontSizeForChildren() : null);
-
-    /// <summary>
-    /// The font size of this box for a calculated one that goes by it. A keyword is given in points, as its size
-    /// depends on the font family of this box.
-    /// </summary>
-    private CalculatedFontSize CalculatedFontSizeForChildren() =>
-        _calculatedFontSize
-        ?? ToCalculatedFontSize(KeywordFontSizePoints(FontSize) is null
-            ? FontSize
-            : string.Create(CultureInfo.InvariantCulture, $"{ResolveFontSizeToPoints(CssConstants.FontSize)}pt"));
-
-    /// <summary>
-    /// Whether the font size of this box takes that of the parent, which is asked for only then.
-    /// </summary>
-    /// <remarks>
-    /// An <c>em</c> inside 14px text needs the font of that text while the styles are set. If that asked for the
-    /// fonts of the ancestors, too, the root would make and keep one before the viewport has a size: of 8px with
-    /// <c>html { font-size: calc(8px + 0.25vw) }</c>.
-    /// </remarks>
-    private bool FontSizeGoesByParent => _calculatedFontSize is null && GoesByParentFontSize(FontSize);
-
-    /// <summary>
-    /// Whether a font size goes by that of the parent, as in <c>em</c>, a percentage or <c>larger</c>. The other
-    /// relative ones go by the root or the viewport.
-    /// </summary>
-    private static bool GoesByParentFontSize(string fontSize) =>
-        KeywordFontSizePoints(fontSize) is null
-        && new CssLength(fontSize) is { HasError: true } or { IsPercentage: true }
-            or { Unit: CssUnit.Em or CssUnit.Ex or CssUnit.Ch or CssUnit.Ic };
-
-    /// <summary>
-    /// <see cref="FontSize"/> for paint, which does not know what a calculated one goes by: the length it comes to.
-    /// </summary>
-    internal string FontSizeForPaint => _calculatedFontSize is null
-        ? FontSize
-        : string.Create(CultureInfo.InvariantCulture, $"{ComputedFontSizePoints:0.####}pt");
 
     /// <summary>
     /// The size, in points, an absolute-size keyword gives text of the default family, or
@@ -1287,7 +1220,7 @@ internal abstract partial class CssBoxProperties
     /// keyword is exactly <c>1em</c>. Broiler models no math depth, so the keyword is always that.
     /// </para>
     /// <para>
-    /// Without this arm the keyword fell through to the length parser, which reads an unrecognised
+    /// Without an arm of its own the keyword fell through to the length parser, which reads an unrecognised
     /// token as <c>0</c>, and the zero clamp turned that into a 0.001pt font — so it did not merely
     /// fail to scale, it collapsed the element and everything under it. WPT
     /// <c>css/css-fonts/math-script-level-and-math-style/font-size-math-001.tentative</c> (issue
@@ -1295,8 +1228,50 @@ internal abstract partial class CssBoxProperties
     /// reference is the same document with <c>math</c> written as <c>1em</c>.
     /// </para>
     /// </summary>
-    private static bool IsMathFontSize(string fontSize) =>
-        fontSize.Equals("math", StringComparison.OrdinalIgnoreCase);
+    private const string MathFontSize = "math";
+
+    /// <summary>
+    /// What <c>smaller</c> and <c>larger</c> make of the size of the parent: browsers divide and multiply it by 1.2
+    /// (CSS Fonts 4 §2.5).
+    /// </summary>
+    private static double ScaleFontSize(string keyword, double size) =>
+        keyword == CssConstants.Smaller ? size / 1.2 : size * 1.2;
+
+    /// <summary>
+    /// Whether a font size may be relative to that of the parent or of the root. Every calculation counts as one.
+    /// </summary>
+    private static bool IsRelativeFontSize(string fontSize) =>
+        fontSize is CssConstants.Smaller or CssConstants.Larger or MathFontSize
+        || fontSize.Contains('(')
+        || fontSize.EndsWith('%')
+        || HasFontRelativeUnit(fontSize)
+        || MayBeInRootEms(fontSize);
+
+    /// <summary>
+    /// Whether the font size depends on the viewport, by its own units or by those of the size it is relative to. The
+    /// units of the viewport are the only ones with a <c>v</c> in them.
+    /// </summary>
+    private bool IsFontSizeRelativeToViewport => _fontSizeBasis is not null || _fontSize.Contains('v');
+
+    /// <summary>
+    /// What a font size other than an absolute-size keyword is in points, where it is relative to that of
+    /// <paramref name="parent"/> and, in <c>rem</c>, of <paramref name="root"/>, or to the initial one for null.
+    /// </summary>
+    private static double ResolveFontSize(string fontSize, CssBoxProperties? parent, CssBoxProperties? root)
+    {
+        double parentSize = parent?.ComputedFontSizePoints ?? CssConstants.FontSize;
+
+        return fontSize switch
+        {
+            CssConstants.Smaller or CssConstants.Larger => ScaleFontSize(fontSize, parentSize),
+            MathFontSize => parentSize,
+
+            // To a tenth of a point, which makes the .83em that Broiler.HTML gives <small> the 13.3px of `smaller`.
+            _ when fontSize.EndsWith("em", StringComparison.Ordinal) && new CssLength(fontSize) is { Unit: CssUnit.Em } ems =>
+                ems.ConvertEmToPoints(parentSize).Number,
+            _ => ResolveFontSizeLengthToPoints(fontSize, parentSize, root?.GetRootEmHeight()),
+        };
+    }
 
     /// <summary>
     /// A <c>font-size</c> length as a point count, resolved against a parent size also given in
@@ -1527,6 +1502,7 @@ internal abstract partial class CssBoxProperties
     public string WordBreak { get; set; } = "normal";
     public string OverflowWrap { get; set; } = "normal";
     public string LineBreak { get; set; } = "auto";
+    public string TextOrientation { get; set; } = "mixed";
     public string Opacity { get; set; } = "1";
     public string ZIndex { get; set; } = CssConstants.Auto;
 
@@ -1869,80 +1845,31 @@ internal abstract partial class CssBoxProperties
     /// </summary>
     private bool FontSizeSpecified { get; set; }
 
+    /// <summary>
+    /// The computed font size: an absolute length, or a keyword like <c>medium</c>, which stays one because its size
+    /// goes by the font family of each box that inherits it (<see cref="MonospaceKeywordScale"/>).
+    /// </summary>
+    /// <remarks>
+    /// A size that is relative to the parent's, like <c>smaller</c>, <c>80%</c> or <c>calc(1em + 2px)</c>, is resolved
+    /// when it is set (CSS Fonts 4 §2.5). Left as written, it would apply once more in each box that inherits it, down to
+    /// the one that holds the text.
+    /// <para>
+    /// It goes by the parent's <see cref="ComputedFontSizePoints"/>, not by its <see cref="ActualFont"/>: that has the
+    /// zoom in it, and styles are applied before the page's web fonts are loaded, while a box keeps the font it finds.
+    /// </para>
+    /// <para>
+    /// The viewport is not known by then, either; a <c>vw</c> is 0 until layout. So a size that depends on it, be it by
+    /// that of the parent or the root, stays relative until the font is looked up, and what it is relative to is
+    /// inherited with it.
+    /// </para>
+    /// </remarks>
     public string FontSize
     {
-        get { return _fontSize; }
+        get { return _fontSizeBasis is null && _fontSizeScale == 1 ? _fontSize : FormatPoints(ComputedFontSizePoints); }
         set
         {
             FontSizeSpecified = true;
-            _calculatedFontSize = null;
-
-            // CSS2.1 §6.2.1: 'inherit' resolves to the parent's computed value.
-            if (value != null && value.Equals("inherit", StringComparison.OrdinalIgnoreCase) && GetParent() is { } p)
-            {
-                _fontSize = p.FontSize;
-                _calculatedFontSize = p._calculatedFontSize;
-                InvalidateFontDependentValues();
-                return;
-            }
-
-            var trimmedValue = value?.Trim();
-            if (trimmedValue != null && IsCalculatedFontSize(trimmedValue))
-            {
-                _fontSize = trimmedValue;
-                _calculatedFontSize = ToCalculatedFontSize(trimmedValue);
-            }
-            // On the root itself `rem` is the initial size. Resolve it here, too: a descendant
-            // that inherits 1.25rem would take the 20px of the root for its rem, and be 25px.
-            else if (MayBeInRootEms(trimmedValue) && ReferenceEquals(GetEffectiveRootBoxProperties(), this))
-            {
-                _fontSize = string.Create(CultureInfo.InvariantCulture, $"{CssLengthParser.ParseLength(trimmedValue, 0, 0)}px");
-            }
-            // CSS2.1 §15.7: a percentage font-size resolves against the PARENT's
-            // computed font-size.  Resolve it to an absolute length immediately so
-            // that descendants which inherit this computed value (InheritStyle copies
-            // the string verbatim) do not re-apply the percentage and compound it —
-            // e.g. body/div/span all set to 800% must each be 8× the root, not 8×8×8×.
-            else if (trimmedValue != null
-                && trimmedValue.EndsWith('%')
-                && GetParent() is { } pctParent
-                && double.TryParse(trimmedValue[..^1], NumberStyles.Float, CultureInfo.InvariantCulture, out _))
-            {
-                // Percentage font-size resolves against the parent's COMPUTED (unzoomed) font size on the
-                // native-zoom path, so `zoom` applies once (via EffectiveZoom on the used size) rather than
-                // compounding through the font-size chain; off it, the existing used-size basis is kept.
-                double parentBasis = pctParent.EffectiveZoom != 1.0 ? pctParent.ComputedFontSizePoints : pctParent.ActualFont.Size;
-                double resolvedPoints = CssLengthParser.ParseNumber(trimmedValue, parentBasis);
-                _fontSize = resolvedPoints.ToString("0.0###", CultureInfo.InvariantCulture) + "pt";
-            }
-            else if (value != null && RegexParserUtils.Search(RegexParserUtils.CssLengthRegex(), value) is { } length)
-            {
-                string computedValue;
-                CssLength len = new(length);
-
-                if (len.HasError)
-                {
-                    computedValue = "medium";
-                }
-                else if (len.Unit == CssUnit.Em && GetParent() is { } emParent)
-                {
-                    // em font-size resolves against the parent's COMPUTED (unzoomed) size on the
-                    // native-zoom path (see the percentage branch above).
-                    double parentBasis = emParent.EffectiveZoom != 1.0 ? emParent.ComputedFontSizePoints : emParent.ActualFont.Size;
-                    computedValue = len.ConvertEmToPoints(parentBasis).ToString();
-                }
-                else
-                {
-                    computedValue = len.ToString();
-                }
-
-                _fontSize = computedValue;
-            }
-            else
-            {
-                _fontSize = value ?? string.Empty;
-            }
-
+            SetFontSize(value?.Trim().ToLowerInvariant() ?? string.Empty);
             InvalidateFontDependentValues();
 
             if (this is CssBox cssBox)
@@ -1952,6 +1879,76 @@ internal abstract partial class CssBoxProperties
             }
         }
     }
+
+    private void SetFontSize(string value)
+    {
+        var parent = GetParent();
+
+        // CSS2.1 §6.2.1: 'inherit' resolves to the parent's computed value.
+        if (value == CssConstants.Inherit && parent is not null)
+        {
+            InheritFontSize(parent);
+            return;
+        }
+
+        _fontSizeScale = 1;
+        _fontSizeBasis = null;
+        _fontSizeRoot = null;
+
+        // In text sized by a keyword, these stay with it, as its size goes by the font family of each box.
+        if (value is CssConstants.Smaller or CssConstants.Larger
+            && (parent is null || KeywordFontSizePoints(parent._fontSize) is not null))
+        {
+            _fontSize = parent?._fontSize ?? CssConstants.Medium;
+            _fontSizeScale = ScaleFontSize(value, parent?._fontSizeScale ?? 1);
+            return;
+        }
+
+        _fontSize = ReadFontSize(value);
+
+        if (!IsRelativeFontSize(_fontSize))
+            return;
+
+        // On the root itself a `rem` goes by the initial size (CSS Values 4 §6.1.1).
+        if (MayBeInRootEms(_fontSize) && GetEffectiveRootBoxProperties() is var root && !ReferenceEquals(root, this))
+            _fontSizeRoot = root;
+
+        if (IsFontSizeRelativeToViewport
+            || parent is { IsFontSizeRelativeToViewport: true }
+            || _fontSizeRoot is { IsFontSizeRelativeToViewport: true })
+        {
+            _fontSizeBasis = parent;
+            return;
+        }
+
+        _fontSize = FormatPoints(Math.Max(ResolveFontSize(_fontSize, parent, _fontSizeRoot), 0));
+        _fontSizeRoot = null;
+    }
+
+    private void InheritFontSize(CssBoxProperties box)
+    {
+        _fontSize = box._fontSize;
+        _fontSizeScale = box._fontSizeScale;
+        _fontSizeBasis = box._fontSizeBasis;
+        _fontSizeRoot = box._fontSizeRoot;
+    }
+
+    /// <summary>
+    /// The font size in a declared value: a calculation as a whole, but for one that the parser cannot read, and the
+    /// first length in anything else.
+    /// </summary>
+    private static string ReadFontSize(string value)
+    {
+        if (value.Contains('(') && CssLengthParser.IsValidLength(value))
+            return value;
+
+        // CssLength writes one decimal, which is too few for a factor like 1.17em.
+        return RegexParserUtils.Search(RegexParserUtils.CssLengthRegex(), value) is not { } length ? value
+            : HasFontRelativeUnit(length) ? length
+            : new CssLength(length).ToString();
+    }
+
+    private static string FormatPoints(double points) => points.ToString("0.0###", CultureInfo.InvariantCulture) + "pt";
 
     public string FontStyle { get; set; } = "normal";
     public string FontVariant { get; set; } = "normal";
@@ -2546,8 +2543,9 @@ internal abstract partial class CssBoxProperties
             string logical = isWidth ? InlineSize : BlockSize;
             if (HasExplicitSize(logical))
                 return logical;
-            string swappedPhysical = isWidth ? _height : _width;
-            return HasExplicitSize(swappedPhysical) ? swappedPhysical : explicitPhysicalValue;
+
+            // Also where that is auto: a box with a height alone is as wide as its lines need, not as wide as it is high.
+            return isWidth ? _height : _width;
         }
 
         if (HasExplicitSize(explicitPhysicalValue))
@@ -2872,7 +2870,7 @@ internal abstract partial class CssBoxProperties
             if (string.IsNullOrEmpty(FontFamily))
                 FontFamily = CssConstants.DefaultFont;
 
-            if (string.IsNullOrEmpty(FontSize))
+            if (string.IsNullOrEmpty(_fontSize))
                 FontSize = CssConstants.FontSize.ToString(CultureInfo.InvariantCulture) + "pt";
 
             LayoutFontStyle st = LayoutFontStyle.Regular;
@@ -2883,21 +2881,20 @@ internal abstract partial class CssBoxProperties
             if (IsBoldWeight(FontWeight, GetParent()))
                 st |= LayoutFontStyle.Bold;
 
-            double fsize;
-            if (EffectiveZoom != 1.0)
+            double size = ComputedFontSizePoints;
+
+            // The font is kept from here on, so the size can be, too. The boxes inside then find it here and
+            // need not go further up.
+            if (_fontSizeBasis is not null)
             {
-                // Native CSS `zoom`: the used font size is the computed (unzoomed) size scaled by the
-                // effective zoom. `em`/`%`/inheritance resolve against the computed size (unaffected by
-                // zoom), so they compound the ancestor zoom exactly once, through EffectiveZoom.
-                fsize = ComputedFontSizePoints * EffectiveZoom;
-            }
-            else
-            {
-                fsize = ResolveFontSizeToPoints(
-                    FontSizeGoesByParent && GetParent() is { } parent ? parent.ActualFont.Size : CssConstants.FontSize);
+                _fontSize = FormatPoints(size);
+                _fontSizeBasis = null;
+                _fontSizeRoot = null;
             }
 
-            _actualFont = GetCachedFont(FontFamily, fsize, st, GetEnabledFontFeatureTags());
+            // Native CSS `zoom`: the used font size is the computed (unzoomed) size scaled by the
+            // effective zoom, so that of the ancestors is applied exactly once.
+            _actualFont = GetCachedFont(FontFamily, size * EffectiveZoom, st, GetEnabledFontFeatureTags());
 
             return _actualFont;
         }
@@ -2999,13 +2996,6 @@ internal abstract partial class CssBoxProperties
     /// </summary>
     private double? RootEmHeightFor(string? length) => MayBeInRootEms(length) ? GetRootEmHeight() : null;
 
-    /// <summary>
-    /// The same for the font size of this box. On the root itself <c>rem</c> goes by the initial size there
-    /// (CSS Values 4 §6.1.1), which is what the parser takes for null.
-    /// </summary>
-    private double? RootEmHeightForFontSize(string fontSize) =>
-        MayBeInRootEms(fontSize) && !ReferenceEquals(GetEffectiveRootBoxProperties(), this) ? GetRootEmHeight() : null;
-
     private static bool MayBeInRootEms([NotNullWhen(true)] string? length) =>
         length is not null && length.Contains(CssConstants.Rem, StringComparison.OrdinalIgnoreCase);
 
@@ -3052,15 +3042,21 @@ internal abstract partial class CssBoxProperties
         var lower = t.ToLowerInvariant();
         if (lower.EndsWith('%'))
             return percentAgainstContainingBlock ? resolved * OwnZoom : resolved;
-        if ((lower.EndsWith("em") && !lower.EndsWith("rem"))
-            || lower.EndsWith("ex") || lower.EndsWith("ch") || lower.EndsWith("ic")
-            || (lower.EndsWith("lh") && !lower.EndsWith("rlh")))
+        if (HasFontRelativeUnit(lower))
             return resolved; // font-relative — already scaled via the zoomed font metrics
         if (lower.EndsWith("vw") || lower.EndsWith("vh") || lower.EndsWith("vmin") || lower.EndsWith("vmax"))
             return resolved; // viewport-relative — unaffected by element zoom
 
         return resolved * EffectiveZoom; // absolute / rem / keyword / unitless
     }
+
+    /// <summary>Whether a length, in lower case, is in a unit that goes by the font of the element, not of the root.</summary>
+    private static bool HasFontRelativeUnit(string length) =>
+        (length.EndsWith("em", StringComparison.Ordinal) && !length.EndsWith("rem", StringComparison.Ordinal))
+        || length.EndsWith("ex", StringComparison.Ordinal)
+        || length.EndsWith("ch", StringComparison.Ordinal)
+        || length.EndsWith("ic", StringComparison.Ordinal)
+        || (length.EndsWith("lh", StringComparison.Ordinal) && !length.EndsWith("rlh", StringComparison.Ordinal));
 
     /// <summary>
     /// Resolves a used length (an inset, or an abspos/percentage block size / min-/max-size) against its
@@ -3275,7 +3271,7 @@ internal abstract partial class CssBoxProperties
         if (viewport is CssBox { IsNestedBrowsingContextRoot: true } && !root.FontSizeSpecified)
             return CssMetrics.DefaultFontSizePx;
 
-        return root.ResolveFontSizeToPoints(CssConstants.FontSize) * CssMetrics.PtToPx;
+        return root.ComputedFontSizePoints * CssMetrics.PtToPx;
     }
 
     /// <summary>
@@ -3443,8 +3439,7 @@ internal abstract partial class CssBoxProperties
         FontFamily = p.FontFamily;
         FontFeatureSettings = p.FontFeatureSettings;
         FontVariantAlternates = p.FontVariantAlternates;
-        _fontSize = p._fontSize;
-        _calculatedFontSize = p._calculatedFontSize;
+        InheritFontSize(p);
         FontSizeSpecified = false;
         FontStyle = p.FontStyle;
         FontVariant = p.FontVariant;
@@ -3459,6 +3454,7 @@ internal abstract partial class CssBoxProperties
         LineBreak = p.LineBreak;
         Direction = p.Direction;
         WritingMode = p.WritingMode;
+        TextOrientation = p.TextOrientation;
         TextShadow = p.TextShadow;
         // CSS Overflow 4 §4: block-ellipsis is inherited, so the string a clamp
         // places is the one in force at the clamped container. -webkit-box-orient

@@ -328,6 +328,55 @@ public sealed class MixedUnitFunctionTests
     }
 
     /// <summary>
+    /// <c>smaller</c> and <c>larger</c> below a function and above one, in 16px text. It does not matter whether the size
+    /// of the root is known when the styles are set.
+    /// </summary>
+    [Theory]
+    [InlineData("calc(1em + 4px)", "smaller", 16.667)]
+    [InlineData("calc(1em + 4px)", "larger", 24)]
+    [InlineData("max(1rem, 3vw)", "smaller", 20)]
+    [InlineData("1.25rem", "smaller", 16.667)]
+    [InlineData("smaller", "calc(1em + 4px)", 17.333)]
+    [InlineData("larger", "calc(50% + 1rem)", 25.6)]
+    [InlineData("smaller", "smaller", 11.111)]
+    [InlineData("larger", "larger", 23.04)]
+    [InlineData("larger", "1.5rem", 24)]
+    [InlineData("larger", "inherit", 19.2)]
+    public void Smaller_And_Larger_With_A_Function(string outer, string inner, double expected)
+    {
+        foreach (string root in new[] { "16px", "calc(1rem + 0px)", "2vw", "calc(8px + 1vw)" })
+        {
+            var box = Child(Child(Child(Html(root)), outer), inner);
+
+            AssertFontSize(expected, box);
+            AssertFontSize(expected, Child(Child(box)));
+        }
+    }
+
+    /// <summary>
+    /// The renderer takes an inline box with a block in it out of the tree, before any font is looked up. What the block
+    /// declares goes by that box all the same, and a <c>rem</c> by the root, to which there is no way from it any more.
+    /// </summary>
+    [Theory]
+    [InlineData("0.8rem", 8)]
+    [InlineData("calc(1rem + 4px)", 14)]
+    [InlineData("1.5em", 30)]
+    [InlineData("larger", 24)]
+    public void A_Block_Is_Moved_Out_Of_An_Inline_Box(string fontSize, double expected)
+    {
+        var body = Child(Html("calc(8px + 0.25vw)"));
+        var inline = Child(body, "2rem");
+        var block = Child(inline, fontSize);
+        var inBlock = Child(block);
+
+        block.ParentBox = body;
+        inline.ParentBox = null;
+
+        AssertFontSize(expected, block);
+        AssertFontSize(expected, inBlock);
+    }
+
+    /// <summary>
     /// A host sets the styles before it knows the size of the viewport, or while that of another page is set. Sizes
     /// that go by one in a function are worked out with the right one all the same, and no box keeps a font of
     /// before. An <c>h1</c> of 2em alone made all the text of such a page 8px, that of the root without its 0.25vw.
@@ -348,9 +397,13 @@ public sealed class MixedUnitFunctionTests
             [Child(body, "2em")] = 20,
             [Child(Child(body, "0.8em"), "50%")] = 4,
             [Child(Child(body, "12px"), "1.5em")] = 18,
+            [Child(Child(body, "12px"), "1.6rem")] = 16,
+            [Child(Child(body, "12px"), "calc(1rem + 4px)")] = 14,
             [Child(Child(body, "1.6rem"), "1.5em")] = 24,
             [Child(Child(body, "medium"), "150%")] = 24,
-            [Child(Child(body, "larger"), "2em")] = 2 * (10 + (2 * CssMetrics.PtToPx)),
+            [Child(Child(body, "larger"), "2em")] = 24,
+            [Child(Child(body, "larger"))] = 12,
+            [Child(Child(body, "smaller"), "calc(1rem + 4px)")] = 14,
             [Child(Child(body, "3vw"), "calc(1em + 1px)")] = 25,
             [Child(body, "inherit")] = 10,
         };
@@ -415,19 +468,24 @@ public sealed class MixedUnitFunctionTests
         AssertFontSize(expected, item.ListItemMarkerBox!);
     }
 
-    /// <summary>A document in a frame has a root of its own.</summary>
-    [Fact]
-    public void The_Root_Of_A_Document_In_A_Frame()
+    /// <summary>
+    /// A document in a frame has a root of its own. What that inherits from the frame goes by the root of the page.
+    /// </summary>
+    [Theory]
+    [InlineData("calc(1rem + 4px)", 20)]
+    [InlineData("calc(1rem + 0.5vw)", 20)]
+    [InlineData("inherit", 14)]
+    public void The_Root_Of_A_Document_In_A_Frame(string fontSize, double expected)
     {
-        var frame = Child(Child(Html("10px")), "14px");
+        var frame = Child(Child(Html("10px")), "calc(1rem + 0.5vw)");
         var viewport = Child(frame);
         viewport.IsNestedBrowsingContextRoot = true;
-        var html = Child(viewport, "calc(1rem + 4px)");
+        var html = Child(viewport, fontSize);
         var body = Child(html);
 
-        AssertFontSize(20, html);
-        AssertFontSize(20, body);
-        AssertFontSize(24, Child(body, "calc(1rem + 4px)"));
+        AssertFontSize(expected, html);
+        AssertFontSize(expected, body);
+        AssertFontSize(expected + 4, Child(body, "calc(1rem + 4px)"));
         AssertFontSize(14, Child(frame, "calc(1rem + 4px)"));
     }
 
@@ -455,6 +513,8 @@ public sealed class MixedUnitFunctionTests
     [Theory]
     [InlineData("calc(1em + 1rem)", "22.5pt")]
     [InlineData("1.5em", "22.5pt")]
+    [InlineData("1.5rem", "11.25pt")]
+    [InlineData("larger", "18.0pt")]
     [InlineData("20px", "20.0px")]
     [InlineData("large", "large")]
     public void The_Style_For_Paint_Has_What_It_Comes_To(string fontSize, string expected)

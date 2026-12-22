@@ -53,6 +53,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     public void ParseToWords()
     {
         _unwrappedWords = null;
+        _unturnedWords = null;
         Words.Clear();
 
         // CSS2.1 §4.3.8: UAs should not render characters from the Unicode
@@ -420,6 +421,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     internal virtual void MeasureWordsSize(ILayoutEnvironment g)
     {
+        RestoreUnturnedWords();
         if (_wordsSizeMeasured)
             return;
 
@@ -430,14 +432,21 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if (Words.Count > 0)
         {
+            bool isVertical = HasVerticalLines();
             foreach (var boxWord in Words)
-            {
-                boxWord.Width = boxWord.Text is { } text && text != "\n" ? g.MeasureText(ActualFont, text).Width : 0;
-                boxWord.Height = ActualFont.Height;
-            }
+                MeasureWord(g, boxWord, isVertical);
         }
 
         _wordsSizeMeasured = true;
+    }
+
+    /// <summary>Measures a word as it is laid out: as wide as it is long in a vertical line, which is turned afterwards.</summary>
+    private void MeasureWord(ILayoutEnvironment g, CssRect word, bool isVertical)
+    {
+        word.Height = ActualFont.Height;
+        word.Width = word.Text is not { } text || text == "\n" ? 0
+            : isVertical && word is CssRectWord whole ? VerticalText.Cut(g, whole)
+            : g.MeasureText(ActualFont, text).Width;
     }
 
     /// <summary>

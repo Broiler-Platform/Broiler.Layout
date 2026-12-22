@@ -30,6 +30,16 @@ public interface ILayoutEnvironment
     SizeF MeasureText(ILayoutFont font, string text);
 
     /// <summary>
+    /// The box around what is drawn of <paramref name="text"/>, from the start of its baseline, with y growing downwards.
+    /// Empty if nothing is, or if the host cannot tell.
+    /// </summary>
+    /// <remarks>
+    /// Vertical lines have punctuation such as "。" at another place of its square than horizontal ones, which follows from
+    /// where the font has it.
+    /// </remarks>
+    RectangleF MeasureInk(ILayoutFont font, string text) => RectangleF.Empty;
+
+    /// <summary>
     /// Measures how much of <paramref name="text"/> fits within
     /// <paramref name="maxWidth"/>, for line breaking.
     /// </summary>
