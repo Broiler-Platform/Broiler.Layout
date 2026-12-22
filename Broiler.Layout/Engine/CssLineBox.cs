@@ -53,6 +53,15 @@ internal sealed class CssLineBox
     internal List<InlineBoxOpening> Openings { get; } = [];
 
     /// <summary>
+    /// The absolutely and fixed positioned boxes the flow came to on the line, in that order, with their
+    /// places on it (<see cref="InlineStaticPositions"/>).
+    /// </summary>
+    internal List<OutOfFlowBox> OutOfFlowBoxes { get; } = [];
+
+    /// <summary>Whether the line runs from right to left; set once the line is flowed.</summary>
+    internal bool IsRightToLeft { get; set; }
+
+    /// <summary>
     /// Notes that the flow put a word or a box whole on the line, with
     /// <paramref name="trailingSpace"/> of collapsible white space after it.
     /// </summary>
@@ -65,6 +74,9 @@ internal sealed class CssLineBox
             var empty = EmptyInlineBoxes[i];
             EmptyInlineBoxes[i] = empty with { SpaceAfter = TrailingSpace - empty.SpaceBefore };
         }
+
+        for (int i = OutOfFlowBoxes.Count - 1; i >= 0 && OutOfFlowBoxes[i].ContentBefore == ContentCount; i--)
+            OutOfFlowBoxes[i].SpaceAfter = TrailingSpace - OutOfFlowBoxes[i].SpaceBefore;
 
         ContentCount++;
         TrailingSpace = trailingSpace;
