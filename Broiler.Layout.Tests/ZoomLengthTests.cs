@@ -122,6 +122,21 @@ public sealed class ZoomLengthTests
     }
 
     [Fact(Timeout = 600000)]
+    public void Calculation_Scales_Each_Term_Once_After_A_Calculated_Gap()
+    {
+        // Gaps and insets are resolved by ParseUsedLength, not by the same method as the padding.
+        var box = Box(Root(), "2");
+        box.ColumnGap = "calc(1em + 4px)";
+        box.PaddingLeft = "calc(1em + 4px)";
+
+        WithNativeZoom(() =>
+        {
+            Assert.Equal(40, box.ResolveColumnGap(), 3);
+            Assert.Equal(40, box.ActualPaddingLeft, 3);
+        });
+    }
+
+    [Fact(Timeout = 600000)]
     public void OutlineWidth_And_Offset_Scale_By_EffectiveZoom()
     {
         // Paint-only lengths (increment 5): outline does not affect layout, but its used width/offset

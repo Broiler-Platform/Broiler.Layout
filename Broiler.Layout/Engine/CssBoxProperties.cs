@@ -2858,13 +2858,17 @@ internal abstract partial class CssBoxProperties
         if (string.IsNullOrWhiteSpace(value))
             return 0;
 
+        // Before the zoom scope: where this is the first length to need the font, that parses the font
+        // size, and inside the scope it would be zoomed there and once more by ActualFont.
+        double emHeight = GetEmHeight();
+
         if (NeedsCalcZoomScope(value))
         {
             CssLengthParser.SetElementZoom(EffectiveZoom, percentAgainstContainingBlock ? OwnZoom : 1.0);
-            try { return ApplyZoomToLength(value, CssLengthParser.ParseLength(value, basis, GetEmHeight()), percentAgainstContainingBlock); }
+            try { return ApplyZoomToLength(value, CssLengthParser.ParseLength(value, basis, emHeight), percentAgainstContainingBlock); }
             finally { CssLengthParser.SetElementZoom(1.0, 1.0); }
         }
-        return ApplyZoomToLength(value, CssLengthParser.ParseLength(value, basis, GetEmHeight()), percentAgainstContainingBlock);
+        return ApplyZoomToLength(value, CssLengthParser.ParseLength(value, basis, emHeight), percentAgainstContainingBlock);
     }
 
     /// <summary>
