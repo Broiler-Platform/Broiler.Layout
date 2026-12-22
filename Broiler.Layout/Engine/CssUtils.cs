@@ -73,18 +73,18 @@ internal static partial class CssUtils
             "zoom" => cssBox.Zoom,
             "left" => cssBox.Left,
             "top" => cssBox.Top,
-            "width" => cssBox.Width,
+            "width" => cssBox.SpecifiedWidth,
             "inline-size" => cssBox.InlineSize,
-            "max-width" => cssBox.MaxWidth,
-            "min-width" => cssBox.MinWidth,
-            "height" => cssBox.Height,
+            "max-width" => cssBox.SpecifiedMaxWidth,
+            "min-width" => cssBox.SpecifiedMinWidth,
+            "height" => cssBox.SpecifiedHeight,
             "block-size" => cssBox.BlockSize,
             "min-block-size" => cssBox.MinBlockSize,
             "max-block-size" => cssBox.MaxBlockSize,
             "min-inline-size" => cssBox.MinInlineSize,
             "max-inline-size" => cssBox.MaxInlineSize,
-            "max-height" => cssBox.MaxHeight,
-            "min-height" => cssBox.MinHeight,
+            "max-height" => cssBox.SpecifiedMaxHeight,
+            "min-height" => cssBox.SpecifiedMinHeight,
             "background-color" => cssBox.BackgroundColor,
             "background-image" => cssBox.BackgroundImage,
             "background-position" => cssBox.BackgroundPosition,
@@ -1334,11 +1334,12 @@ internal static partial class CssUtils
     };
 
     /// <summary>
-    /// Index of the row/column separator slash in a <c>grid</c>/<c>grid-template</c>
-    /// value, ignoring any slash nested inside <c>()</c> or <c>[]</c> (a track list
-    /// itself never contains a top-level slash). Returns -1 when there is none.
+    /// Index of the slash between the rows and columns of a <c>grid</c>/<c>grid-template</c>
+    /// value, or between the horizontal and vertical radii of a <c>border-radius</c>, ignoring
+    /// any slash nested inside <c>()</c> or <c>[]</c> (a track list itself never contains a
+    /// top-level slash, and that in <c>calc(3rem / 2)</c> divides). Returns -1 when there is none.
     /// </summary>
-    private static int TopLevelSlashIndex(string v)
+    internal static int TopLevelSlashIndex(string v)
     {
         int paren = 0, bracket = 0;
         for (int i = 0; i < v.Length; i++)

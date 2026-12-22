@@ -69,7 +69,7 @@ internal static class CssLayoutEngine
         bool looksNumeric = char.IsDigit(c0) || c0 == '+' || c0 == '-' || c0 == '.';
         bool isCalc = t.StartsWith("calc(", StringComparison.OrdinalIgnoreCase);
 
-        if (!(looksNumeric || isCalc) || t.EndsWith('%'))
+        if (!(looksNumeric || isCalc) || t.Contains('%'))
             return false;
 
         double v = CssLengthParser.ParseLength(t, 0, em);
@@ -164,14 +164,13 @@ internal static class CssLayoutEngine
         }
         else
         {
-            // Parse the width as a CssLength only here: it is unused when a definite
-            // tag width was resolved above, so this avoids a redundant parse per
-            // sized image. (The percentage branch needs the raw fraction, which the
-            // definite-length resolver above deliberately rejects.)
-            var width = new CssLength(imageWord.OwnerBox.Width);
-            if (width.Number > 0 && width.IsPercentage)
+            // A percentage, a function of one, as `calc(100% - 20px)`, or a `stretch` width, which
+            // the definite-length resolver above deliberately rejects.
+            if (CssBox.IsPercentageWidth(imageWord.OwnerBox.Width)
+                && imageWord.OwnerBox.TryResolveSpecifiedReplacedContentWidth(
+                    imageWord.OwnerBox.PercentageSizeBasisWidth(), out double percentageWidthPx))
             {
-                imageWord.Width = width.Number * imageWord.OwnerBox.ContainingBlock.Size.Width;
+                imageWord.Width = percentageWidthPx;
 
                 // CSS 2.1 §10.4 uses the intrinsic ratio to fill in a dimension that is `auto`, not
                 // to overrule one the author stated — and a percentage width is no different from a
@@ -280,14 +279,18 @@ internal static class CssLayoutEngine
         // CSS2.1 §10.4/§10.7: apply the min/max constraints to the tentative size settled above.
         // The two axes are coupled through the ratio, so this cannot be four independent clamps —
         // see ReplacedBoxSizing for the table §10.4 resolves a double violation with.
+        // They are the border box's under `box-sizing: border-box`, and the size is the content box's.
         double usedWidth = imageWord.Width;
         double usedHeight = imageWord.Height;
+        var box = imageWord.OwnerBox;
 
         ReplacedBoxSizing.ApplyMinMax(
             ref usedWidth, ref usedHeight,
             widthIsAuto: !hasStatedWidth, heightIsAuto: !hasStatedHeight, usedRatio,
-            imageWord.OwnerBox.ResolveInlineSizeBounds(),
-            imageWord.OwnerBox.ResolveBlockSizeBounds());
+            box.ToContentBoxBounds(box.ResolveInlineSizeBounds(),
+                box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderLeftWidth + box.ActualBorderRightWidth),
+            box.ToContentBoxBounds(box.ResolveBlockSizeBounds(),
+                box.ActualPaddingTop + box.ActualPaddingBottom + box.ActualBorderTopWidth + box.ActualBorderBottomWidth));
 
         imageWord.Width = usedWidth;
         imageWord.Height = usedHeight;
@@ -384,8 +387,19 @@ internal static class CssLayoutEngine
             }
 
             SettleEmptyInlineBoxes(blockBox, linebox);
-            ApplyHorizontalAlignment(linebox, lineRtl);
-            ApplyRightToLeft(linebox, lineRtl);
+
+            // A flex column's lines hold its items, one to a line, and neither `text-align` nor the
+            // direction of the text moves an item along its line: the column's own passes put it where
+            // align-items has it (CssBox.FinishFlexColumnLayout). Aligning the line moved an item's
+            // rectangle on it, which the item is painted at, and not the item: with
+            // `text-align: center`, or in right-to-left text, an item with a width was painted in the
+            // middle of its column or at its right, away from its own content.
+            if (!blockBox.IsColumnFlexContainer())
+            {
+                ApplyHorizontalAlignment(linebox, lineRtl);
+                ApplyRightToLeft(linebox, lineRtl);
+            }
+
             BubbleRectangles(linebox);
             ApplyVerticalAlignment(linebox);
             FitWordlessInlineBoxes(linebox);
@@ -764,9 +778,14 @@ internal static class CssLayoutEngine
         // For overflow:hidden, overflow:auto, and overflow:scroll the box's
         // layout height is clamped to the specified height so that subsequent
         // siblings are not pushed down by overflowing content.
+        //
+        // Not where the height is a percentage that comes to auto (§10.5): the box had no height
+        // then, and `overflow: hidden` with `height: 100%` hid the text in a block with an auto
+        // height, where browsers make the box as tall as its lines.
         if (hasExplicitHeight
             && blockBox.Overflow is CssConstants.Hidden or CssConstants.Auto or CssConstants.Scroll
-            && blockBox.ActualBottom - blockBox.Location.Y > blockBox.ActualHeight)
+            && blockBox.ActualBottom - blockBox.Location.Y > blockBox.ActualHeight
+            && !blockBox.HeightPercentageResolvesToAuto())
             blockBox.ActualBottom = blockBox.Location.Y + blockBox.ActualHeight;
 
         // The inline boxes an inline-block sits in wrap it only now that the lines are settled,
@@ -3631,9 +3650,10 @@ internal static class CssLayoutEngine
 
     /// <summary>
     /// Where the baseline of an inline flex or grid container lies: its first item's first
-    /// baseline, or, where the item has no line of text in it, the item's bottom border edge. Null
-    /// for any other box, and for a container with no item, whose baseline is its bottom margin
-    /// edge (<see cref="CssBox.UsesBottomMarginEdgeBaseline"/>).
+    /// baseline, or that of the item its reversed order puts first
+    /// (<see cref="CssBox.FlexBaselineItem"/>); or, where the item has no line of text in it, the
+    /// item's bottom border edge. Null for any other box, and for a container with no item, whose
+    /// baseline is its bottom margin edge (<see cref="CssBox.UsesBottomMarginEdgeBaseline"/>).
     /// </summary>
     /// <remarks>
     /// CSS Flexbox §8.5: a flex container's first baseline is that of its first item, or, where
@@ -3650,7 +3670,7 @@ internal static class CssLayoutEngine
         if (box.Display is not ("inline-flex" or "inline-grid"))
             return null;
 
-        if (FirstFlexOrGridItem(box) is not { } item)
+        if ((box.FlexBaselineItem ?? FirstFlexOrGridItem(box)) is not { } item)
             return null;
 
         return FirstLineBaseline(item) ?? item.ActualBottom;
