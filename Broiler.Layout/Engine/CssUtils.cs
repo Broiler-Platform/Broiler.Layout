@@ -232,7 +232,7 @@ internal static partial class CssUtils
         }
 
         string? grow = null, shrink = null, basis = null;
-        foreach (var token in v.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        foreach (var token in SplitOutsideFunctions(v))
         {
             bool isNumber = double.TryParse(
                 token, System.Globalization.NumberStyles.Float,
@@ -468,13 +468,13 @@ internal static partial class CssUtils
             case "gap":
             case "grid-gap":
                 {
-                    var parts = value.Trim().Split([' '], StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length == 1)
+                    var parts = SplitOutsideFunctions(value, ' ');
+                    if (parts.Count == 1)
                     {
                         cssBox.RowGap = parts[0];
                         cssBox.ColumnGap = parts[0];
                     }
-                    else if (parts.Length >= 2)
+                    else if (parts.Count >= 2)
                     {
                         cssBox.RowGap = parts[0];
                         cssBox.ColumnGap = parts[1];
@@ -557,10 +557,12 @@ internal static partial class CssUtils
                 // CSS Multi-column §3: 'columns' is a shorthand for
                 // 'column-width' and 'column-count'.  A bare integer
                 // value sets column-count; a length sets column-width.
-                var colParts = value.Trim().Split([' '], StringSplitOptions.RemoveEmptyEntries);
-                foreach (var part in colParts)
+                foreach (var part in SplitOutsideFunctions(value, ' '))
                 {
                     if (part == "auto")
+                        continue;
+                    // A width takes no percentage, and one in a function would pass for a length.
+                    if (part.Contains('(') && part.Contains('%'))
                         continue;
                     if (int.TryParse(part, out _))
                         cssBox.ColumnCount = part;
@@ -1001,15 +1003,14 @@ internal static partial class CssUtils
     /// </remarks>
     private static void ApplyContainIntrinsicSizeShorthand(CssBox cssBox, string value)
     {
-        var tokens = (value ?? string.Empty)
-            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var tokens = SplitOutsideFunctions(value ?? string.Empty);
 
         var components = new List<string>();
 
-        for (int i = 0; i < tokens.Length; i++)
+        for (int i = 0; i < tokens.Count; i++)
         {
             if (tokens[i].Equals(CssConstants.Auto, StringComparison.OrdinalIgnoreCase)
-                && i + 1 < tokens.Length)
+                && i + 1 < tokens.Count)
             {
                 components.Add(tokens[i] + " " + tokens[i + 1]);
                 i++;
@@ -1353,6 +1354,41 @@ internal static partial class CssUtils
                 return i;
         }
         return -1;
+    }
+
+    /// <summary>
+    /// The parts of a value that <paramref name="separator"/> separates, or white space without one, but not that
+    /// in a function: <c>calc(1rem + 4px)</c> was split into the three parts <c>calc(1rem</c>, <c>+</c> and
+    /// <c>4px)</c>, which left the corners of a <c>border-radius</c> square and a <c>gap</c> 0. A function ends
+    /// with its parenthesis, with or without white space after it: minifiers write <c>calc(1rem + 4px)0</c>.
+    /// </summary>
+    internal static List<string> SplitOutsideFunctions(string value, char? separator = null)
+    {
+        var parts = new List<string>(4);
+        int depth = 0, start = 0;
+
+        for (int i = 0; i < value.Length; i++)
+        {
+            char c = value[i];
+
+            if (c == '(')
+                depth++;
+            else if (c == ')' && depth > 0 && --depth == 0)
+                Add(i + 1);
+            else if (depth == 0 && (separator is null ? char.IsWhiteSpace(c) : c == separator))
+                Add(i);
+        }
+
+        Add(value.Length);
+        return parts;
+
+        void Add(int end)
+        {
+            string part = value[start..end].Trim();
+            if (part.Length > 0)
+                parts.Add(part);
+            start = end;
+        }
     }
 
     private static void ApplyLogicalBorderShorthand(CssBox cssBox, string value, bool inlineAxis)

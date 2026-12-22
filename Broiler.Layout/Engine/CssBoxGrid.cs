@@ -15,8 +15,9 @@ namespace Broiler.Layout.Engine;
 /// in CssBox.cs). This partial adds a real track-based pass that runs the §8.5
 /// grid-item placement algorithm (line-based placement, spanning,
 /// <c>grid-auto-flow</c> row/column with sparse/dense packing, implicit tracks) and
-/// a bounded §11 track-sizing algorithm covering <c>&lt;length&gt;</c>,
-/// <c>&lt;percentage&gt;</c>, <c>&lt;flex&gt;</c> (<c>fr</c>), <c>auto</c>,
+/// a bounded §11 track-sizing algorithm covering <c>&lt;length&gt;</c> and
+/// <c>&lt;percentage&gt;</c>, alone or in a math function (<c>calc(50% - 1rem)</c>),
+/// <c>&lt;flex&gt;</c> (<c>fr</c>), <c>auto</c>,
 /// <c>min-content</c>, <c>max-content</c>, <c>minmax()</c>, <c>fit-content()</c>,
 /// <c>repeat(&lt;int&gt;, …)</c>, and <c>repeat(auto-fill, &lt;fixed-track-list&gt;)</c>
 /// (§7.2.3.1 repeat-to-fill).
@@ -58,11 +59,21 @@ internal partial class CssBox
     private enum GridSizeKind { Fixed, Percent, Fr, Auto, MinContent, MaxContent, FitContent }
 
     /// <summary>One side (min or max) of a track sizing function.</summary>
-    private readonly struct GridSize(CssBox.GridSizeKind kind, double value = 0, bool valueIsPercent = false)
+    private readonly struct GridSize(CssBox.GridSizeKind kind, double value = 0, bool valueIsPercent = false,
+        Func<double, double>? calculation = null)
     {
         public readonly GridSizeKind Kind = kind;
         public readonly double Value = value; // px for Fixed, flex factor for Fr, limit for FitContent; else 0
         public readonly bool ValueIsPercent = valueIsPercent; // FitContent only: the limit is a percentage magnitude
+
+        /// <summary>
+        /// For a percentage in a math function, as in <c>calc(50% - 1rem)</c>, the pixels that comes to for
+        /// the basis of the percentage. <see cref="Value"/> is 0 then.
+        /// </summary>
+        public readonly Func<double, double>? Calculation = calculation;
+
+        /// <summary>The pixels that a percentage comes to, alone or in a function.</summary>
+        public double PercentageOf(double basis) => Calculation?.Invoke(basis) ?? basis * Value / 100.0;
 
         public bool IsIntrinsic => Kind is GridSizeKind.Auto or GridSizeKind.MinContent
             or GridSizeKind.MaxContent or GridSizeKind.FitContent;
@@ -2052,15 +2063,7 @@ internal partial class CssBox
                 continue;
             }
 
-            int start = i, paren = 0;
-            while (i < n && (paren > 0 || !char.IsWhiteSpace(v[i])))
-            {
-                if (v[i] == '(') paren++;
-                else if (v[i] == ')') paren--;
-                i++;
-            }
-
-            string token = v[start..i];
+            string token = ReadTrackToken(v, ref i);
             if (token.Length == 0) continue;
 
             // Only a repeat() whose *count* argument is auto-fill/auto-fit is an
@@ -2102,14 +2105,14 @@ internal partial class CssBox
         double sumAuto = 0;
         foreach (var s in auto)
         {
-            if (!TryFixedTrackSize(s, out double px)) return null;
+            if (!TryFixedTrackSize(s, availableSize, out double px)) return null;
             sumAuto += px;
         }
 
         double sumFixed = 0;
 
-        foreach (var s in before) sumFixed += TryFixedTrackSize(s, out double px) ? px : 0;
-        foreach (var s in after) sumFixed += TryFixedTrackSize(s, out double px) ? px : 0;
+        foreach (var s in before) sumFixed += TryFixedTrackSize(s, availableSize, out double px) ? px : 0;
+        foreach (var s in after) sumFixed += TryFixedTrackSize(s, availableSize, out double px) ? px : 0;
 
         int nFixed = before.Count + after.Count;
         int nAuto = auto.Count;
@@ -2175,17 +2178,23 @@ internal partial class CssBox
     /// <summary>
     /// The definite pixel size of a single-side fixed track (used for repeat-to-fill
     /// counting): a fixed min/max, or a <c>minmax()</c> whose max — else min — is a
-    /// fixed length. Returns <c>false</c> for intrinsic/flex tracks, whose size is
-    /// not definite until layout.
+    /// fixed length, or a function with a percentage of a definite
+    /// <paramref name="available"/> size, as in <c>minmax(min(100%, 20rem), 1fr)</c>.
+    /// Returns <c>false</c> for intrinsic/flex tracks, whose size is not definite
+    /// until layout, and for a percentage alone.
     /// </summary>
-    private static bool TryFixedTrackSize(GridTrackSpec spec, out double px)
+    private static bool TryFixedTrackSize(GridTrackSpec spec, double available, out double px)
     {
-        if (spec.Max.Kind == GridSizeKind.Fixed) { px = Math.Max(0, spec.Max.Value); return true; }
-        if (spec.Min.Kind == GridSizeKind.Fixed) { px = Math.Max(0, spec.Min.Value); return true; }
-        
-        px = 0;
-        
-        return false;
+        double? size = FixedSize(spec.Max) ?? FixedSize(spec.Min);
+        px = size ?? 0;
+        return size is not null;
+
+        double? FixedSize(GridSize side) => side.Kind switch
+        {
+            GridSizeKind.Fixed => Math.Max(0, side.Value),
+            GridSizeKind.Percent when side.Calculation is not null && available > 0 => side.PercentageOf(available),
+            _ => null,
+        };
     }
 
     /// <summary>
@@ -2247,18 +2256,7 @@ internal partial class CssBox
                 continue;
             }
 
-            // Read one token, respecting parentheses (repeat(...)/minmax(...)).
-            int start = i;
-            int paren = 0;
-            
-            while (i < n && (paren > 0 || !char.IsWhiteSpace(v[i])))
-            {
-                if (v[i] == '(') paren++;
-                else if (v[i] == ')') paren--;
-                i++;
-            }
-            
-            string token = v[start..i];
+            string token = ReadTrackToken(v, ref i);
             if (token.Length == 0) continue;
 
             if (token.StartsWith("repeat(", StringComparison.OrdinalIgnoreCase) && token.EndsWith(')'))
@@ -2338,6 +2336,18 @@ internal partial class CssBox
                 return true;
             }
 
+            if (inner.Contains('('))
+            {
+                if (!TryParseGridCalculation(inner, out GridSize calculated))
+                    return false;
+
+                spec = new GridTrackSpec(new GridSize(GridSizeKind.Auto),
+                    new GridSize(GridSizeKind.FitContent, calculated.Value,
+                        valueIsPercent: calculated.Kind == GridSizeKind.Percent, calculated.Calculation));
+
+                return true;
+            }
+
             double limit = ParseLength(inner, 0);
 
             if (double.IsNaN(limit) || double.IsInfinity(limit) || limit < 0)
@@ -2348,10 +2358,6 @@ internal partial class CssBox
 
             return true;
         }
-
-        // Any other functional notation is out of scope.
-        if (t.Contains('('))
-            return false;
 
         if (!TryParseGridSize(t, allowFr: true, out GridSize size))
             return false;
@@ -2406,7 +2412,7 @@ internal partial class CssBox
         }
 
         if (t.Contains('('))
-            return false;
+            return TryParseGridCalculation(t, out size);
 
         // A <length>. Resolve em-relative and absolute units to pixels now (the
         // percent basis is irrelevant for a non-percentage length).
@@ -2416,6 +2422,25 @@ internal partial class CssBox
             return false;
 
         size = new GridSize(GridSizeKind.Fixed, px);
+        return true;
+    }
+
+    /// <summary>
+    /// The size of a track in a math function: a length, or a percentage if there is one in it. Any other
+    /// functional notation is out of scope. A calculation that comes out below 0 counts as 0
+    /// (CSS Values 4 §10.12).
+    /// </summary>
+    private bool TryParseGridCalculation(string function, out GridSize size)
+    {
+        size = default;
+
+        if (!CssLengthParser.IsValidLength(function))
+            return false;
+
+        size = function.Contains('%')
+            ? new GridSize(GridSizeKind.Percent, calculation: basis => Math.Max(0, ParseLength(function, basis)))
+            : new GridSize(GridSizeKind.Fixed, Math.Max(0, ParseLength(function, 0)));
+
         return true;
     }
 
@@ -2446,8 +2471,8 @@ internal partial class CssBox
     {
         if (!string.IsNullOrWhiteSpace(autoTracks))
         {
-            string first = FirstToken(autoTracks.Trim());
-            if (TryParseTrackSpec(first, out GridTrackSpec spec))
+            int start = 0;
+            if (TryParseTrackSpec(ReadTrackToken(autoTracks.Trim(), ref start), out GridTrackSpec spec))
                 return spec;
         }
 
@@ -2455,18 +2480,23 @@ internal partial class CssBox
         return new GridTrackSpec(new GridSize(GridSizeKind.Auto), new GridSize(GridSizeKind.Auto));
     }
 
-    private static string FirstToken(string v)
+    /// <summary>
+    /// Reads the token at <paramref name="i"/> of a track list, and moves on behind it. It goes on to white
+    /// space outside of parentheses (<c>repeat(...)</c>, <c>minmax(...)</c>) or to the end of a function, which
+    /// needs none after it: minifiers write <c>calc(1rem + 4px)20px</c>.
+    /// </summary>
+    private static string ReadTrackToken(string v, ref int i)
     {
-        int i = 0, paren = 0;
+        int start = i, paren = 0;
 
         while (i < v.Length && (paren > 0 || !char.IsWhiteSpace(v[i])))
         {
-            if (v[i] == '(') paren++;
-            else if (v[i] == ')') paren--;
-            i++;
+            char c = v[i++];
+            if (c == '(') paren++;
+            else if (c == ')' && --paren == 0) break;
         }
 
-        return v[..i];
+        return v[start..i];
     }
 
     /// <summary>
@@ -2589,9 +2619,9 @@ internal partial class CssBox
             GridTrackSpec spec = t < specs.Count ? specs[t] : implicitSpec;
 
             if (spec.Min.Kind == GridSizeKind.Percent && spec.Max.Kind == GridSizeKind.Percent
-                && spec.Min.Value == spec.Max.Value)
+                && spec.Min.Value == spec.Max.Value && spec.Min.Calculation == spec.Max.Calculation)
             {
-                double px = spec.Max.Value / 100.0 * intrinsicHeight;
+                double px = spec.Max.PercentageOf(intrinsicHeight);
                 if (!double.IsNaN(px) && !double.IsInfinity(px) && px >= 0)
                     sizes[t] = px;
             }
@@ -2821,7 +2851,7 @@ internal partial class CssBox
 
             case GridSizeKind.Percent:
                 return definite && basis > 0
-                    ? (GridSizeKind.Fixed, basis * size.Value / 100.0)
+                    ? (GridSizeKind.Fixed, size.PercentageOf(basis))
                     : (GridSizeKind.Auto, 0);
 
             case GridSizeKind.Fr:
@@ -2835,7 +2865,7 @@ internal partial class CssBox
                 if (!size.ValueIsPercent)
                     return (GridSizeKind.FitContent, size.Value);
                 return definite && basis > 0
-                    ? (GridSizeKind.FitContent, basis * size.Value / 100.0)
+                    ? (GridSizeKind.FitContent, size.PercentageOf(basis))
                     : (GridSizeKind.MaxContent, 0);
 
             default:
@@ -3127,15 +3157,7 @@ internal partial class CssBox
                 continue;
             }
 
-            int start = i, paren = 0;
-            while (i < n && (paren > 0 || !char.IsWhiteSpace(v[i])))
-            {
-                if (v[i] == '(') paren++;
-                else if (v[i] == ')') paren--;
-                i++;
-            }
-
-            string token = v[start..i];
+            string token = ReadTrackToken(v, ref i);
             if (token.Length == 0) continue;
 
             if (token.StartsWith("repeat(", StringComparison.OrdinalIgnoreCase) && token.EndsWith(')'))

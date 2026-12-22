@@ -70,6 +70,7 @@ public sealed class RootFontSizeTests
         },
         ["what a percentage height is of, inline"] = (page, length) => Height(LayIn(Box(page.Block, box => box.Height = length), page, box => { box.Display = CssConstants.InlineBlock; box.Height = "100%"; })),
         ["contain-intrinsic-height"] = (page, length) => Height(Lay(page, box => { box.Height = "auto"; box.Contain = "size"; box.ContainIntrinsicHeight = length; })),
+        ["contain-intrinsic-size"] = (page, length) => Height(Lay(page, box => Style(box, $"height:auto;contain:size;contain-intrinsic-size:auto 1px auto {length}"))),
 
         ["inline-block width"] = (page, length) => LayInline(page, box => box.Width = length).Size.Width,
         ["inline-block min-width"] = (page, length) => LayInline(page, box => { box.Width = "1px"; box.MinWidth = length; }).Size.Width,
@@ -93,6 +94,7 @@ public sealed class RootFontSizeTests
         ["an inline-block in an inline-block"] = (page, length) => LayAround(page, box => { box.Display = CssConstants.InlineBlock; box.MinWidth = length; }).Size.Width,
 
         ["flex-basis"] = (page, length) => LayIn(Flex(page), page, box => { box.FlexShrink = "0"; box.FlexBasis = length; }).Size.Width,
+        ["flex"] = (page, length) => LayIn(Flex(page), page, box => Style(box, $"flex:0 0 {length}")).Size.Width,
         ["flex container height"] = (page, length) => Height(LayIn(Flex(page, box => box.Height = length), page, box => box.Height = "auto")),
         ["flex column height"] = (page, length) => Height(LayIn(Flex(page, box => { box.FlexDirection = "column"; box.Height = length; }), page, box => box.FlexGrow = "1")),
         ["flex column min-height"] = (page, length) => Height(LayIn(Flex(page, box => { box.FlexDirection = "column"; box.Height = "1px"; box.MinHeight = length; }), page, box => box.FlexGrow = "1")),
@@ -108,6 +110,29 @@ public sealed class RootFontSizeTests
         ["column-gap"] = (page, length) => LayColumns(page, length) * 2 - 600,
         ["flex column-gap"] = (page, length) => LaySecond(Flex(page, box => box.ColumnGap = length), page).Location.X - 100,
         ["grid column-gap"] = (page, length) => LaySecond(Grid(page, "100px 100px", box => box.ColumnGap = length), page).Location.X - 100,
+        ["flex gap"] = (page, length) => LaySecond(Flex(page, box => Style(box, $"gap:{length}")), page).Location.X - 100,
+        ["flex gap, the columns"] = (page, length) => LaySecond(Flex(page, box => Style(box, $"gap:1px {length}")), page).Location.X - 100,
+        ["flex gap, the rows"] = (page, length) => LaySecond(Flex(page, box => Style(box, $"flex-direction:column;gap:{length} 1px")), page).Location.Y - 20,
+        ["grid gap"] = (page, length) => LaySecond(Grid(page, "100px 100px", box => Style(box, $"gap:{length}")), page).Location.X - 100,
+        ["grid-gap, the rows"] = (page, length) => LaySecond(Grid(page, "100px", box => Style(box, $"grid-gap:{length} 1px;grid-auto-rows:20px")), page).Location.Y - 20,
+
+        ["grid-template-columns"] = (page, length) => LaySecond(Grid(page, $"{length} 1fr"), page).Location.X,
+        ["grid-template-columns: minmax()"] = (page, length) => LaySecond(Grid(page, $"minmax({length}, {length}) 1fr"), page).Location.X,
+        ["grid-template-columns: fit-content()"] = (page, length) => LaySecond(Grid(page, $"fit-content({length}) 1fr", box => box.GridTemplateRows = "20px"), page, first => Words(first, "aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa")).Location.X,
+        ["grid-template-columns: repeat(auto-fill)"] = (page, length) => LaySecond(Grid(page, $"repeat(auto-fill, {length})"), page).Location.X,
+        ["grid-auto-columns"] = (page, length) => LaySecond(Grid(page, "100px", box => { box.GridAutoColumns = length; }), page, second: box => box.GridColumn = "2").Size.Width,
+        ["grid-template-rows"] = (page, length) => LaySecond(Grid(page, "100px", box => box.GridTemplateRows = length), page).Location.Y,
+        ["grid-auto-rows"] = (page, length) => LaySecond(Grid(page, "100px", box => box.GridAutoRows = length), page).Location.Y,
+        ["grid-template"] = (page, length) => LaySecond(Grid(page, "none", box => Style(box, $"grid-template:20px / {length} 1fr")), page).Location.X,
+        ["left in a grid area"] = (page, length) => LayInGridArea(page, box => box.Left = length).Location.X,
+        ["width in a grid area"] = (page, length) => LayInGridArea(page, box => box.Width = length).Size.Width,
+        ["width of an inline grid"] = (page, length) =>
+        {
+            var grid = Grid(page, $"{length} 30px", box => box.Display = "inline-grid");
+            Box(grid, box => box.Height = "20px");
+            page.Layout();
+            return grid.Size.Width - 30;
+        },
 
         ["table width"] = (page, length) => LayTable(page, table => table.Width = length).Table.Size.Width,
         ["width of a table with wider cells"] = (page, length) => LayTable(page, table => table.Width = length, cell => cell.Width = "300px").Table.Size.Width,
@@ -125,6 +150,9 @@ public sealed class RootFontSizeTests
         },
         ["cell width in a fixed table"] = (page, length) => LayTable(page, table => { table.TableLayout = "fixed"; table.Width = "500px"; }, cell => cell.Width = length, cells: 2).Cell.Size.Width,
         ["row height"] = (page, length) => Height(LayTable(page, row: row => row.Height = length).Cell),
+        ["border-spacing"] = (page, length) => LayTable(page, table => table.BorderSpacing = length).Cell.Location.X,
+        ["border-spacing, down"] = (page, length) => LayTable(page, table => table.BorderSpacing = $"1px {length}").Cell.Location.Y,
+        ["border-spacing, across"] = (page, length) => LayTable(page, table => table.BorderSpacing = $"{length} 1px").Cell.Location.X,
 
         ["canvas width"] = (page, length) => LayCanvas(page, box => box.Width = length).Size.Width,
         ["canvas height"] = (page, length) => Height(LayCanvas(page, box => box.Height = length)),
@@ -139,24 +167,16 @@ public sealed class RootFontSizeTests
 
         ["border-radius"] = (page, length) => Lay(page, box => box.CornerRadius = length).ActualCornerSe,
         ["border-top-left-radius"] = (page, length) => Lay(page, box => box.CornerNwRadius = length).ActualCornerNw,
+
+        ["an image's size"] = (page, length) =>
+            CssLayoutEngine.TryResolveDefiniteImageLength(page.Block, length, out double pixels) ? pixels : double.NaN,
     };
 
     /// <summary>What takes a length by itself, but at any font size of the root no function of more than one unit.</summary>
     private static readonly Dictionary<string, Func<LayoutTestPage, string, double>> UsesOfPlainLengths = new()
     {
-        ["grid-template-columns"] = (page, length) => LaySecond(Grid(page, $"{length} 1fr"), page).Location.X,
-        ["grid-template-columns: minmax()"] = (page, length) => LaySecond(Grid(page, $"minmax({length}, {length}) 1fr"), page).Location.X,
-        ["grid-template-columns: fit-content()"] = (page, length) => LaySecond(Grid(page, $"fit-content({length}) 1fr", box => box.GridTemplateRows = "20px"), page, first => Words(first, "aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa")).Location.X,
-        ["grid-template-columns: repeat(auto-fill)"] = (page, length) => LaySecond(Grid(page, $"repeat(auto-fill, {length})"), page).Location.X,
-        ["grid-auto-columns"] = (page, length) => LaySecond(Grid(page, "100px", box => { box.GridAutoColumns = length; }), page, second: box => box.GridColumn = "2").Size.Width,
-        ["grid-template-rows"] = (page, length) => LaySecond(Grid(page, "100px", box => box.GridTemplateRows = length), page).Location.Y,
-        ["grid-auto-rows"] = (page, length) => LaySecond(Grid(page, "100px", box => box.GridAutoRows = length), page).Location.Y,
-        ["left in a grid area"] = (page, length) => LayInGridArea(page, box => box.Left = length).Location.X,
-        ["width in a grid area"] = (page, length) => LayInGridArea(page, box => box.Width = length).Size.Width,
         ["overflow-clip-margin"] = (page, length) => Lay(page, box => box.OverflowClipMargin = length).ActualOverflowClipMargin,
         ["clip"] = (page, length) => ClipOf(page, $"rect({length}, auto, auto, auto)"),
-        ["an image's size"] = (page, length) =>
-            CssLayoutEngine.TryResolveDefiniteImageLength(page.Block, length, out double pixels) ? pixels : double.NaN,
     };
 
     private static readonly (string Length, double Pixels)[] Plain = [("10rem", 100)];
