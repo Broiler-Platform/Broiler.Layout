@@ -1469,8 +1469,16 @@ internal static class CssLayoutEngine
                     // second line where there was room for the word and not for the space. Where more
                     // follows on the line, browsers count the space with the box, which does not
                     // break after it.
+                    //
+                    // The space at the start of the box, laid out below, needs its room then: the one
+                    // at the end stood in for it, and without either " dddd " ran past the block's edge.
                     if (!lineBreak && SoftWrapOpportunities.IsLastOnLine(b))
+                    {
                         boxRight -= b.Words[^1].ActualWordSpacing;
+
+                        if (LayoutBoxUtils.IsBoxHasWhitespace(b) && (TakesCollapsibleSpace(line) || !CollapsesSpaces(b)))
+                            boxRight += box.ActualWordSpacing;
+                    }
 
                     if (boxRight > right + FitTolerance)
                         wrapNoWrapBox = true;

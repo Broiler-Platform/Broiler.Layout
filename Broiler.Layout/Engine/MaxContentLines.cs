@@ -60,7 +60,7 @@ internal sealed class MaxContentLines
     /// <remarks>
     /// CSS Text 3 §4.1.1 and §4.1.3: collapsible white space is removed at the start and at the end of a line, and after
     /// other collapsible white space, also where the edge of an element, a float or a positioned box lies between the two.
-    /// Under <c>break-spaces</c> all of it stays.
+    /// Under <c>break-spaces</c> all of it stays, and is content as a word is.
     /// </remarks>
     internal void AddSpace(CssBox box, double width)
     {
@@ -69,8 +69,7 @@ internal sealed class MaxContentLines
 
         if (box.WhiteSpace == "break-spaces")
         {
-            Add(width);
-            _trailingSpace = 0;
+            AddBox(width);
         }
         else if (_holdsContent && _trailingSpace == 0 && !double.IsNaN(width))
         {

@@ -58,6 +58,8 @@ public sealed class ShrinkToFitLinesTests
         ("aa <b> bb </b> cc", 64, 16),
         ("aa <b></b> bb", 40, 16),
         ("aa <b> </b> <i> bb</i>", 40, 16),
+        ("aa <b style='white-space:break-spaces'> </b> bb", 56, 16),
+        ("<b style='white-space:break-spaces'> </b> aa", 32, 16),
 
         // A line break ends the line, and the space before it is gone.
         ("aa bb<br/>cc", 40, 32),

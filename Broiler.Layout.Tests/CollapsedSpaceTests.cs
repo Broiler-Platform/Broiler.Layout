@@ -100,6 +100,27 @@ public sealed class CollapsedSpaceTests
         }
     }
 
+    /// <summary>
+    /// A box that does not wrap and starts with a space needs room for that too, where the line can break before the box: "aaa bb"
+    /// is 48px wide, and in 47px "bb" goes to the next line rather than past the edge of the block. After a space the one at the
+    /// start of the box takes no room, and "aaa bb" is as wide.
+    /// </summary>
+    [Theory]
+    [InlineData("aaa<wbr/><b style='white-space:nowrap'> bb </b>")]
+    [InlineData("aaa<wbr/><b style='white-space:nowrap'> bb</b>")]
+    [InlineData("<i style='display:inline-block'>aaa</i><b style='white-space:nowrap'> bb </b>")]
+    [InlineData("aaa <b style='white-space:nowrap'> bb </b>")]
+    public void A_Box_That_Does_Not_Wrap_Needs_Room_For_The_Space_At_Its_Start(string markup)
+    {
+        var fits = Lay("48px", $"<div>{markup}</div>");
+        Assert.Equal(32, Word(fits, "bb").Left, 1);
+        Assert.Equal(0, Word(fits, "bb").Top, 1);
+
+        var doesNot = Lay("47px", $"<div>{markup}</div>");
+        Assert.Equal(0, Word(doesNot, "bb").Left, 1);
+        Assert.Equal(16, Word(doesNot, "bb").Top, 1);
+    }
+
     private static CssRect[] Lay(string width, string markup)
     {
         var page = new LayoutTestPage(width);
