@@ -1084,6 +1084,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private void ComputeStaticAndFloatPosition()
     {
+        // The document in a frame begins where the frame's content box does. It has no place in the
+        // page's flow to work out: a float of the page that reaches into the frame does not move it,
+        // nor does what the frame holds before it, as an <object> does its fallback content.
+        if (IsNestedBrowsingContextRoot && ParentBox is { } frame)
+        {
+            Location = new PointF((float)frame.ClientLeft, (float)frame.ClientTop);
+            ActualBottom = frame.ClientTop;
+            return;
+        }
+
         var prevSibling = LayoutBoxUtils.GetPreviousSibling(this);
 
         // Compute the static position for all elements (including
@@ -1492,8 +1502,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     // RF-BRIDGE-1b Track 3.2: a fixed box anchors to its viewport — the
                     // top-level viewport at the origin normally, or the enclosing nested
                     // browsing context's sub-viewport when inside an <iframe>. The
-                    // sub-viewport rect carries both the origin (composed onto the frame
-                    // content box by the later LayoutSubdocument translate) and the size.
+                    // sub-viewport rect carries both the origin (that of the frame's
+                    // content box) and the size.
                     var vp = FixedPositioningViewport();
 
                     ResolveOverconstrainedAutoMargins(vp.Width, vp.Height);

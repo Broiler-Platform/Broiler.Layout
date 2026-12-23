@@ -1086,6 +1086,9 @@ internal static class CssBoxHelper
             || box.Position == CssConstants.Fixed
             || (box.Overflow != null && box.Overflow != CssConstants.Visible)
             || (box.AlignContent != null && box.AlignContent != "normal")
+            // The document in a frame is laid out on its own: no margin and no float gets out
+            // of it into the page, nor any float of the page into it.
+            || box.IsNestedBrowsingContextRoot
             || IsFlexOrGridItem(box);
     }
 
