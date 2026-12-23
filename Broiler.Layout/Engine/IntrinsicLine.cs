@@ -327,7 +327,9 @@ internal struct IntrinsicLine
             if (_mayBreakBeforeSpace)
                 _mayBreak = _lastIsAlone = true;
 
-            if (!MayBreakAfterLast)
+            // After an atomic inline the line breaks before the boxes that have begun, and the space goes with them,
+            // unless their margins take all of the line back: then it goes on as far as the space.
+            if (!MayBreakAfterLast || (!_mayBreak && _min + _begun <= 0))
                 AddMinSpace(box);
         }
 
@@ -408,9 +410,9 @@ internal struct IntrinsicLine
 
         if (Wraps(box))
         {
-            // It keeps the boxes that have begun before it on the line it ends, unless their margins take all
-            // of that line back.
-            if (!MayBreakAfterLast || _min + _begun > 0)
+            // It keeps the boxes that have begun before it on the line it ends, unless there was white space before
+            // them, and their margins take all of that line back.
+            if (!_mayBreak || _min + _begun > 0)
                 KeepBegun();
 
             _mayBreak = _lastIsAlone = true;

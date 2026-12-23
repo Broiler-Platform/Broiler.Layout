@@ -58,6 +58,11 @@ public sealed class InlineBoxEndsMinContentTests
     [InlineData("wwww <b style='margin-left:20px'> <canvas width='10' height='5'/></b>", 52)]
     [InlineData("ww <b style='margin-left:-31px'> <canvas width='84' height='5'/></b>", 53)]
     [InlineData("ww <b style='margin-left:-10px'> <canvas width='84' height='5'/></b>", 84)]
+    [InlineData("<canvas width='11' height='5'/><b style='margin-left:20px'> ww</b>", 36)]
+    [InlineData("<canvas width='11' height='5'/><b style='margin-left:-10px'> ww</b>", 11)]
+    [InlineData("<canvas width='11' height='5'/><b style='margin-left:-11px'> ww</b>", 16)]
+    [InlineData("<canvas width='11' height='5'/><b style='margin-left:-23px'> <canvas width='30' height='5'/></b>", 30)]
+    [InlineData("<canvas width='11' height='5'/><b style='margin-left:20px'> <canvas width='30' height='5'/></b>", 31)]
     public void The_Start_Of_An_Inline_Box_Goes_With_Its_First_Content(string markup, float width) =>
         AssertMinContent(width, markup);
 
