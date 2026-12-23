@@ -784,7 +784,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </remarks>
     internal void LayOutAbsposAgainstResolvedHeight(ILayoutEnvironment g)
     {
-        if (!PlacesAbsposByItsHeight)
+        // What waits in a column is laid out later, in its height.
+        if (!PlacesAbsposByItsHeight || HasWaitingContent)
             return;
 
         List<CssBox>? stale = null;
@@ -836,7 +837,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 continue;
             }
 
-            if (child.Position is CssConstants.Relative or CssConstants.Fixed)
+            if (child.Position is CssConstants.Relative or CssConstants.Fixed || child.HasWaitingContent)
                 continue;
 
             CollectAbsposPlacedAgainstAnotherHeight(child, ref stale);

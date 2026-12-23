@@ -444,6 +444,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>What <see cref="ResolveBlockSizeBounds"/> is for any box but a cell, for that as well.</summary>
     private ReplacedBoxSizing.Bounds ResolveDeclaredBlockSizeBounds(double? percentBasis = null)
     {
+        // The height that what has waited in this column is laid out in is within them already.
+        if (_hasWaitedFor is not null)
+            return ReplacedBoxSizing.Bounds.Unconstrained;
+
         string minHeight = FrameMinHeight, maxHeight = FrameMaxHeight;
 
         double min = 0;

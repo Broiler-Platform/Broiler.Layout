@@ -2135,30 +2135,6 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
-    /// The nearest of <paramref name="box"/> and the flex items it is in that its column flex
-    /// container will lay out again at its stretched width, so that this layout of the box is a
-    /// first one the stretch redoes, or null.
-    /// </summary>
-    /// <remarks>
-    /// Inside such an item as well as for the item itself, the column passes wait for the layout
-    /// that counts. They stretch the items of the container they run for, and each stretch lays an
-    /// item out again; run in a first layout too, they doubled the work at every stretched level of
-    /// a nest, 65 layouts for twelve levels aligned in turn <c>flex-start</c> and <c>stretch</c>,
-    /// and eight times as many for every six more. The stretch sets the item's width while it lays
-    /// it out again, so in that layout the item no longer reads as one to stretch.
-    /// </remarks>
-    private static CssBox? ItemLaidOutAgainByAStretch(CssBox box)
-    {
-        for (var item = box; item.ParentBox is { } container; item = container)
-        {
-            if (container.WillStretchColumnItem(item))
-                return item;
-        }
-
-        return null;
-    }
-
-    /// <summary>
     /// CSS 2.1 §10.3.9 / §10.6.6: Lay out an inline-block box as a
     /// block internally, then place it atomically in the inline flow.
     /// The inline-block establishes a new block formatting context for
@@ -2171,10 +2147,14 @@ internal static class CssLayoutEngine
         ref CssLineBox line, ref double curx, ref double cury,
         ref double maxRight, ref double maxbottom)
     {
+        b.IsFlowedWithItsContainer = b.ParentBox != blockbox;
+
         // An item with vertical text in a column without is sized and laid out by the column.
         if (b.ParentBox!.LayOutVerticalColumnItem(
             g, b, left: curx - b.ActualBorderLeftWidth - b.ActualPaddingLeft, top: cury + b.ActualMarginTop))
         {
+            b.IsFlowedWithItsContainer = false;
+
             line.Rectangles[b] = new RectangleF(b.Location.X, b.Location.Y,
                 b.Size.Width, (float)(b.ActualBottom - b.Location.Y));
             line.ReportContent(b);
@@ -2310,7 +2290,8 @@ internal static class CssLayoutEngine
         b.Location = new PointF((float)ibBorderLeft, (float)(cury + b.ActualMarginTop));
         b.Size = new SizeF((float)ibBoxWidth, 0);
         b.ActualBottom = b.Location.Y;
-        b.WaitsForItsColumn = b.ParentBox!.FlexesBeforeLayout(b);
+        b.WaitsForItsColumn = !b.IsFlowedWithItsContainer && blockbox.FlexesBeforeLayout(b);
+        b.ForgetWaitingContent();
         b.LaidOutAtItsHeight = b.Display is "flex" or "inline-flex" && !b.HeightPercentageResolvesToAuto();
 
         if (!isReplaced)
@@ -2331,6 +2312,11 @@ internal static class CssLayoutEngine
         if (b.WaitsForItsColumn)
         {
             // Its column lays it out once it has flexed it, and takes no more than its width from here.
+        }
+        else if (TryResolveAtomicInlineSpecifiedHeight(b, containerWidth, out _)
+            && b.LeavesItsContentToALaterLayout(isOnALine: true))
+        {
+            // It is as tall as it says, whatever is in it.
         }
 
         // `inline-flex` is a flex container in every way that matters here — only its outer display
@@ -2401,49 +2387,7 @@ internal static class CssLayoutEngine
         }
         else if (LayoutBoxUtils.LaysOutOnLines(b) || InlineContentWithBrsOnly(b))
         {
-            // Inline-block content that is inline runs interrupted only by <br>
-            // line breaks is an inline formatting context: lay it out with line
-            // boxes so the breaks split it into lines. A <br> computes to a
-            // block-level box in Broiler, which would otherwise route this to the
-            // block-children branch below — that branch lays each anonymous inline
-            // child out via its own PerformLayout (which sets no block height for
-            // an inline box), collapsing the inline-block to zero height. This is
-            // the shape of a multi-line grid item (e.g. `X<br>X`), which the
-            // css-grid check-layout reference tests use throughout.
-            CreateLineBoxes(g, b);
-
-            // CSS2.1 §9.5: the floats among its children are laid out as a block container lays
-            // out its own, and the lines flowed again beside them; and, as it establishes a
-            // formatting context of its own, the box contains them (§10.6.7). Neither happened
-            // here: a float in an inline-block, or in a flex item laid out as one, stayed 0×0 at
-            // the page's origin, painted nowhere, and the box ended at its lines.
-            b.LayOutFloatedChildren(g);
-            b.ContainDescendantFloats();
-
-            // An inline-flex column container lands here too, and line layout only stacks its
-            // items. A block-level column container gets the column passes after that; this
-            // route stopped short of them, so the items kept their content width: not
-            // stretched, not aligned, not reversed under column-reverse and not flexed.
-            //
-            // A flex item that is itself a column container comes this way as well. When its
-            // container stretches it, it lays it out again, through block layout and so with the
-            // passes, and running them here too would lay out each level of nested column
-            // containers twice, a twelve-level nest 6,145 times instead of 26. Every other one
-            // runs them here, as nothing else will: one its container aligns `flex-start` or
-            // `center`, and one with a width or an `auto` margin of its own. Those had no row
-            // gaps, no flexing, no alignment of their items and no `column-reverse`. One in a grid
-            // is laid out in its grid area, through block layout, and does not come this way.
-            //
-            // A column that wraps does not lay an item again that is as wide as its line already,
-            // unless it knows that the item is not finished: aligned `flex-start` on such a line,
-            // a nested column never had them.
-            if (b.IsColumnFlexContainer())
-            {
-                if (b.Display != "inline-flex" && ItemLaidOutAgainByAStretch(b) is { } stretched)
-                    stretched.HasUnfinishedContent = true;
-                else
-                    b.FinishFlexColumnLayout(g);
-            }
+            LayOutOnLines(g, b);
         }
         else if (b.Boxes.Count > 0)
         {
@@ -2569,6 +2513,7 @@ internal static class CssLayoutEngine
             ibHeight = contentHeight;
         }
 
+        b.IsFlowedWithItsContainer = false;
         b.HeightBeforeItsLimits = b.HeightBeforeItsRowsFlexed ?? ibHeight;
 
         // CSS 2.1 §10.7: clamp the block axis to min-height / max-height. ibHeight is a border-box
@@ -2674,6 +2619,57 @@ internal static class CssLayoutEngine
             maxbottom = Math.Max(maxbottom, cury + Math.Max(lineHeight, InlineBoxesLineHeight(b, blockbox)));
 
         // A relative offset waits for the line to be settled: see ApplyRelativeOffsets.
+    }
+
+    /// <summary>
+    /// Lays out what is in <paramref name="b"/> on lines, where that is inline content or the items of a
+    /// column: a part of <see cref="FlowInlineBlock"/>.
+    /// </summary>
+    internal static void LayOutOnLines(ILayoutEnvironment g, CssBox b)
+    {
+        // Inline-block content that is inline runs interrupted only by <br>
+        // line breaks is an inline formatting context: lay it out with line
+        // boxes so the breaks split it into lines. A <br> computes to a
+        // block-level box in Broiler, which would otherwise route this to the
+        // block-children branch below — that branch lays each anonymous inline
+        // child out via its own PerformLayout (which sets no block height for
+        // an inline box), collapsing the inline-block to zero height. This is
+        // the shape of a multi-line grid item (e.g. `X<br>X`), which the
+        // css-grid check-layout reference tests use throughout.
+        CreateLineBoxes(g, b);
+
+        // CSS2.1 §9.5: the floats among its children are laid out as a block container lays
+        // out its own, and the lines flowed again beside them; and, as it establishes a
+        // formatting context of its own, the box contains them (§10.6.7). Neither happened
+        // here: a float in an inline-block, or in a flex item laid out as one, stayed 0×0 at
+        // the page's origin, painted nowhere, and the box ended at its lines.
+        b.LayOutFloatedChildren(g);
+        b.ContainDescendantFloats();
+
+        // An inline-flex column container lands here too, and line layout only stacks its
+        // items. A block-level column container gets the column passes after that; this
+        // route stopped short of them, so the items kept their content width: not
+        // stretched, not aligned, not reversed under column-reverse and not flexed.
+        //
+        // A flex item that is itself a column container comes this way as well. When its
+        // container stretches it, it lays it out again, through block layout and so with the
+        // passes, and running them here too would lay out each level of nested column
+        // containers twice, a twelve-level nest 6,145 times instead of 26. Every other one
+        // runs them here, as nothing else will: one its container aligns `flex-start` or
+        // `center`, and one with a width or an `auto` margin of its own. Those had no row
+        // gaps, no flexing, no alignment of their items and no `column-reverse`. One in a grid
+        // is laid out in its grid area, through block layout, and does not come this way.
+        //
+        // A column that wraps does not lay an item again that is as wide as its line already,
+        // unless it knows that the item is not finished: aligned `flex-start` on such a line,
+        // a nested column never had them.
+        if (b.IsColumnFlexContainer())
+        {
+            if (b.Display != "inline-flex" && b.ItemLaidOutAgainByAStretch() is { } stretched)
+                stretched.HasUnfinishedContent = true;
+            else
+                b.FinishFlexColumnLayout(g);
+        }
     }
 
     /// <summary>
