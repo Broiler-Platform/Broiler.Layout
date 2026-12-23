@@ -234,30 +234,6 @@ internal static class CssBoxHelper
         return sum;
     }
 
-    internal static double GetMaximumBottom(CssBox startBox, double currentMaxBottom)
-    {
-        // CSS2.1 §10.6.1: an inline, non-replaced box's bottom padding and border are not part of
-        // its line, so what a table cell centres ends at its words, not at its rectangles.
-        if (startBox.IsInlineNonReplaced)
-        {
-            foreach (var word in startBox.Words)
-                currentMaxBottom = Math.Max(currentMaxBottom, word.Bottom);
-        }
-        else
-        {
-            foreach (var line in startBox.Rectangles.Keys)
-                currentMaxBottom = Math.Max(currentMaxBottom, startBox.Rectangles[line].Bottom);
-        }
-
-        foreach (var b in startBox.Boxes)
-        {
-            currentMaxBottom = Math.Max(currentMaxBottom, b.ActualBottom + b.ActualMarginBottom);
-            currentMaxBottom = Math.Max(currentMaxBottom, GetMaximumBottom(b, currentMaxBottom));
-        }
-
-        return currentMaxBottom;
-    }
-
     /// <summary>An atomic inline-level box (inline-block / inline-table /
     /// inline-flex / inline-grid): inline-level, so it shares a line with siblings
     /// for max-content sizing rather than starting a new one.</summary>
@@ -772,9 +748,10 @@ internal static class CssBoxHelper
             // element below the float's full margin box.
             // CSS2.1 §10.5: Percentage heights resolve to auto when the
             // containing block's height is not explicitly specified —
-            // use ActualBottom (layout-computed) in that case.
+            // use ActualBottom (layout-computed) in that case, and for a
+            // table, whose rows may need more than its height.
             double bottom;
-            bool hasExplicitHeight = box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height);
+            bool hasExplicitHeight = box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height) && !box.IsTable;
 
             if (hasExplicitHeight && !box.HeightPercentageResolvesToAuto())
                 bottom = box.Location.Y + box.ActualHeight
