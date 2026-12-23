@@ -219,6 +219,22 @@ public sealed class TableHeightFromItsContainerTests
     }
 
     /// <summary>
+    /// The header of a table keeps its height above a body without rows, as in a table that waits for its data. The footer
+    /// is at the end of the table.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [MemberData(nameof(Containers))]
+    public void A_Body_Without_Rows_Takes_The_Height(string container, int beside)
+    {
+        Action<CssBox> Group(string kind, params Action<CssBox>[] rows) => Item($"display:table-{kind}-group", rows);
+        var row = Item("display:table-row", Item("display:table-cell;vertical-align:top", Item("height:10px")));
+
+        AssertPlaces($"0,0 800x120(0,0 100x120(0,0 100x10(0,0 100x10) 0,110 100x10(0,110 100x10)) 100,0 20x{beside})",
+            Item(container, Item("display:table;width:100px", Group("header", row), Group("row"), Group("footer", row)),
+                Item($"width:20px;height:{beside}px")));
+    }
+
+    /// <summary>
     /// A percentage of the height of a cell is <c>auto</c> unless the cell has a length for its height, or the table a height
     /// of its own, which that of the container is not. It is one of the height that the cell gets then.
     /// </summary>

@@ -96,6 +96,26 @@ public sealed class TableRowHeightsTests
     public void The_Body_Of_The_Table_Grows(string groups, string places) => AssertRows(places, "height:300px", groups);
 
     /// <summary>
+    /// A body without a row takes what a table is taller than its header and its footer, too, and counts as one that is 0px
+    /// tall beside others. The header of a table that waits for its data was as tall as the table.
+    /// </summary>
+    [Theory]
+    [InlineData("head /16 body", "0+16")]
+    [InlineData("body foot /16", "284+16")]
+    [InlineData("head /16 body foot /16", "0+16 284+16")]
+    [InlineData("head 50%/16 body body", "0+16")]
+    [InlineData("body foot /16", "272+16", "border-spacing:6px")]
+    [InlineData("head /16 body foot /16", "6+16 272+16", "border-spacing:6px")]
+    [InlineData("body /16 body", "0+300")]
+    [InlineData("body body /16 body /48", "0+75 75+225")]
+    [InlineData("body body / body /", "100+100 200+100")]
+    public void So_Does_A_Body_Without_Rows(string groups, string places, string table = "")
+    {
+        AssertRows(places, "height:300px;" + table, groups);
+        AssertRows(places, "min-height:300px;" + table, groups);
+    }
+
+    /// <summary>
     /// The rows that a 200px cell spans, here in the first column, share in what it needs more than they have. Those without
     /// a height take it, a percentage being none here, and an empty row only does if they all are.
     /// </summary>

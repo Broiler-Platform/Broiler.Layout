@@ -1228,7 +1228,7 @@ internal sealed class CssLayoutEngineTable
 
         if (leastBottom > bottom + 0.01)
         {
-            TableRowHeights.GrowForTable(rows, leastBottom - bottom, verticalSpacing);
+            TableRowHeights.GrowForTable(rows, leastBottom - bottom, verticalSpacing, GetEmptyBodyGroups(rows));
             bottom = leastBottom;
         }
 
@@ -1237,6 +1237,7 @@ internal sealed class CssLayoutEngineTable
         foreach (TableRow row in rows)
         {
             double laidOutBottom = row.Bottom;
+            shift += row.RoomBefore;
             row.Top += shift;
             row.Bottom = row.Top + row.Height;
 
@@ -1259,6 +1260,33 @@ internal sealed class CssLayoutEngineTable
             SetBottomInRow(cell, spanned[^1].Bottom);
 
         return bottom;
+    }
+
+    /// <summary>
+    /// The row groups of the table that have none of <paramref name="rows"/>, except for its header and its footer, each by how
+    /// many of the rows are before it.
+    /// </summary>
+    private List<int> GetEmptyBodyGroups(List<TableRow> rows)
+    {
+        var laidOut = rows.Select(static row => row.Box).ToHashSet();
+        var empty = new List<int>();
+        int before = _headerBox?.Boxes.Count(laidOut.Contains) ?? 0;
+
+        foreach (CssBox box in _tableBox.Boxes)
+        {
+            if (box == _headerBox || box == _footerBox)
+                continue;
+
+            bool isGroup = AnonymousTableBoxes.IsRowGroup(box.Display);
+            int count = isGroup ? box.Boxes.Count(laidOut.Contains) : laidOut.Contains(box) ? 1 : 0;
+
+            if (isGroup && count == 0)
+                empty.Add(before);
+
+            before += count;
+        }
+
+        return empty;
     }
 
     /// <summary>

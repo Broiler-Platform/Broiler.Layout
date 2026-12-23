@@ -142,21 +142,21 @@ internal sealed class LayoutTestPage
 
     /// <summary>
     /// Where each box in <paramref name="box"/> is on the page and how large, as <c>0,0 30x40</c>, with the same of
-    /// what is in it in brackets after it. An inline box and the row of a table have no place of their own, and what is
-    /// in them stands for them.
+    /// what is in it in brackets after it. An inline box, and a row of a table and a group of them, have no place of their
+    /// own, and what is in them stands for them.
     /// </summary>
     internal static string Places(CssBox box) =>
         string.Join(" ", box.Boxes.Where(child => child.HtmlTag is not null).Select(child =>
         {
             string content = Places(child);
 
-            if (child.Display is CssConstants.Inline or CssConstants.TableRow)
+            if (child.Display is CssConstants.Inline or CssConstants.TableRow || AnonymousTableBoxes.IsRowGroup(child.Display))
                 return content;
 
             string place = $"{Rounded(child.Location.X)},{Rounded(child.Location.Y)} "
                 + $"{Rounded(child.Size.Width)}x{Rounded(child.ActualBottom - child.Location.Y)}";
             return content.Length == 0 ? place : $"{place}({content})";
-        }));
+        }).Where(static place => place.Length > 0));
 
     /// <summary><paramref name="value"/> to a tenth of a pixel, and never as <c>-0</c>.</summary>
     internal static string Rounded(double value) =>
