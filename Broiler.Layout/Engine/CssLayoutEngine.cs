@@ -796,8 +796,11 @@ internal static class CssLayoutEngine
         // containing block.
         foreach (var linebox in blockBox.LineBoxes)
         {
+            double lineBottom = lineBottoms[linebox] + linebox.RestackBottom;
+
             BubbleAtomicInlineRectangles(linebox);
-            InlineStaticPositions.Place(linebox, lineBottoms[linebox] + linebox.RestackBottom);
+            InlineStaticPositions.Place(linebox, lineBottom);
+            MeasureFloatsBeside(linebox, lineBottom);
         }
 
         // CSS2.1 §9.6.1 / §10.3.7: An out-of-flow (absolutely/fixed positioned)
@@ -1022,6 +1025,23 @@ internal static class CssLayoutEngine
         contentRight < 90999 && blockbox.LineFloatBands is { IsEmpty: false } bands
             ? bands.RightAt(top, lineHeight, contentRight)
             : contentRight;
+
+    /// <summary>
+    /// Notes how far the floats beside <paramref name="line"/>, which has its place now and ends at
+    /// <paramref name="bottom"/>, reach into its block (<see cref="CssLineBox.FloatsAtLeft"/>).
+    /// </summary>
+    private static void MeasureFloatsBeside(CssLineBox line, double bottom)
+    {
+        var block = line.OwnerBox;
+
+        if (block.LineFloatBands is not { IsEmpty: false })
+            return;
+
+        double top = (line.FlowTop ?? block.ClientTop) + line.RestackTop;
+
+        line.FloatsAtLeft = BandLeftAt(block, top, bottom - top, block.ClientLeft) - block.ClientLeft;
+        line.FloatsAtRight = block.ClientRight - BandRightAt(block, top, bottom - top, block.ClientRight);
+    }
 
     /// <summary>
     /// CSS2.1 §9.5: moves a line down past the floats beside it when <paramref name="needed"/>
