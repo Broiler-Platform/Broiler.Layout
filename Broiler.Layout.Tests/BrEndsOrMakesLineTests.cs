@@ -93,7 +93,7 @@ public sealed class BrEndsOrMakesLineTests
         ("<b>" + InlineBlock + " </b><br>bb", 40, "/bb"),
         ("<b>aa<br>" + InlineBlock + "</b><br>bb", 60, "aa//bb"),
         ("<b>" + InlineBlock + "<br></b><br>bb", 60, "//bb"),
-        ("<b><canvas style='width:8px;height:8px'></canvas></b><br>bb", 40, "/bb"),
+        ("<b><canvas width='8' height='8' style='width:8px;height:8px'></canvas></b><br>bb", 40, "/bb"),
         ("<b>&#160;</b><br>bb", 40, "/bb"),
         ("<b>aa<br>&#160;</b><br>bb", 60, "aa//bb"),
 
