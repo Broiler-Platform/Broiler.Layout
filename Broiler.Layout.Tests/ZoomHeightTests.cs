@@ -317,6 +317,25 @@ public sealed class ZoomHeightTests
         Assert.Equal(new RectangleF(350, 160, 40, 20), In(grid, percentages));
     }
 
+    /// <summary>
+    /// A box is positioned by the zoomed height its grid is going to have, before the grid has it. By 100px instead of 50px, the
+    /// box was laid out again once the height was there, and that put it inside the padding, 5px from the side.
+    /// </summary>
+    [Fact]
+    public void A_Box_Is_Positioned_By_The_Zoomed_Height_Its_Grid_Will_Have()
+    {
+        var parent = Add(Add(_page.Block, "zoom:0.5"), "display:grid");
+        var grid = Add(parent, "display:grid;position:relative;height:100px;padding-left:10px");
+        var box = Add(grid, "position:absolute;bottom:4px");
+        Add(grid, "width:8px");
+
+        for (int layout = 1; layout <= 2; layout++)
+        {
+            LayWithNativeZoom();
+            Assert.Equal(new RectangleF(0, 48, 0, 0), In(grid, box));
+        }
+    }
+
     /// <summary>A table and its rows have the zoom in their heights, as its cells have.</summary>
     [Theory]
     [InlineData("height:50px", "", "", 100)]
