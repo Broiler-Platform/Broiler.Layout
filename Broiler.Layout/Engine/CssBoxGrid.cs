@@ -386,8 +386,9 @@ internal partial class CssBox
             // area is narrower than that max-content width, its measured height is
             // stale — decline any content-based row sizing rather than guess, and
             // before any other item is laid out in its area, which the approximation
-            // would only do again. An empty box has nothing that could reflow.
-            if (GridItemHeightFollowsItsWidth(p.Item)
+            // would only do again. An empty box has nothing that could reflow, and a
+            // table with limits is laid out again at the width that it has there.
+            if (GridItemHeightFollowsItsWidth(p.Item) && !(p.Item.IsHorizontalTable && p.Item.HasWidthLimits)
                 && RowNeedsMeasuredHeight(rowSpecs, implicitRow, p.PlacedRow - explicitRowStart, p.RowSpan, rowDefinite)
                 && colWidth + 0.5 < maxW + marginX)
                 return false;
@@ -429,7 +430,7 @@ internal partial class CssBox
             {
                 // Its content was laid out at the width it was measured at; an item that takes its
                 // area's width is laid out again at it before its height sizes the rows.
-                RelayoutItemAtAreaWidth(p.Item, colWidth - p.Item.ActualMarginLeft - p.Item.ActualMarginRight);
+                RelayoutItemAtAreaWidth(p.Item, colWidth);
             }
 
             double marginY = p.Item.ActualMarginTop + p.Item.ActualMarginBottom;
@@ -644,7 +645,7 @@ internal partial class CssBox
         else
             item.GetMinMaxWidth(out min, out max);
 
-        if (item.IsLaidOutOnItsSide)
+        if (item.IsLaidOutOnItsSide || item.IsHorizontalTable)
         {
             item.HoldContributions(ref min, ref max);
             return;
@@ -1202,9 +1203,13 @@ internal partial class CssBox
     /// from, is the one that width gives. An item with vertical text has its height already, which is how long
     /// its lines are, and as a block of the grid they would be as long as that is wide.
     /// </remarks>
-    private void RelayoutItemAtAreaWidth(CssBox item, double borderBoxWidth)
+    private void RelayoutItemAtAreaWidth(CssBox item, double areaWidth)
     {
-        if (!ItemFillsAreaWidth(item))
+        double borderBoxWidth = areaWidth - item.ActualMarginLeft - item.ActualMarginRight;
+
+        if (item.IsHorizontalTable)
+            borderBoxWidth = TableWidthInArea(item, areaWidth);
+        else if (!ItemFillsAreaWidth(item))
             borderBoxWidth = HoldToStretch(item, item.Size.Width, borderBoxWidth, isWidth: true);
 
         if (borderBoxWidth <= 0 || item.Boxes.Count == 0
