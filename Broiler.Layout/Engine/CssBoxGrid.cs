@@ -316,7 +316,7 @@ internal partial class CssBox
             p.Item.SetSolvedSideMargins(null, null);
 
             // A percentage margin refers to the area these size, and counts for nothing in it.
-            if (p.Item.IsLaidOutInItsGridArea)
+            if (p.Item.IsLaidOutInItsGridArea || p.Item.IsCanvasItem(out _))
                 p.Item.GridAreaWidth = 0;
 
             colItems.Add(ColumnContribution(p));
@@ -376,6 +376,9 @@ internal partial class CssBox
             // The item's grid area is its containing block from here on, and its percentage
             // margins and padding refer to the area's width, the padding counted into what follows.
             UseGridAreaAsPercentageBasis(p.Item, colWidth);
+
+            if (p.Item.TrySizeCanvasItem(colWidth))
+                continue;
 
             GridItemInlineContribution(p.Item, out _, out double maxW);
 
@@ -628,6 +631,9 @@ internal partial class CssBox
     /// </summary>
     private static void GridItemInlineContribution(CssBox item, out double min, out double max)
     {
+        if (item.TryMeasureCanvasItem(out min, out max))
+            return;
+
         string w = item.Width;
         if (!string.IsNullOrEmpty(w) && w.EndsWith('%'))
             item.GetContentMinMaxWidth(out min, out max);
@@ -676,7 +682,7 @@ internal partial class CssBox
     /// </summary>
     private static double GridItemMinimumWidth(CssBox item, double minContent, bool acrossFlexible)
     {
-        if (!item.IsSizedByItsGridArea
+        if (!item.IsSizedByItsGridArea && !item.IsCanvasItem(out _)
             || !string.IsNullOrEmpty(item.Width) && item.Width != CssConstants.Auto && !IsPercentageWidth(item.Width)
             || IsIntrinsicSizingWidthKeyword(item.MinWidth))
             return minContent;
@@ -1066,6 +1072,7 @@ internal partial class CssBox
         // `stretch` size always fills it, and a percentage is one of it, regardless.
         bool heightFills = ItemFillsAreaHeight(item);
         bool isLaidOutHere = item.IsLaidOutInItsGridArea;
+        item.TrySizeCanvasItem(areaWidth, areaHeight);
 
         // Rows with sizes of their own did not ask for its height.
         if (isLaidOutHere && !heightFills && item._gridItemLayout!.ContentHeight == null)
@@ -1223,17 +1230,11 @@ internal partial class CssBox
         bool hasPercentageLimits = item.IsLaidOutInItsGridArea
             && (minWidth.Contains('%') || maxWidth.Contains('%') || minHeight.Contains('%') || maxHeight.Contains('%'));
 
-        item.Width = FormatGridPx(item.StatedWidth(item.UsesBorderBoxSizing
-            ? borderBoxWidth
-            : borderBoxWidth - item.ActualPaddingLeft - item.ActualPaddingRight
-              - item.ActualBorderLeftWidth - item.ActualBorderRightWidth));
+        item.StateBorderBoxWidth(borderBoxWidth);
 
         if (borderBoxHeight is { } height)
         {
-            item.Height = FormatGridPx(item.StatedHeight(item.UsesBorderBoxSizing
-                ? height
-                : height - item.ActualPaddingTop - item.ActualPaddingBottom
-                  - item.ActualBorderTopWidth - item.ActualBorderBottomWidth));
+            item.StateBorderBoxHeight(height);
         }
         else if (item.IsLaidOutInItsGridArea && item.Height.Contains('%'))
         {
@@ -1279,6 +1280,18 @@ internal partial class CssBox
         item.Size = new SizeF((float)borderBoxWidth, (float)(borderBoxHeight ?? item.Size.Height));
         item.RectanglesReset();
     }
+
+    /// <summary>States the <c>width</c> that makes this item's border box <paramref name="borderBoxWidth"/> wide.</summary>
+    private void StateBorderBoxWidth(double borderBoxWidth) =>
+        Width = FormatGridPx(StatedWidth(UsesBorderBoxSizing
+            ? borderBoxWidth
+            : borderBoxWidth - ActualPaddingLeft - ActualPaddingRight - ActualBorderLeftWidth - ActualBorderRightWidth));
+
+    /// <summary>States the <c>height</c> that makes this item's border box <paramref name="borderBoxHeight"/> tall.</summary>
+    private void StateBorderBoxHeight(double borderBoxHeight) =>
+        Height = FormatGridPx(StatedHeight(UsesBorderBoxSizing
+            ? borderBoxHeight
+            : borderBoxHeight - ActualPaddingTop - ActualPaddingBottom - ActualBorderTopWidth - ActualBorderBottomWidth));
 
     private static string FormatGridPx(double value) =>
         Math.Max(0, value).ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + "px";
