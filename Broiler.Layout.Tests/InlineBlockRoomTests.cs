@@ -50,4 +50,24 @@ public sealed class InlineBlockRoomTests
         Assert.Equal(left, box.Location.X, 1);
         Assert.Equal(100, box.Size.Width, 1);
     }
+
+    /// <summary>
+    /// A box fits where its margins, or those of the inline box it ends, bring it back over the edge of the line,
+    /// but not where what comes before it, with the space after that, is past the edge already.
+    /// </summary>
+    [Theory]
+    [InlineData("<b style='margin-right:-16px'>wwwwwwwwwwww<canvas id='x' width='20' height='5'/></b>", 96)]
+    [InlineData("<b style='margin-right:-15px'>wwwwwwwwwwww<canvas id='x' width='20' height='5'/></b>", 0)]
+    [InlineData("<b style='margin-right:-37px'>wwwwwwwwwwwww<canvas id='x' width='20' height='5'/></b>", 0)]
+    [InlineData("<b style='margin-right:-37px'>wwwwwwwwwwww <canvas id='x' width='20' height='5'/></b>", 0)]
+    [InlineData("wwwwwwwwwwww<canvas id='x' width='20' height='5' style='margin-left:-50px'/>", 46)]
+    [InlineData("wwwwwwwwwwwww<canvas id='x' width='20' height='5' style='margin-left:-50px'/>", -50)]
+    public void A_Box_Does_Not_Fit_Behind_What_Is_Past_The_Edge(string content, float left)
+    {
+        var page = new LayoutTestPage("100px");
+        page.Add(content);
+        page.Layout();
+
+        Assert.Equal(left, page["x"].Location.X, 1);
+    }
 }

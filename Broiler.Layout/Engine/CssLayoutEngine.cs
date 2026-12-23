@@ -2206,7 +2206,8 @@ internal static class CssLayoutEngine
 
         double lineRight = BandRightAt(blockbox, cury, lineHeight, limitRight);
 
-        if (edgeBeforeBox + totalExtent > lineRight + FitTolerance)
+        // Where what is on the line is past its edge already, negative margins do not bring the box back to it.
+        if (edgeBeforeBox + Math.Max(0, totalExtent) > lineRight + FitTolerance)
         {
             // An indent, or the margin of an inline box that begins the line, is no content to break
             // the line after: a box too wide for what is left of the line overflows it.
