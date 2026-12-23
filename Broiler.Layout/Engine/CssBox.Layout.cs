@@ -1577,6 +1577,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (!anyFloat)
             return;
 
+        // A box with no height, as a table with nothing displayed in it has none, is beside the floats
+        // that its top is beside.
+        boxHeight = Math.Max(boxHeight, 1);
+
         double containerLeft = ContainingBlock.Location.X + ContainingBlock.ActualPaddingLeft + ContainingBlock.ActualBorderLeftWidth;
         double containerRight = ContainingBlock.ClientLeft + ContainingBlock.AvailableWidth;
 
