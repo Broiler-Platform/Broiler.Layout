@@ -1,3 +1,4 @@
+using Broiler.CSS;
 using Broiler.Layout.Diagnostics;
 using Broiler.Layout.Engine;
 using static Broiler.Layout.Tests.LayoutTestPage;
@@ -111,6 +112,33 @@ public sealed class FlexItemPercentageTests
             $"<div style='{container}'><div id='item' style='width:200px;{item}'><div id='a' style='width:20px;min-height:50%'></div>"
             + "<div id='b' style='height:100px'></div></div></div>");
 
+    /// <summary>
+    /// In a multi-column item it counts only if the item gets another height than that of its content. The item is measured
+    /// without it: an image that gets wider by it overflows the item.
+    /// </summary>
+    [Theory]
+    [InlineData(Column + "height:60px", "column-count:1;flex-grow:1", 60, "0,0,200,60 0,0,200,0 0,0,200,60")]
+    [InlineData(Column + "height:60px", "column-count:1;flex-grow:1", 30, "0,0,200,60 0,0,200,30 0,30,200,30")]
+    [InlineData(Column + "height:100px", "column-width:150px", 60, "0,0,200,60 0,0,200,0 0,0,200,60")]
+    [InlineData(Column + "height:100px", "display:grid;column-count:1;row-gap:10%", 60, "0,0,200,60 0,0,200,0 0,6,200,60")]
+    [InlineData("display:flex;min-height:60px", "column-count:1;width:200px", 60, "0,0,200,60 0,0,200,0 0,0,200,60")]
+    [InlineData("display:flex;min-height:60px", "column-count:1;width:200px", 30, "0,0,200,60 0,0,200,30 0,30,200,30")]
+    [InlineData("display:flex;height:60px", "column-count:1;width:200px", 30, "0,0,200,60 0,0,200,30 0,30,200,30")]
+    public void In_A_Multi_Column_Item_It_Needs_Another_Height(string container, string item, int height, string expected) =>
+        AssertBoxes(expected,
+            $"<div style='{container}'><div id='item' style='{item}'><div id='a' style='height:50%'></div>"
+            + $"<div id='b' style='height:{height}px'></div></div></div>");
+
+    /// <inheritdoc cref="In_A_Multi_Column_Item_It_Needs_Another_Height"/>
+    [Theory]
+    [InlineData(Column + "height:100px", "flex-grow:1", "0,0,200,100 0,0,200,100")]
+    [InlineData(Column + "height:100px;align-items:flex-start", "", "0,0,20,10 0,0,20,10")]
+    [InlineData("display:flex;height:100px", "", "0,0,20,100 0,0,200,100")]
+    public void So_Does_An_Image_In_One(string container, string item, string expected) =>
+        AssertBoxes(expected,
+            $"<div style='{container}'><div id='item' style='column-count:1;{item}'>"
+            + "<img id='image' src='20x10' style='display:block;height:100%'></img></div></div>");
+
     /// <summary>So does an image on a line in the item, also in an inline box: it is half as tall as its natural 100px.</summary>
     [Theory]
     [InlineData("display:flex", "", "0,0,200,100 0,0,10,50")]
@@ -124,6 +152,18 @@ public sealed class FlexItemPercentageTests
         AssertBoxes(expected, $"<div style='{container}'><div id='item' style='width:200px'>"
             + (inline.Length > 0 ? $"<{inline}>{image}</{inline}>" : image) + "</div></div>");
     }
+
+    /// <summary>So does a block in an inline box, which has no height for it.</summary>
+    [Theory]
+    [InlineData("display:flex", "<div id='a' style='width:20px;min-height:50%'></div>", "0,0,200,100 0,0,20,50 0,50,200,100")]
+    [InlineData(Column + "height:300px", "<div id='a' style='width:20px;min-height:50%'></div>", "0,0,200,100 0,0,20,50 0,50,200,100")]
+    [InlineData(Column + "height:300px", "<b><div id='a' style='width:20px;min-height:50%'></div></b>", "0,0,200,100 0,0,20,50 0,50,200,100")]
+    [InlineData(Column + "height:300px;align-items:flex-start", "<img id='a' src='20x10' style='display:block;height:50%'></img>",
+        "0,0,110,110 0,0,110,55 0,55,110,100")]
+    public void So_Does_A_Block_In_An_Inline_Box(string container, string content, string expected) =>
+        AssertBoxes(expected,
+            $"<div style='{container}'><div id='item'{(container.Contains("flex-start") ? "" : " style='width:200px'")}><span>{content}</span>"
+            + "<div id='b' style='height:100px'></div></div></div>");
 
     /// <summary>
     /// What refers to the height of a column that is an item itself: its own items, their bases, and its gaps. So do the gaps
@@ -376,6 +416,14 @@ public sealed class FlexItemPercentageTests
     {
         var page = new LayoutTestPage("200px");
         MarkupBoxes.Add(page.Block, markup);
+
+        // Broiler.HTML makes blocks of the inline boxes around a block.
+        foreach (var inline in MarkupBoxes.InDocumentOrder(page.Block).Reverse().Where(box => box.Display == CssConstants.Inline))
+        {
+            if (inline.Boxes.Exists(box => box.Display == CssConstants.Block))
+                (inline.Display, inline.IsBlockifiedInlineSplit) = (CssConstants.Block, true);
+        }
+
         var boxes = MarkupBoxes.InDocumentOrder(page.Block).Where(box => box.HtmlTag?.TryGetAttribute("id", null) is not null).ToArray();
 
         for (int layout = 1; layout <= 2; layout++)

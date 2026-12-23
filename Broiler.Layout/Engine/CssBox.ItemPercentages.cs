@@ -31,10 +31,10 @@ internal partial class CssBox
         None = 0,
 
         /// <summary>
-        /// A <c>stretch</c> size. It counts where the item gets another height than that of its content, but browsers do
-        /// not lay the item out again for it alone.
+        /// A <c>stretch</c> size, or a percentage in a multi-column item. It counts where the item gets another height than
+        /// that of its content, but browsers do not lay the item out again for it alone.
         /// </summary>
-        Stretch = 1,
+        AtAnotherHeight = 1,
 
         /// <summary>A percentage.</summary>
         Percentage = 2,
@@ -64,6 +64,9 @@ internal partial class CssBox
 
             if (child.Display is "flex" or "inline-flex" or "grid" or "inline-grid" && IsPercentage(child.RowGap))
                 child._refersToItsHeight |= HeightReferences.Percentage;
+
+            if (child.IsMultiColumnItem && child._refersToItsHeight != HeightReferences.None)
+                child._refersToItsHeight = HeightReferences.AtAnotherHeight;
         }
     }
 
@@ -106,8 +109,7 @@ internal partial class CssBox
         if (Position == CssConstants.Relative && (IsPercentage(Top) || IsPercentage(Bottom)))
             found |= HeightReferences.Percentage;
 
-        // An inline box and an anonymous one have no height for what is in them to refer to.
-        if (Display == CssConstants.Inline || HtmlTag is null)
+        if (HasNoHeightForPercentages)
             found |= FindReferencesToTheHeightAround(this);
 
         return found;
@@ -115,9 +117,21 @@ internal partial class CssBox
         // A `stretch` size is laid out as a percentage (StretchSize).
         static HeightReferences Of(string size, string specified) =>
             !IsPercentage(size) ? HeightReferences.None
-            : IsStretch(specified) ? HeightReferences.Stretch
+            : IsStretch(specified) ? HeightReferences.AtAnotherHeight
             : HeightReferences.Percentage;
     }
+
+    /// <summary>Whether <c>column-count</c> or <c>column-width</c> cuts this flex item into columns, which they do to blocks.</summary>
+    private bool IsMultiColumnItem =>
+        IsMultiColumn && !IsFlexContainer()
+        && Display is not ("grid" or "inline-grid" or CssConstants.Table or CssConstants.InlineTable);
+
+    /// <summary>
+    /// Whether what is in this box refers to the height around the box: in an inline box, also one that is a block here
+    /// for the blocks in it, and in an anonymous one.
+    /// </summary>
+    private bool HasNoHeightForPercentages =>
+        Display == CssConstants.Inline || HtmlTag is null || IsBlockifiedInlineSplit;
 
     /// <summary>Whether the height of <paramref name="box"/>, or a limit of it, is a percentage.</summary>
     private static bool HasAPercentageForItsHeight(CssBox box) =>
@@ -130,12 +144,13 @@ internal partial class CssBox
     private static bool HoldsWidthsFromTheHeightAround(CssBox parent) =>
         parent.Boxes.Exists(child => child.Display != CssConstants.None
             && (HasAspectRatio(child) && IsAutoSize(child.Width) && HasAPercentageForItsHeight(child)
-                || (child.Display == CssConstants.Inline || child.HtmlTag is null) && HoldsWidthsFromTheHeightAround(child)));
+                || child.HasNoHeightForPercentages && HoldsWidthsFromTheHeightAround(child)));
 
     /// <summary>
     /// The height of this flex item's content box where that is definite before the item is laid out, though it is
     /// <c>auto</c>: where a row with one line and a definite height of its own stretches the item (CSS Flexbox §9.8). Not
-    /// that of a grid or a table, in which percentages refer to the grid areas and the cells.
+    /// that of a grid or a table, in which percentages refer to the grid areas and the cells, nor that of a multi-column
+    /// item, which browsers measure without it.
     /// </summary>
     /// <remarks>
     /// The items of the row are measured with it, too. In a row with <c>height: 60px</c>, an item around a 200x100 image
@@ -146,7 +161,7 @@ internal partial class CssBox
         contentHeight = 0;
 
         if (!IsAutoSize(Height) || Display is "grid" or "inline-grid" or CssConstants.Table or CssConstants.InlineTable
-            || !IsFlexItem() || ParentBox is not { } row
+            || IsMultiColumnItem || !IsFlexItem() || ParentBox is not { } row
             || !row.IsRowFlexContainer() || row.FlexWrap is "wrap" or "wrap-reverse"
             || IsVerticalWritingMode(WritingMode) || IsVerticalWritingMode(row.WritingMode)
             || !row.StretchesAcrossRow(this) || !row.TryGetHeightOfItsLine(out double lineHeight))
