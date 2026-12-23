@@ -1927,6 +1927,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     internal static bool IsPercentageWidth(string? width) => width is not null && width.Contains('%');
 
     /// <summary>
+    /// Whether this box scrolls down to what is too tall for it: whether its <c>overflow</c>, or the second value of it
+    /// where it has two, is <c>auto</c> or <c>scroll</c>.
+    /// </summary>
+    private bool ScrollsDown => Overflow is not null
+        && (Overflow.EndsWith(CssConstants.Auto, StringComparison.OrdinalIgnoreCase)
+            || Overflow.EndsWith(CssConstants.Scroll, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
     /// Computes the shrink-to-fit content width of this box: the maximum
     /// right edge of all child boxes (relative to this box) plus padding
     /// and border.  Used for abspos self-alignment where the box size is

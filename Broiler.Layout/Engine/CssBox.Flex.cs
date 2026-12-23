@@ -1785,7 +1785,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>
     /// <see cref="ClampFlexColumnItemBorderBoxHeight"/> over an <em>outer</em> height, since that
     /// is the currency §9.7 distributes free space in. That leaves the content no less than nothing, and
-    /// a table no less than its rows take (CSS2.1 §17.5.3), or the <c>max-height</c> it is laid out within.
+    /// a table no less than its rows take (CSS2.1 §17.5.3).
     /// </summary>
     private static double ClampFlexColumnItemOuterHeight(
         ILayoutEnvironment g, CssBox child, double outerHeight, double? percentageBase,
@@ -1799,7 +1799,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (child.Display is CssConstants.Table or CssConstants.InlineTable)
         {
             contentHeight ??= MeasureFlexColumnItemContentBorderBoxHeight(g, child);
-            least += child.ClampToContentHeightBounds(Math.Max(0, contentHeight.Value - least));
+            least = Math.Max(least, contentHeight.Value);
         }
 
         return Math.Max(least, borderBoxHeight) + marginHeight;
@@ -1821,8 +1821,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         double marginHeight = child.ActualMarginTop + child.ActualMarginBottom;
 
+        // The captions of a table are not in its height, but in that of the item. Those of vertical text are beside it.
         if (TryGetFlexBasisHeight(child, percentageBase, out double borderBoxHeight))
-            return Math.Max(child.ToBorderBoxHeight(0), borderBoxHeight) + marginHeight;
+        {
+            return Math.Max(child.ToBorderBoxHeight(0), borderBoxHeight)
+                + (child.IsLaidOutOnItsSide ? 0 : child.CaptionsHeight) + marginHeight;
+        }
 
         // Its longest line's: what is measured is how short its lines can be.
         if (child._lineLengths is { } lengths)
@@ -3692,6 +3696,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </para>
     /// </remarks>
     private bool? _flexedHeightIsDefinite;
+
+    /// <summary>
+    /// Whether a column is laying this item out at the height it has flexed it to. That is the height of all of it: of a
+    /// table, the captions are in it, which are not in the table's own <c>height</c>. Those of vertical text are beside it.
+    /// </summary>
+    internal bool HasFlexedHeight => _flexedHeightIsDefinite is not null && !IsLaidOutOnItsSide;
 
     /// <summary>
     /// The height of this box's border box in its last layout before its <c>min-height</c> and

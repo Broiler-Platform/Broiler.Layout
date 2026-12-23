@@ -2193,7 +2193,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             && Top != null && Top != CssConstants.Auto
             && Bottom != null && Bottom != CssConstants.Auto
             && (Height == CssConstants.Auto || string.IsNullOrEmpty(Height))
-            && !AlignsBetweenBlockInsets())
+            && !AlignsBetweenBlockInsets() && !IsTable)
         {
             // CSS2.1 §10.6.4: For absolutely positioned, non-replaced
             // elements when height is auto and both top and bottom are
@@ -2207,6 +2207,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // children's bottom edges, which says nothing of its lines: "x" with `top: 0;
             // bottom: 0; align-self: center` stayed 100px tall at the top of a 100px containing
             // block, where browsers make it 20px tall, 40px down.
+            //
+            // Nor does a table fill them in browsers. It is as tall as its rows.
             double cbHeight;
 
             if (Position == CssConstants.Fixed && LayoutEnvironment != null)
