@@ -234,51 +234,6 @@ internal static class CssBoxHelper
         return sum;
     }
 
-    /// <summary>
-    /// How far down what is in <paramref name="startBox"/> reaches, without the relative offsets in it: like the
-    /// height of a table cell, the alignment of what is in it goes by where layout placed that
-    /// (<see cref="CssBoxProperties.PlacedAt"/>).
-    /// </summary>
-    internal static double GetMaximumBottom(CssBox startBox, double currentMaxBottom)
-    {
-        // One of its own has moved the box and all that is in it.
-        double moved = startBox.Location.Y - startBox.PlacedAt.Y;
-        return GetMaximumPlacedBottom(startBox, currentMaxBottom - moved, moved) + moved;
-    }
-
-    /// <summary>
-    /// How far down what is in <paramref name="startBox"/> reaches where layout placed it.
-    /// <paramref name="moved"/> is how far down relative offsets have moved the box since, and its words with it.
-    /// </summary>
-    private static double GetMaximumPlacedBottom(CssBox startBox, double currentMaxBottom, double moved)
-    {
-        // CSS2.1 §10.6.1: an inline, non-replaced box's bottom padding and border are not part of
-        // its line, so what a table cell centres ends at its words, not at its rectangles.
-        if (startBox.IsInlineNonReplaced)
-        {
-            foreach (var word in startBox.Words)
-                currentMaxBottom = Math.Max(currentMaxBottom, word.Bottom - moved);
-        }
-        else
-        {
-            foreach (var line in startBox.Rectangles.Keys)
-                currentMaxBottom = Math.Max(currentMaxBottom, startBox.Rectangles[line].Bottom - moved);
-        }
-
-        foreach (var b in startBox.Boxes)
-        {
-            // A box moves with the one it is in, and by an offset of its own. Only one that has an offset is asked
-            // how far: line layout gives text no place of its own to tell by. The box of a table row does not move at
-            // all (see CssBox.RowBounds), and layout gives rows no offset.
-            double movedChild = b.Position == CssConstants.Relative && b.RowBounds == null ? b.Location.Y - b.PlacedAt.Y : moved;
-
-            currentMaxBottom = Math.Max(currentMaxBottom, b.OuterBottom);
-            currentMaxBottom = Math.Max(currentMaxBottom, GetMaximumPlacedBottom(b, currentMaxBottom, movedChild));
-        }
-
-        return currentMaxBottom;
-    }
-
     /// <summary>An atomic inline-level box (inline-block / inline-table /
     /// inline-flex / inline-grid): inline-level, so it shares a line with siblings
     /// for max-content sizing rather than starting a new one.</summary>
@@ -793,9 +748,10 @@ internal static class CssBoxHelper
             // element below the float's full margin box.
             // CSS2.1 §10.5: Percentage heights resolve to auto when the
             // containing block's height is not explicitly specified —
-            // use OuterBottom (layout-computed) in that case.
+            // use OuterBottom (layout-computed) in that case, and for a
+            // table, whose rows may need more than its height.
             double bottom;
-            bool hasExplicitHeight = box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height);
+            bool hasExplicitHeight = box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height) && !box.IsTable;
 
             if (hasExplicitHeight && !box.HeightPercentageResolvesToAuto())
                 bottom = box.PlacedAt.Y + box.ActualHeight

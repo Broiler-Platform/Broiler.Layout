@@ -358,7 +358,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double containingContentWidth = width;
 
         double? principalLineLength = Position is CssConstants.Absolute or CssConstants.Fixed ? null : PrincipalLineLength();
-        width = principalLineLength ?? width;
+        double? lineLengthInItsCell = Position is CssConstants.Absolute or CssConstants.Fixed ? null : LineLengthInItsCell();
+        width = principalLineLength ?? lineLengthInItsCell ?? width;
 
         // The containing block's width stays the basis of a percentage max-/min-width (CSS2.1 §10.4)
         // whatever `width` below resolves to. It used to be that resolved width: `width: 500px;
@@ -583,7 +584,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             double ownPadBorder = ActualBorderLeftWidth + ActualBorderRightWidth
                                 + ActualPaddingLeft + ActualPaddingRight;
             double preferred = ComputeShrinkToFitWidth();
-            double available = Math.Max(0, basisWidth - ActualMarginLeft - ActualMarginRight - ownPadBorder);
+            double available = Math.Max(0, (lineLengthInItsCell is null ? basisWidth : RoomForVerticalLines())
+                - ActualMarginLeft - ActualMarginRight - ownPadBorder);
 
             GetMinMaxWidth(out double prefMin, out _);
 
@@ -645,7 +647,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             && IsVerticalWritingMode(WritingMode)
             && (ParentBox == null || !IsVerticalWritingMode(ParentBox.WritingMode))
             && principalLineLength is null
-            && ContainingBlock is { ParentBox: not null, HasAutoHeight: true })
+            && (lineLengthInItsCell is not null || ContainingBlock is { ParentBox: not null, HasAutoHeight: true }))
         {
             // CSS Writing Modes 4 §7.3 (auto-sizing in orthogonal flows):
             // a box establishing an orthogonal flow — here a vertical
@@ -667,10 +669,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             double preferred = ComputeShrinkToFitWidth();
 
+            double edges = ActualBorderLeftWidth + ActualBorderRightWidth
+                         + ActualPaddingLeft + ActualPaddingRight;
+
             // Indefinite orthogonal available inline size falls back to the
             // initial containing block (viewport) block size — here the
-            // viewport height, the vertical inline axis's extent.
-            double available = LayoutEnvironment?.ViewportSize.Height ?? width;
+            // viewport height, the vertical inline axis's extent. A cell leaves
+            // the lines its height, less the margins above and below.
+            double available = lineLengthInItsCell is not null
+                ? RoomForVerticalLines() - ActualMarginTop - ActualMarginBottom - edges
+                : LayoutEnvironment?.ViewportSize.Height ?? width;
 
             GetMinMaxWidth(out double prefMin, out _);
 
@@ -680,12 +688,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (double.IsNaN(preferred))
                 preferred = 0;
 
-            double stfWidth = Math.Min(Math.Max(prefMin, available), preferred);
+            double stfWidth = Math.Min(Math.Max(prefMin - edges, available), preferred);
 
             // Border/padding added for the border-box width Size.Width holds
             // (shrink-to-fit yields a content width).
-            stfWidth += ActualBorderLeftWidth + ActualBorderRightWidth
-                      + ActualPaddingLeft + ActualPaddingRight;
+            stfWidth += edges;
 
             // This is its height on the page, which min-height and max-height hold. Its width there comes of its
             // lines, and its side margins are solved again for that once it is turned (see
@@ -2054,12 +2061,17 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // padding and border are additive (CSS2.1 §10.6.3). An intrinsic-sizing
         // height keyword (min-/max-/fit-content) is not a length — the content
         // height already in ActualBottom is its used value, so leave it be.
-        if (Height != CssConstants.Auto && !string.IsNullOrEmpty(Height) && !IsIntrinsicSizingHeightKeyword(Height))
+        // Nor does a height make a cell as tall as itself: its table makes it
+        // as tall as its row, and asks how tall its content is for that.
+        if (Height != CssConstants.Auto && !string.IsNullOrEmpty(Height) && !IsIntrinsicSizingHeightKeyword(Height)
+            && !IsLaidOutByItsTable)
         {
             // CSS2.1 §10.5: If height is a percentage and the containing
             // block's height is not explicitly specified (auto), the
             // percentage resolves to auto and this constraint is skipped.
-            if (!HeightPercentageResolvesToAuto())
+            // CSS2.1 §17.5.3: A table is as tall as its rows, which are as
+            // tall as its height by now, or more (CssLayoutEngineTable).
+            if (!IsTable && !HeightPercentageResolvesToAuto())
             {
                 // CSS2.1 §10.5: Percentage heights resolve against the
                 // containing block's height, not the element's own size.
@@ -2089,6 +2101,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // height (e.g. height:0) can override the height computed
                 // by CreateLineBoxes (e.g. from line-height).
                 ActualBottom = Location.Y + borderBoxHeight;
+            }
+            else if (OnlyTakesTheRoomInItsRow)
+            {
+                ActualBottom = Location.Y + ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
             }
         }
         else if ((Position == CssConstants.Absolute || Position == CssConstants.Fixed)
@@ -2227,7 +2243,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // css-sizing/block-image-percentage-max-height-inside-inline).
         HeightBeforeItsLimits = HeightBeforeItsRowsFlexed ?? ActualBottom - Location.Y;
 
-        var bounds = ResolveBlockSizeBounds();
+        // Those of a table hold its height (see LeastTableHeight), and not the rows, which may need more.
+        var bounds = IsTable ? ReplacedBoxSizing.Bounds.Unconstrained : ResolveBlockSizeBounds();
         if (bounds.IsUnconstrained)
             return;
 
@@ -2254,8 +2271,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // content overflow from child floats (CSS2.1 §10.6.1).
         // CSS2.1 §10.5: Percentage heights resolve to auto when
         // the containing block's height is not explicitly specified.
+        // A table is as tall as its rows need, floated or not.
         if (Float != CssConstants.None && Height != CssConstants.Auto && !string.IsNullOrEmpty(Height)
-            && !IsIntrinsicSizingHeightKeyword(Height))
+            && !IsIntrinsicSizingHeightKeyword(Height) && !IsTable)
         {
             if (!HeightPercentageResolvesToAuto())
             {
@@ -2887,11 +2905,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // So does a flex container across its lines (CSS Flexbox §8.4), and a single-line one
             // has nothing for it to move: its line is as tall as the container.
             && Display != "flex"
-            && (IsBlock || Display == CssConstants.ListItem || Display == CssConstants.InlineBlock
-                || Display == CssConstants.TableCell)
+            // And a table aligns what is in its cells, once they have their heights (AlignContentInItsRow).
+            && (IsBlock || Display == CssConstants.ListItem || Display == CssConstants.InlineBlock)
             && Boxes.Count > 0
-            && (Height != CssConstants.Auto && !string.IsNullOrEmpty(Height)
-                || Display == CssConstants.TableCell))
+            && Height != CssConstants.Auto && !string.IsNullOrEmpty(Height))
         {
             double borderBoxHeight = ActualBottom - Location.Y;
             double containerContentHeight = borderBoxHeight
