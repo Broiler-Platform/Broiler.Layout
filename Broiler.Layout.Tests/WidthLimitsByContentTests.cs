@@ -228,11 +228,12 @@ public sealed class WidthLimitsByContentTests
 
     /// <summary>
     /// A flex row that is measured counts <c>min-width: fit-content</c> as <c>min-content</c>, 60px, where the item has a
-    /// length for its width, as Chromium does. That leaves this one the 70px it is given.
+    /// length for its width and cannot grow, as Chromium does. That leaves this one the 70px it is given.
     /// </summary>
     [Theory]
     [InlineData("width:50px;min-width:fit-content", 70)]
     [InlineData("width:10px;min-width:fit-content", 60)]
+    [InlineData("width:30px;flex-grow:1;min-width:fit-content", 164)]
     [InlineData("width:50px;min-width:max-content", 164)]
     [InlineData("width:300px;max-width:fit-content", 164)]
     public void So_Does_A_Flex_Row(string item, double width)
@@ -302,6 +303,19 @@ public sealed class WidthLimitsByContentTests
     }
 
     /// <summary>
+    /// The width of an item with vertical text in a flex row without is not held to the length of its lines, 144px here, as in
+    /// browsers. They stand side by side in it.
+    /// </summary>
+    [Theory]
+    [InlineData("width:50px;min-width:max-content")]
+    [InlineData("width:50px;min-width:fit-content")]
+    public void They_Do_Not_Hold_Its_Width_In_A_Flex_Row(string style)
+    {
+        foreach (string row in (string[])["display:flex", "display:inline-flex", "display:flex;float:left"])
+            Assert.Equal((row, "50x400"), (row, SizeOf(Lay($"height:400px;{row}", $"padding:0;writing-mode:vertical-rl;{style}"))));
+    }
+
+    /// <summary>
     /// The <c>width</c> of an inline-block, and that of the item of a column, which is laid out as one first, was read as
     /// a length, too.
     /// </summary>
@@ -332,7 +346,7 @@ public sealed class WidthLimitsByContentTests
     /// <summary>
     /// An image is as wide by its content as it is without a <c>width</c>: 40px, its natural width, or as wide as its
     /// ratio makes it by its height or the limits of that. Its box had the width it was given, or, centred, none at all.
-    /// The same goes for a canvas. A ratio it declares is that of the box that <c>box-sizing</c> names.
+    /// The same goes for a canvas. A ratio it declares is that of the box that <c>box-sizing</c> names, and a minimum wins.
     /// </summary>
     [Theory]
     [InlineData("width:300px;max-width:max-content", "40x20")]
@@ -344,6 +358,8 @@ public sealed class WidthLimitsByContentTests
     [InlineData("width:300px;max-width:max-content;padding:0 10px", "60x20")]
     [InlineData("width:300px;max-width:max-content;padding:0 10px;box-sizing:border-box", "60x20")]
     [InlineData("max-width:10px;min-width:min-content", "40x20")]
+    [InlineData("width:300px;min-width:90px;max-width:max-content", "90x45")]
+    [InlineData("width:100%;min-width:50%;max-width:max-content", "250x125")]
     [InlineData("width:10px;height:80px;aspect-ratio:3;min-width:max-content;padding:4px 10px", "260x88")]
     [InlineData("width:10px;height:80px;aspect-ratio:3;min-width:max-content;padding:4px 10px;box-sizing:border-box", "240x80")]
     [InlineData("width:300px;aspect-ratio:3;max-width:max-content;padding:4px 10px;box-sizing:border-box", "60x20")]
@@ -390,6 +406,31 @@ public sealed class WidthLimitsByContentTests
         page.Layout();
 
         Assert.Equal(width, Width(canvas));
+    }
+
+    /// <summary>
+    /// A frame, a video or an object has no natural size here. Its host gives it the 300px by 150px that browsers do, as its
+    /// <c>width</c> and <c>height</c>, and it keeps them, as in browsers. It was 0px wide, and so was a float around it.
+    /// </summary>
+    [Theory]
+    [InlineData("max-width:max-content")]
+    [InlineData("max-width:min-content")]
+    [InlineData("max-width:fit-content")]
+    [InlineData("min-width:max-content")]
+    public void A_Frame_Keeps_Its_Width(string limit)
+    {
+        foreach (string name in (string[])["iframe", "video", "object"])
+        {
+            foreach (string place in (string[])["display:block", "display:inline-block", "display:block;float:left"])
+            {
+                var page = new LayoutTestPage("500px");
+                var around = MarkupBoxes.Add(page.Block,
+                    $"<div style='float:left'><{name} style='{place};width:300px;height:150px;{limit}'></{name}></div>");
+                page.Layout();
+
+                Assert.Equal((name, place, 300, 300), (name, place, Width(around), Width(InnermostElement(around))));
+            }
+        }
     }
 
     /// <summary>

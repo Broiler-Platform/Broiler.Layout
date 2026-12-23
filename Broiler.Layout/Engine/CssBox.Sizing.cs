@@ -202,6 +202,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>Whether <paramref name="size"/> goes by the content, as <c>max-content</c> does.</summary>
     internal static bool IsSizeByContent(string? size) => ContentSizeOf(size) is not null;
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Not for a frame, a video or another replaced box without a natural size here. The host gives it the 300px by 150px that
+    /// browsers do, as its <c>width</c> and <c>height</c>, and held to an empty box, it was 0px wide. An image has one once it
+    /// is loaded, and its limits are read before that, for the block that the box fix-up puts around it.
+    /// </remarks>
+    protected override bool HasContentWidth() =>
+        !IsReplaced || IsImage || IsFormControl || AppliesSizeContainment || TryGetNaturalReplacedSize(out _);
+
     /// <summary>
     /// The border-box width that <paramref name="size"/>, the <c>width</c>, <c>min-width</c> or <c>max-width</c> of this
     /// box, comes to where it goes by the content, as <c>max-content</c> does; <see langword="false"/> for any other size.
@@ -646,6 +655,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         var bounds = ToContentBoxBounds(ResolveInlineSizeBounds(limitBasis), ToBorderBoxWidth(0));
 
+        // An image that fills the block around it still has the limits that hold that block. They do not hold it once more:
+        // with `min-width: 50%; max-width: max-content`, the block is as wide as the minimum, and the image, too.
+        if (FillsItsWrapper)
+            return bounds;
+
         if (IsSizeByContent(MinWidth))
             bounds = bounds with { Min = ReplacedWidthByContent(naturalWidth, ratio, edgesInRatio) };
 
@@ -947,8 +961,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             maxContent = Math.Max(max, _maxContentWidth);
 
         // In a flex row, `min-width: fit-content` beside a length for the width is `min-content` in both, as browsers
-        // have it.
-        if (minSize == ContentSize.Fit && hasLength && ParentBox?.IsRowFlexContainer() == true)
+        // have it, unless the item can grow.
+        if (minSize == ContentSize.Fit && hasLength && ParentBox?.IsRowFlexContainer() == true && ParseFlexFactor(FlexGrow, 0) == 0)
             minSize = ContentSize.Min;
 
         double most = IsSizeConstraintLength(maxWidth) && !maxWidth.Contains('%')
