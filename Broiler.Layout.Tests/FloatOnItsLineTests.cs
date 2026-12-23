@@ -114,6 +114,19 @@ public sealed class FloatOnItsLineTests
     }
 
     /// <summary>
+    /// Nor is the bottom of the line that of a block with a height of its own: the float is 20px down one 100px
+    /// high, below the line, as in Chromium. It was 100px down, below the block.
+    /// </summary>
+    [Fact]
+    public void A_Float_After_The_Last_Line_Is_Below_It_In_A_Block_With_A_Height()
+    {
+        var t = Build(b => { b.Height = "100px"; Text(b, "aaaa bbbb cccc dddd"); Float(b, "right"); });
+        Layout(t);
+
+        AssertAt(t, t.Floats[0], 130, 20);
+    }
+
+    /// <summary>
     /// A float inside a <c>&lt;span&gt;</c>, after its word on the first line, is laid out: 20 × 30px
     /// at the top of the block, with the line's words right of it. It was left 0 × 0.
     /// </summary>
