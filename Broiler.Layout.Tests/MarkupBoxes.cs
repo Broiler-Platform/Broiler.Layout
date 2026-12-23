@@ -1,3 +1,5 @@
+using System.Drawing;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Broiler.CSS;
@@ -12,10 +14,11 @@ namespace Broiler.Layout.Tests;
 /// <remarks>
 /// They are what Broiler.HTML makes of it (its LayoutTreeBuilder), as far as these tests need: a <c>div</c> is a block and
 /// any other element an inline box, but for its <c>style</c>, in longhands; an <c>img</c> is an image if it has a
-/// <c>src</c>, which is not loaded unless it names a size, as <c>40x80</c>; a <c>br</c> is a block, too; white space beside a
-/// block or a float is dropped; and a run of inline-level boxes beside a block is in an anonymous block, though not in an
-/// inline-block. It does not take apart an inline box that holds a block or a <c>br</c>. The markup is XML, but a
-/// <c>&lt;br&gt;</c> and a <c>&lt;wbr&gt;</c> need no end.
+/// <c>src</c>, which is not loaded unless it names a size, as <c>40x80</c>; a <c>canvas</c> has the size its <c>width</c> and
+/// <c>height</c> name; a <c>br</c> is a block, too; white space beside a block or a float is dropped; and a run of
+/// inline-level boxes beside a block is in an anonymous block, though not in an inline-block. It does not take apart an
+/// inline box that holds a block or a <c>br</c>. The markup is XML, but a <c>&lt;br&gt;</c> and a <c>&lt;wbr&gt;</c> need no
+/// end.
 /// </remarks>
 internal static class MarkupBoxes
 {
@@ -59,6 +62,13 @@ internal static class MarkupBoxes
                 box.InheritStyle();
                 box.Display = tag.Name is "div" or "br" ? CssConstants.Block : CssConstants.Inline;
                 box.WordSpacing = parent.WordSpacing;
+
+                if (tag.Name == "canvas")
+                {
+                    float Size(string name) => float.Parse(attributes[name], CultureInfo.InvariantCulture);
+                    (box.Display, box.IntrinsicReplacedSize) = (CssConstants.InlineBlock, new SizeF(Size("width"), Size("height")));
+                }
+
                 LayoutTestPage.Style(box, child.Attribute("style")?.Value ?? "");
 
                 if (box.Float != CssConstants.None && box.Display is CssConstants.Inline or CssConstants.InlineBlock)

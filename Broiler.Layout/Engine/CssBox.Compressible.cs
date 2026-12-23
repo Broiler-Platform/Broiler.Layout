@@ -46,41 +46,14 @@ internal partial class CssBox
         }
 
         min = IsCompressible ? LeastContentWidth() : max;
-
-        if (_compressesImages)
-            max = min;
-
         return true;
     }
 
     /// <summary>
     /// The least width this box asks for where its <c>width</c> makes it <paramref name="borderBoxWidth"/> wide.
     /// </summary>
-    internal double LeastWidth(double borderBoxWidth) =>
+    internal double LeastBorderBoxWidth(double borderBoxWidth) =>
         IsCompressible ? ResolveSpecifiedWidthToBorderBox(ResolveInlineSizeBounds(double.NaN).Min) : borderBoxWidth;
-
-    /// <summary>
-    /// The width of the widest line of this box where nothing wraps, but with the compressible images on it as narrow as they
-    /// can be. That is the least a line that does not wrap needs.
-    /// </summary>
-    private double WidthWithImagesCompressed()
-    {
-        bool before = _compressesImages;
-        _compressesImages = true;
-
-        try
-        {
-            GetMinMaxWidth(out _, out double width);
-            return width;
-        }
-        finally
-        {
-            _compressesImages = before;
-        }
-    }
-
-    // Whether the measurement in progress on this thread is one of WidthWithImagesCompressed.
-    [ThreadStatic] private static bool _compressesImages;
 
     /// <summary>
     /// Whether this is an image, the anonymous block around a block-level one, or a <c>&lt;canvas&gt;</c>, that a percentage

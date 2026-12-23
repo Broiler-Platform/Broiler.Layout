@@ -451,19 +451,29 @@ public sealed class CompressibleImageTests
     }
 
     /// <summary>
-    /// A table has no width yet when what is in it is laid out. An image that is positioned against it and has a percentage for its
-    /// <c>max-width</c> alone is as wide as it is there, and not 0px wide.
+    /// A table gets its size after what is in it is laid out. An image that is positioned against it, or against a row or a cell of it,
+    /// takes its percentage of the width it has all the same, here 80px.
     /// </summary>
-    [Fact]
-    public void Control_A_Limit_Of_A_Table_Without_A_Width_Yet_Is_None()
+    [Theory]
+    [InlineData("max-width:100%", "60,40")]
+    [InlineData("max-width:50%", "40,26.7")]
+    [InlineData("width:100%", "80,53.3")]
+    [InlineData("width:50%", "40,26.7")]
+    [InlineData("width:calc(100% - 20px)", "60,40")]
+    public void A_Positioned_Image_Goes_By_The_Table_It_Is_In(string style, string expected)
     {
-        var page = new LayoutTestPage("200px");
-        var cell = Nested(page.Block, "display:table;position:relative", "display:table-row", "display:table-cell");
-        Styled(cell, "width:80px;height:10px");
-        var image = Picture(cell, "img", "60x40", "position:absolute;left:0;top:0;max-width:100%");
-        Lay(page);
+        for (int i = 0; i < 3; i++)
+        {
+            var page = new LayoutTestPage("200px");
+            string[] table = ["display:table", "display:table-row", "display:table-cell"];
+            table[i] += ";position:relative";
+            var cell = Nested(page.Block, table);
+            Styled(cell, "width:80px;height:10px");
+            var image = Picture(cell, "img", "60x40", "position:absolute;left:0;top:0;" + style);
+            Lay(page);
 
-        Assert.Equal("60,40", SizeOf(image));
+            Assert.Equal((table[i], expected), (table[i], SizeOf(image)));
+        }
     }
 
     /// <summary>

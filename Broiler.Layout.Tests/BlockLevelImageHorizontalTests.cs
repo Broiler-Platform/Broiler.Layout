@@ -292,7 +292,8 @@ public sealed class BlockLevelImageHorizontalTests
     /// <summary>
     /// With a percentage for its <c>max-width</c>, such an image does not make the box around it wider than that has room for:
     /// beside 100px in a row or a table, a 600px image is 300px wide, and with 10px of padding it sticks out of its 300px by
-    /// that, as in browsers. Without the limit, it is 600px wide, and so is the box.
+    /// that, as in browsers. Without the limit, it is 600px wide, and so is the box. The last two are controls: one with a
+    /// length for its width is as wide as that.
     /// </summary>
     [Theory]
     [InlineData("display:flex", "flex-grow:1;flex-basis:0px", "width:100px;flex-shrink:0", "width:fit-content;max-width:100%", 300, 300)]
@@ -301,6 +302,9 @@ public sealed class BlockLevelImageHorizontalTests
     [InlineData("display:grid;grid-template-columns:1fr 1fr", "", "", "width:fit-content;max-width:100%", 200, 200)]
     [InlineData("display:table;width:400px > display:table-row", "display:table-cell", "display:table-cell;width:100px", "width:fit-content;max-width:100%", 300, 300)]
     [InlineData("", "display:inline-block", "display:none", "width:max-content;max-width:100%;padding:10px", 400, 420)]
+    [InlineData("", "display:inline-block", "display:none", "width:min-content;max-width:100%", 400, 400)]
+    [InlineData("", "display:inline-block", "display:none", "width:200px;max-width:100%", 200, 200)]
+    [InlineData("", "float:left", "display:none", "width:200px;max-width:100%;padding:10px", 220, 220)]
     public void A_Wide_Image_With_A_Content_Based_Width_Gives_Way_To_Its_Container(
         string containers, string style, string beside, string image, double boxWidth, double width)
     {

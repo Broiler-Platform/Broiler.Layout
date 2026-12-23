@@ -146,6 +146,48 @@ public sealed class NestedGridLayoutCountTests
         Assert.True(twentyFour <= 5 * twelve, $"{twelve} at 12 levels, {twentyFour} at 24");
     }
 
+    /// <summary>Nor do tables, which measure the ones in their cells for the widths of their columns.</summary>
+    [Theory]
+    [InlineData("display:table", "display:table-row", "display:table-cell")]
+    [InlineData("display:table;border-collapse:collapse", "display:table-row", "display:table-cell;border:1px solid")]
+    [InlineData("display:table;width:100%", "display:table-row", "display:table-cell;width:10%;white-space:nowrap")]
+    [InlineData("display:table;table-layout:fixed;width:100%", "display:table-row", "display:table-cell")]
+    [InlineData("float:left", "display:table", "display:table-row", "display:table-cell")]
+    [InlineData("display:flex", "display:table;width:max-content", "display:table-row", "display:table-cell")]
+    public void Nor_Do_Nested_Tables(params string[] level)
+    {
+        var six = Count(6, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
+        var twelve = Count(12, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
+
+        Assert.True(twelve <= 8 * six, $"{six} at 6 levels, {twelve} at 12");
+    }
+
+    /// <summary>
+    /// Nor do widths and limits that go by the content, in grids or not. The content of a box with both is measured for
+    /// one and once more for the other, and 24 levels of the fourth would have taken 25 seconds.
+    /// </summary>
+    [Theory]
+    [InlineData("max-width:max-content")]
+    [InlineData("width:300px;min-width:min-content;max-width:max-content")]
+    [InlineData("float:left;max-width:fit-content")]
+    [InlineData("width:min-content;min-width:max-content")]
+    [InlineData("display:inline-block;width:min-content;min-width:fit-content")]
+    [InlineData("display:flex;width:min-content;min-width:max-content")]
+    [InlineData("display:flex;flex-direction:column;max-width:max-content")]
+    [InlineData("display:grid;width:min-content;min-width:max-content")]
+    [InlineData("width:max-content")]
+    [InlineData("float:left;width:max-content;max-width:min-content")]
+    [InlineData("display:flex;width:max-content")]
+    [InlineData("display:grid;width:max-content;max-width:fit-content")]
+    [InlineData("float:left;white-space:nowrap", "display:inline-block;width:max-content")]
+    public void Nor_Do_Limits_That_Go_By_The_Content(params string[] level)
+    {
+        var twelve = Count(12, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
+        var twentyFour = Count(24, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
+
+        Assert.True(twentyFour <= 8 * twelve, $"{twelve} at 12 levels, {twentyFour} at 24");
+    }
+
     /// <summary>
     /// Nor do nested flex rows, whose items count by their <c>flex-basis</c> and are held to their minimum and maximum widths
     /// for that. Were an item measured once more for its automatic minimum, or for a keyword, the work would double with
@@ -166,27 +208,6 @@ public sealed class NestedGridLayoutCountTests
         var twentyFour = Count(24, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
 
         Assert.True(twentyFour <= 9 * twelve, $"{twelve} at 12 levels, {twentyFour} at 24");
-    }
-
-    /// <summary>
-    /// Nor do boxes whose width and limits both go by their content, and each ask for that. Twelve in one another would be
-    /// measured 531,441 times.
-    /// </summary>
-    [Theory]
-    [InlineData("width:max-content;max-width:fit-content")]
-    [InlineData("width:min-content;min-width:max-content;max-width:fit-content")]
-    [InlineData("display:flex", "width:max-content;min-width:fit-content")]
-    [InlineData("display:flex", "width:max-content;min-width:fit-content;flex:0 0 5px")]
-    [InlineData("display:grid", "width:max-content;min-width:fit-content")]
-    [InlineData("float:left;width:max-content;max-width:fit-content")]
-    [InlineData("display:inline-block;width:max-content;max-width:fit-content")]
-    [InlineData("width:900px;max-width:max-content;min-width:min-content")]
-    public void Nested_Boxes_By_Their_Content_Do_Not_Multiply_What_Is_Measured(params string[] level)
-    {
-        var six = Count(6, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
-        var twelve = Count(12, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
-
-        Assert.True(twelve <= 9 * six, $"{six} at 6 levels, {twelve} at 12");
     }
 
     /// <summary>

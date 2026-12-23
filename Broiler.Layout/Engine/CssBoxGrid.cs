@@ -626,7 +626,7 @@ internal partial class CssBox
     /// it contributes its content size (as if <c>auto</c>) rather than the resolved
     /// percentage; a width of its own is the item's border box by its
     /// <c>box-sizing</c>, and any other uses the standard measure. All are held to
-    /// the item's limits, but for a percentage, which counts for nothing.
+    /// the item's limits (<see cref="HoldContributions"/>).
     /// </summary>
     private static void GridItemInlineContribution(CssBox item, out double min, out double max)
     {
@@ -639,10 +639,10 @@ internal partial class CssBox
         else if (item.IsSizedByItsGridArea && IsLength(w))
         {
             max = item.ResolveSpecifiedWidthToBorderBox(item.ParseLengthWithLineHeight(w, 0));
-            min = item.LeastWidth(max);
+            min = item.LeastBorderBoxWidth(max);
         }
         else
-            MeasureItem(item, out min, out max);
+            item.GetMinMaxWidth(out min, out max);
 
         if (item.IsLaidOutOnItsSide)
         {
@@ -655,11 +655,12 @@ internal partial class CssBox
 
         if (w == "min-content" && !item.HasNaturalWidth)
             max = min;
-        // Browsers let an image with `max-content` for its width be no narrower than that, whatever its `max-width` is.
-        else if (w == "max-content" || CssLayoutEngine.BlockLevelImageOf(item)?.Width == "max-content")
-            min = max;
 
         item.HoldContributions(ref min, ref max);
+
+        // Browsers let an image with `max-content` for its width be no narrower than that, whatever its `max-width` is.
+        if (w == "max-content" || CssLayoutEngine.BlockLevelImageOf(item)?.Width == "max-content")
+            min = max;
 
         static bool IsLength(string size) => IsSizeConstraintLength(size) && !IsPercentageWidth(size);
     }
@@ -689,7 +690,7 @@ internal partial class CssBox
 
         if (!item.IsSizedByItsGridArea && !item.IsCanvasItem(out _)
             || !string.IsNullOrEmpty(item.Width) && item.Width != CssConstants.Auto && !IsPercentageWidth(item.Width)
-            || IsIntrinsicSizingWidthKeyword(minWidth))
+            || IsSizeByContent(minWidth))
             return minContent;
 
         if (item.IsMinWidthOnThePageSpecified && !string.IsNullOrEmpty(minWidth) && minWidth != CssConstants.Auto)
@@ -1245,15 +1246,15 @@ internal partial class CssBox
         var stated = item.StatedSizes;
         string minWidth = item.SpecifiedMinWidth, maxWidth = item.SpecifiedMaxWidth;
         string minHeight = item.SpecifiedMinHeight, maxHeight = item.SpecifiedMaxHeight;
+        bool hasPercentageLimits = item.IsLaidOutInItsGridArea
+            && (minWidth.Contains('%') || maxWidth.Contains('%') || minHeight.Contains('%') || maxHeight.Contains('%'));
 
-        // In a grid with vertical text, the width it is laid out with is its height.
+        // The width it is laid out with is stated within both of its limits, so where one of them goes, the other goes with
+        // it: a minimum of 30px would not win over a maximum of 20px. In a grid with vertical text, that width is its height.
         bool turned = item.HasTurnedLimits();
-        bool hasWidthLimitByItsArea = turned
-            ? GoesByTheArea(minHeight) || GoesByTheArea(maxHeight)
-            : GoesByTheArea(minWidth) || GoesByTheArea(maxWidth);
-        bool hasLimitsByItsArea = item.IsLaidOutInItsGridArea
-            && (hasWidthLimitByItsArea
-                || minWidth.Contains('%') || maxWidth.Contains('%') || minHeight.Contains('%') || maxHeight.Contains('%'));
+        bool hasPercentageOfTheWidth = turned
+            ? minHeight.Contains('%') || maxHeight.Contains('%')
+            : minWidth.Contains('%') || maxWidth.Contains('%');
 
         if (borderBoxWidth is { } width)
             item.StateBorderBoxWidth(width);
@@ -1269,9 +1270,9 @@ internal partial class CssBox
         }
 
         // Nor do its limits refer to the grid's size. The width, and a height that is given, are held to them.
-        if (hasLimitsByItsArea)
+        if (hasPercentageLimits)
         {
-            bool IsOff(string limit, bool isOfTheWidth) => limit.Contains('%') || isOfTheWidth && hasWidthLimitByItsArea;
+            bool IsOff(string limit, bool isOfTheWidth) => limit.Contains('%') || isOfTheWidth && hasPercentageOfTheWidth;
 
             if (IsOff(minWidth, !turned)) item.MinWidth = "0";
             if (IsOff(maxWidth, !turned)) item.MaxWidth = "none";
@@ -1293,7 +1294,7 @@ internal partial class CssBox
         {
             item.StatedSizes = stated;
 
-            if (hasLimitsByItsArea)
+            if (hasPercentageLimits)
             {
                 (item.MinWidth, item.MaxWidth) = (minWidth, maxWidth);
                 (item.MinHeight, item.MaxHeight) = (minHeight, maxHeight);
@@ -1306,8 +1307,6 @@ internal partial class CssBox
         item.SetSolvedSideMargins(null, null);
         item.Size = new SizeF((float)(borderBoxWidth ?? item.Size.Width), (float)(borderBoxHeight ?? item.Size.Height));
         item.RectanglesReset();
-
-        static bool GoesByTheArea(string widthLimit) => widthLimit.Contains('%') || IsIntrinsicSizingWidthKeyword(widthLimit);
     }
 
     /// <summary>States the <c>width</c> that makes this item's border box <paramref name="borderBoxWidth"/> wide.</summary>
@@ -1847,8 +1846,12 @@ internal partial class CssBox
         using var measuring = MeasureContent();
         var items = new List<AxisItem>(placements.Count);
 
-        foreach (var placement in placements)
-            items.Add(ColumnContribution(placement));
+        // Under inline-size containment, the columns are as wide as they are with nothing in them.
+        if (!AppliesInlineSizeContainment)
+        {
+            foreach (var placement in placements)
+                items.Add(ColumnContribution(placement));
+        }
 
         double[]? Sizes(bool atLeast) => ResolveTrackSizes(colSpecs, implicitCol, colCount,
             containerSize: 0, definite: false, gap, percentBasis: 0, items,

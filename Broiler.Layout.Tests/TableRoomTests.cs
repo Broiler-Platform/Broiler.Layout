@@ -53,6 +53,29 @@ public sealed class TableRoomTests
     }
 
     /// <summary>
+    /// Columns that are given 60px and 80px share out that room as those of any other table do. They kept their widths. The numbers
+    /// are the widths of the table and its cells, which hold a box of 20px each.
+    /// </summary>
+    [Theory]
+    [InlineData("300px", "left:0", "140 60 80")]
+    [InlineData("120px", "left:0", "120 52 68")]
+    [InlineData("120px", "left:50px", "70 32 38")]
+    [InlineData("120px", "right:20px", "100 44 56")]
+    public void Of_A_Positioned_Table_It_Narrows_The_Columns(string room, string style, string expected)
+    {
+        var page = new LayoutTestPage("400px");
+        var table = Styled(Nested(page.Block, "position:relative;height:100px;width:" + room, "width:50px"), "display:table;position:absolute;" + style);
+        var row = Styled(table, "display:table-row");
+        var cells = new[] { "60px", "80px" }.Select(width => Styled(row, "display:table-cell;width:" + width)).ToArray();
+
+        foreach (var cell in cells)
+            Styled(cell, "display:inline-block;width:20px;height:10px");
+
+        page.Layout();
+        Assert.Equal(expected, string.Join(" ", cells.Prepend(table).Select(box => Rounded(box.Size.Width))));
+    }
+
+    /// <summary>
     /// The text of a caption wraps in the width of the table, which only the longest word of it can widen, also where there is no room
     /// for that. A box around the table was as wide as the whole text all the same. Text that does not wrap counts whole, unless the
     /// caption has a width of its own.
@@ -73,7 +96,7 @@ public sealed class TableRoomTests
                 var page = new LayoutTestPage(room);
                 var box = Styled(page.Block, container);
                 var table = Styled(box, "display:table");
-                Words(Nested(table, "display:table-caption;" + caption, "display:inline;" + line), text);
+                Style(Words(Nested(table, "display:table-caption;" + caption, "display:inline;" + line), text), line);
                 Styled(Nested(table, "display:table-row", "display:table-cell"), "width:40px;height:10px");
                 page.Layout();
 
