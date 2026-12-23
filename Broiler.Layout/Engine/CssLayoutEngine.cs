@@ -4215,17 +4215,17 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
-    /// Where <paramref name="box"/>, an inline box, starts and ends on <paramref name="line"/> by its own font:
-    /// its content area with its vertical padding and border around it. Null for a box aligned to the top or
-    /// bottom of the line, and before the line has its baseline.
+    /// Where the padding box of <paramref name="box"/>, an inline box, starts and ends on
+    /// <paramref name="line"/> by its own font. Null for a box aligned to the top or bottom of the line, and
+    /// before the line has its baseline.
     /// </summary>
-    internal static (double Top, double Bottom)? InlineBoxExtentOn(CssLineBox line, CssBox box)
+    internal static (double Top, double Bottom)? InlinePaddingBoxOn(CssLineBox line, CssBox box)
     {
         if (line.Baseline is not double lineBaseline || LineBoxAlignedRoot(box, line.OwnerBox) != null)
             return null;
 
         var (top, bottom) = ContentAreaOn(lineBaseline, box);
-        return (top - box.ActualPaddingTop - box.ActualBorderTopWidth, bottom + box.ActualPaddingBottom + box.ActualBorderBottomWidth);
+        return (top - box.ActualPaddingTop, bottom + box.ActualPaddingBottom);
     }
 
     /// <summary>
@@ -4301,7 +4301,7 @@ internal static class CssLayoutEngine
     /// with <c>display: block</c> for one of them. A link with padding is then an empty piece with the padding, the
     /// image, and a piece with the text, which browsers have on one line.
     /// </remarks>
-    private static bool IsBrokenAroundNothing(CssBox box, CssBox block)
+    internal static bool IsBrokenAroundNothing(CssBox box, CssBox block)
     {
         if (block.HtmlTag != null || box.HtmlTag == null)
             return false;

@@ -84,7 +84,8 @@ public sealed class PositionedImageContainerTests
     }
 
     /// <summary>
-    /// A link with a <c>position</c> of its own is what the icon in it is placed in, and is as large as its text.
+    /// A link with a <c>position</c> of its own is what the icon in it is placed in, inside its border (CSS 2.1 §10.1), and is
+    /// as large as its text. The border counted as a part of what the icon is placed in.
     /// </summary>
     [Theory(Timeout = 600000)]
     [InlineData("xx <a style='position:relative'><img src='16x16' style='position:absolute;left:0;top:0'/>aaaa</a> yy",
@@ -97,6 +98,10 @@ public sealed class PositionedImageContainerTests
         "xx 0,0 | a 24,0 52x16 | aaaa 24,0 | img 52,-8 24x24 | yy 84,0")]
     [InlineData("xx <a style='position:relative'><img src='50x50' style='position:absolute;left:0;top:0'/></a> yy",
         "xx 0,0 | a 24,0 0x16 | img 24,0 50x50 | yy 24,0")]
+    [InlineData($"xx <a style='position:relative;border:3px solid'>{Icon}aaaa</a> yy", "xx 0,0 | a 24,-3 38x22 | img 27,0 16x16 | aaaa 27,0 | yy 70,0")]
+    [InlineData("xx <a style='position:relative;border:3px solid'><img src='12x12' style='position:absolute;right:0;bottom:0'/>aaaa</a> yy",
+        "xx 0,0 | a 24,-3 38x22 | img 47,4 12x12 | aaaa 27,0 | yy 70,0")]
+    [InlineData($"<a style='position:relative;border:3px solid;padding-left:20px'>{Icon}</a>", "a 0,-3 26x22 | img 3,0 16x16")]
     [InlineData("<a style='position:relative;display:inline-block;padding:5px 10px 5px 30px'>"
         + "<img src='16x16' style='position:absolute;left:8px;top:50%;margin-top:-8px'/>aaaa</a>", "a 0,0 72x26 | img 8,5 16x16 | aaaa 30,5")]
     public void A_Link_Is_As_Large_As_Its_Text_Around_An_Icon(string page, string shows) => AssertShows(page, shows);
@@ -114,6 +119,8 @@ public sealed class PositionedImageContainerTests
         "img 0,0 40x40 | img 28,27.2 16x16 | aaaa 40,27.2")]
     [InlineData("<span style='position:relative'><b style='display:inline-block'><img src='16x16' style='position:absolute;left:0;top:0'/></b></span>aaaa",
         "b 0,12.8 0x0 | img 0,0 16x16 | aaaa 0,0")]
+    [InlineData($"<b style='display:block;height:40px'><span style='position:relative;padding-left:20px'>{Icon}<br></span></b>aaaa",
+        "b 0,0 500x40 | img 0,0 16x16 | aaaa 0,40")]
     public void A_Link_Without_Text_Is_As_Tall_As_Its_Font_For_An_Icon(string page, string shows) => AssertShows(page, shows);
 
     /// <summary>
@@ -179,19 +186,23 @@ public sealed class PositionedImageContainerTests
     /// block in the flow, and the image is placed in the link from there. It was at the top left of the page.
     /// </summary>
     [Theory(Timeout = 600000)]
-    [InlineData(Icon, 16)]
-    [InlineData($"<div style='height:10px'>{Icon}</div>", 42)]
-    public void A_Link_Broken_Around_An_Icon_Is_One_Line(string content, int height)
+    [InlineData(Icon, 16, 0)]
+    [InlineData("<img src='16x10' style='position:absolute;left:0;top:50%'/>", 16, 8)]
+    [InlineData("<img src='16x10' style='position:absolute;left:0;bottom:0'/>", 16, 6)]
+    [InlineData($"<div style='height:10px'>{Icon}</div>", 42, 0)]
+    [InlineData("<div style='height:10px'><img src='16x10' style='position:absolute;left:0;bottom:0'/></div>", 42, 6)]
+    public void A_Link_Broken_Around_An_Icon_Is_One_Line(string content, int height, int top)
     {
+        const string Link = "<a style='position:relative;padding-left:20px;border:3px solid'></a>";
         var url = new Uri("file:///positioned-image-container.html");
         var page = new LayoutTestPage("500px");
         LayoutTestPage.Styled(page.Block, "height:7px");
         var block = LayoutTestPage.Styled(page.Block, "margin-left:9px");
 
         // The link itself is on no line, only its pieces are.
-        var link = MarkupBoxes.Add(block, "<a style='position:relative;padding-left:20px'></a>");
+        var link = MarkupBoxes.Add(block, Link);
         block.Boxes.Clear();
-        var first = MarkupBoxes.Add(CssBoxHelper.CreateBlock(block, url), "<a style='position:relative;padding-left:20px'></a>");
+        var first = MarkupBoxes.Add(CssBoxHelper.CreateBlock(block, url), Link);
         link.AddSplitFragment(first);
 
         var around = new CssBox(block, first.HtmlTag, url) { Display = CssConstants.Block, IsBlockifiedInlineSplit = true };
@@ -202,7 +213,7 @@ public sealed class PositionedImageContainerTests
         page.Layout();
 
         Assert.Equal((height, 7 + height - 16), (block.Size.Height, MarkupBoxes.WordsIn(block).Last().Top));
-        Assert.Equal(new PointF(9, 7), MarkupBoxes.Find(block, "img").Location);
+        Assert.Equal(new PointF(9 + 3, 7 + top), MarkupBoxes.Find(block, "img").Location);
     }
 
     /// <summary>
