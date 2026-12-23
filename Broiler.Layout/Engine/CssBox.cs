@@ -420,7 +420,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     internal bool UsesBottomMarginEdgeBaseline =>
         (Display == CssConstants.InlineBlock
             && ((!string.IsNullOrEmpty(Overflow) && Overflow != CssConstants.Visible)
-                || !HasInFlowLineContent(this)))
+                || (!HasInFlowLineContent(this) && CssLayoutEngine.LastEmptyLineBaseline(this) == null)))
         || (Display is "inline-flex" or "inline-grid" && CssLayoutEngine.FirstFlexOrGridItem(this) == null);
 
     /// <summary>
