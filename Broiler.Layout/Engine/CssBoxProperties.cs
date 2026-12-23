@@ -2073,7 +2073,7 @@ internal abstract partial class CssBoxProperties
     /// Moves this box, and nothing that is in it, and with it the place where it takes its room
     /// (<see cref="PlacedAt"/>), unless it <paramref name="keepsPlace"/>, as it does for a relative offset.
     /// </summary>
-    internal void MoveAlone(double dx, double dy, bool keepsPlace = false)
+    internal virtual void MoveAlone(double dx, double dy, bool keepsPlace = false)
     {
         PointF placedAt = _placedAt;
         Location = new PointF((float)(Location.X + dx), (float)(Location.Y + dy));

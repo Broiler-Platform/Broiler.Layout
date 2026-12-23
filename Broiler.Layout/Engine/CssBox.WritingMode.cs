@@ -284,6 +284,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         box.Size = new SizeF((float)logicalHeight, (float)logicalWidth);
         box.ActualBottom = box.Location.Y + logicalWidth;
 
+        // The box of a row is empty, and stays where it is.
+        if (box.RowBounds is { } rows)
+            box.PlaceRows(RotateRect(rows));
+
         // Per-line rectangles cached on the box itself (inline backgrounds).
         var boxRectKeys = new List<CssLineBox>(box.Rectangles.Keys);
 

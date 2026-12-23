@@ -268,8 +268,9 @@ internal static class CssBoxHelper
         foreach (var b in startBox.Boxes)
         {
             // A box moves with the one it is in, and by an offset of its own. Only one that has an offset is asked
-            // how far: line layout gives text no place of its own to tell by.
-            double movedChild = b.Position == CssConstants.Relative ? b.Location.Y - b.PlacedAt.Y : moved;
+            // how far: line layout gives text no place of its own to tell by. The box of a table row does not move at
+            // all (see CssBox.RowBounds), and layout gives rows no offset.
+            double movedChild = b.Position == CssConstants.Relative && b.RowBounds == null ? b.Location.Y - b.PlacedAt.Y : moved;
 
             currentMaxBottom = Math.Max(currentMaxBottom, b.OuterBottom);
             currentMaxBottom = Math.Max(currentMaxBottom, GetMaximumPlacedBottom(b, currentMaxBottom, movedChild));
