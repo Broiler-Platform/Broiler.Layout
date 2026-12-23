@@ -138,6 +138,15 @@ public sealed class ReplacedBoxSizingTests
         Assert.Equal((100d, 50d), Constrain(1000, 500, ratio: 2, maxWidth: 100, widthIsAuto: false));
     }
 
+    // A stated size of nothing is raised like any other, and the auto one follows it. That was left at nothing.
+    [Fact(Timeout = 600000)]
+    public void Raising_A_Stated_Size_Of_Nothing_Re_Derives_The_Auto_One()
+    {
+        Assert.Equal((80d, 40d), Constrain(0, 0, ratio: 2, minWidth: 80, widthIsAuto: false));
+        Assert.Equal((80d, 40d), Constrain(0, 0, ratio: 2, minHeight: 40, heightIsAuto: false));
+        Assert.Equal((80d, 30d), Constrain(0, 0, ratio: 2, minWidth: 80, maxHeight: 30, widthIsAuto: false));
+    }
+
     [Fact(Timeout = 600000)]
     public void With_Both_Axes_Stated_Neither_Follows_The_Other()
     {

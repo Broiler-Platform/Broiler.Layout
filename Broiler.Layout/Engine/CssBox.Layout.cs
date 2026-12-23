@@ -552,28 +552,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             double stfWidth = Math.Min(Math.Max(Math.Max(0, prefMin - ownPadBorder), available), preferred);
 
-            if (MaxWidth != "none" && !string.IsNullOrEmpty(MaxWidth))
-            {
-                double maxW = ResolveMaxWidthLength(basisWidth);
-
-                if (stfWidth > maxW)
-                    stfWidth = maxW;
-            }
-
-            if (MinWidth != "0" && !string.IsNullOrEmpty(MinWidth))
-            {
-                double minW = ResolveMinWidthLength(basisWidth);
-
-                if (stfWidth < minW)
-                    stfWidth = minW;
-            }
-
             // CSS2.1 §10.3.7: Shrink-to-fit gives the content
             // width; add own borders and padding for the border-box
-            // width that Size.Width represents.
-            stfWidth += ownPadBorder;
-
-            Size = new SizeF((float)stfWidth, Size.Height);
+            // width that Size.Width represents, which is also what the limits hold.
+            Size = new SizeF((float)HoldToWidthLimits(stfWidth + ownPadBorder, basisWidth), Size.Height);
         }
         else if (!replacedSizeSettled
             && (Width == CssConstants.Auto || string.IsNullOrEmpty(Width))
@@ -607,13 +589,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 - ActualMarginLeft - ActualMarginRight - ownPadBorder);
             double fitWidth = Math.Min(Math.Max(Math.Max(0, minBorderBox - ownPadBorder), available), maxContent);
 
-            if (MaxWidth != "none" && !string.IsNullOrEmpty(MaxWidth))
-                fitWidth = Math.Min(fitWidth, ResolveMaxWidthLength(cbWidth));
-
-            if (MinWidth != "0" && !string.IsNullOrEmpty(MinWidth))
-                fitWidth = Math.Max(fitWidth, ResolveMinWidthLength(cbWidth));
-
-            Size = new SizeF((float)(fitWidth + ownPadBorder), Size.Height);
+            Size = new SizeF((float)HoldToWidthLimits(fitWidth + ownPadBorder, cbWidth), Size.Height);
         }
         else if (!replacedSizeSettled
             && (Width == CssConstants.Auto || string.IsNullOrEmpty(Width))
@@ -648,25 +624,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             double stfWidth = Math.Min(Math.Max(Math.Max(0, prefMin - ownPadBorder), available), preferred);
 
-            if (MaxWidth != "none" && !string.IsNullOrEmpty(MaxWidth))
-            {
-                double maxW = ResolveMaxWidthLength(basisWidth);
-
-                if (stfWidth > maxW)
-                    stfWidth = maxW;
-            }
-
-            if (MinWidth != "0" && !string.IsNullOrEmpty(MinWidth))
-            {
-                double minW = ResolveMinWidthLength(basisWidth);
-
-                if (stfWidth < minW)
-                    stfWidth = minW;
-            }
-
-            stfWidth += ownPadBorder;
-
-            Size = new SizeF((float)stfWidth, Size.Height);
+            Size = new SizeF((float)HoldToWidthLimits(stfWidth + ownPadBorder, basisWidth), Size.Height);
         }
         else if (!replacedSizeSettled
             && (Width == CssConstants.Auto || string.IsNullOrEmpty(Width))
@@ -809,24 +767,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     ? maxContent
                     : Math.Min(Math.Max(minContent, available), maxContent); // fit-content
 
-            if (MaxWidth != "none" && !string.IsNullOrEmpty(MaxWidth))
-            {
-                double maxW = ResolveMaxWidthLength(basisWidth);
-
-                if (resolved > maxW)
-                    resolved = maxW;
-            }
-
-            if (MinWidth != "0" && !string.IsNullOrEmpty(MinWidth))
-            {
-                double minW = ResolveMinWidthLength(basisWidth);
-
-                if (resolved < minW)
-                    resolved = minW;
-            }
-
-            resolved += ownPadBorder;
-            Size = new SizeF((float)resolved, Size.Height);
+            Size = new SizeF((float)HoldToWidthLimits(resolved + ownPadBorder, basisWidth), Size.Height);
         }
         else if ((Width == CssConstants.Auto || string.IsNullOrEmpty(Width)) && !widthFromInsets && !replacedSizeSettled)
         {
@@ -859,10 +800,28 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// conflict. Its initial 0 holds the content box to nothing at least, and so the box to its padding and
     /// border.
     /// </summary>
+    /// <remarks>
+    /// The limits are the border box's under <c>box-sizing: border-box</c>. A box as wide as its content had its
+    /// content held to them, and its padding and border added: a float, a positioned box or one with
+    /// <c>width: fit-content</c> was 220px wide with <c>min-width: 200px; padding: 0 10px</c>, where browsers make it
+    /// 200px wide.
+    /// </remarks>
     private double HoldToWidthLimits(double borderBoxWidth, double containingWidth)
     {
+        double edges = ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth;
+
         // Vertical text is laid out on its side, and its height is the width here.
         bool turned = HasVerticalLines();
+
+        // Where the box around this one is not vertical, a percentage of that height refers to the height there, and
+        // not to the containing width.
+        if (turned && !IsVerticalWritingMode(ParentBox?.WritingMode))
+        {
+            var heights = ResolveBlockSizeBounds();
+            borderBoxWidth = Math.Min(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(heights.Max));
+            return Math.Max(edges, Math.Max(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(heights.Min)));
+        }
+
         string max = turned ? MaxHeight : MaxWidth, min = turned ? MinHeight : MinWidth;
 
         if (max != "none" && !string.IsNullOrEmpty(max))
@@ -875,7 +834,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 ? ParseLengthWithLineHeight(min, containingWidth, percentAgainstContainingBlock: true)
                 : ResolveMinWidthLength(containingWidth)));
 
-        return Math.Max(borderBoxWidth, ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth);
+        return Math.Max(borderBoxWidth, edges);
     }
 
     /// <summary>

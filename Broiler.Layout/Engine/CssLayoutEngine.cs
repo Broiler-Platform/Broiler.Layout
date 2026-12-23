@@ -154,6 +154,12 @@ internal static class CssLayoutEngine
         bool hasImageTagWidth = TryResolveDefiniteImageLength(imageWord.OwnerBox, imageWord.OwnerBox.Width, out double tagWidthPx);
         bool hasImageTagHeight = TryResolveDefiniteImageLength(imageWord.OwnerBox, imageWord.OwnerBox.Height, out double tagHeightPx);
 
+        // They are the border box's under `box-sizing: border-box`, and the word is as large as the content box.
+        // Taken for the content box's, `width: 100px; padding: 10px` made an image 120px wide there, where
+        // browsers make it 100px wide.
+        tagWidthPx = imageWord.OwnerBox.ResolveSpecifiedWidthToContentBox(tagWidthPx);
+        tagHeightPx = imageWord.OwnerBox.ResolveSpecifiedHeightToContentBox(tagHeightPx);
+
         // A percentage width is a stated width too — resolved against the containing block rather
         // than read off the declaration, which is the only reason it is not a "tag" width here.
         // The aspect-ratio pass below must not treat it as `auto` and derive it back from the
@@ -267,18 +273,8 @@ internal static class CssLayoutEngine
                 ? attributeRatio
                 : 0;
 
-        bool widthDriven = hasStatedWidth && !hasStatedHeight;
-
-        if (usedRatio > 0)
-        {
-            // If only the width was stated, the ratio fills in the height, and vice versa.
-            if (widthDriven)
-                imageWord.Height = imageWord.Width / usedRatio;
-            else if (hasStatedHeight && !hasStatedWidth)
-                imageWord.Width = imageWord.Height * usedRatio;
-        }
-
-        // CSS2.1 §10.4/§10.7: apply the min/max constraints to the tentative size settled above.
+        // If only the width was stated, the ratio fills in the height, and vice versa. Then, CSS2.1
+        // §10.4/§10.7: apply the min/max constraints to the tentative size settled above.
         // The two axes are coupled through the ratio, so this cannot be four independent clamps —
         // see ReplacedBoxSizing for the table §10.4 resolves a double violation with.
         // They are the border box's under `box-sizing: border-box`, and the size is the content box's.
@@ -286,9 +282,10 @@ internal static class CssLayoutEngine
         double usedHeight = imageWord.Height;
         var box = imageWord.OwnerBox;
 
-        ReplacedBoxSizing.ApplyMinMax(
+        ReplacedBoxSizing.Resolve(
             ref usedWidth, ref usedHeight,
-            widthIsAuto: !hasStatedWidth, heightIsAuto: !hasStatedHeight, usedRatio,
+            widthIsAuto: !hasStatedWidth, heightIsAuto: !hasStatedHeight,
+            usedRatio, hasCssAspectRatio ? box.EdgesInDeclaredRatio() : default,
             box.ToContentBoxBounds(box.ResolveInlineSizeBounds(),
                 box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderLeftWidth + box.ActualBorderRightWidth),
             box.ToContentBoxBounds(box.ResolveBlockSizeBounds(),

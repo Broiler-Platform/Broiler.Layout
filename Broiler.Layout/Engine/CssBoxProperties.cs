@@ -2103,6 +2103,11 @@ internal abstract partial class CssBoxProperties
     private static bool IsPercentageDependent(string? length) =>
         length != null && length.Contains('%');
 
+    /// <summary>Whether any of the box's padding is a percentage.</summary>
+    private protected bool HasPercentagePadding =>
+        IsPercentageDependent(PaddingLeft) || IsPercentageDependent(PaddingRight)
+        || IsPercentageDependent(PaddingTop) || IsPercentageDependent(PaddingBottom);
+
     /// <summary>
     /// The used value of a margin or padding. A percentage refers to the width of the box's
     /// containing block (CSS2.1 §8.3, §8.4), read from <see cref="TryGetPercentageBasisWidth"/>,
