@@ -2286,10 +2286,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (child._lineLengths is { Shortest: var shortest })
             return shortest;
 
-        string savedHeight = child.SpecifiedHeight;
+        string height = child.SpecifiedHeight;
 
         if (!child.WaitsForItsColumn
-            && (string.IsNullOrEmpty(savedHeight) || savedHeight == CssConstants.Auto || child.HeightPercentageResolvesToAuto()))
+            && (string.IsNullOrEmpty(height) || height == CssConstants.Auto || child.HeightPercentageResolvesToAuto()))
         {
             return child.LaidOutContentHeight();
         }
@@ -2297,21 +2297,20 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (child.TryGetContentHeight(out double known))
             return known;
 
-        string savedWidth = child.SpecifiedWidth;
+        var stated = child.StatedSizes;
         double borderBoxWidth = child.Size.Width;
 
         bool waitedForItsColumn = child.WaitsForItsColumn;
         double heightBefore = child.Size.Height;
 
-        child.Width = FormatCssPx(child.StatedWidthOfBorderBox(borderBoxWidth));
-        child.Height = CssConstants.Auto;
+        child.StateBorderBoxWidth(borderBoxWidth);
+        child.StateHeight(CssConstants.Auto);
         child._columnItemLayout = ColumnItemLayout.Measure;
-        child._isMeasuredForItsColumn = !IsIntrinsicSizingHeightKeyword(savedHeight);
+        child._isMeasuredForItsColumn = !IsIntrinsicSizingHeightKeyword(height);
         child.PerformLayout(g);
         child._isMeasuredForItsColumn = false;
         child._columnItemLayout = ColumnItemLayout.Stack;
-        child.Width = savedWidth;
-        child.Height = savedHeight;
+        child.StatedSizes = stated;
         child.KeepContentHeight(borderBoxWidth);
 
         child._isMeasuredLate = (waitedForItsColumn || Math.Abs(child.Size.Height - heightBefore) > 0.1)
@@ -2711,34 +2710,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// with vertical text, which is laid out on its side with this box, they are those the two are laid out with.
     /// </summary>
     /// <remarks>
-    /// To state another one for a layout, and to put back what the author gave (<see cref="SpecifiedWidthOnThePage"/>), it is
-    /// set here. <see cref="CssBoxProperties.Width"/> always sets the width, but gives the height of vertical text: the height
-    /// that a row with vertical text flexed an item to became its width.
+    /// To state another one for a layout, there is <see cref="StateWidth"/>. <see cref="CssBoxProperties.Width"/> always sets
+    /// the width, but gives the height of vertical text.
     /// </remarks>
-    private string WidthOnThePage
-    {
-        get => IsLaidOutOnItsSide ? Height : Width;
-        set
-        {
-            if (HasVerticalLines() && !IsLaidOutOnItsSide)
-                Height = value;
-            else
-                Width = value;
-        }
-    }
+    private string WidthOnThePage => IsLaidOutOnItsSide ? Height : Width;
 
     /// <inheritdoc cref="WidthOnThePage"/>
-    private string HeightOnThePage
-    {
-        get => IsLaidOutOnItsSide ? Width : Height;
-        set
-        {
-            if (HasVerticalLines() && !IsLaidOutOnItsSide)
-                Width = value;
-            else
-                Height = value;
-        }
-    }
+    private string HeightOnThePage => IsLaidOutOnItsSide ? Width : Height;
 
     /// <summary><see cref="WidthOnThePage"/> and <see cref="HeightOnThePage"/> as the author gave them.</summary>
     private string SpecifiedWidthOnThePage => IsLaidOutOnItsSide ? SpecifiedHeight : SpecifiedWidth;
@@ -2957,20 +2935,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 ? child.Size.Width
                 : GetsItsWidthFromItsRatio(child) ? WidthFromItsRatio(child, borderBoxHeight ?? 0) : null;
 
-        string savedWidth = child.SpecifiedWidthOnThePage;
-        string savedHeight = child.SpecifiedHeightOnThePage;
+        var stated = child.StatedSizes;
 
         if (borderBoxWidth is { } width)
-            child.WidthOnThePage = FormatCssPx(child.StatedWidthOfBorderBox(width));
+            child.StateBorderBoxWidth(width);
 
         if (borderBoxHeight is { } height)
-        {
-            child.HeightOnThePage = FormatCssPx(child.StatedHeight(Math.Max(0, child.UsesBorderBoxSizing
-                ? height
-                : height
-                  - child.ActualPaddingTop - child.ActualPaddingBottom
-                  - child.ActualBorderTopWidth - child.ActualBorderBottomWidth)));
-        }
+            child.StateBorderBoxHeight(height);
 
         child._columnItemLayout = isFinal || targetOuterHeight is not null ? ColumnItemLayout.Finish : ColumnItemLayout.Stack;
         double? heightBeforeItsLimits = child.HeightBeforeItsLimits;
@@ -2980,14 +2951,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         child._columnItemLayout = ColumnItemLayout.Stack;
         child._flexedHeightIsDefinite = null;
 
-        if (borderBoxWidth is not null)
-            child.WidthOnThePage = savedWidth;
+        child.StatedSizes = stated;
 
         if (borderBoxHeight is not null)
-        {
-            child.HeightOnThePage = savedHeight;
             child.HeightBeforeItsLimits = heightBeforeItsLimits;
-        }
     }
 
     /// <summary>What a column flex container lays an item out for.</summary>
@@ -4085,11 +4052,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return;
         }
 
-        string savedHeight = SpecifiedHeight;
+        var stated = StatedSizes;
 
-        Height = FormatCssPx(StatedHeight(UsesBorderBoxSizing ? borderBoxHeight : contentHeight));
+        StateBorderBoxHeight(borderBoxHeight);
         FinishFlexColumnLayout(g);
-        Height = savedHeight;
+        StatedSizes = stated;
 
         ActualBottom = Location.Y + borderBoxHeight;
         LayOutAbsposAgainstResolvedHeight(g);

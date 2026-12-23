@@ -1142,9 +1142,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 if (flexContainer.IsRowFlexContainer())
                     top = flexContainer.ClientTop + ActualMarginTop;
             }
-            else if (GridOfOutOfFlowChild is { } grid)
+            else if (Position is CssConstants.Absolute or CssConstants.Fixed
+                && ParentBox is { Display: "grid" or "inline-grid" } grid)
             {
-                // Its alignment moves it from there, once it is as tall as what it holds makes it.
+                // Its alignment moves it from there, once it is as tall as what it holds makes it. In a grid
+                // with vertical text it stays, and it does not go after the items there, either.
                 top = grid.AreaOfOnlyItem(this).Top + ActualMarginTop;
             }
 
@@ -1394,8 +1396,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 var cb = FindPositionedContainingBlock();
 
                 GetAbsoluteContainingBlockPaddingBox(cb, out double cbPadLeft, out double cbPadTop, out double cbPadWidth, out double cbPadHeight);
-                AbsposContainingBlockHeight = cbPadHeight;
-                PlacedBetweenGridLines = AbsposGridLines;
+                AbsposContainingBlockHeight = cb.IsOnItsSideForNow ? cbPadWidth : cbPadHeight;
+                PlacedBetweenGridLines = GridLinesOnThePage;
 
                 ResolveOverconstrainedAutoMargins(cbPadWidth, cbPadHeight);
 

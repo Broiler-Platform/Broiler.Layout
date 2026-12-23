@@ -177,7 +177,8 @@ internal partial class CssBox
     /// A column flex container stacks its items by the heights they have after it stretched them, and does not
     /// need those before. One that wraps breaks its lines at them, though, and one that is reversed flexes the
     /// items from them into its height, where it has one, and keeps an item from being less tall than that by
-    /// its <c>flex-basis</c>.
+    /// its <c>flex-basis</c>. One with vertical text does not stack them again
+    /// (<see cref="ApplyFlexColumnMainAxisSizing"/>).
     /// </para>
     /// </remarks>
     private GridLayoutContext FindGridLayoutContext()
@@ -207,6 +208,7 @@ internal partial class CssBox
 
             isLaidOutAgain |= waitedFor is null && container.WillStretchColumnItem(box)
                 && container.FlexWrap is not ("wrap" or "wrap-reverse")
+                && !IsVerticalWritingMode(container.WritingMode)
                 && (string.Equals(container.FlexDirection?.Trim(), "column", StringComparison.OrdinalIgnoreCase)
                     || !IsGiven(box.UsedFlexBasis(isWidth: false))
                         && container.TryGetDefiniteMainAxisContentHeight() is null);
@@ -555,15 +557,23 @@ internal partial class CssBox
     {
         min = max = 0;
 
-        if (!IsCanvasItem(out _) || !TryGetReplacedContentWidths(out double least, out double greatest))
+        if (!IsCanvasItem(out _))
             return false;
+
+        // A writing mode of its own does not turn it (ResolveCanvasContentSize).
+        var stated = StatedSizes;
+        if (IsLaidOutOnItsSide)
+            StatedSizes = (SpecifiedHeight, SpecifiedWidth);
+
+        bool isMeasured = TryGetReplacedContentWidths(out double least, out double greatest);
 
         // As for an image (GridItemInlineContribution).
         if (Width == "max-content")
             least = greatest;
 
+        StatedSizes = stated;
         (min, max) = (ToBorderBoxWidth(least), ToBorderBoxWidth(greatest));
-        return true;
+        return isMeasured;
     }
 
     /// <summary>
@@ -580,7 +590,8 @@ internal partial class CssBox
         if (!IsCanvasItem(out var natural))
             return false;
 
-        string width = SpecifiedWidth, height = SpecifiedHeight;
+        var stated = StatedSizes;
+        string height = SpecifiedHeightOnThePage;
 
         if (ParentBox!.ItemFillsAreaWidth(this))
             StateBorderBoxWidth(areaWidth - ActualMarginLeft - ActualMarginRight);
@@ -588,15 +599,28 @@ internal partial class CssBox
         if (areaHeight is { } filled && ParentBox.ItemFillsAreaHeight(this))
             StateBorderBoxHeight(filled - ActualMarginTop - ActualMarginBottom);
         else if (height?.Contains('%') == true)
-            Height = areaHeight is { } basis ? FormatGridPx(StatedHeight(ParseUsedLength(height, basis))) : CssConstants.Auto;
+            StateHeight(areaHeight is { } basis ? FormatGridPx(StatedHeight(ParseUsedLength(height, basis))) : CssConstants.Auto);
 
-        ResolveReplacedContentSize(natural, areaWidth, out double contentWidth, out double contentHeight, limitBasis: areaWidth);
-        (Width, Height) = (width, height!);
+        ResolveCanvasContentSize(natural, areaWidth, limitBasis: areaWidth, out double contentWidth, out double contentHeight);
+        StatedSizes = stated;
 
         Size = new SizeF((float)ToBorderBoxWidth(contentWidth), (float)ToBorderBoxHeight(contentHeight));
         ActualRight = Location.X + Size.Width;
         ActualBottom = Location.Y + Size.Height;
         return true;
+    }
+
+    /// <summary>
+    /// The content size of a <c>&lt;canvas&gt;</c> by the sizes it has now, which its caller puts back. A writing mode
+    /// of its own does not turn what is drawn on it, nor, in a grid without vertical text, its sizes.
+    /// </summary>
+    private void ResolveCanvasContentSize(
+        SizeF natural, double availableWidth, double limitBasis, out double contentWidth, out double contentHeight)
+    {
+        if (IsLaidOutOnItsSide)
+            StatedSizes = (SpecifiedHeight, SpecifiedWidth);
+
+        ResolveReplacedContentSize(natural, availableWidth, out contentWidth, out contentHeight, limitBasis: limitBasis);
     }
 
     /// <summary>
