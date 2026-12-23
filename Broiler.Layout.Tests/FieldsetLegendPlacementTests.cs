@@ -18,6 +18,7 @@ namespace Broiler.Layout.Tests;
 /// form reached 8px into the paragraph above it. Chromium draws the border through the legend's
 /// middle and keeps the legend inside the fieldset's box.
 /// </remarks>
+[StandardsMode]
 public sealed class FieldsetLegendPlacementTests
 {
     private static readonly Uri BaseUrl = new("file:///fieldset.html");
