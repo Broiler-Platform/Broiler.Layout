@@ -2167,12 +2167,20 @@ internal static class CssLayoutEngine
             ibContentWidth = Math.Min(Math.Max(prefMin, available), prefMax);
         }
 
+        // How long the lines of vertical text are, which is the width here, is held to the limits of its height, and a
+        // percentage in those is not one of the width of this line.
+        if (b.HasTurnedLimits())
+        {
+            double edges = b.ActualBorderLeftWidth + b.ActualBorderRightWidth + b.ActualPaddingLeft + b.ActualPaddingRight;
+            ibContentWidth = b.ToContentBoxBounds(b.ResolveInlineSizeBounds(), edges).Clamp(ibContentWidth);
+        }
+
         // CSS 2.1 §10.4: max-width limits the computed width (including shrink-to-fit for auto-width
         // inline-blocks) from above, and min-width from below, which wins where it exceeds max-width,
         // as min-height does below. The maximum came last here, and won: an inline-block, or an item of
         // a flex column aligned `flex-start`, was 60px wide with `min-width: 120px; max-width: 60px`,
         // where browsers make it 120px wide.
-        if (!isReplaced)
+        else if (!isReplaced)
         {
             double minContentW = b.MinWidth != "0" && !string.IsNullOrEmpty(b.MinWidth)
                 ? ContentWidthOf(b.MinWidth)

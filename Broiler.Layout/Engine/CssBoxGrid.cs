@@ -493,8 +493,8 @@ internal partial class CssBox
 
         // CSS Grid §11.7, §11.8: the height that `min-height` gives a grid whose rows make up less is there for
         // them to share, as one that is specified is. A `max-height` holds flexible rows back, and no others.
-        // Where the text is vertical, the rows are side by side, and neither is a limit of what they take.
-        if (!rowDefinite && !IsVerticalWritingMode(WritingMode))
+        // Where the text is vertical, the rows are side by side, and `min-width` and `max-width` do.
+        if (!rowDefinite)
         {
             double edges = ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
             double held = ToContentBoxBounds(ResolveBlockSizeBounds(), edges).Clamp(intrinsicRowHeight);
@@ -642,6 +642,12 @@ internal partial class CssBox
         else
             MeasureItem(item, out min, out max);
 
+        if (item.IsLaidOutOnItsSide)
+        {
+            (min, max) = (item.HoldContribution(min), item.HoldContribution(max));
+            return;
+        }
+
         if (!item.IsSizedByItsGridArea)
             return;
 
@@ -650,9 +656,9 @@ internal partial class CssBox
         else if (w == "max-content")
             min = max;
 
-        double most = IsLength(item.MaxWidth)
+        double most = IsLength(item.FrameMaxWidth)
             ? item.ResolveSpecifiedWidthToBorderBox(item.ResolveMaxWidthLength(0)) : double.PositiveInfinity;
-        double least = IsLength(item.MinWidth)
+        double least = IsLength(item.FrameMinWidth)
             ? item.ResolveSpecifiedWidthToBorderBox(item.ResolveMinWidthLength(0)) : 0;
 
         min = Math.Max(least, Math.Min(min, most));
@@ -682,12 +688,14 @@ internal partial class CssBox
     /// </summary>
     private static double GridItemMinimumWidth(CssBox item, double minContent, bool acrossFlexible)
     {
+        string minWidth = item.FrameMinWidth;
+
         if (!item.IsSizedByItsGridArea && !item.IsCanvasItem(out _)
             || !string.IsNullOrEmpty(item.Width) && item.Width != CssConstants.Auto && !IsPercentageWidth(item.Width)
-            || IsIntrinsicSizingWidthKeyword(item.MinWidth))
+            || IsIntrinsicSizingWidthKeyword(minWidth))
             return minContent;
 
-        if (item.IsMinWidthSpecified && !string.IsNullOrEmpty(item.MinWidth) && item.MinWidth != CssConstants.Auto)
+        if (item.IsMinWidthOnThePageSpecified && !string.IsNullOrEmpty(minWidth) && minWidth != CssConstants.Auto)
             return item.ResolveSpecifiedWidthToBorderBox(item.ResolveMinWidthLength(0));
 
         return acrossFlexible || ScrollsItsContent(item)
@@ -703,10 +711,10 @@ internal partial class CssBox
     {
         if (!item.IsSizedByItsGridArea
             || !string.IsNullOrEmpty(item.Height) && item.Height != CssConstants.Auto && !item.Height.Contains('%')
-            || IsIntrinsicSizingHeightKeyword(item.MinHeight))
+            || IsIntrinsicSizingHeightKeyword(item.MinHeightOnThePage))
             return content;
 
-        bool hasMinimum = item.IsMinHeightSpecified && !string.IsNullOrEmpty(item.MinHeight) && item.MinHeight != CssConstants.Auto;
+        bool hasMinimum = item.IsMinHeightOnThePageSpecified && !IsAutoSize(item.MinHeightOnThePage);
 
         if (!hasMinimum && !acrossFlexible && !ScrollsItsContent(item))
             return content;
@@ -1094,7 +1102,7 @@ internal partial class CssBox
         // applied at all — WPT css-grid/alignment/grid-item-aspect-ratio-justify-self-001 asks
         // for 16×32 in a 24×32 area and got 24×32.
         if (replacedDefiniteH <= 0 && ItemWidthFollowsItsHeight(item, newHeight, areaHeight)
-            && item.TryResolveAspectRatioInlineWidth(newHeight, out double ratioWidth))
+            && item.TryResolveAspectRatioInlineWidth(newHeight, out double ratioWidth, onThePage: true))
         {
             newWidth = ratioWidth;
         }
@@ -1190,22 +1198,27 @@ internal partial class CssBox
     private void RelayoutItemAtAreaWidth(CssBox item, double borderBoxWidth)
     {
         if (!ItemFillsAreaWidth(item))
-            borderBoxWidth = HoldToStretch(item.Size.Width, borderBoxWidth, item.SpecifiedMinWidth, item.SpecifiedMaxWidth);
+            borderBoxWidth = HoldToStretch(item, item.Size.Width, borderBoxWidth, isWidth: true);
 
         if (borderBoxWidth <= 0 || item.Boxes.Count == 0
             || Math.Abs(borderBoxWidth - item.Size.Width) < 0.5
             || StartsWithSubgrid(item.GridTemplateColumns) || StartsWithSubgrid(item.GridTemplateRows))
             return;
 
-        RelayoutItem(item, borderBoxWidth, borderBoxHeight: null);
+        RelayoutItem(item, borderBoxWidth, item.IsLaidOutOnItsSide ? item.Size.Height : null);
     }
 
     /// <summary>
-    /// <paramref name="size"/>, that of an item's border box, held to <paramref name="filled"/>, the one that
-    /// fills its area with its margins, where the item's minimum or maximum is <c>stretch</c>.
+    /// <paramref name="size"/>, the width or the height of an item's border box, held to
+    /// <paramref name="filled"/>, the one that fills its area with its margins, where the item's minimum or
+    /// maximum is <c>stretch</c>.
     /// </summary>
-    private static double HoldToStretch(double size, double filled, string minimum, string maximum)
+    private static double HoldToStretch(CssBox item, double size, double filled, bool isWidth)
     {
+        // In a grid with vertical text, its height is laid out as a width.
+        var (minimum, maximum) = isWidth != item.HasLimitsTurnedWithItsContainer
+            ? (item.SpecifiedMinWidth, item.SpecifiedMaxWidth) : (item.SpecifiedMinHeight, item.SpecifiedMaxHeight);
+
         if (IsStretch(maximum) && size > filled || IsStretch(minimum) && size < filled)
             return Math.Max(0, filled);
 
@@ -1838,11 +1851,12 @@ internal partial class CssBox
 
     /// <summary>
     /// The width that an <c>auto-fill</c> or <c>auto-fit</c> of this grid's columns fills while the grid is as wide as its
-    /// content: that of its <c>max-width</c> if it has a length for one (CSS Grid §7.2.3.1), or 0 for one repetition.
+    /// content: that of its <c>max-width</c> (<see cref="CssBoxProperties.FrameMaxWidth"/>) if it has a length for one
+    /// (CSS Grid §7.2.3.1), or 0 for one repetition.
     /// </summary>
     private double AutoRepeatInlineLimit()
     {
-        if (!IsSizeConstraintLength(MaxWidth) || MaxWidth.Contains('%'))
+        if (!IsSizeConstraintLength(FrameMaxWidth) || FrameMaxWidth.Contains('%'))
             return 0;
 
         return Math.Max(0, ResolveSpecifiedWidthToBorderBox(ResolveMaxWidthLength(0))
@@ -2304,11 +2318,12 @@ internal partial class CssBox
         fromMinConstraint = false;
         bool hasDefinite = TryGetDefiniteBlockContentHeight(out double dh);
         double h = hasDefinite ? dh : 0;
-        if (!string.IsNullOrEmpty(MinHeight) && MinHeight != "0"
-            && !MinHeight.Equals(CssConstants.Auto, StringComparison.OrdinalIgnoreCase)
-            && !MinHeight.EndsWith('%'))
+        string minHeight = FrameMinHeight;
+        if (!string.IsNullOrEmpty(minHeight) && minHeight != "0"
+            && !minHeight.Equals(CssConstants.Auto, StringComparison.OrdinalIgnoreCase)
+            && !minHeight.EndsWith('%'))
         {
-            double mh = ParseUsedHeight(MinHeight, 0);
+            double mh = ParseUsedHeight(minHeight, 0);
             if (!double.IsNaN(mh) && !double.IsInfinity(mh) && mh > 0)
             {
                 if (UsesBorderBoxSizing)
