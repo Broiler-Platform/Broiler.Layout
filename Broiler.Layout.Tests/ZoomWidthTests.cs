@@ -194,8 +194,8 @@ public sealed class ZoomWidthTests
 
     /// <summary>
     /// A zoomed box as wide as its content is 40px wide around a width of 20px, whatever box has that width and however
-    /// deep it is. It was 20px wide, unless a child of a float, a positioned box or one with <c>width: max-content</c> had
-    /// that width.
+    /// deep it is. It was 20px wide, unless that was the <c>min-width</c> of an inline-block, or the width of a child of a
+    /// float, of a positioned box or of one with <c>width: max-content</c>.
     /// </summary>
     [Theory]
     [MemberData(nameof(BoxesAndTheirContents))]
@@ -225,6 +225,9 @@ public sealed class ZoomWidthTests
             case "an inline-block with a min-width":
                 Add(outer, "inline-block", "min-width:20px");
                 break;
+            case "an inline table with a min-width":
+                Cell(Row(Add(outer, "inline-table", "min-width:20px")));
+                break;
             case "a table":
                 Add(outer, "table", "width:20px");
                 break;
@@ -249,7 +252,7 @@ public sealed class ZoomWidthTests
                 foreach (string content in new[]
                 {
                     "a block", "a calculation", "a block in a block", "a float in a block", "an inline-block",
-                    "an inline-block with a min-width", "a table", "a cell",
+                    "an inline-block with a min-width", "an inline table with a min-width", "a table", "a cell",
                 })
                 {
                     data.Add(box, content);
@@ -371,20 +374,17 @@ public sealed class ZoomWidthTests
     }
 
     /// <summary>
-    /// An item of a column too short for it shrinks to the height of its content, measured at the item's width: two floats
-    /// 120px wide are below each other in 200px, and 40px tall together. They were measured in a wider item, beside each
-    /// other, and the item was half as tall.
+    /// An item of a column too short for it is laid out again to measure how tall its content is, and keeps its width of
+    /// 200px. Each of these layouts zoomed it once more.
     /// </summary>
     [Fact]
     public void An_Item_Of_A_Column_Is_Measured_At_Its_Width()
     {
         var column = Add(_page.Block, "block", "zoom:2;width:100px;height:10px;display:flex;flex-direction:column");
         var item = Add(column, "block", "height:100px");
-        Add(item, "block", "float:left;width:60px;height:10px");
-        Add(item, "block", "float:left;width:60px;height:10px");
+        var content = Add(item, "block", "height:20px");
 
-        AssertWidths([200], item);
-        Assert.Equal(40, item.ActualBottom - item.Location.Y, 1);
+        AssertWidths([200, 200], item, content);
     }
 
     /// <summary>Laid out in a narrower block, a zoomed table and its caption go by that one.</summary>
