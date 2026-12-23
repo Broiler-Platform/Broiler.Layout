@@ -67,6 +67,29 @@ public sealed class FormFieldWidthTests
     public void Without_A_Width_The_Longest_Word_Counts(string tag, string style) =>
         Assert.Equal("40", Lay("1000px", $"<div style='width:min-content'>{Field(tag, "display:inline-block;" + style)}</div>"));
 
+    /// <summary>
+    /// A field with blocks in it is as wide as those. Broiler.HTML gives it one that is as wide as its <c>size</c> or its
+    /// <c>cols</c> ask for, 40px here, and puts the text in one that adds nothing to that. A long word in it, such as an
+    /// address, made the field as wide as itself.
+    /// </summary>
+    [Theory]
+    [InlineData("input", "", 40)]
+    [InlineData("input", "width:100%", 0)]
+    [InlineData("input", "width:120px", 120)]
+    [InlineData("textarea", "", 40)]
+    [InlineData("textarea", "width:100%", 0)]
+    [InlineData("textarea", "width:120px", 120)]
+    public void The_Blocks_In_A_Field_Say_How_Wide_It_Is(string tag, string style, int least)
+    {
+        const string Width = "<div style='width:40px;height:0'></div>", Address = "<div style='width:1px;min-width:100%;white-space:pre;overflow:hidden'>https://example.test/some/long/address</div>";
+        string field = tag == "input"
+            ? $"<input style='display:inline-flex;align-items:center;{style}'><div style='flex-grow:1;min-width:0'>{Width}{Address}</div></input>"
+            : $"<textarea style='display:inline-block;{style}'>{Width}<div style='float:left;width:0;height:32px'></div>{Address}</textarea>";
+
+        Assert.Equal($"{least}", Lay("1000px", $"<div style='width:min-content'>{field}</div>"));
+        Assert.Equal($"{least}", Lay("0px", $"<div style='float:left'>{field}</div>"));
+    }
+
     /// <summary>So the field takes what "side" leaves in a row that does not wrap, and "side" is next to it. It was
     /// pushed to 384px.</summary>
     [Theory]
