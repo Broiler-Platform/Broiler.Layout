@@ -69,16 +69,20 @@ partial class CssBox
         return registry.ResolveScope<CssBox>(name, scope => scope is CssBox src && IsBoxDescendantOf(src, cb));
     }
 
-    /// <summary>
-    /// Whether an inset refers to the default anchor, or to one that the same thing scrolls. If it does not, that anchor does
-    /// not take the box along on the axis (measured).
-    /// </summary>
+    /// <summary>Whether an inset refers to an anchor that takes the box along on its axis (<see cref="GoesAlongWith"/>).</summary>
     private bool RefersToAnchor(AnchorRegistry registry, string? inset) =>
         InsetHasAnchor(inset)
         && AnchorFunction.TryGetFirst(inset!, out var reference)
-        && FindAnchor(registry, null) is { } anchor
-        && (FindAnchor(registry, reference.Name) is { } named)
-        && (ReferenceEquals(named, anchor) || ReferenceEquals(named.FindScroller(), anchor.FindScroller()));
+        && FindAnchor(registry, reference.Name) is { } anchor
+        && GoesAlongWith(anchor, registry);
+
+    /// <summary>
+    /// Whether an anchor takes the box along when it is scrolled: the default anchor does, and one that the same thing
+    /// scrolls. Any other counts where it is while nothing is scrolled that scrolls it and not the box (measured).
+    /// </summary>
+    private bool GoesAlongWith(CssBox anchor, AnchorRegistry registry) =>
+        FindAnchor(registry, null) is { } byDefault
+        && (ReferenceEquals(anchor, byDefault) || ReferenceEquals(anchor.FindScroller(), byDefault.FindScroller()));
 
     /// <summary>
     /// Walks the box tree collecting every element carrying an <c>anchor-name</c> into

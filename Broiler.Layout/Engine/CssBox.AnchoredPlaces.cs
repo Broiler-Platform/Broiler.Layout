@@ -494,7 +494,15 @@ partial class CssBox
         }
 
         // Where it is by now: it can be in a menu that its own anchor has placed before.
-        private AnchorRect? RectOf(string? name) =>
-            _box.FindAnchor(_registry, name)?.BorderBox is { } at ? new AnchorRect(at.X, at.Y, at.Width, at.Height) : null;
+        private AnchorRect? RectOf(string? name)
+        {
+            if (_box.FindAnchor(_registry, name) is not { } anchor)
+                return null;
+
+            var at = anchor.BorderBox;
+            if (!_box.GoesAlongWith(anchor, _registry))
+                at.Location += anchor.ScrolledWithout(_box);
+            return new AnchorRect(at.X, at.Y, at.Width, at.Height);
+        }
     }
 }

@@ -22,7 +22,10 @@ public sealed class AnchoredPositionTests
     private static string Menu(string style, string content = Content) =>
         $"<div id='m' style='position:fixed;position-anchor:--b;width:200px;height:60px;{style}'>{content}</div>";
 
-    private static CssBox LayOut(string markup, string rules = "", bool placed = true)
+    private static CssBox LayOut(string markup, string rules = "", bool placed = true) =>
+        Boxes(Page(markup, rules, placed)).First(static box => box.PositionAnchor != "auto" || box.PositionTryFallbacks != "none");
+
+    private static CssBox Page(string markup, string rules = "", bool placed = true)
     {
         var page = new LayoutTestPage("1024px");
         MarkupBoxes.Add(page.Block, markup);
@@ -38,7 +41,7 @@ public sealed class AnchoredPositionTests
             NativeAnchorPlacement.PositionTryRules = null;
         }
 
-        return Boxes(page.Root).First(static box => box.PositionAnchor != "auto" || box.PositionTryFallbacks != "none");
+        return page.Root;
     }
 
     private static IEnumerable<CssBox> Boxes(CssBox box) => box.Boxes.SelectMany(Boxes).Prepend(box);
@@ -367,21 +370,34 @@ public sealed class AnchoredPositionTests
     [Theory]
     [InlineData("top:30px;left:30px")]
     [InlineData("position-anchor:auto;top:anchor(--b bottom);left:anchor(--b left)")]
-    public void Without_Such_An_Anchor_It_Stays_In_The_Window(string style)
-    {
-        var page = new LayoutTestPage("1024px");
-        MarkupBoxes.Add(page.Block, Tall(600) + Button() + Menu(style) + Tall(3000));
-        try
-        {
-            NativeAnchorPlacement.Enabled = true;
-            page.Layout();
-        }
-        finally
-        {
-            NativeAnchorPlacement.Enabled = false;
-        }
+    public void Without_Such_An_Anchor_It_Stays_In_The_Window(string style) =>
+        Assert.All(Boxes(Page(Tall(600) + Button() + Menu(style) + Tall(3000))), static box => Assert.Null(box.Anchored));
 
-        Assert.All(Boxes(page.Root), static box => Assert.Null(box.Anchored));
+    /// <summary>
+    /// So such an anchor counts where it is in a list that is not scrolled, unless that scrolls the box as well. Here the
+    /// markup says that a list is scrolled by 50px, and the one that it is in by 30px.
+    /// </summary>
+    /// <param name="isInList">Whether the box is in the outer list, too.</param>
+    [Theory]
+    [InlineData("position:fixed;top:anchor(--c bottom);left:anchor(--c right)", false, 110, 330)]
+    [InlineData("position:absolute;top:anchor(--c bottom);left:anchor(--c right)", false, 110, 330)]
+    [InlineData("position:fixed;position-anchor:--p;top:anchor(--c bottom);left:anchor(right)", false, 760, 330)]
+    [InlineData("position:fixed;position-anchor:--c;top:anchor(--p bottom);left:anchor(right)", false, 110, 330)]
+    [InlineData("position:fixed;position-anchor:--c;top:anchor(--d bottom);left:anchor(right)", false, 110, 310)]
+    [InlineData("position:fixed;position-anchor:--c;top:anchor(bottom);left:anchor(right)", false, 110, 250)]
+    [InlineData("position:absolute;top:anchor(--c bottom);left:anchor(--c right)", true, 110, 300)]
+    [InlineData("position:absolute;position-anchor:--c;top:anchor(bottom);left:anchor(right)", true, 110, 250)]
+    public void Another_Anchor_In_A_List_Counts_As_Not_Scrolled(string style, bool isInList, float left, float top)
+    {
+        static string At(int left, int top, int width, int height) => $"position:absolute;left:{left}px;top:{top}px;width:{width}px;height:{height}px";
+        string box = $"<div id='m' style='width:50px;height:20px;{style}'></div>";
+        var page = Page($"<div style='{At(700, 300, 60, 30)};anchor-name:--p'></div>"
+            + $"<div data-broiler-scroll-top='30' style='{At(20, 100, 300, 300)};overflow:auto'>{Tall(900)}"
+            + $"<div data-broiler-scroll-top='50' style='{At(20, 80, 200, 200)};overflow:auto'>{Tall(900)}"
+            + $"<div style='{At(10, 120, 60, 30)};anchor-name:--c'></div><div style='{At(100, 180, 60, 30)};anchor-name:--d'></div></div>"
+            + (isInList ? $"{box}</div>" : $"</div>{box}"));
+
+        Assert.Equal(new PointF(left, top), Boxes(page).Single(static box => box.HtmlTag?.TryGetAttribute("id") == "m").Location);
     }
 
     /// <summary>A box that a host has placed itself goes along on the axes that it says.</summary>
