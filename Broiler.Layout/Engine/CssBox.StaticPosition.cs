@@ -68,11 +68,11 @@ internal partial class CssBox
     }
 
     /// <summary>
-    /// Lays out the out-of-flow children of this grid that go by its height, and aligns those at their static
-    /// position in it, now that it has one. For a grid on a line, or in a flex container that lays it out as if
-    /// it was on one (<see cref="CssLayoutEngine.FlowInlineBlock"/>).
+    /// Lays out what is positioned against this box and goes by its height, and aligns the out-of-flow children
+    /// of a grid at their static position in it, now that it has one. For a box on a line, or in a flex container
+    /// that lays it out as if it was on one (<see cref="CssLayoutEngine.FlowInlineBlock"/>).
     /// </summary>
-    internal void FinishOutOfFlowGridChildren(ILayoutEnvironment g)
+    internal void FinishOutOfFlowChildren(ILayoutEnvironment g)
     {
         LayOutAbsposAgainstResolvedHeight(g);
         AlignOutOfFlowGridChildren();
