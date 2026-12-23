@@ -431,17 +431,22 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return false;
         }
 
-        double mostHeight = ContainingBlock.ClampToContentHeightBounds(double.PositiveInfinity);
+        // The limits of a cell count here, too, though they do not hold the cell itself.
+        CssBox block = ContainingBlock;
+        double edges = block.ToBorderBoxHeight(0);
+        double mostHeight = block.ToContentBoxBounds(block.ResolveDeclaredBlockSizeBounds(), edges).Clamp(double.PositiveInfinity);
         length = Math.Min(LayoutEnvironment.ViewportSize.Height, mostHeight);
         return length > 0;
     }
 
     /// <summary>
     /// How long the lines of this box with vertical text can be in a containing block without: as high as that is, or as
-    /// <see cref="TryGetLineLengthInAnAutoHeight"/> has it. A grid holds its items to their areas once it knows those.
+    /// <see cref="TryGetLineLengthInAnAutoHeight"/> has it. Lines that do not wrap are as long as they are. A grid holds its
+    /// items to their areas once it knows those.
     /// </summary>
     internal double RoomForVerticalLines() =>
-        TryGetPercentageBlockSizeBasis(out double height) || TryGetLineLengthInAnAutoHeight(out height)
+        WhiteSpace is not (CssConstants.NoWrap or CssConstants.Pre)
+        && (TryGetPercentageBlockSizeBasis(out double height) || TryGetLineLengthInAnAutoHeight(out height))
             ? height : double.PositiveInfinity;
 
     /// <summary>
@@ -544,7 +549,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     /// <param name="percentBasis">What a percentage refers to where that is not the containing block's height
     /// as the box finds it: for a grid item, the height of its area.</param>
-    internal ReplacedBoxSizing.Bounds ResolveBlockSizeBounds(double? percentBasis = null)
+    /// <remarks>
+    /// There are none for a cell, which is as tall as its row. CSS2.1 §10.7 leaves open what its limits do, and browsers pass
+    /// over both: with <c>max-height: 20px</c>, a cell was 20px tall around a 60px block. They only hold what some of the
+    /// boxes in it refer to (<see cref="ResolveDeclaredBlockSizeBounds"/>).
+    /// </remarks>
+    internal ReplacedBoxSizing.Bounds ResolveBlockSizeBounds(double? percentBasis = null) =>
+        Display == CssConstants.TableCell ? ReplacedBoxSizing.Bounds.Unconstrained : ResolveDeclaredBlockSizeBounds(percentBasis);
+
+    /// <summary>What <see cref="ResolveBlockSizeBounds"/> is for any box but a cell, for that as well.</summary>
+    private ReplacedBoxSizing.Bounds ResolveDeclaredBlockSizeBounds(double? percentBasis = null)
     {
         string minHeight = FrameMinHeight, maxHeight = FrameMaxHeight;
 
@@ -1332,7 +1346,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             if (Position == CssConstants.Absolute || Position == CssConstants.Fixed)
                 return false;
-            if (IsImage)
+            // A cell is as tall as its row, and browsers give it no ratio.
+            if (IsImage || Display == CssConstants.TableCell)
                 return false;
 
             if (!string.IsNullOrEmpty(Width) && Width != CssConstants.Auto)
@@ -1763,7 +1778,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             if (child.Float != CssConstants.None && child.Display != CssConstants.None)
             {
-                maxBottom = Math.Max(maxBottom, child.ActualBottom + child.ActualMarginBottom);
+                maxBottom = Math.Max(maxBottom, child.OuterBottom);
             }
 
             // Don't recurse into nested BFC roots — their floats are
