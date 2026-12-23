@@ -106,7 +106,6 @@ internal partial class CssBox
 
         double contentWidth = Size.Width - ActualPaddingLeft - ActualPaddingRight
             - ActualBorderLeftWidth - ActualBorderRightWidth;
-        double em = GetEmHeight();
         // A subgrid grid can be handed a zero-width area — a nested subgrid whose
         // parent's auto columns collapsed to 0 because its empty content
         // contributes no width — yet it must still size its rows: the block size is
@@ -157,9 +156,9 @@ internal partial class CssBox
         // already-clamped used content width; the block size is a definite height
         // (or a definite min-height when the height is indefinite), else 0 → one
         // repetition. Gaps enter the repeat-to-fill count, so resolve them here.
-        double autoRepeatColGap = ResolveGridGap(ColumnGap, contentWidth, em);
+        double autoRepeatColGap = ResolveGridGap(ColumnGap, contentWidth);
         double autoRepeatBlock = ComputeAutoRepeatBlockSize(out bool autoRepeatBlockFromMin);
-        double autoRepeatRowGap = ResolveGridGap(RowGap, autoRepeatBlock, em);
+        double autoRepeatRowGap = ResolveGridGap(RowGap, autoRepeatBlock);
 
         // Parse both axes' explicit track lists into sizing functions. A null list
         // (none/empty or an out-of-scope token) declines the whole pass; an orphan
@@ -169,11 +168,11 @@ internal partial class CssBox
 
         List<GridTrackSpec>? colSpecs = colSubgrid ? FixedTrackSpecs(SubgridColumnSizes)
             : colOrphanSubgrid ? []
-            : ParseTrackListMaybeAutoRepeat(GridTemplateColumns, em, contentWidth, autoRepeatColGap, out colRepeat);
+            : ParseTrackListMaybeAutoRepeat(GridTemplateColumns, contentWidth, autoRepeatColGap, out colRepeat);
 
         List<GridTrackSpec>? rowSpecs = rowSubgrid ? FixedTrackSpecs(SubgridRowSizes)
             : rowOrphanSubgrid ? []
-            : ParseTrackListMaybeAutoRepeat(GridTemplateRows, em, autoRepeatBlock, autoRepeatRowGap, out rowRepeat, autoRepeatBlockFromMin);
+            : ParseTrackListMaybeAutoRepeat(GridTemplateRows, autoRepeatBlock, autoRepeatRowGap, out rowRepeat, autoRepeatBlockFromMin);
 
         // When one axis is a resolved subgrid (or an orphan subgrid resolved to
         // none), the other axis may legitimately be implicit-only (e.g. a column
@@ -230,8 +229,8 @@ internal partial class CssBox
         // this pass exactly as before; only the implicit-only takeover is gated.
 
         // Implicit tracks (grid-auto-columns/rows); default 'auto'.
-        GridTrackSpec implicitCol = ParseSingleImplicitSpec(GridAutoColumns, em);
-        GridTrackSpec implicitRow = ParseSingleImplicitSpec(GridAutoRows, em);
+        GridTrackSpec implicitCol = ParseSingleImplicitSpec(GridAutoColumns);
+        GridTrackSpec implicitRow = ParseSingleImplicitSpec(GridAutoRows);
 
         var colNames = ParseLineNames(GridTemplateColumns, colRepeat.Repetitions);
         var rowNames = ParseLineNames(GridTemplateRows, rowRepeat.Repetitions);
@@ -305,7 +304,7 @@ internal partial class CssBox
         // A subgridded axis adopts the parent grid's gutter (CSS Grid L2 §7.3).
         double colGap = colSubgrid && SubgridColumnGap.HasValue
             ? SubgridColumnGap.Value
-            : ResolveGridGap(ColumnGap, contentWidth, em);
+            : ResolveGridGap(ColumnGap, contentWidth);
 
         // ── Column axis (inline) ── content contributions are layout-independent.
         var colItems = new List<AxisItem>(placements.Count);
@@ -364,7 +363,7 @@ internal partial class CssBox
         double rowBasis = rowDefinite ? definiteHeight : 0;
         double rowGap = rowSubgrid && SubgridRowGap.HasValue
             ? SubgridRowGap.Value
-            : ResolveGridGap(RowGap, rowBasis, em);
+            : ResolveGridGap(RowGap, rowBasis);
 
         foreach (var p in placements)
         {
@@ -495,7 +494,7 @@ internal partial class CssBox
         // more, and what depends on its height is sized again then.
         if (GrowsWithItsRows(intrinsicRowHeight, ref definiteHeight))
         {
-            double grownGap = ResolveGridGap(RowGap, definiteHeight, em);
+            double grownGap = ResolveGridGap(RowGap, definiteHeight);
 
             if (ResolveTrackSizes(rowSpecs, implicitRow, rowCount, definiteHeight, definite: true, grownGap, definiteHeight,
                     rowItems, stretchRows, explicitStart: explicitRowStart) is { } grownSizes)
@@ -1736,8 +1735,7 @@ internal partial class CssBox
         if (!IsNoneOrEmptyTemplate(GridTemplateAreas) && TryGetGridIntrinsicContentWidths(out minContent, out maxContent))
             return true;
 
-        double em = GetEmHeight();
-        var specs = ParseTrackList(GridTemplateColumns, em);
+        var specs = ParseTrackList(GridTemplateColumns);
 
         // A `none`/empty template is not "no grid": the axis is implicit-only and
         // takes all of its tracks from auto-placement, sized by grid-auto-columns.
@@ -1759,12 +1757,12 @@ internal partial class CssBox
             most += Math.Max(0, spec.Max.Value);
         }
 
-        GridTrackSpec implicitCol = ParseSingleImplicitSpec(GridAutoColumns, em);
+        GridTrackSpec implicitCol = ParseSingleImplicitSpec(GridAutoColumns);
 
         if (specs.Count == 0 && !IsFixed(implicitCol))
             return false;
 
-        bool isCounted = TryCountGridIntrinsicColumns(specs.Count, em, out int colCount);
+        bool isCounted = TryCountGridIntrinsicColumns(specs.Count, out int colCount);
 
         if (IsFixed(implicitCol))
         {
@@ -1787,7 +1785,7 @@ internal partial class CssBox
             colCount = specs.Count;
         }
 
-        double gaps = ResolveGridGap(ColumnGap, 0, em) * (colCount - 1);
+        double gaps = ResolveGridGap(ColumnGap, 0) * (colCount - 1);
         minContent = least + gaps;
         maxContent = most + gaps;
         return true;
@@ -1821,13 +1819,12 @@ internal partial class CssBox
         if (Display is not ("grid" or "inline-grid"))
             return false;
 
-        double em = GetEmHeight();
-        double gap = ResolveGridGap(ColumnGap, 0, em);
+        double gap = ResolveGridGap(ColumnGap, 0);
         double columnsSize = AutoRepeatInlineLimit(out bool isMinimumWidth);
         double rowsSize = ComputeAutoRepeatBlockSize(out bool isMinimum);
-        var colSpecs = ParseTrackListMaybeAutoRepeat(GridTemplateColumns, em, columnsSize, gap, out var colRepeat, isMinimumWidth);
+        var colSpecs = ParseTrackListMaybeAutoRepeat(GridTemplateColumns, columnsSize, gap, out var colRepeat, isMinimumWidth);
         var rowSpecs = ParseTrackListMaybeAutoRepeat(
-            GridTemplateRows, em, rowsSize, ResolveGridGap(RowGap, rowsSize, em), out var rowRepeat, isMinimum);
+            GridTemplateRows, rowsSize, ResolveGridGap(RowGap, rowsSize), out var rowRepeat, isMinimum);
         bool isImplicit = colSpecs == null || rowSpecs == null;
 
         colSpecs ??= ImplicitAxisSpecs(GridTemplateColumns);
@@ -1836,8 +1833,8 @@ internal partial class CssBox
         if (colSpecs is null or { Count: > MaxGridLine } || rowSpecs is null or { Count: > MaxGridLine })
             return false;
 
-        var implicitCol = ParseSingleImplicitSpec(GridAutoColumns, em);
-        var implicitRow = ParseSingleImplicitSpec(GridAutoRows, em);
+        var implicitCol = ParseSingleImplicitSpec(GridAutoColumns);
+        var implicitRow = ParseSingleImplicitSpec(GridAutoRows);
         var colNames = ParseLineNames(GridTemplateColumns, colRepeat.Repetitions);
         var rowNames = ParseLineNames(GridTemplateRows, rowRepeat.Repetitions);
 
@@ -1908,11 +1905,11 @@ internal partial class CssBox
     /// <c>repeat(auto-fill, …)</c> row count needs a block size that is not
     /// available while an inline size is still being computed.
     /// </summary>
-    private bool TryCountGridIntrinsicColumns(int explicitCols, double em, out int colCount)
+    private bool TryCountGridIntrinsicColumns(int explicitCols, out int colCount)
     {
         colCount = explicitCols;
 
-        var rowSpecs = ParseTrackList(GridTemplateRows, em) ?? ImplicitAxisSpecs(GridTemplateRows);
+        var rowSpecs = ParseTrackList(GridTemplateRows) ?? ImplicitAxisSpecs(GridTemplateRows);
 
         if (rowSpecs == null || rowSpecs.Count > MaxGridLine)
             return false;
@@ -2116,7 +2113,7 @@ internal partial class CssBox
     /// <c>fit-content()</c>, <c>repeat(auto-fill/auto-fit, …)</c>) — the signal to
     /// decline the pass and use the existing approximation.
     /// </summary>
-    private static List<GridTrackSpec>? ParseTrackList(string? value, double em)
+    private List<GridTrackSpec>? ParseTrackList(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
             return null;
@@ -2129,7 +2126,7 @@ internal partial class CssBox
             return null;
 
         var specs = new List<GridTrackSpec>();
-        return ParseTrackTokens(v, specs, depth: 0, em) ? specs : null;
+        return ParseTrackTokens(v, specs, depth: 0) ? specs : null;
     }
 
     /// <summary>
@@ -2137,18 +2134,18 @@ internal partial class CssBox
     /// <c>repeat(auto-fit, …)</c> to a concrete list of tracks from the axis's
     /// available size, and says in <paramref name="repeat"/> which of them that made.
     /// Templates without an auto-repeat fall through to
-    /// <see cref="ParseTrackList(string,double)"/> unchanged; an auto-repeat that
+    /// <see cref="ParseTrackList(string)"/> unchanged; an auto-repeat that
     /// cannot be resolved (non-fixed repeated tracks, or combined with subgrid)
     /// returns <c>null</c> to decline.
     /// </summary>
-    private static List<GridTrackSpec>? ParseTrackListMaybeAutoRepeat(string? value, double em,
+    private List<GridTrackSpec>? ParseTrackListMaybeAutoRepeat(string? value,
         double availableSize, double gap, out AutoRepeat repeat, bool fillMinimum = false)
     {
-        var expanded = ExpandAutoRepeatTrackList(value, em, availableSize, gap, fillMinimum, out bool hasAutoRepeat, out repeat);
+        var expanded = ExpandAutoRepeatTrackList(value, availableSize, gap, fillMinimum, out bool hasAutoRepeat, out repeat);
         if (hasAutoRepeat)
             return expanded;               // resolved list, or null to decline
 
-        return ParseTrackList(value, em);  // no auto-repeat — ordinary parse
+        return ParseTrackList(value);  // no auto-repeat — ordinary parse
     }
 
     /// <summary>
@@ -2165,7 +2162,7 @@ internal partial class CssBox
     /// <c>auto-fit</c> are the caller's to collapse once the items are placed
     /// (<see cref="CollapseEmptyTracks"/>).
     /// </summary>
-    private static List<GridTrackSpec>? ExpandAutoRepeatTrackList(string? value, double em,
+    private List<GridTrackSpec>? ExpandAutoRepeatTrackList(string? value,
         double availableSize, double gap, bool fillMinimum, out bool hasAutoRepeat, out AutoRepeat repeat)
     {
         repeat = default;
@@ -2224,13 +2221,13 @@ internal partial class CssBox
                 string inner = token[7..^1];
                 int comma = inner.IndexOf(',');
                 if (comma < 0) return null;
-                if (!ParseTrackTokens(inner[(comma + 1)..], auto, depth: 1, em))
+                if (!ParseTrackTokens(inner[(comma + 1)..], auto, depth: 1))
                     return null;
             }
             else
             {
                 var bucket = seenAuto ? after : before;
-                if (!ParseTrackTokens(token, bucket, depth: 1, em))
+                if (!ParseTrackTokens(token, bucket, depth: 1))
                     return null;            // bad fixed token / integer repeat
             }
         }
@@ -2377,7 +2374,7 @@ internal partial class CssBox
         return h > 0 ? h : 0;
     }
 
-    private static bool ParseTrackTokens(string v, List<GridTrackSpec> specs, int depth, double em)
+    private bool ParseTrackTokens(string v, List<GridTrackSpec> specs, int depth)
     {
         if (depth > 4)
             return false; // guard against pathological nesting
@@ -2425,7 +2422,7 @@ internal partial class CssBox
                 
                 var repeated = new List<GridTrackSpec>();
                 
-                if (!ParseTrackTokens(inner[(comma + 1)..], repeated, depth + 1, em))
+                if (!ParseTrackTokens(inner[(comma + 1)..], repeated, depth + 1))
                     return false;
                 
                 for (int r = 0; r < count; r++)
@@ -2434,7 +2431,7 @@ internal partial class CssBox
                 continue;
             }
 
-            if (!TryParseTrackSpec(token, em, out GridTrackSpec spec))
+            if (!TryParseTrackSpec(token, out GridTrackSpec spec))
                 return false;
             
             specs.Add(spec);
@@ -2444,7 +2441,7 @@ internal partial class CssBox
     }
 
     /// <summary>Parses one <c>&lt;track-size&gt;</c> token into a sizing function.</summary>
-    private static bool TryParseTrackSpec(string token, double em, out GridTrackSpec spec)
+    private bool TryParseTrackSpec(string token, out GridTrackSpec spec)
     {
         spec = default;
         string t = token.Trim();
@@ -2459,10 +2456,10 @@ internal partial class CssBox
 
             if (comma < 0) return false;
 
-            if (!TryParseGridSize(inner[..comma].Trim(), allowFr: false, em, out GridSize min))
+            if (!TryParseGridSize(inner[..comma].Trim(), allowFr: false, out GridSize min))
                 return false;
 
-            if (!TryParseGridSize(inner[(comma + 1)..].Trim(), allowFr: true, em, out GridSize max))
+            if (!TryParseGridSize(inner[(comma + 1)..].Trim(), allowFr: true, out GridSize max))
                 return false;
 
             spec = new GridTrackSpec(min, max);
@@ -2487,7 +2484,7 @@ internal partial class CssBox
                 return true;
             }
 
-            double limit = CssLengthParser.ParseLength(inner, 0, em);
+            double limit = ParseUsedLength(inner, 0, percentAgainstContainingBlock: false);
 
             if (double.IsNaN(limit) || double.IsInfinity(limit) || limit < 0)
                 return false;
@@ -2502,7 +2499,7 @@ internal partial class CssBox
         if (t.Contains('('))
             return false;
 
-        if (!TryParseGridSize(t, allowFr: true, em, out GridSize size))
+        if (!TryParseGridSize(t, allowFr: true, out GridSize size))
             return false;
 
         // A standalone <flex> implies an automatic minimum: minmax(auto, <flex>).
@@ -2514,7 +2511,7 @@ internal partial class CssBox
         return true;
     }
 
-    private static bool TryParseGridSize(string token, bool allowFr, double em, out GridSize size)
+    private bool TryParseGridSize(string token, bool allowFr, out GridSize size)
     {
         size = default;
         string t = token.Trim().ToLowerInvariant();
@@ -2557,9 +2554,9 @@ internal partial class CssBox
         if (t.Contains('('))
             return false;
 
-        // A <length>. Resolve em-relative and absolute units to pixels now (the
-        // percent basis is irrelevant for a non-percentage length).
-        double px = CssLengthParser.ParseLength(t, 0, em);
+        // A <length>. Resolve em-relative and absolute units to pixels now, with this
+        // grid's zoom (the percent basis is irrelevant for a non-percentage length).
+        double px = ParseUsedLength(t, 0, percentAgainstContainingBlock: false);
 
         if (double.IsNaN(px) || double.IsInfinity(px) || px < 0)
             return false;
@@ -2581,22 +2578,25 @@ internal partial class CssBox
         return -1;
     }
 
-    /// <summary>Grid gap: <c>normal</c>/empty computes to 0 (unlike multicol).</summary>
-    private static double ResolveGridGap(string gap, double percentBasis, double em)
+    /// <summary>
+    /// Grid gap: <c>normal</c>/empty computes to 0 (unlike multicol). A length has this grid's zoom, and a
+    /// percentage none of its own, as <paramref name="percentBasis"/>, the size of this grid, has it.
+    /// </summary>
+    private double ResolveGridGap(string gap, double percentBasis)
     {
         if (string.IsNullOrEmpty(gap) || gap == "normal")
             return 0;
 
-        double v = CssLengthParser.ParseLength(gap, percentBasis, em);
+        double v = ParseUsedLength(gap, percentBasis, percentAgainstContainingBlock: false);
         return v > 0 ? v : 0;
     }
 
-    private static GridTrackSpec ParseSingleImplicitSpec(string autoTracks, double em)
+    private GridTrackSpec ParseSingleImplicitSpec(string autoTracks)
     {
         if (!string.IsNullOrWhiteSpace(autoTracks))
         {
             string first = FirstToken(autoTracks.Trim());
-            if (TryParseTrackSpec(first, em, out GridTrackSpec spec))
+            if (TryParseTrackSpec(first, out GridTrackSpec spec))
                 return spec;
         }
 

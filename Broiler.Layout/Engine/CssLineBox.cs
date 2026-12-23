@@ -362,6 +362,21 @@ internal sealed class CssLineBox
     /// </summary>
     internal double RestackBottom { get; set; }
 
+    /// <summary>
+    /// How far the floats beside the line reach into its block from the left (CSS 2.1 §9.5), where layout
+    /// has put the line; 0 where there is none.
+    /// </summary>
+    /// <remarks>
+    /// The floats can say it only as long as nothing has moved. An offset moves a block with its lines and the
+    /// floats in it, but not <see cref="FlowTop"/>, nor the floats outside the block, and what is on the line
+    /// keeps to the room it was laid out in: with <c>top: 100px</c>, a line stays as short as it was beside a
+    /// float before its block.
+    /// </remarks>
+    internal double FloatsAtLeft { get; set; }
+
+    /// <summary>How far they reach into it from the right (see <see cref="FloatsAtLeft"/>).</summary>
+    internal double FloatsAtRight { get; set; }
+
     public double LineBottom
     {
         get
@@ -588,10 +603,11 @@ internal sealed class CssLineBox
                 // Moving the box has to move what is in it. Descendant positions are absolute, so
                 // rewriting this box's own rectangle and Location alone left its content behind —
                 // which no existing case noticed only because an inline-block being aligned had
-                // nothing inside it to leave. OffsetTop walks the subtree; Location and
+                // nothing inside it to leave. OffsetTopInFlow walks the subtree, and leaves what is
+                // placed in a box further out, as an image at the top of the page; Location and
                 // ActualBottom are then set to the aligned position, as they were before, because
                 // the box's own placement is what the rest of the pass reads back.
-                b.OffsetTop(inlineBlockShift);
+                b.OffsetTopInFlow(inlineBlockShift);
                 Rectangles[b] = new RectangleF(r.X, (float)baseline, r.Width, r.Height);
                 b.Location = new PointF(b.Location.X, (float)baseline);
                 b.ActualBottom = baseline + r.Height;

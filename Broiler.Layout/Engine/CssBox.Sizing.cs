@@ -236,8 +236,31 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (IsTurnedInItsContainingBlock())
             return TryGetPercentageBlockSizeBasis(out basis) || TryGetLineLengthInAnAutoHeight(out basis);
 
-        basis = PercentageSizeBasisWidth();
+        basis = PositionedInlineAround()?.AvailableWidth ?? PercentageSizeBasisWidth();
         return basis > 0;
+    }
+
+    /// <summary>
+    /// The positioned inline element that is the containing block of this box, or null where another box is.
+    /// </summary>
+    /// <remarks>
+    /// Being positioned makes it a block (CSS2.1 §9.7), and it is laid out as one, but its <c>display</c> still reads
+    /// <c>inline</c>, and <see cref="ContainingBlock"/> passes over it. An image with <c>min-width: 82%</c> in a link at the
+    /// right of a 400px card was 82% of the card, while the link was as wide as the image is without: it stuck out of the
+    /// card by 228px.
+    /// </remarks>
+    private CssBox? PositionedInlineAround()
+    {
+        if (CssBoxHelper.IsOutOfFlowPositioned(this))
+            return null;
+
+        for (var box = ParentBox; box is { Display: CssConstants.Inline }; box = box.ParentBox)
+        {
+            if (CssBoxHelper.IsOutOfFlowPositioned(box))
+                return box;
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -421,6 +444,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>What <see cref="ResolveBlockSizeBounds"/> is for any box but a cell, for that as well.</summary>
     private ReplacedBoxSizing.Bounds ResolveDeclaredBlockSizeBounds(double? percentBasis = null)
     {
+        // The height that what has waited in this column is laid out in is within them already.
+        if (_hasWaitedFor is not null)
+            return ReplacedBoxSizing.Bounds.Unconstrained;
+
         string minHeight = FrameMinHeight, maxHeight = FrameMaxHeight;
 
         double min = 0;
@@ -1087,7 +1114,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// Whether this is an item of a flex column that is measured without the height that its aspect ratio gives it, and
     /// laid out in that after (<see cref="NoteHeightOfItsRatio"/>).
     /// </summary>
-    private bool IsMeasuredWithoutItsRatio => ParentBox is { } container && container.WillFitColumnItemToItsRatio(this);
+    private bool IsMeasuredWithoutItsRatio =>
+        !IsFlowedWithItsContainer && ParentBox is { } container && container.WillFitColumnItemToItsRatio(this);
 
     /// <summary>
     /// The height of the content box that an aspect ratio gives this box from its width, where it has no other. Its
