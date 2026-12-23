@@ -292,12 +292,13 @@ internal static class CssLayoutEngine
         double usedWidth = imageWord.Width;
         double usedHeight = imageWord.Height;
         var box = imageWord.OwnerBox;
+        double naturalWidth = image is not { } bitmap ? usedWidth
+            : imageWord.ImageRectangle == RectangleF.Empty ? bitmap.Width : imageWord.ImageRectangle.Width / density;
 
         ReplacedBoxSizing.ApplyMinMax(
             ref usedWidth, ref usedHeight,
             widthIsAuto: !hasStatedWidth, heightIsAuto: !hasStatedHeight, usedRatio,
-            box.ToContentBoxBounds(box.ResolveInlineSizeBounds(),
-                box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderLeftWidth + box.ActualBorderRightWidth),
+            box.ResolveReplacedWidthBounds(naturalWidth, usedRatio),
             box.ToContentBoxBounds(box.ResolveBlockSizeBounds(),
                 box.ActualPaddingTop + box.ActualPaddingBottom + box.ActualBorderTopWidth + box.ActualBorderBottomWidth));
 
@@ -2137,11 +2138,7 @@ internal static class CssLayoutEngine
         double replacedContentHeight = 0;
         double ibContentWidth;
 
-        // The content width that a `width`, `min-width` or `max-width` of the box comes to.
-        double ContentWidthOf(string size) =>
-            Math.Max(0, b.ResolveSpecifiedWidthToBorderBox(b.ParseUsedWidth(size, containerWidth))
-                - b.ActualBorderLeftWidth - b.ActualBorderRightWidth
-                - b.ActualPaddingLeft - b.ActualPaddingRight);
+        double ibEdges = b.ActualBorderLeftWidth + b.ActualBorderRightWidth + b.ActualPaddingLeft + b.ActualPaddingRight;
 
         if (isReplaced)
         {
@@ -2150,7 +2147,9 @@ internal static class CssLayoutEngine
         }
         else if (b.Width != CssConstants.Auto && !string.IsNullOrEmpty(b.Width))
         {
-            ibContentWidth = ContentWidthOf(b.Width);
+            ibContentWidth = Math.Max(0, (b.TryGetWidthByContent(b.Width, containerWidth, out double byContent)
+                ? byContent
+                : b.ResolveSpecifiedWidthToBorderBox(b.ParseUsedWidth(b.Width, containerWidth))) - ibEdges);
         }
         else
         {
@@ -2164,10 +2163,8 @@ internal static class CssLayoutEngine
             // border).  Convert to content-only widths so the shrink-to-fit
             // calculation matches the content-only `available` value and the
             // padding/border added back at ibBoxWidth below.
-            double ownPaddingBorder = b.ActualBorderLeftWidth + b.ActualBorderRightWidth
-                + b.ActualPaddingLeft + b.ActualPaddingRight;
-            prefMin = Math.Max(0, prefMin - ownPaddingBorder);
-            prefMax = Math.Max(0, prefMax - ownPaddingBorder);
+            prefMin = Math.Max(0, prefMin - ibEdges);
+            prefMax = Math.Max(0, prefMax - ibEdges);
             // curx already includes this box's left margin, border and padding (leftspacing), and
             // rightspacing its right ones, so what is left of the line is a content width already.
             // Taking the border and padding off again left every inline-block that has to fit the
@@ -2177,31 +2174,12 @@ internal static class CssLayoutEngine
             ibContentWidth = Math.Min(Math.Max(prefMin, available), prefMax);
         }
 
-        // CSS 2.1 §10.4: Apply min-width constraint.
-        // min-width takes priority over computed width (including
-        // shrink-to-fit for auto-width inline-blocks).
-        if (!isReplaced && b.MinWidth != "0" && !string.IsNullOrEmpty(b.MinWidth))
-        {
-            double minContentW = ContentWidthOf(b.MinWidth);
+        double ibBoxWidth = ibContentWidth + ibEdges;
 
-            if (minContentW > ibContentWidth)
-                ibContentWidth = minContentW;
-        }
-
-        // CSS 2.1 §10.4: Apply max-width constraint.
-        // max-width limits the computed width from above.  When both
-        // min-width and max-width are specified, min-width wins if it
-        // exceeds max-width (CSS2.1 §10.4).
-        if (!isReplaced && b.MaxWidth != "none" && !string.IsNullOrEmpty(b.MaxWidth))
-        {
-            double maxContentW = ContentWidthOf(b.MaxWidth);
-            if (maxContentW < ibContentWidth)
-                ibContentWidth = maxContentW;
-        }
-
-        double ibBoxWidth = ibContentWidth
-            + b.ActualBorderLeftWidth + b.ActualBorderRightWidth
-            + b.ActualPaddingLeft + b.ActualPaddingRight;
+        // CSS 2.1 §10.4: max-width and min-width hold any of these widths, and min-width wins where they conflict. It
+        // was max-width that won: with `min-width: 200px; max-width: 100px`, an inline-block was 100px wide.
+        if (!isReplaced)
+            ibBoxWidth = b.HoldToWidthLimits(ibBoxWidth, containerWidth, isOnALine: true);
 
         // --- Line wrap check ---
         // Total inline extent: margin-left + box-width + margin-right.

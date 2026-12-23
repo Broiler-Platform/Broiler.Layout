@@ -104,6 +104,147 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     internal static bool IsIntrinsicSizingHeightKeyword(string value) =>
         IsIntrinsicSizingWidthKeyword(value);
 
+    /// <summary>The sizes that go by the content of a box (CSS Sizing 3 §5.1).</summary>
+    private enum ContentSize
+    {
+        /// <summary><c>min-content</c>: that of the widest thing in it that cannot be broken.</summary>
+        Min,
+
+        /// <summary><c>max-content</c>: that of its widest line, where nothing wraps.</summary>
+        Max,
+
+        /// <summary><c>fit-content</c>: the second, but no wider than there is room for, down to the first.</summary>
+        Fit,
+    }
+
+    /// <summary>
+    /// The size by its content that <paramref name="size"/> names, or null where it is another, as a length. Pages still
+    /// give the names with a prefix, too. <c>fit-content()</c> is <c>fit-content</c>, as it is for the <c>width</c>
+    /// (<see cref="IsIntrinsicSizingWidthKeyword"/>).
+    /// </summary>
+    private static ContentSize? ContentSizeOf(string? size)
+    {
+        // Nearly every limit is one of these, or a length.
+        if (size is null or "" or "none" or "0" || char.IsAsciiDigit(size[0]))
+            return null;
+
+        string name = size.Trim();
+        string prefix = name.StartsWith("-webkit-", StringComparison.OrdinalIgnoreCase) ? "-webkit-"
+            : name.StartsWith("-moz-", StringComparison.OrdinalIgnoreCase) ? "-moz-" : "";
+
+        return name[prefix.Length..].ToLowerInvariant() switch
+        {
+            "min-content" => ContentSize.Min,
+            "max-content" => ContentSize.Max,
+            "fit-content" => ContentSize.Fit,
+            var function => function.StartsWith("fit-content(", StringComparison.Ordinal) ? ContentSize.Fit : null,
+        };
+    }
+
+    /// <summary>Whether <paramref name="size"/> goes by the content, as <c>max-content</c> does.</summary>
+    internal static bool IsSizeByContent(string? size) => ContentSizeOf(size) is not null;
+
+    /// <summary>
+    /// The border-box width that <paramref name="size"/>, the <c>width</c>, <c>min-width</c> or <c>max-width</c> of this
+    /// box, comes to where it goes by the content, as <c>max-content</c> does; <see langword="false"/> for any other size.
+    /// </summary>
+    /// <remarks>
+    /// Read as a length, such a limit came to 0: a box with <c>max-width: max-content</c> was as wide as its padding, its
+    /// text in it a word to a line, and <c>min-width: max-content</c> held nothing. It is the content box that is as wide
+    /// as the content, whichever box <c>box-sizing</c> names, so the padding and borders always go on top.
+    /// </remarks>
+    /// <param name="containingWidth">The width of this box's containing block, which <c>fit-content</c> keeps it in.</param>
+    internal bool TryGetWidthByContent(string? size, double containingWidth, out double borderBoxWidth)
+    {
+        borderBoxWidth = 0;
+
+        if (!IsSizeByContent(size))
+            return false;
+
+        // The width of a box is asked before what is in it is laid out.
+        EnsureDescendantWordsMeasured(LayoutEnvironment);
+        MeasureContentWidths(out double min, out double max);
+
+        borderBoxWidth = WidthByContent(size, containingWidth, min, max) ?? 0;
+        return true;
+    }
+
+    /// <summary>
+    /// The same for a box whose least and greatest widths by its content are known, or null for a size that does not go
+    /// by the content.
+    /// </summary>
+    internal double? WidthByContent(string? size, double containingWidth, double min, double max) => ContentSizeOf(size) switch
+    {
+        ContentSize.Min => min,
+        ContentSize.Max => max,
+        ContentSize.Fit => Math.Min(max, Math.Max(min, RoomIn(containingWidth))),
+        _ => null,
+    };
+
+    /// <summary>
+    /// How wide the border box of this box can be in a containing block <paramref name="containingWidth"/> wide, with its
+    /// margins, and with its insets where it is positioned. For vertical text both widths are heights on the page.
+    /// </summary>
+    private double RoomIn(double containingWidth)
+    {
+        if (HasVerticalLines())
+            return containingWidth - ActualMarginTop - ActualMarginBottom;
+
+        // The containing block of a grid item is its area (CSS Grid §6.2), and the item is laid out in the whole grid.
+        if (IsSizedByItsGridArea && GridAreaWidth is { } areaWidth)
+            containingWidth = areaWidth;
+
+        return OutOfFlowAvailableWidth(containingWidth) - ActualMarginLeft - ActualMarginRight;
+    }
+
+    /// <summary>
+    /// The min- and max-content widths of this box from border edge to border edge, whatever its own <c>width</c>: what
+    /// <see cref="TryGetWidthByContent"/> takes the keywords for.
+    /// </summary>
+    private void MeasureContentWidths(out double minContent, out double maxContent)
+    {
+        // The block that the box fix-up wraps a block-level image in has the image's limits
+        // (CssLayoutEngine.WrappedImageOf), and the image has a width of 100% there.
+        if (CssLayoutEngine.WrappedImageOf(this) is { } image)
+        {
+            image.MeasureContentWidths(out minContent, out maxContent);
+            return;
+        }
+
+        // Of a replaced box, and of one whose height gives it a width by its ratio (CSS Sizing 4 §4), that is both.
+        if (TryGetNaturalReplacedSize(out SizeF natural))
+        {
+            double ratio = TryParseAspectRatio(AspectRatio, out double preferred) ? preferred : natural.Width / natural.Height;
+            minContent = maxContent = ToBorderBoxWidth(ReplacedWidthByContent(natural.Width, ratio));
+            return;
+        }
+
+        if (TryResolveWidthFromOwnHeight(out minContent))
+        {
+            maxContent = minContent;
+            return;
+        }
+
+        double edges;
+
+        using (MeasureContent())
+        {
+            edges = ToBorderBoxWidth(0);
+
+            if (TryGetContentIndependentWidths(out minContent, out maxContent))
+                (minContent, maxContent) = (edges + minContent, edges + maxContent);
+            else
+                GetContentMinMaxWidth(out minContent, out maxContent);
+        }
+
+        // A percentage in the padding of a grid item counts for nothing while the item is measured.
+        double padding = ToBorderBoxWidth(0) - edges;
+
+        // Some text has no width, as that of an <object> in inline boxes.
+        minContent = double.IsNaN(minContent) ? ToBorderBoxWidth(0) : minContent + padding;
+        maxContent = double.IsNaN(maxContent) ? minContent : maxContent + padding;
+    }
+
     /// <summary>
     /// The border-box height that <paramref name="cssHeight"/> gives this box as its <c>height</c>,
     /// <c>min-height</c> or <c>max-height</c>: its border and padding at the least, as
@@ -296,6 +437,45 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
+    /// What <c>min-width</c> and <c>max-width</c> hold the content box of this replaced box to, whose own width and ratio,
+    /// or 0 for none, are given. A limit that goes by the content, as <c>max-content</c>, is the width that the box has
+    /// where its <c>width</c> is <c>auto</c>.
+    /// </summary>
+    /// <remarks>
+    /// Such a limit held nothing: <c>width: 100%; max-width: max-content</c>, for an image that is to fill its block but
+    /// not to be larger than it is, made one of 40px 500px wide in a block of that width.
+    /// </remarks>
+    /// <param name="limitBasis">As in <see cref="ResolveInlineSizeBounds"/>.</param>
+    internal ReplacedBoxSizing.Bounds ResolveReplacedWidthBounds(double naturalWidth, double ratio, double? limitBasis = null)
+    {
+        var bounds = ToContentBoxBounds(ResolveInlineSizeBounds(limitBasis), ToBorderBoxWidth(0));
+
+        if (IsSizeByContent(MinWidth))
+            bounds = bounds with { Min = ReplacedWidthByContent(naturalWidth, ratio) };
+
+        if (IsSizeByContent(MaxWidth))
+            bounds = bounds with { Max = ReplacedWidthByContent(naturalWidth, ratio) };
+
+        return bounds;
+    }
+
+    /// <summary>
+    /// How wide the content box of a replaced box is where its <c>width</c> is <c>auto</c>: what the ratio makes of its
+    /// <c>height</c>, or its natural width, within what the ratio makes of the limits of the height.
+    /// </summary>
+    private double ReplacedWidthByContent(double naturalWidth, double ratio)
+    {
+        if (!(ratio > 0))
+            return naturalWidth;
+
+        var heights = ToContentBoxBounds(ResolveBlockSizeBounds(), ToBorderBoxHeight(0));
+
+        return TryResolveSpecifiedReplacedContentHeight(out double height)
+            ? heights.Clamp(height) * ratio
+            : new ReplacedBoxSizing.Bounds(heights.Min * ratio, heights.Max * ratio).Clamp(naturalWidth);
+    }
+
+    /// <summary>
     /// The width a percentage <c>width</c>, <c>min-width</c> or <c>max-width</c> of this box refers to
     /// (CSS2.1 §10.1, §10.2): its containing block's content box, or the padding box a positioned box is
     /// placed in. Not above 0 before the containing block has a width.
@@ -405,8 +585,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         ReplacedBoxSizing.ApplyMinMax(
             ref contentWidth, ref contentHeight, widthIsAuto, heightIsAuto, ratio,
-            ToContentBoxBounds(ResolveInlineSizeBounds(limitBasis),
-                ActualBorderLeftWidth + ActualBorderRightWidth + ActualPaddingLeft + ActualPaddingRight),
+            ResolveReplacedWidthBounds(natural.Width, ratio, limitBasis),
             ToContentBoxBounds(
                 ignoresHeightLimits ? ReplacedBoxSizing.Bounds.Unconstrained : ResolveBlockSizeBounds(),
                 ActualBorderTopWidth + ActualBorderBottomWidth + ActualPaddingTop + ActualPaddingBottom));
@@ -492,7 +671,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
-    /// Whether this box has a <c>min-width</c> or a <c>max-width</c> for <see cref="HoldContribution"/> to
+    /// Whether this box has a <c>min-width</c> or a <c>max-width</c> for <see cref="HoldContributions"/> to
     /// hold it to. Those of a table are for the table algorithm, and an inline box takes none.
     /// </summary>
     internal bool HasWidthLimits =>
@@ -500,9 +679,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         && (MaxWidth is not (null or "" or "none") || MinWidth is not (null or "" or "0" or CssConstants.Auto));
 
     /// <summary>
-    /// <paramref name="borderBoxWidth"/>, a width measured from this box's content or its <c>width</c>, held
-    /// to its <c>max-width</c> and <c>min-width</c>, as what the box adds to the width of the box around it
-    /// is (CSS Sizing 3 §5.2).
+    /// Holds <paramref name="min"/> and <paramref name="max"/>, the least and the greatest border-box width measured from
+    /// this box's content or its <c>width</c>, to its <c>max-width</c> and <c>min-width</c>, as what the box adds to the
+    /// widths of the box around it is (CSS Sizing 3 §5.2).
     /// </summary>
     /// <remarks>
     /// A box as wide as its content took no notice of the limits of the blocks in it: a float around a
@@ -511,25 +690,55 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// 100px wide.
     /// <para>
     /// A percentage refers to the width being measured: a maximum with one holds nothing, and a minimum
-    /// takes it for zero (§5.2.1). A vertical box is laid out turned, and measured by its height. The form
-    /// controls are left out for the minimums they have by default (see
+    /// takes it for zero (§5.2.1). <c>fit-content</c> is <c>min-content</c> in the least width, for want of
+    /// any room, and <c>max-content</c> in the greatest. A vertical box is laid out turned, and measured by its
+    /// height. The form controls are left out for the minimums they have by default (see
     /// <see cref="CssBoxHelper.IsFormControlWithDefaultMinWidth"/>).
     /// </para>
     /// </remarks>
-    internal double HoldContribution(double borderBoxWidth)
+    internal void HoldContributions(ref double min, ref double max)
     {
         if (!HasWidthLimits || IsVerticalWritingMode(WritingMode))
-            return borderBoxWidth;
+            return;
 
-        string max = MaxWidth, min = MinWidth;
+        string maxWidth = MaxWidth, minWidth = MinWidth;
+        var (maxSize, minSize) = (ContentSizeOf(maxWidth), ContentSizeOf(minWidth));
+        double minContent = min, maxContent = max;
 
-        if (IsSizeConstraintLength(max) && !max.Contains('%'))
-            borderBoxWidth = Math.Min(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(ResolveMaxWidthLength(0)));
+        // Those are the widths of the content already, unless the box has a width of its own. The content is measured
+        // again only for a length, which was found without it: in a nest of boxes with such limits, that would double
+        // the work at every level otherwise.
+        bool hasLength = IsSizeConstraintLength(Width) && !IsPercentageWidth(Width);
 
-        if (min != "0" && IsSizeConstraintLength(min) && !CssBoxHelper.IsFormControlWithDefaultMinWidth(this))
-            borderBoxWidth = Math.Max(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(ResolveMinWidthLength(0)));
+        if (hasLength && (maxSize ?? minSize) is not null)
+            MeasureContentWidths(out minContent, out maxContent);
+        else if (string.Equals(Width, "min-content", StringComparison.OrdinalIgnoreCase))
+            maxContent = Math.Max(max, _maxContentWidth);
 
-        return borderBoxWidth;
+        // In a flex row, `min-width: fit-content` beside a length for the width is `min-content` in both, as browsers
+        // have it.
+        if (minSize == ContentSize.Fit && hasLength && ParentBox?.IsRowFlexContainer() == true)
+            minSize = ContentSize.Min;
+
+        double most = IsSizeConstraintLength(maxWidth) && !maxWidth.Contains('%')
+            ? ResolveSpecifiedWidthToBorderBox(ResolveMaxWidthLength(0)) : double.PositiveInfinity;
+        double least = minWidth != "0" && IsSizeConstraintLength(minWidth) && !CssBoxHelper.IsFormControlWithDefaultMinWidth(this)
+            ? ResolveSpecifiedWidthToBorderBox(ResolveMinWidthLength(0)) : double.NegativeInfinity;
+
+        min = Hold(min, fitContent: minContent);
+        max = Hold(max, fitContent: maxContent);
+
+        double Hold(double width, double fitContent) => Math.Max(
+            Math.Min(width, WidthOf(maxSize, fitContent) ?? most),
+            WidthOf(minSize, fitContent) ?? least);
+
+        double? WidthOf(ContentSize? size, double fitContent) => size switch
+        {
+            ContentSize.Min => minContent,
+            ContentSize.Max => maxContent,
+            ContentSize.Fit => fitContent,
+            _ => null,
+        };
     }
 
     // The intrinsic-width measurements of this box's content in progress, and of any box's content
@@ -704,6 +913,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return Math.Max(0, maxWidth - ActualBorderLeftWidth - ActualBorderRightWidth - ActualPaddingLeft - ActualPaddingRight);
     }
 
+    // The max-content width that was found with the last `width: min-content`, for HoldContributions, which follows.
+    private double _maxContentWidth;
+
     /// <summary>
     /// How wide the <c>width</c> of this box makes it, from border edge to border edge, to a box around it
     /// that is measured by its content. <see langword="false"/> where the box is as wide as its content on
@@ -727,7 +939,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if (string.Equals(Width, "min-content", StringComparison.OrdinalIgnoreCase))
         {
-            GetContentMinMaxWidth(out borderBoxWidth, out _);
+            GetContentMinMaxWidth(out borderBoxWidth, out _maxContentWidth);
             return true;
         }
 
@@ -1011,8 +1223,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         borderBoxWidth = 0;
 
-        if (Width != CssConstants.Auto && !string.IsNullOrEmpty(Width))
-            return false;
+        return (Width == CssConstants.Auto || string.IsNullOrEmpty(Width)) && TryResolveWidthFromOwnHeight(out borderBoxWidth);
+    }
+
+    /// <summary>The same whatever the <c>width</c> of the box is.</summary>
+    private bool TryResolveWidthFromOwnHeight(out double borderBoxWidth)
+    {
+        borderBoxWidth = 0;
 
         if (!TryParseAspectRatio(AspectRatio, out double ratio) || !(ratio > 0))
             return false;

@@ -1674,6 +1674,10 @@ internal sealed class CssLayoutEngineTable
         }
     }
 
+    /// <remarks>
+    /// One that goes by the content, as <c>max-content</c>, goes by the columns, which are as wide as the widest of their
+    /// cells. It held nothing: with <c>width: 100%; max-width: max-content</c>, a table was as wide as its block.
+    /// </remarks>
     private double GetMaxTableWidth()
     {
         if (TryGetTableWidth(_tableBox.MaxWidth, out double width))
@@ -1681,10 +1685,13 @@ internal sealed class CssLayoutEngineTable
             _widthSpecified = true;
             return width;
         }
-        else
-        {
+
+        if (!CssBox.IsSizeByContent(_tableBox.MaxWidth) || _columnCount == 0 || IsFixedLayout)
             return double.PositiveInfinity;
-        }
+
+        double around = GetWidthSum() - _columnWidths.Sum();
+        return _tableBox.WidthByContent(_tableBox.MaxWidth, TableParent.AvailableWidth,
+            around + GetColumnMinWidths().Sum(), around + GetAutoWidth(double.PositiveInfinity)) ?? double.PositiveInfinity;
     }
 
     private double GetAvailableCellWidth() => GetAvailableTableWidth() - GetHorizontalSpacing() * (_columnCount + 1) - _tableBox.ActualBorderLeftWidth - _tableBox.ActualBorderRightWidth

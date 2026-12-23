@@ -117,8 +117,11 @@ internal static class ReplacedBoxSizing
         Bounds widthBounds, Bounds heightBounds)
     {
         double w = width, h = height;
-        double minW = widthBounds.Min, maxW = widthBounds.Max;
-        double minH = heightBounds.Min, maxH = heightBounds.Max;
+
+        // The table is for maximums no less than the minimums, which win where they conflict. With `max-width: 10px;
+        // min-width: 90px`, an image of 40 × 20 was 10px wide, where browsers make it 90px wide.
+        double minW = widthBounds.Min, maxW = Math.Max(minW, widthBounds.Max);
+        double minH = heightBounds.Min, maxH = Math.Max(minH, heightBounds.Max);
 
         bool overW = w > maxW, underW = w < minW;
         bool overH = h > maxH, underH = h < minH;

@@ -141,6 +141,27 @@ public sealed class NestedGridLayoutCountTests
     }
 
     /// <summary>
+    /// Nor do widths and limits that go by the content, in grids or not. The content of a box with both is measured for
+    /// one and once more for the other, and 24 levels of the fourth would have taken 25 seconds.
+    /// </summary>
+    [Theory]
+    [InlineData("max-width:max-content")]
+    [InlineData("width:300px;min-width:min-content;max-width:max-content")]
+    [InlineData("float:left;max-width:fit-content")]
+    [InlineData("width:min-content;min-width:max-content")]
+    [InlineData("display:inline-block;width:min-content;min-width:fit-content")]
+    [InlineData("display:flex;width:min-content;min-width:max-content")]
+    [InlineData("display:flex;flex-direction:column;max-width:max-content")]
+    [InlineData("display:grid;width:min-content;min-width:max-content")]
+    public void Nor_Do_Limits_That_Go_By_The_Content(params string[] level)
+    {
+        var twelve = Count(12, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
+        var twentyFour = Count(24, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
+
+        Assert.True(twentyFour <= 8 * twelve, $"{twelve} at 12 levels, {twentyFour} at 24");
+    }
+
+    /// <summary>
     /// How many layouts a page takes, or how often it does what <paramref name="counter"/> counts, and with how
     /// many boxes, with <paramref name="depth"/> levels nested in one another, each of a box in each of
     /// <paramref name="level"/>'s styles in the one before it, and with a word in the innermost.
