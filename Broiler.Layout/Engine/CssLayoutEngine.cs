@@ -2485,6 +2485,15 @@ internal static class CssLayoutEngine
             && b.ParentBox != null
             && b.ParentBox.Display is "grid" or "inline-grid";
 
+        // CSS Containment 2 §3.2: an atomic inline computes its height here rather than in
+        // CssBox.ResolveUsedBlockHeight, so size containment has to be honoured on this path too —
+        // otherwise the contents this box just laid out are measured straight back into it.
+        double contentHeight = b.AppliesSizeContainment
+            ? b.ContainedIntrinsicContentHeight
+                + b.ActualBorderTopWidth + b.ActualBorderBottomWidth
+                + b.ActualPaddingTop + b.ActualPaddingBottom
+            : Math.Max(0, b.ActualBottom - b.Location.Y);
+
         if (isReplaced)
         {
             // Already settled with the width, constraints and all.
@@ -2508,26 +2517,17 @@ internal static class CssLayoutEngine
         // measured its content height as zero and vanished. b.Size.Width is the
         // used border-box width settled above (min-/max-width already applied), so
         // the transfer reads the same width the box is painted at.
+        // As a block with a ratio, the box is no shorter than its content, unless it has a `min-height` or
+        // scrolls (CSS Sizing 4 §5.1): 50px wide with a ratio of 5, and 40px of content, it was 10px tall.
+        // With a height in percent of nothing it is that in browsers, too.
         else if (b.TryGetAspectRatioBlockHeight(out double ratioHeight))
         {
-            ibHeight = ratioHeight;
-        }
-        // CSS Containment 2 §3.2: an atomic inline computes its height here rather than in
-        // CssBox.ResolveUsedBlockHeight, so size containment has to be honoured on this path too —
-        // otherwise the contents this box just laid out are measured straight back into it. Below
-        // the ratio arm, because a preferred aspect ratio and a definite inline size settle the
-        // block axis outright and `contain-intrinsic-size` only stands in for *contents*; above the
-        // content-derived arm, which is precisely what containment removes.
-        else if (b.AppliesSizeContainment)
-        {
-            ibHeight = b.ContainedIntrinsicContentHeight
-                + b.ActualBorderTopWidth + b.ActualBorderBottomWidth
-                + b.ActualPaddingTop + b.ActualPaddingBottom;
+            ibHeight = heightIsPercent ? ratioHeight : Math.Max(ratioHeight, b.LeastHeightBesideItsRatio(contentHeight));
+            b.NoteHeightOfItsRatio(ibHeight, contentHeight);
         }
         else
         {
-            ibHeight = Math.Max(0, b.ActualBottom - b.Location.Y);
-
+            ibHeight = contentHeight;
         }
 
         b.HeightBeforeItsLimits = b.HeightBeforeItsRowsFlexed ?? ibHeight;

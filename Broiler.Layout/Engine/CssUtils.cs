@@ -144,6 +144,8 @@ internal static partial class CssUtils
             "list-style-image" => cssBox.ListStyleImage,
             "list-style-type" => cssBox.ListStyleType,
             "overflow" => cssBox.Overflow,
+            "overflow-x" => cssBox.OverflowX,
+            "overflow-y" => cssBox.OverflowY,
             "box-sizing" => cssBox.BoxSizing,
             "clip-path" => cssBox.ClipPath,
             "clip" => cssBox.Clip,
@@ -941,6 +943,12 @@ internal static partial class CssUtils
                 break;
             case "overflow":
                 cssBox.Overflow = value;
+                break;
+            case "overflow-x":
+                cssBox.OverflowX = value;
+                break;
+            case "overflow-y":
+                cssBox.OverflowY = value;
                 break;
             case "z-index":
                 cssBox.ZIndex = value;
