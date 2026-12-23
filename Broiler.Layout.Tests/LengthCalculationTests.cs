@@ -272,7 +272,11 @@ public sealed class LengthCalculationTests
     [InlineData("calc(100% - 20px)", "1fr 2fr", 180, 200)]
     [InlineData("calc(100% - 20px)", "max-content 1fr", 380, 400)]
     [InlineData("calc(50% + 30px)", "20px 1fr", 40, 20)]
-    [InlineData("100%", "1fr 1fr", 300, 300)] // Without a calculation, as before.
+    [InlineData("min(100%, 300px)", "min-content 1fr", 0, 0)]
+    [InlineData("calc(100% - 20px)", "min-content 1fr", 0, 0)]
+    // Without a calculation, as before.
+    [InlineData("100%", "1fr 1fr", 300, 300)]
+    [InlineData("100%", "min-content 1fr", 0, 0)]
     public void An_Image_In_A_Grid(string width, string columns, double imageWidth, double second)
     {
         var page = new LayoutTestPage("600px");

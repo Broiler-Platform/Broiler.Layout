@@ -216,6 +216,12 @@ internal static class CssBoxHelper
     }
 
     /// <summary>
+    /// Whether there is an image in <paramref name="box"/> that gives way (<see cref="CssLayoutEngine.GivesWay"/>).
+    /// </summary>
+    internal static bool HoldsImageThatGivesWay(CssBox box) =>
+        box.Words.Exists(static word => word is CssRectImage image && CssLayoutEngine.GivesWay(image)) || box.Boxes.Exists(HoldsImageThatGivesWay);
+
+    /// <summary>
     /// Whether <paramref name="box"/> is absolutely or fixed positioned, and so out of flow: it
     /// takes no room in its parent's content (CSS 2.1 §9.6).
     /// </summary>

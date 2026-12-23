@@ -318,6 +318,12 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
+    /// Whether <paramref name="image"/> gives way where there is little room: see <see cref="GetIntrinsicWidths"/>.
+    /// </summary>
+    internal static bool GivesWay(CssRectImage image) =>
+        image.OwnerBox.Width.Contains('%') && IsLengthCalculation(image.OwnerBox.Width);
+
+    /// <summary>
     /// The widths that <paramref name="word"/> counts with in the least and the greatest width of the box it is in.
     /// They differ for an image whose width has a percentage in it, which is one of the very width to be found: it
     /// counts as 0 in the least one, so that the image gives way where there is little room, and as <c>auto</c> in
@@ -329,7 +335,7 @@ internal static class CssLayoutEngine
     /// </remarks>
     internal static (double Least, double Greatest) GetIntrinsicWidths(CssRect word)
     {
-        if (word is not CssRectImage image || !word.OwnerBox.Width.Contains('%') || !IsLengthCalculation(word.OwnerBox.Width))
+        if (word is not CssRectImage image || !GivesWay(image))
             return (word.Width, word.Width);
 
         return (Measure(PercentageWidth.Zero), Measure(PercentageWidth.Auto));

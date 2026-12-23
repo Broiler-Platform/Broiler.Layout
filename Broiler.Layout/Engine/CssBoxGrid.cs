@@ -1102,12 +1102,15 @@ internal partial class CssBox
         if (!ItemFillsAreaWidth(item))
             borderBoxWidth = HoldToStretch(item.Size.Width, borderBoxWidth, item.SpecifiedMinWidth, item.SpecifiedMaxWidth);
 
-        if (borderBoxWidth <= 0 || item.Boxes.Count == 0
+        // In no width there is nothing to lay out, except an image that gives way: it takes the least width that it can have.
+        bool hasRoom = borderBoxWidth > 0 || borderBoxWidth > -0.01 && CssBoxHelper.HoldsImageThatGivesWay(item);
+
+        if (!hasRoom || item.Boxes.Count == 0
             || Math.Abs(borderBoxWidth - item.Size.Width) < 0.5
             || StartsWithSubgrid(item.GridTemplateColumns) || StartsWithSubgrid(item.GridTemplateRows))
             return;
 
-        RelayoutItem(item, borderBoxWidth, borderBoxHeight: null);
+        RelayoutItem(item, Math.Max(0, borderBoxWidth), borderBoxHeight: null);
     }
 
     /// <summary>
