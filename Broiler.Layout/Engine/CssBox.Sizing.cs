@@ -121,6 +121,26 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     internal bool GivesWayToItsContainer =>
         FillsItsWrapper && ParentBox!.MaxWidth.Contains('%') && ParentBox.IsInsideContentMeasurement();
 
+    /// <summary>
+    /// Whether this is an image or a canvas with a percentage for its <c>width</c> or its <c>max-width</c>, and how wide it is at
+    /// least where it gives way to the box around it for that, from border edge to border edge: its <c>min-width</c> holds.
+    /// </summary>
+    /// <remarks>
+    /// Browsers count no more of it in the least width of that box (CSS Sizing 3 §5.2.2). Layout does so only on a line that does
+    /// not wrap (see <see cref="CssBoxHelper"/>), and otherwise takes the width that the image has. It reads a <c>stretch</c>
+    /// width as a percentage, too (<see cref="StretchSize"/>), but browsers let no image give way for that.
+    /// </remarks>
+    internal bool TryGetWidthWhereItGivesWay(out double least)
+    {
+        least = 0;
+
+        if (!IsPercentageWidth(SpecifiedWidth) && !IsPercentageWidth(SpecifiedMaxWidth) || !IsImage && IntrinsicReplacedSize is null)
+            return false;
+
+        least = ResolveSpecifiedWidthToBorderBox(ResolveInlineSizeBounds(percentBasis: double.NaN).Min);
+        return true;
+    }
+
     /// <inheritdoc/>
     /// <remarks>
     /// The box fix-up hands the width, its limits and the side margins of a block-level image to the anonymous block it

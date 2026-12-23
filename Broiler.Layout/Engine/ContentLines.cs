@@ -251,13 +251,19 @@ internal sealed class ContentLines
     }
 
     /// <summary>
+    /// Makes the least width enough for something <paramref name="width"/> wide on a line of its own, whatever it adds to the
+    /// piece that it is in.
+    /// </summary>
+    internal void CountAlone(double width) => _widestPiece = Math.Max(_widestPiece, _start + (double.IsNaN(width) ? 0 : width));
+
+    /// <summary>
     /// Puts a float beside the line, between <paramref name="least"/> and <paramref name="greatest"/> wide with its margins.
     /// Where nothing wraps, floats stand side by side with what is on the line, but not one that clears the float before it.
     /// Where there is no room, each is on its own.
     /// </summary>
     internal void AddFloat(double least, double greatest, string side, string clear)
     {
-        _widestPiece = Math.Max(_widestPiece, _start + (double.IsNaN(least) ? 0 : least));
+        CountAlone(least);
 
         if (_lastFloat != CssConstants.None && (clear == "both" || clear == _lastFloat))
         {

@@ -451,6 +451,16 @@ internal static class CssBoxHelper
                     var (min, max) = MeasureContribution(childBox);
                     lines.AddFloat(min + marginLeft + marginRight, max + marginLeft + marginRight, childBox.Float, childBox.Clear);
                 }
+                else if (!wraps && (childBox.Display == CssConstants.Inline || IsAtomicInlineLevel(childBox.Display))
+                    && childBox.TryGetWidthWhereItGivesWay(out double leastOfImage))
+                {
+                    // An image that gives way to the box around it makes no line longer that does not wrap: with
+                    // `max-width: 100%`, one of 100px beside 80px of text made a flex item 180px wide at least, where
+                    // browsers go by the text. By itself, it counts as it does where the line wraps.
+                    var (min, max) = MeasureContribution(childBox);
+                    lines.CountAlone(min + marginLeft + marginRight);
+                    lines.AddBox(Math.Min(leastOfImage, min) + marginLeft + marginRight, max + marginLeft + marginRight, box);
+                }
                 else if (IsAtomicInlineLevel(childBox.Display))
                 {
                     var (min, max) = MeasureContribution(childBox);
