@@ -488,7 +488,9 @@ public sealed class FlexColumnItemPercentageTests
 
                 for (int level = 0; level < depth; level++)
                 {
-                    parent = Styled(parent, $"display:{display};vertical-align:top;flex-direction:{direction};width:300px"
+                    // An item is a block-level box, whatever it declares.
+                    string own = parent.Display == CssConstants.Block ? display : "flex";
+                    parent = Styled(parent, $"display:{own};vertical-align:top;flex-direction:{direction};width:300px"
                         + (size.Length > 0 ? $";{size}:{900 - 10 * level}px" : ""));
                     items.Add(parent = Styled(parent, item));
                     Styled(parent, "height:10%;flex-shrink:0");
@@ -502,6 +504,7 @@ public sealed class FlexColumnItemPercentageTests
                 long laidOut = BoxesLaidOut(page);
 
                 Assert.True(laidOut <= most, $"{laidOut} boxes laid out for {depth} nested items, {display} {direction}");
+                Assert.All(items, box => Assert.InRange(box.Size.Height, 90, 1000));
                 Assert.All(items, box => Assert.Equal(box.Size.Height / 10, box.Boxes[0].Size.Height, 1));
                 page.AssertNothingWaits();
             }
