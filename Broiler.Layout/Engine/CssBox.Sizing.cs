@@ -1385,7 +1385,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             if (child.Float != CssConstants.None && child.Display != CssConstants.None)
             {
-                maxBottom = Math.Max(maxBottom, child.ActualBottom + child.ActualMarginBottom);
+                maxBottom = Math.Max(maxBottom, child.OuterBottom);
             }
 
             // Don't recurse into nested BFC roots — their floats are

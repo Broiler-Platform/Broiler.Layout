@@ -234,25 +234,45 @@ internal static class CssBoxHelper
         return sum;
     }
 
+    /// <summary>
+    /// How far down what is in <paramref name="startBox"/> reaches, without the relative offsets in it: like the
+    /// height of a table cell, the alignment of what is in it goes by where layout placed that
+    /// (<see cref="CssBoxProperties.PlacedAt"/>).
+    /// </summary>
     internal static double GetMaximumBottom(CssBox startBox, double currentMaxBottom)
+    {
+        // One of its own has moved the box and all that is in it.
+        double moved = startBox.Location.Y - startBox.PlacedAt.Y;
+        return GetMaximumPlacedBottom(startBox, currentMaxBottom - moved, moved) + moved;
+    }
+
+    /// <summary>
+    /// How far down what is in <paramref name="startBox"/> reaches where layout placed it.
+    /// <paramref name="moved"/> is how far down relative offsets have moved the box since, and its words with it.
+    /// </summary>
+    private static double GetMaximumPlacedBottom(CssBox startBox, double currentMaxBottom, double moved)
     {
         // CSS2.1 §10.6.1: an inline, non-replaced box's bottom padding and border are not part of
         // its line, so what a table cell centres ends at its words, not at its rectangles.
         if (startBox.IsInlineNonReplaced)
         {
             foreach (var word in startBox.Words)
-                currentMaxBottom = Math.Max(currentMaxBottom, word.Bottom);
+                currentMaxBottom = Math.Max(currentMaxBottom, word.Bottom - moved);
         }
         else
         {
             foreach (var line in startBox.Rectangles.Keys)
-                currentMaxBottom = Math.Max(currentMaxBottom, startBox.Rectangles[line].Bottom);
+                currentMaxBottom = Math.Max(currentMaxBottom, startBox.Rectangles[line].Bottom - moved);
         }
 
         foreach (var b in startBox.Boxes)
         {
-            currentMaxBottom = Math.Max(currentMaxBottom, b.ActualBottom + b.ActualMarginBottom);
-            currentMaxBottom = Math.Max(currentMaxBottom, GetMaximumBottom(b, currentMaxBottom));
+            // A box moves with the one it is in, and by an offset of its own. Only one that has an offset is asked
+            // how far: line layout gives text no place of its own to tell by.
+            double movedChild = b.Position == CssConstants.Relative ? b.Location.Y - b.PlacedAt.Y : moved;
+
+            currentMaxBottom = Math.Max(currentMaxBottom, b.OuterBottom);
+            currentMaxBottom = Math.Max(currentMaxBottom, GetMaximumPlacedBottom(b, currentMaxBottom, movedChild));
         }
 
         return currentMaxBottom;
@@ -771,18 +791,17 @@ internal static class CssBoxHelper
             // element below the float's full margin box.
             // CSS2.1 §10.5: Percentage heights resolve to auto when the
             // containing block's height is not explicitly specified —
-            // use ActualBottom (layout-computed) in that case.
+            // use OuterBottom (layout-computed) in that case.
             double bottom;
             bool hasExplicitHeight = box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height);
 
             if (hasExplicitHeight && !box.HeightPercentageResolvesToAuto())
-                bottom = box.Location.Y + box.ActualHeight
+                bottom = box.PlacedAt.Y + box.ActualHeight
                     + box.ActualPaddingTop + box.ActualPaddingBottom
                     + box.ActualBorderTopWidth + box.ActualBorderBottomWidth
                     + box.ActualMarginBottom;
             else
-                bottom = box.ActualBottom
-                    + box.ActualMarginBottom;
+                bottom = box.OuterBottom;
 
             // One without a place is not there to clear, though the page's origin, where it stands,
             // is below a box above the page's top.
@@ -1002,7 +1021,7 @@ internal static class CssBoxHelper
                 return;
 
             Any = true;
-            LowestTop = Math.Max(LowestTop, floatBox.Location.Y - floatBox.ActualMarginTop);
+            LowestTop = Math.Max(LowestTop, floatBox.OuterTop);
             double limit = dropPassed ? LowestTop : below;
 
             if (Bottom(floatBox) <= limit)
@@ -1019,7 +1038,7 @@ internal static class CssBoxHelper
 
         private static void DropEndingAbove(List<CssBox> floats, double limit) => floats.RemoveAll(f => Bottom(f) <= limit);
 
-        private static double Bottom(CssBox f) => f.ActualBottom + Math.Max(0, f.ActualMarginBottom);
+        private static double Bottom(CssBox f) => f.PlacedBottom + Math.Max(0, f.ActualMarginBottom);
     }
 
     private static void CollectPrecedingFloats(CssBox box, ref FloatCollector result)

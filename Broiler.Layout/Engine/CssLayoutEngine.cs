@@ -2399,7 +2399,7 @@ internal static class CssLayoutEngine
                 // A float's margins never collapse, and the box contains the float (§10.6.7).
                 if (child.Float != CssConstants.None)
                 {
-                    childMaxBottom = Math.Max(childMaxBottom, child.ActualBottom + child.ActualMarginBottom);
+                    childMaxBottom = Math.Max(childMaxBottom, child.OuterBottom);
                     continue;
                 }
 
@@ -2754,10 +2754,7 @@ internal static class CssLayoutEngine
             if (dx == 0 && dy == 0)
                 continue;
 
-            if (dx != 0)
-                box.OffsetLeft(dx);
-            if (dy != 0)
-                box.OffsetTop(dy);
+            box.MoveByRelativeOffset(dx, dy);
 
             var rect = line.Rectangles[box];
             line.Rectangles[box] = new RectangleF((float)(rect.X + dx), (float)(rect.Y + dy), rect.Width, rect.Height);
@@ -5366,7 +5363,7 @@ internal static class CssLayoutEngine
 
         foreach (var child in parent.Boxes)
         {
-            child.Location = new PointF((float)(child.Location.X + dx), child.Location.Y);
+            child.MoveAlone(dx, 0);
 
             // Shift rectangles already assigned to this child.
             ShiftAssignedRectangles(child, dx);
