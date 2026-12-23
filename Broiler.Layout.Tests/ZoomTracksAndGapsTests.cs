@@ -210,6 +210,7 @@ public sealed class ZoomTracksAndGapsTests
         ["columns without one"] = ("grid-auto-flow:column;grid-auto-columns:25px;column-gap:7.5px;", "height:10px", "0+50 65+50 130+50"),
         ["columns as wide as what is in them"] = ("grid-template-columns:auto auto auto;column-gap:15px;", "width:20px;height:10px", "0+40 70+40 140+40"),
         ["as many columns as its limit has room for"] = ("max-width:90px;grid-template-columns:repeat(auto-fill,25px);column-gap:7.5px;", "height:10px", "0+50 65+50 130+50"),
+        ["as many columns as fill its least width"] = ("min-width:90px;grid-template-columns:repeat(auto-fill,25px);column-gap:7.5px;", "height:10px", "0+50 65+50 130+50"),
         ["columns of named areas"] = ("grid-template-areas:'a b c';grid-auto-columns:25px;column-gap:7.5px;", "height:10px", "0+50 65+50 130+50"),
         ["a flex row"] = ("column-gap:15px;", "width:20px;height:10px", "0+40 70+40 140+40"),
     };
