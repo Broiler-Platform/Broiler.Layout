@@ -127,10 +127,10 @@ internal static class InlineStaticPositions
     /// itself does not fit on the line, what follows it does not stay, either.
     /// </para>
     /// <para>
-    /// On the next line the box is as far in as the inline boxes it is in that begin there. One that opened
-    /// past the end of the line does not (CssLayoutEngine.CarryOpenedInlineBoxes), nor does one that has
-    /// ended before the box: after "aaaa " and a padded empty span the box stood as far into that line as
-    /// the span is wide, where browsers put it at the start.
+    /// On the next line the box is as far in as the inline boxes it is in that begin there. One that the line
+    /// keeps does not (<see cref="CssLineBox.LetsGoOf"/>), nor does one that has ended before the box: after
+    /// "aaaa " and a padded empty span the box stood as far into that line as the span is wide, where browsers
+    /// put it at the start.
     /// </para>
     /// </remarks>
     internal static void Carry(CssBox content, CssLineBox line, CssLineBox next, double lineRight, double nextLeft)
@@ -158,7 +158,7 @@ internal static class InlineStaticPositions
                 if (opening.ContentBefore != box.ContentBefore || opening.SpaceBefore != box.SpaceBefore)
                     break;
 
-                if (opening.X <= lineRight && CssLayoutEngine.IsInside(box.Box, opening.Box))
+                if (line.LetsGoOf(j, lineRight) && CssLayoutEngine.IsInside(box.Box, opening.Box))
                     start = opening.X;
             }
 

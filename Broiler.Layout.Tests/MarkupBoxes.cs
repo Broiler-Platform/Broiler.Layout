@@ -31,6 +31,9 @@ internal static class MarkupBoxes
     /// <summary>The first box in <paramref name="box"/> that <paramref name="tag"/> made, in document order.</summary>
     internal static CssBox Find(CssBox box, string tag) => InDocumentOrder(box).First(b => b.HtmlTag?.Name == tag);
 
+    /// <summary>The boxes in <paramref name="box"/> that <paramref name="tag"/> made, in document order.</summary>
+    internal static IEnumerable<CssBox> FindAll(CssBox box, string tag) => InDocumentOrder(box).Where(b => b.HtmlTag?.Name == tag);
+
     /// <summary>The words in <paramref name="box"/>, in document order.</summary>
     internal static IEnumerable<CssRect> WordsIn(CssBox box) => InDocumentOrder(box).SelectMany(b => b.Words);
 

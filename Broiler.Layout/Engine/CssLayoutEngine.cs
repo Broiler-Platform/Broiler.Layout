@@ -1273,18 +1273,40 @@ internal static class CssLayoutEngine
     /// White space inside such a box before the content follows the white space before the box and
     /// collapses (§4.1.1), or begins the next line and is removed (§4.1.3); a box that opened with no
     /// white space before it and white space after it has the line break inside it, and stays where
-    /// it is. Browsers also leave the boxes where they are when the line's content and the white
-    /// space after it already fill the line.
+    /// it is. Browsers also leave a box where it is when the line's content and the white space after
+    /// it already fill the line and something in the box comes before the break
+    /// (<see cref="CssLineBox.LetsGoOf"/>).
     /// </para>
     /// </remarks>
     private static double? CarryOpenedInlineBoxes(
         CssBox blockbox, CssBox inner, CssLineBox line, CssLineBox next,
         double curx, double lineRight, double nextLeft, double nextTop)
     {
-        if (line.EmptyInlineBoxes.Count + line.OutOfFlowBoxes.Count == 0 || IsInAbsposSubtree(inner, blockbox))
+        if (line.EmptyInlineBoxes.Count + line.OutOfFlowBoxes.Count == 0)
             return null;
 
-        // The outermost of the boxes around the content that opened after the line's last content.
+        int outer = OpenedAtEndOf(line, inner, blockbox, lineRight);
+
+        if (outer < 0)
+            return null;
+
+        bool holdsBox = line.EmptyInlineBoxes.Count > line.Openings[outer].EmptyBefore
+            || line.OutOfFlowBoxes.Exists(box => box.OpeningsBefore > outer);
+
+        return holdsBox ? curx + MoveOpenedInlineBoxes(line, outer, next, nextLeft, nextTop) : null;
+    }
+
+    /// <summary>
+    /// The outermost of the inline boxes around content in <paramref name="inner"/> that opened at the
+    /// end of <paramref name="line"/>, after all it holds, which begin the next line with that content
+    /// where the line breaks before it: its index among the line's <see cref="CssLineBox.Openings"/>, or
+    /// -1 for none.
+    /// </summary>
+    private static int OpenedAtEndOf(CssLineBox line, CssBox inner, CssBox blockbox, double lineRight)
+    {
+        if (IsInAbsposSubtree(inner, blockbox))
+            return -1;
+
         int outer = -1;
 
         for (int i = line.Openings.Count - 1; i >= 0 && line.Openings[i].ContentBefore == line.ContentCount; i--)
@@ -1294,23 +1316,23 @@ internal static class CssLayoutEngine
             if (opening.Box != inner && !IsInside(inner, opening.Box))
                 continue;
 
-            if (opening.SpaceBefore == null && line.TrailingSpace != null)
+            if ((opening.SpaceBefore == null && line.TrailingSpace != null) || !line.LetsGoOf(i, lineRight))
                 break;
 
             outer = i;
         }
 
-        if (outer < 0)
-            return null;
+        return outer;
+    }
 
+    /// <summary>
+    /// Moves the inline boxes that opened on <paramref name="line"/> from the one at
+    /// <paramref name="outer"/> on, and the empty ones in them, to <paramref name="next"/>, where that one
+    /// starts at <paramref name="nextLeft"/>, and returns how far to the right that takes them.
+    /// </summary>
+    private static double MoveOpenedInlineBoxes(CssLineBox line, int outer, CssLineBox next, double nextLeft, double nextTop)
+    {
         var first = line.Openings[outer];
-
-        bool holdsBox = line.EmptyInlineBoxes.Count > first.EmptyBefore
-            || line.OutOfFlowBoxes.Exists(box => box.OpeningsBefore > outer);
-
-        if (!holdsBox || first.X > lineRight)
-            return null;
-
         double shift = nextLeft - first.X;
 
         for (int i = first.EmptyBefore; i < line.EmptyInlineBoxes.Count; i++)
@@ -1334,7 +1356,7 @@ internal static class CssLayoutEngine
                 box.LastHostingLineBox = next;
         }
 
-        return curx + shift;
+        return shift;
     }
 
     private static void FlowBox(ILayoutEnvironment g, CssBox blockbox, CssBox box, double limitRight, double linespacing, double startx, ref CssLineBox line, ref double curx, ref double cury, ref double maxRight, ref double maxbottom)
@@ -2147,6 +2169,10 @@ internal static class CssLayoutEngine
         double replacedContentHeight = 0;
         double ibContentWidth;
 
+        // A box of vertical text is laid out on its side, as wide as its lines are long, and turned
+        // once it is (below).
+        bool turned = IsTurnedOnItsLine(b);
+
         // The content width that a `width`, `min-width` or `max-width` of the box comes to.
         double ContentWidthOf(string size) =>
             Math.Max(0, b.ResolveSpecifiedWidthToBorderBox(b.ParseUsedWidth(size, containerWidth))
@@ -2178,12 +2204,16 @@ internal static class CssLayoutEngine
                 + b.ActualPaddingLeft + b.ActualPaddingRight;
             prefMin = Math.Max(0, prefMin - ownPaddingBorder);
             prefMax = Math.Max(0, prefMax - ownPaddingBorder);
-            // curx already includes this box's left margin, border and padding (leftspacing), and
-            // rightspacing its right ones, so what is left of the line is a content width already.
-            // Taking the border and padding off again left every inline-block that has to fit the
-            // space it is given — a flex column's item, which that column sizes to the item — that
-            // much narrower than its content, and its text wrapped.
-            double available = Math.Max(0, limitRight - curx - rightspacing);
+            // §10.3.5: the room the box has is the width of its containing block, less the box's own
+            // margins, borders and padding (leftspacing and rightspacing), whatever comes before it on
+            // the line and whatever floats are beside it. Where it does not fit on the line then, it
+            // goes to the next one (FitOnLine). What was left of the line was taken for the room, and
+            // the box was squeezed into that: the second of two inline-blocks of 183px in a 300px block
+            // was 108px wide, on two lines, beside the first one, where browsers put it below the
+            // first, as wide as its text.
+            double available = Math.Max(0, turned
+                ? RoomForVerticalLines(g, b) - ownPaddingBorder
+                : limitRight - startx - leftspacing - rightspacing);
             ibContentWidth = Math.Min(Math.Max(prefMin, available), prefMax);
         }
 
@@ -2214,68 +2244,16 @@ internal static class CssLayoutEngine
             + b.ActualPaddingLeft + b.ActualPaddingRight;
 
         // --- Line wrap check ---
-        // Total inline extent: margin-left + box-width + margin-right.
+        // How wide a turned box is on the line comes of its lines, which are to be laid out first.
+        if (!turned)
+        {
+            FitOnLine(blockbox, b, ibBoxWidth, limitRight, linespacing, startx, leftspacing, maxbottom,
+                ref line, ref curx, ref cury);
+        }
+
         // curx already includes leftspacing (margin+border+padding), so the
         // border-box left edge is at curx - border - padding.
         double ibBorderLeft = curx - b.ActualBorderLeftWidth - b.ActualPaddingLeft;
-        double edgeBeforeBox = ibBorderLeft - b.ActualMarginLeft;
-        double totalExtent = b.ActualMarginLeft + ibBoxWidth + b.ActualMarginRight;
-
-        // CSS2.1 §9.5: the line is as wide as the band the floats beside it leave, and a line too
-        // narrow for its first content is shifted down until the content fits or no float is
-        // beside it. The box was checked against the block's whole width and, first on its line,
-        // was never moved: an inline-block too wide for the room beside a left float went to the
-        // block's left edge, over the float, where browsers put it below the float.
-        double lineHeight = blockbox.ActualLineHeight > 0 ? blockbox.ActualLineHeight : blockbox.ActualFont.Height;
-        double bandLeft = BandLeftAt(blockbox, cury, lineHeight, startx);
-
-        double lineRight = BandRightAt(blockbox, cury, lineHeight, limitRight);
-
-        if (edgeBeforeBox + totalExtent > lineRight + FitTolerance)
-        {
-            if (edgeBeforeBox > bandLeft)
-            {
-                // The strut's descent below a box on the line it leaves is already in maxbottom (see
-                // below). It was added here too, below any line an inline-block wrapped from, which
-                // put a row of inline-blocks holding text a descent lower than browsers put it.
-                //
-                // Where the line may not break before the box (MayBreakBefore), it overflows the
-                // line instead: an 84px and a 20px inline-block in a 25px `white-space: nowrap`
-                // block went on two lines, where browsers keep them on one.
-                if (MayBreakBefore(b, blockbox))
-                {
-                    var lineBeforeWrap = line;
-                    double curxBeforeWrap = curx;
-                    cury = DropLineBelowNarrowBands(
-                        blockbox, maxbottom + linespacing, lineHeight, startx, limitRight, totalExtent);
-                    double nextLineLeft = BandLeftAt(blockbox, cury, lineHeight, startx);
-                    curx = nextLineLeft + leftspacing;
-                    line = NextLine(blockbox, line, maxbottom, cury);
-
-                    if (b.ParentBox is { } parent
-                        && CarryOpenedInlineBoxes(blockbox, parent, lineBeforeWrap, line, curxBeforeWrap, lineRight, nextLineLeft, cury) is double carried)
-                    {
-                        curx = carried;
-                    }
-
-                    InlineStaticPositions.Carry(b, lineBeforeWrap, line, lineRight, nextLineLeft);
-                }
-            }
-            else
-            {
-                double dropped = DropLineBelowNarrowBands(
-                    blockbox, cury, lineHeight, startx, limitRight, edgeBeforeBox - bandLeft + totalExtent);
-
-                if (dropped > cury)
-                {
-                    curx += BandLeftAt(blockbox, dropped, lineHeight, startx) - bandLeft;
-                    cury = dropped;
-                    line.FlowTop = cury;
-                }
-            }
-
-            ibBorderLeft = curx - b.ActualBorderLeftWidth - b.ActualPaddingLeft;
-        }
 
         // --- Position and size the inline-block ---
         b.Location = new PointF((float)ibBorderLeft, (float)(cury + b.ActualMarginTop));
@@ -2582,12 +2560,21 @@ internal static class CssLayoutEngine
         if (b.Display is CssConstants.Table or CssConstants.InlineTable)
             physicalBoxWidth = b.Size.Width;
 
-        if (VerticalFlowPrototype.Enabled
-            && CssBoxProperties.IsVerticalWritingMode(b.WritingMode)
-            && (b.ParentBox == null || !CssBoxProperties.IsVerticalWritingMode(b.ParentBox.WritingMode)))
+        if (turned)
         {
             b.ApplyVerticalWritingModeFlow();
             physicalBoxWidth = b.Size.Width;
+
+            double curxBefore = curx, curyBefore = cury;
+            FitOnLine(blockbox, b, physicalBoxWidth, limitRight, linespacing, startx, leftspacing, maxbottom,
+                ref line, ref curx, ref cury);
+
+            if (curx != curxBefore || cury != curyBefore)
+            {
+                b.OffsetLeftInFlow(curx - curxBefore);
+                b.OffsetTopInFlow(cury - curyBefore);
+                ibBorderLeft += curx - curxBefore;
+            }
         }
 
         // --- Register the inline-block as a rectangle in the line box ---
@@ -2631,9 +2618,110 @@ internal static class CssLayoutEngine
         // image's is in FlowBox: a span with `line-height: 40px` around an inline-block started the
         // next line 20px down a block of 16px/20px text, where browsers start it 40px down.
         if (blockbox.Display is not ("flex" or "inline-flex"))
+        {
+            double lineHeight = blockbox.ActualLineHeight > 0 ? blockbox.ActualLineHeight : blockbox.ActualFont.Height;
             maxbottom = Math.Max(maxbottom, cury + Math.Max(lineHeight, InlineBoxesLineHeight(b, blockbox)));
+        }
 
         // A relative offset waits for the line to be settled: see ApplyRelativeOffsets.
+    }
+
+    /// <summary>
+    /// Whether <paramref name="box"/> holds vertical text and is on a line that is horizontal: it is laid
+    /// out on its side, and turned after (<see cref="CssBox.ApplyVerticalWritingModeFlow"/>).
+    /// </summary>
+    private static bool IsTurnedOnItsLine(CssBox box) =>
+        VerticalFlowPrototype.Enabled
+        && CssBoxProperties.IsVerticalWritingMode(box.WritingMode)
+        && (box.ParentBox == null || !CssBoxProperties.IsVerticalWritingMode(box.ParentBox.WritingMode));
+
+    /// <summary>
+    /// The room that <paramref name="box"/>, one of vertical text on a horizontal line, has for its own
+    /// lines, with its borders and padding: they run down the page, and may be as long as the block it is
+    /// in is high, or the view where the block is as high as its content (CSS Writing Modes 4 §7.3).
+    /// </summary>
+    private static double RoomForVerticalLines(ILayoutEnvironment g, CssBox box) =>
+        (box.TryGetPercentageBlockSizeBasis(out double height) ? height : g.ViewportSize.Height)
+        - box.ActualMarginTop - box.ActualMarginBottom;
+
+    /// <summary>
+    /// Takes the flow to where <paramref name="b"/> goes, a box placed on a line whole that is
+    /// <paramref name="boxWidth"/> wide with its borders and padding: to the next line where it does not
+    /// fit on this one, or down past the floats beside the line where it is the first thing on it.
+    /// </summary>
+    private static void FitOnLine(CssBox blockbox, CssBox b, double boxWidth,
+        double limitRight, double linespacing, double startx, double leftspacing, double maxbottom,
+        ref CssLineBox line, ref double curx, ref double cury)
+    {
+        // Total inline extent: margin-left + box-width + margin-right, from
+        // curx less the leftspacing (margin+border+padding) that it includes.
+        double edgeBeforeBox = curx - b.ActualBorderLeftWidth - b.ActualPaddingLeft - b.ActualMarginLeft;
+        double totalExtent = b.ActualMarginLeft + boxWidth + b.ActualMarginRight;
+
+        // CSS2.1 §9.5: the line is as wide as the band the floats beside it leave, and a line too
+        // narrow for its first content is shifted down until the content fits or no float is
+        // beside it. The box was checked against the block's whole width and, first on its line,
+        // was never moved: an inline-block too wide for the room beside a left float went to the
+        // block's left edge, over the float, where browsers put it below the float.
+        double lineHeight = blockbox.ActualLineHeight > 0 ? blockbox.ActualLineHeight : blockbox.ActualFont.Height;
+        double bandLeft = BandLeftAt(blockbox, cury, lineHeight, startx);
+        double lineRight = BandRightAt(blockbox, cury, lineHeight, limitRight);
+
+        if (edgeBeforeBox + totalExtent <= lineRight + FitTolerance)
+            return;
+
+        // A line does not break before the first content on it (CSS Text 3 §5.1), and neither
+        // text-indent nor the left edges of the inline boxes that open with the box are any. They were
+        // taken for some, and the box went to a line of its own without them: a 152px inline-block
+        // with text-indent: 50px started at the edge of a 180px block, where browsers start it 50px
+        // in and let it overflow.
+        if (line.ContentCount == 0)
+        {
+            // Browsers keep the first line of a block whose lines do not wrap beside the floats, and
+            // let it overflow there.
+            if (blockbox.WhiteSpace is CssConstants.NoWrap or CssConstants.Pre)
+                return;
+
+            double dropped = DropLineBelowNarrowBands(
+                blockbox, cury, lineHeight, startx, limitRight, edgeBeforeBox - bandLeft + totalExtent);
+
+            if (dropped > cury)
+            {
+                curx += BandLeftAt(blockbox, dropped, lineHeight, startx) - bandLeft;
+                cury = dropped;
+                line.FlowTop = cury;
+            }
+
+            return;
+        }
+
+        // Where the line may not break before the box, it overflows the line instead: an 84px and a
+        // 20px inline-block in a 25px `white-space: nowrap` block went on two lines, where browsers
+        // keep them on one.
+        if (!MayBreakBefore(b, blockbox))
+            return;
+
+        // The inline boxes that open with the box begin the next line with it, and it stands as far in
+        // there as their left edges take. They stayed behind: after "word ", an inline-block in a link
+        // with 20px of left padding started the next line at the block's edge, and the link's padding
+        // was gone.
+        int opened = OpenedAtEndOf(line, b.ParentBox!, blockbox, lineRight);
+        double openedEdges = opened < 0 ? 0 : edgeBeforeBox - line.Openings[opened].X;
+
+        // The strut's descent below a box on the line it leaves is already in maxbottom (see
+        // FlowInlineBlock). It was added here too, below any line an inline-block wrapped from, which
+        // put a row of inline-blocks holding text a descent lower than browsers put it.
+        var lineBeforeWrap = line;
+        cury = DropLineBelowNarrowBands(
+            blockbox, maxbottom + linespacing, lineHeight, startx, limitRight, openedEdges + totalExtent);
+        double nextLineLeft = BandLeftAt(blockbox, cury, lineHeight, startx);
+        curx = nextLineLeft + openedEdges + leftspacing;
+        line = NextLine(blockbox, line, maxbottom, cury);
+
+        if (opened >= 0)
+            MoveOpenedInlineBoxes(lineBeforeWrap, opened, line, nextLineLeft, cury);
+
+        InlineStaticPositions.Carry(b, lineBeforeWrap, line, lineRight, nextLineLeft);
     }
 
     /// <summary>

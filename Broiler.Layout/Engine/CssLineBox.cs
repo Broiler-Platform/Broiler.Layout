@@ -65,6 +65,23 @@ internal sealed class CssLineBox
     internal List<InlineBoxOpening> Openings { get; } = [];
 
     /// <summary>
+    /// Whether an inline box that opened at the end of the line begins the next one where the line breaks
+    /// there, and does not stay. <paramref name="opening"/> is its index in <see cref="Openings"/>, and
+    /// <paramref name="lineRight"/> the right edge of the line.
+    /// </summary>
+    /// <remarks>
+    /// The white space at the end of a line may reach past the line's edge. Browsers go on from there with
+    /// more white space and with the starts and ends of inline boxes, which need no room, and then take back
+    /// the starts that nothing came after. So a box that opened past the edge stays if white space or an
+    /// empty inline box in it followed. All of them stayed: in a 77px block, after "aaaa bbbb ", which is
+    /// 80px wide, a link with 6px of padding around a tooltip that is out of the flow and "cccc" began the
+    /// next line without its padding.
+    /// </remarks>
+    internal bool LetsGoOf(int opening, double lineRight) =>
+        Openings[opening].X <= lineRight
+        || (opening >= OpeningsBeforeBreak && EmptyInlineBoxes.Count <= Openings[opening].EmptyBefore);
+
+    /// <summary>
     /// The absolutely and fixed positioned boxes the flow came to on the line, in that order, with their
     /// places on it (<see cref="InlineStaticPositions"/>).
     /// </summary>
