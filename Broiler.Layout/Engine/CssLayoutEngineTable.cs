@@ -899,7 +899,7 @@ internal sealed class CssLayoutEngineTable
                     breakPage = cell.BreakPage();
                     if (breakPage)
                     {
-                        cury = cell.Location.Y;
+                        cury = cell.PlacedAt.Y;
                         break;
                     }
                 }
@@ -1161,11 +1161,11 @@ internal sealed class CssLayoutEngineTable
                 {
                     // Spanned cells: just shift; their height is governed by the
                     // last spanned row. Conservative for this increment.
-                    cell.Location = new PointF(cell.Location.X, (float)(cell.Location.Y + shift));
+                    cell.MoveAlone(0, shift);
                     continue;
                 }
 
-                cell.Location = new PointF(cell.Location.X, (float)(cell.Location.Y + shift));
+                cell.MoveAlone(0, shift);
 
                 double newBottom = bottom + shift + perRow;
                 cell.ActualBottom = newBottom;

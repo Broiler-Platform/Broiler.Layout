@@ -198,7 +198,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             double cbContentRight = cb.Location.X + cb.Size.Width
                 - cb.ActualPaddingRight - cb.ActualBorderRightWidth;
             double desiredRootRight = cbContentRight - ActualMarginRight;
-            double currentRootRight = rootX + logicalBlockExtent;
+            double currentRootRight = PlacedAt.X + logicalBlockExtent;
 
             blockOffset = desiredRootRight - currentRootRight;
         }
@@ -278,7 +278,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
         else if (blockOffset != 0)
         {
-            box.Location = new PointF(rootX + (float)blockOffset, rootY);
+            box.MoveAlone((float)blockOffset, 0);
         }
 
         box.Size = new SizeF((float)logicalHeight, (float)logicalWidth);

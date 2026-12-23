@@ -174,7 +174,20 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </remarks>
     internal void OffsetTopInFlow(double amount) => OffsetTop(amount, movedInFlow: this);
 
-    private void OffsetTop(double amount, CssBox? movedInFlow)
+    /// <summary>
+    /// Moves this box by its relative offset, with what is in it. The room that these boxes take stays where
+    /// layout placed them (CSS2.1 §9.4.3; see <see cref="CssBoxProperties.PlacedAt"/>).
+    /// </summary>
+    internal void MoveByRelativeOffset(double dx, double dy)
+    {
+        if (dx != 0)
+            OffsetLeft(dx, movedInFlow: null, keepsPlace: true);
+
+        if (dy != 0)
+            OffsetTop(dy, movedInFlow: null, keepsPlace: true);
+    }
+
+    private void OffsetTop(double amount, CssBox? movedInFlow, bool keepsPlace = false)
     {
         List<CssLineBox> lines = [.. Rectangles.Keys];
 
@@ -193,7 +206,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // to the viewport and must not be shifted by ancestor offsets
             // (e.g. a parent's position:relative visual offset).
             if (b.Position != CssConstants.Fixed && !(movedInFlow != null && b.IsPlacedVerticallyOutside(movedInFlow)))
-                b.OffsetTop(amount, movedInFlow);
+                b.OffsetTop(amount, movedInFlow, keepsPlace);
         }
 
         _listItemBox?.OffsetTop(amount, movedInFlow);
@@ -208,7 +221,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 line.Baseline = baseline + amount;
         }
 
-        Location = new PointF(Location.X, (float)(Location.Y + amount));
+        MoveAlone(0, amount, keepsPlace);
     }
 
     internal void OffsetLeft(double amount) => OffsetLeft(amount, movedInFlow: null);
@@ -221,7 +234,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     internal void OffsetLeftInFlow(double amount) => OffsetLeft(amount, movedInFlow: this);
 
-    private void OffsetLeft(double amount, CssBox? movedInFlow)
+    private void OffsetLeft(double amount, CssBox? movedInFlow, bool keepsPlace = false)
     {
         List<CssLineBox> lines = [.. Rectangles.Keys];
 
@@ -239,12 +252,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // CSS2.1 §9.6.1: position:fixed elements are positioned relative
             // to the viewport and must not be shifted by ancestor offsets.
             if (b.Position != CssConstants.Fixed && !(movedInFlow != null && b.IsPlacedHorizontallyOutside(movedInFlow)))
-                b.OffsetLeft(amount, movedInFlow);
+                b.OffsetLeft(amount, movedInFlow, keepsPlace);
         }
 
         _listItemBox?.OffsetLeft(amount, movedInFlow);
 
-        Location = new PointF((float)(Location.X + amount), Location.Y);
+        MoveAlone(amount, 0, keepsPlace);
     }
 
     internal void OffsetRectangle(CssLineBox lineBox, double gap)
