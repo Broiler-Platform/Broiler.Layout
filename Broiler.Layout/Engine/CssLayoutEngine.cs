@@ -645,7 +645,11 @@ internal static class CssLayoutEngine
         // CSS2.1 §10.8.1: a line box reaches from the top of the highest box on it to the bottom of
         // the lowest, and line boxes stack (§9.4.2). Content that vertical-align raises above the
         // top of the line the flow put it on moves that line down until it starts at the line's
-        // top, and every line after it with it, and the block is as much taller.
+        // top, and the lines after it down to where it then ends, and the block is as much taller.
+        //
+        // They moved down as far as that line did, whether the flow had left the room for it or not:
+        // below a 24px inline-block aligned `bottom`, beside 16px text, the next line started 32px down,
+        // where browsers start it 24px down.
         //
         // Only content above the block's own top was moved, by moving every line down together,
         // which only content on the first line can reach: content raised above a later line's top
@@ -710,7 +714,6 @@ internal static class CssLayoutEngine
             // moved with the lines above it, and its bottom with its own content too.
             linebox.RestackTop = restack;
             linebox.RestackBottom = restack + raised;
-            restack += raised;
 
             if (lineBottoms[linebox] > double.MinValue)
             {
