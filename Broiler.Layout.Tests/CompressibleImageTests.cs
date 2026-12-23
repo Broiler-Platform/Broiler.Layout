@@ -88,6 +88,11 @@ public sealed class CompressibleImageTests
     [InlineData("width:50%;margin:0 auto", "100x66.7 in 200 at 50", "60x40 in 120 at 30")]
     [InlineData("max-width:50%;margin:0 auto", "100x66.7 in 200 at 50", "60x40 in 120 at 30")]
     [InlineData("width:300px;max-width:50%;margin:0 auto", "100x66.7 in 200 at 50", "60x40 in 120 at 30")]
+    // With a width that goes by its content, it is as wide as it is by nature, and held to its percentage.
+    [InlineData("width:min-content;max-width:100%", "200x133.3 in 200", "120x80 in 120")]
+    [InlineData("width:min-content;max-width:50%;margin:0 auto", "100x66.7 in 200 at 50", "60x40 in 120 at 30")]
+    [InlineData("width:max-content;max-width:min-content", "300x200 in 300", "300x200 in 300")]
+    [InlineData("width:100%;max-width:min-content;margin:0 auto", "200x133.3 in 200", "120x80 in 120")]
     // An image that is smaller than the room.
     [InlineData("width:100%", "60x40 in 60", "60x40 in 60", "60x40")]
     [InlineData("width:50%", "30x20 in 60", "30x20 in 60", "60x40")]
@@ -161,11 +166,46 @@ public sealed class CompressibleImageTests
     }
 
     /// <summary>
-    /// Where a column flex container stretches the image, the host has it fill the anonymous block, by <c>width: 100%</c>. That
-    /// is no percentage of its own, and a container that is as wide as its content is as wide as the image then.
+    /// The same for an image that is as wide as its style says, with an <c>auto</c> margin: the anonymous block has its width then.
+    /// </summary>
+    [Theory]
+    [InlineData("width:250px;max-width:100%;margin:0 auto", "200x133.3 in 200", "120x80 in 120")]
+    [InlineData("width:250px;max-width:50%;margin:0 auto", "100x66.7 in 200 at 50", "60x40 in 120 at 30")]
+    [InlineData("width:min-content;max-width:100%;margin:0 auto", "200x133.3 in 200", "120x80 in 120")]
+    [InlineData("width:min-content;max-width:50%;margin:0 auto;padding:0 10px", "120x66.7 in 200 at 40", "80x40 in 120 at 20")]
+    [InlineData("width:250px;max-width:100%;margin:0 auto;padding:0 10px;box-sizing:border-box", "200x120 in 200", "120x66.7 in 120")]
+    public void With_An_Auto_Margin_It_Is_Placed_In_Its_Container(string style, string in200, string in120) =>
+        AssertInEach(new()
+        {
+            ["a column"] = ["display:flex;flex-direction:column"],
+            ["a grid"] = ["display:grid"],
+            ["a grid that floats"] = ["float:left;display:grid"],
+        }, style, "300x200", in200, in120);
+
+    /// <summary>
+    /// A column flex container stretches the image from margin edge to margin edge, and the host has it fill the anonymous block for
+    /// that, by <c>width: 100%</c>. It overflowed by its margins, and with padding or borders it was not stretched.
+    /// </summary>
+    [Theory]
+    [InlineData("", "200x133.3 in 200", "120x80 in 120")]
+    [InlineData("", "200x133.3 in 200", "120x80 in 120", "60x40")]
+    [InlineData("margin:0 10px", "180x120 in 200 at 10", "100x66.7 in 120 at 10")]
+    [InlineData("padding:0 10px", "200x120 in 200", "120x66.7 in 120")]
+    [InlineData("margin:0 10px;padding:0 10px;box-sizing:border-box", "180x106.7 in 200 at 10", "100x53.3 in 120 at 10")]
+    [InlineData("max-width:100%;border:3px solid", "200x135.3 in 200", "120x82 in 120")]
+    [InlineData("max-width:50%;padding:0 10px", "120x66.7 in 200", "80x40 in 120")]
+    [InlineData("min-width:250px;padding:0 10px", "270x166.7 in 200", "270x166.7 in 120")]
+    public void A_Column_Stretches_It_With_Its_Edges(string style, string in200, string in120, string natural = "300x200") =>
+        AssertInEach(new() { ["a column"] = ["display:flex;flex-direction:column"] }, style, natural, in200, in120, elements: ["img"]);
+
+    /// <summary>
+    /// That <c>width: 100%</c> is no percentage of its own, and a container that is as wide as its content is as wide as the image
+    /// then.
     /// </summary>
     [Theory]
     [InlineData("", "300x200 in 300", "300x200 in 300")]
+    [InlineData("margin:0 10px;padding:0 10px", "320x200 in 340 at 10", "320x200 in 340 at 10")]
+    [InlineData("max-width:100%;padding:0 10px", "200x120 in 200", "120x66.7 in 120")]
     [InlineData("width:250px;margin:0 auto", "250x166.7 in 250", "250x166.7 in 250")]
     [InlineData("max-width:100%", "200x133.3 in 200", "120x80 in 120")]
     [InlineData("max-width:50%", "100x66.7 in 200", "60x40 in 120")]
@@ -231,13 +271,16 @@ public sealed class CompressibleImageTests
     [InlineData("min-content auto", "max-width:100%", "0,0")]
     public void An_Image_With_Max_Content_Keeps_Its_Width_In_A_Grid(string columns, string style, string expected)
     {
-        var page = new LayoutTestPage("200px");
-        var grid = Styled(page.Block, "display:grid;grid-template-columns:" + columns);
-        var image = Picture(grid, "img", "300x200", style);
-        Styled(grid, "width:20px;height:10px");
-        Lay(page);
+        foreach (string element in new[] { "img", "canvas" })
+        {
+            var page = new LayoutTestPage("200px");
+            var grid = Styled(page.Block, "display:grid;grid-template-columns:" + columns);
+            var image = Picture(grid, element, "300x200", style);
+            Styled(grid, "width:20px;height:10px");
+            Lay(page);
 
-        Assert.Equal(expected, SizeOf(image));
+            Assert.Equal((element, expected), (element, SizeOf(image)));
+        }
     }
 
     /// <summary>
@@ -378,7 +421,8 @@ public sealed class CompressibleImageTests
     /// how far they are from the start of the box they are in, with <paramref name="in200"/> where there are 200px for that, and with
     /// <paramref name="in120"/> in between, where there are 120px.
     /// </summary>
-    private static void AssertInEach(Dictionary<string, string[]> places, string style, string natural, string in200, string? in120 = null)
+    private static void AssertInEach(Dictionary<string, string[]> places, string style, string natural, string in200, string? in120 = null,
+        string[]? elements = null)
     {
         var wrong = new List<string>();
 
@@ -386,7 +430,7 @@ public sealed class CompressibleImageTests
         {
             foreach (string direction in new[] { "ltr", "rtl" })
             {
-                foreach (string element in new[] { "img", "canvas" })
+                foreach (string element in elements ?? ["img", "canvas"])
                 {
                     var page = new LayoutTestPage("200px");
                     Style(page.Block, "direction:" + direction);

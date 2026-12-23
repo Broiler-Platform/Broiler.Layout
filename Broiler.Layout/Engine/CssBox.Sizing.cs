@@ -9,7 +9,7 @@ namespace Broiler.Layout.Engine;
 
 internal partial class CssBox : CssBoxProperties, IDisposable
 {
-    private bool UsesBorderBoxSizing =>
+    private protected bool UsesBorderBoxSizing =>
         BoxSizing != null && BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
@@ -38,9 +38,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// layout finds out how wide that is, with half of its borders where they collapse. Nor a box whose sizes
     /// alone are turned (<see cref="HasOnlyItsSizesTurned"/>).
     /// </para>
+    /// <para>
+    /// The anonymous block around a block-level image can have the image's width (<see cref="FillingImage"/>). That
+    /// measures the box the image's <c>box-sizing</c> names, and the block is as wide as the image's border box. It has no
+    /// padding, borders or <c>box-sizing</c> itself, and was as wide as the width alone: in 400px, an image with
+    /// <c>margin: 0 auto; padding: 10px; width: 100px</c> stuck out of it by 20px and started at 150px, where browsers
+    /// start it at 140px.
+    /// </para>
     /// </remarks>
     internal double ResolveSpecifiedWidthToBorderBox(double cssWidth)
     {
+        if (FillingImage is { } image)
+            return image.ResolveSpecifiedWidthToBorderBox(cssWidth);
+
         double edges = ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth;
 
         if (!UsesBorderBoxSizing)
@@ -71,6 +81,42 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// without the zoom, as <see cref="StatedWidth"/>.
     /// </summary>
     internal double StatedHeight(double usedHeight) => usedHeight / EffectiveZoom;
+
+    /// <summary>
+    /// What to state as this box's <c>width</c> for a layout that is to make its border box
+    /// <paramref name="borderBoxWidth"/> wide: the inverse of <see cref="ResolveSpecifiedWidthToBorderBox"/>, without the
+    /// zoom, as <see cref="StatedWidth"/>.
+    /// </summary>
+    internal double StatedWidthOfBorderBox(double borderBoxWidth)
+    {
+        if (FillingImage is { } image)
+            return image.StatedWidthOfBorderBox(borderBoxWidth);
+
+        return StatedWidth(Math.Max(0, StatesBorderBoxWidth
+            ? borderBoxWidth
+            : borderBoxWidth - ActualPaddingLeft - ActualPaddingRight - ActualBorderLeftWidth - ActualBorderRightWidth));
+    }
+
+    /// <summary>
+    /// The image that fills this box, if this is the anonymous block around a block-level image
+    /// (<see cref="CssLayoutEngine.WrappedImageOf"/>) and has the width of that; otherwise null.
+    /// </summary>
+    /// <remarks>
+    /// The box fix-up hands it the width of an image with an <c>auto</c> side margin, the limits of the width and both side
+    /// margins, and gives the image <c>width: 100%</c>. Nothing else gives an anonymous block a margin, so an <c>auto</c> one
+    /// tells. A positioned image is a percentage of another box, and vertical text, which is laid out on its side, has the
+    /// two sizes of the image mixed up by then.
+    /// </remarks>
+    private CssBoxImage? FillingImage =>
+        CssLayoutEngine.WrappedImageOf(this) is { } image
+        && (IsSpecifiedMarginLeftAuto || IsSpecifiedMarginRightAuto)
+        && !IsVerticalWritingMode(WritingMode)
+        && image.Position is not (CssConstants.Absolute or CssConstants.Fixed)
+            ? image
+            : null;
+
+    /// <summary>Whether this is an image that fills the anonymous block around it (<see cref="FillingImage"/>).</summary>
+    private protected bool FillsItsWrapper => this is CssBoxImage && ParentBox?.FillingImage == this;
 
     /// <inheritdoc/>
     /// <remarks>
@@ -141,9 +187,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>The same for the width: the content-box width that a specified <c>width</c> names.</summary>
+    /// <remarks>
+    /// An image that fills the anonymous block around it (<see cref="CssBoxImage.FillsItsBlock"/>) does so from border edge to
+    /// border edge, whatever its <c>box-sizing</c>.
+    /// </remarks>
     internal double ResolveSpecifiedWidthToContentBox(double cssWidth)
     {
-        if (UsesBorderBoxSizing)
+        if (UsesBorderBoxSizing || this is CssBoxImage { FillsItsBlock: true })
             cssWidth -= ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth;
 
         return Math.Max(0, cssWidth);
@@ -256,6 +306,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// as the box finds it: for a grid item, the width of its area, and <see cref="double.NaN"/> before it has one.</param>
     internal ReplacedBoxSizing.Bounds ResolveInlineSizeBounds(double? percentBasis = null)
     {
+        // The limits of an image are those of the block it fills, which is held to them unless it is as wide as its content.
+        if (FillsItsWrapper)
+        {
+            return IsIntrinsicSizingWidthKeyword(ParentBox!.Width)
+                ? ParentBox.ResolveInlineSizeBounds(percentBasis)
+                : ReplacedBoxSizing.Bounds.Unconstrained;
+        }
+
         // CSS Sizing 3 §5.1: an inline-axis percentage resolves against a containing block width
         // that is not known yet whenever this box is being measured to *decide* that width — a
         // shrink-to-fit float, an inline-block, a table cell. Such a percentage takes the
@@ -417,7 +475,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         var box = this;
 
-        if (this is CssBoxImage && ParentBox is { } block && CssLayoutEngine.WrappedImageOf(block) == this)
+        if (this is CssBoxImage { IsInVerticalText: false } && ParentBox is { } block && CssLayoutEngine.WrappedImageOf(block) == this)
         {
             if (block.ParentBox?.Display is "grid" or "inline-grid")
                 return block.GridAreaWidth ?? block.AvailableWidth;
@@ -450,11 +508,17 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// box then takes its inline axis from its natural size, or from the block axis through its
     /// ratio.
     /// </summary>
+    /// <remarks>
+    /// Where the anonymous block that an image fills (<see cref="FillingImage"/>) is as wide as its content, there is nothing
+    /// to fill, and the image has no width, as with the keyword itself.
+    /// </remarks>
     internal bool TryResolveSpecifiedReplacedContentWidth(double availableInlineSize, out double contentWidth)
     {
         contentWidth = 0;
 
-        if (Width == CssConstants.Auto || string.IsNullOrEmpty(Width) || IsIntrinsicSizingWidthKeyword(Width)
+        string width = FillsItsWrapper ? ParentBox!.Width : Width;
+
+        if (width == CssConstants.Auto || string.IsNullOrEmpty(width) || IsIntrinsicSizingWidthKeyword(width)
             || StretchesWidth && availableInlineSize <= 0
             || double.IsNaN(availableInlineSize) && IsPercentageWidth(Width))
             return false;
@@ -526,25 +590,37 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // CSS Sizing 4 §4: an author `aspect-ratio` is a *preferred* ratio that replaces the
         // natural one for filling in whichever axis is auto.
         double ratio = natural.Height > 0 ? natural.Width / natural.Height : 0;
-        if (TryParseAspectRatio(AspectRatio, out double preferred) && preferred > 0)
-            ratio = preferred;
+        (double, double) edgesInRatio = default;
 
-        if (ratio > 0)
+        if (TryParseAspectRatio(AspectRatio, out double preferred) && preferred > 0)
         {
-            if (widthIsAuto && !heightIsAuto)
-                contentWidth = contentHeight * ratio;
-            else if (heightIsAuto && !widthIsAuto)
-                contentHeight = contentWidth / ratio;
+            ratio = preferred;
+            edgesInRatio = EdgesInDeclaredRatio();
         }
 
-        ReplacedBoxSizing.ApplyMinMax(
-            ref contentWidth, ref contentHeight, widthIsAuto, heightIsAuto, ratio,
+        ReplacedBoxSizing.Resolve(
+            ref contentWidth, ref contentHeight, widthIsAuto, heightIsAuto, ratio, edgesInRatio,
             ToContentBoxBounds(ResolveInlineSizeBounds(limitBasis),
                 ActualBorderLeftWidth + ActualBorderRightWidth + ActualPaddingLeft + ActualPaddingRight),
             ToContentBoxBounds(
                 ignoresHeightLimits ? ReplacedBoxSizing.Bounds.Unconstrained : ResolveBlockSizeBounds(),
                 ActualBorderTopWidth + ActualBorderBottomWidth + ActualPaddingTop + ActualPaddingBottom));
     }
+
+    /// <summary>
+    /// The padding and the borders of this box, across and down, where the <c>aspect-ratio</c> it declares is one of its border
+    /// box, and nothing where it is one of the content box.
+    /// </summary>
+    /// <remarks>
+    /// CSS Sizing 4 §4: a declared ratio is that of the box <c>box-sizing</c> names, but one with <c>auto</c> is that of the
+    /// content box, as a natural one is. An image had each as one of its content box: under <c>border-box</c>, with
+    /// <c>width: 200px; padding: 10px; aspect-ratio: 2</c>, it was 110px high, where browsers make it 100px high.
+    /// </remarks>
+    internal (double Width, double Height) EdgesInDeclaredRatio() =>
+        UsesBorderBoxSizing && !AspectRatio.Contains(CssConstants.Auto, StringComparison.OrdinalIgnoreCase)
+            ? (ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth,
+               ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth)
+            : default;
 
     /// <summary>
     /// A natural size of this box, zoomed as browsers zoom it: with <c>zoom: 2</c>, a canvas of 20 × 10 is 40 × 20.
@@ -678,6 +754,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if ((isMaxKeyword || isMinKeyword) && TryGetWidthForContentMeasurement(out _))
             GetContentMinMaxWidth(out minContent, out maxContent);
+
+        if (HasNaturalWidth)
+            minContent = maxContent;
 
         if (isMaxKeyword)
         {
@@ -901,8 +980,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         bool isMinContent = string.Equals(Width, "min-content", StringComparison.OrdinalIgnoreCase);
 
         // An image is as wide by these as by auto.
-        if ((isMinContent || string.Equals(Width, "max-content", StringComparison.OrdinalIgnoreCase))
-            && (this as CssBoxImage ?? CssLayoutEngine.WrappedImageOf(this)) is null)
+        if ((isMinContent || string.Equals(Width, "max-content", StringComparison.OrdinalIgnoreCase)) && !HasNaturalWidth)
         {
             GetContentMinMaxWidth(out double least, out double greatest);
             borderBoxWidth = isMinContent ? least : greatest;

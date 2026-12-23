@@ -43,8 +43,20 @@ internal sealed class CssBoxImage : CssBox
     /// </summary>
     internal string? DeclaredWidth { get; set; }
 
-    /// <summary>Whether the box fix-up has this image fill the block it is wrapped in: see <see cref="DeclaredWidth"/>.</summary>
-    internal bool FillsItsBlock => DeclaredWidth is { } declared && SpecifiedWidth == "100%" && declared != SpecifiedWidth;
+    /// <summary>
+    /// Whether the box fix-up has this image fill the block it is wrapped in: see <see cref="DeclaredWidth"/>. Where that
+    /// block has its width and its limits, it is <see cref="CssBox.FillsItsWrapper"/>, too. Not in vertical text, where the
+    /// fix-up mixes up the two sizes.
+    /// </summary>
+    internal bool FillsItsBlock =>
+        FillsItsWrapper || DeclaredWidth is { } declared && SpecifiedWidth == "100%" && declared != SpecifiedWidth
+            && !IsInVerticalText;
+
+    /// <summary>
+    /// Whether the box this image is in has vertical text. That is laid out on its side, and the image is not: it is measured by
+    /// its word there, as it was last.
+    /// </summary>
+    internal bool IsInVerticalText => ParentBox is { } parent && IsVerticalWritingMode(parent.WritingMode);
 
     /// <summary>
     /// Whether the width of this image depends on that of its containing block, or of the block it fills

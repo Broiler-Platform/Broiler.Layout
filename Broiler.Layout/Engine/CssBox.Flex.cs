@@ -980,17 +980,24 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (double.IsNaN(maxContent) || maxContent < minContent)
             maxContent = minContent;
 
+        if (isMaxContent || HasNaturalWidth)
+            return maxContent;
+
         // fit-content(available) = min(max-content, max(min-content, available)), CSS Sizing 3 §5.1.
         double available = containerContentWidth - ActualMarginLeft - ActualMarginRight;
 
-        return isMinContent ? minContent : isMaxContent ? maxContent : Math.Min(maxContent, Math.Max(minContent, available));
+        return isMinContent ? minContent : Math.Min(maxContent, Math.Max(minContent, available));
     }
 
     /// <inheritdoc/>
-    protected override double? IntrinsicWidthLimit(string? size, double containingWidth) =>
-        IntrinsicBorderBoxWidth(size, containingWidth) is { } width
-            ? width - (UsesBorderBoxSizing ? 0 : ToBorderBoxWidth(0))
-            : null;
+    protected override double? IntrinsicWidthLimit(string? size, double containingWidth)
+    {
+        if (IntrinsicBorderBoxWidth(size, containingWidth) is not { } width)
+            return null;
+
+        double edges = ResolveSpecifiedWidthToBorderBox(width) - width;
+        return width - edges;
+    }
 
     /// <summary>
     /// CSS Flexbox §9.7 over one row flex line: grows or shrinks its items from their flex base
@@ -2100,13 +2107,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         string savedWidth = child.SpecifiedWidth;
         double borderBoxWidth = child.Size.Width;
-        double cssWidth = child.StatesBorderBoxWidth
-            ? borderBoxWidth
-            : borderBoxWidth
-              - child.ActualPaddingLeft - child.ActualPaddingRight
-              - child.ActualBorderLeftWidth - child.ActualBorderRightWidth;
 
-        child.Width = FormatCssPx(child.StatedWidth(Math.Max(0, cssWidth)));
+        child.Width = FormatCssPx(child.StatedWidthOfBorderBox(borderBoxWidth));
         child.Height = CssConstants.Auto;
         child._columnItemLayout = ColumnItemLayout.Measure;
         child._isMeasuredForItsColumn = !IsIntrinsicSizingHeightKeyword(savedHeight);
@@ -2762,13 +2764,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         string savedHeight = child.SpecifiedHeightOnThePage;
 
         if (borderBoxWidth is { } width)
-        {
-            child.WidthOnThePage = FormatCssPx(child.StatedWidth(Math.Max(0, child.StatesBorderBoxWidth
-                ? width
-                : width
-                  - child.ActualPaddingLeft - child.ActualPaddingRight
-                  - child.ActualBorderLeftWidth - child.ActualBorderRightWidth)));
-        }
+            child.WidthOnThePage = FormatCssPx(child.StatedWidthOfBorderBox(width));
 
         if (borderBoxHeight is { } height)
         {

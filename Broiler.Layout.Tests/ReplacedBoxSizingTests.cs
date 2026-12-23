@@ -147,14 +147,6 @@ public sealed class ReplacedBoxSizingTests
         Assert.Equal((80d, 40d), Constrain(10, 5, ratio: 0, minWidth: 80, maxWidth: 20, minHeight: 40, maxHeight: 10));
     }
 
-    // A percentage of nothing is a stated width of 0, and its minimum still has a height by the ratio.
-    [Fact(Timeout = 600000)]
-    public void A_Stated_Width_Of_Nothing_Takes_The_Auto_Height_Along_To_Its_Minimum()
-    {
-        Assert.Equal((120d, 80d), Constrain(0, 0, ratio: 1.5, minWidth: 120, widthIsAuto: false));
-        Assert.Equal((0d, 0d), Constrain(0, 0, ratio: 1.5, maxWidth: 120, widthIsAuto: false));
-    }
-
     // A stated axis is the author's; clamping it moves the auto one through the ratio, never the
     // other way round. Chromium renders `height: 1000px; max-width: 100px` on a 1:1 image as
     // 100×1000 — the max-width shortens the width only.
@@ -175,6 +167,15 @@ public sealed class ReplacedBoxSizingTests
     {
         Assert.Equal((100d, 50d), Constrain(1000, 500, ratio: 2, maxWidth: 100, widthIsAuto: false));
         Assert.Equal((120d, 60d), Constrain(90, 45, ratio: 2, minWidth: 120, maxWidth: 60, widthIsAuto: false));
+    }
+
+    // A stated size of nothing is raised like any other, and the auto one follows it. That was left at nothing.
+    [Fact(Timeout = 600000)]
+    public void Raising_A_Stated_Size_Of_Nothing_Re_Derives_The_Auto_One()
+    {
+        Assert.Equal((80d, 40d), Constrain(0, 0, ratio: 2, minWidth: 80, widthIsAuto: false));
+        Assert.Equal((80d, 40d), Constrain(0, 0, ratio: 2, minHeight: 40, heightIsAuto: false));
+        Assert.Equal((80d, 30d), Constrain(0, 0, ratio: 2, minWidth: 80, maxHeight: 30, widthIsAuto: false));
     }
 
     [Fact(Timeout = 600000)]

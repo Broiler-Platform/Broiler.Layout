@@ -28,7 +28,7 @@ internal partial class CssBox
     /// </summary>
     internal bool TryGetReplacedContentWidths(out double min, out double max)
     {
-        if (this is CssBoxImage image)
+        if (this is CssBoxImage { IsInVerticalText: false } image)
         {
             max = image.ContentWidthWithoutPercentages();
         }
@@ -54,7 +54,7 @@ internal partial class CssBox
     /// The least width this box asks for where its <c>width</c> makes it <paramref name="borderBoxWidth"/> wide.
     /// </summary>
     internal double LeastWidth(double borderBoxWidth) =>
-        IsCompressible ? ToBorderBoxWidth(LeastContentWidth()) : borderBoxWidth;
+        IsCompressible ? ResolveSpecifiedWidthToBorderBox(ResolveInlineSizeBounds(double.NaN).Min) : borderBoxWidth;
 
     /// <summary>
     /// The width of the widest line of this box where nothing wraps, but with the compressible images on it as narrow as they
@@ -99,6 +99,14 @@ internal partial class CssBox
                 && !IsIntrinsicSizingWidthKeyword(box.MinWidth);
         }
     }
+
+    /// <summary>
+    /// Whether this is an image, the anonymous block around a block-level one, or a <c>&lt;canvas&gt;</c>. By
+    /// <c>min-content</c>, <c>max-content</c> or <c>fit-content</c>, one is as wide as it is by nature: that it can be narrower
+    /// (<see cref="IsCompressible"/>) is for the box around it.
+    /// </summary>
+    private bool HasNaturalWidth =>
+        (this as CssBoxImage ?? CssLayoutEngine.WrappedImageOf(this)) is not null || IntrinsicReplacedSize is not null;
 
     /// <summary>The width that <c>min-width</c> holds the content box to. A percentage of it counts for nothing.</summary>
     private double LeastContentWidth() => ToContentBoxBounds(ResolveInlineSizeBounds(double.NaN), ToBorderBoxWidth(0)).Min;

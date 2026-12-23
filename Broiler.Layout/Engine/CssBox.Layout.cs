@@ -730,7 +730,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (double.IsNaN(maxContent))
                 maxContent = 0;
 
-            double minContent = Math.Max(0, minContentBorderBox - ownPadBorder);
+            double minContent = HasNaturalWidth ? maxContent : Math.Max(0, minContentBorderBox - ownPadBorder);
 
             // Not `width`, which still has a positioned box's insets in it, and which max-width and
             // min-width have been applied to: a popover of long text wraps at the viewport's edges,

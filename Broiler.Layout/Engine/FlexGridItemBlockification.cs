@@ -167,22 +167,11 @@ internal static class FlexGridItemBlockification
     /// two readings of "what is the item" cannot drift apart.
     /// </para>
     /// <para>
-    /// <b>Two further conditions are what make <c>width: 100%</c> an exact stand-in for the
-    /// stretch rather than an approximation of it, and both were found by measuring.</b> A
-    /// percentage width sizes the <em>content</em> box while a stretch sizes the <em>border</em>
-    /// box, so the two agree only when the replaced element has no inline-axis padding or border —
-    /// with <c>img { padding: 20px }</c> in a 240px container the shortcut overflows by exactly the
-    /// padding (<c>flex-aspect-ratio-intrinsic-padding-001</c>, whose assertion names the content
-    /// box outright). And the container's cross size has to come from outside rather than from its
-    /// own contents: an <c>inline-flex</c> column container shrink-wraps to its items, so an item
-    /// declared <c>100%</c> of it contributes nothing to the size it is a percentage of, and the
-    /// container collapses (<c>inline-flex-column-image-load</c>). Both of those pass today and
-    /// must keep passing.
-    /// </para>
-    /// <para>
-    /// Outside those conditions the stretch still belongs on the replaced element and is still not
-    /// applied — that is the general form of this gap, and it wants the cross size pushed onto the
-    /// box during flex layout rather than a declaration rewritten before it.
+    /// <c>width: 100%</c> is a stand-in for the stretch, and not that itself: a percentage sizes the content box, and it is one
+    /// of a container that can be as wide as its content. So layout knows such an image (<see cref="CssBoxImage.FillsItsBlock"/>).
+    /// It fills the wrapper with its padding, its borders and its margins, and a container that is measured by its content is as
+    /// wide as the image is without the percentage. Before that, images with padding or borders, and those in an
+    /// <c>inline-flex</c> container, were not stretched.
     /// </para>
     /// </remarks>
     internal static bool IsStretchedColumnFlexItem(CssBox box)
@@ -190,10 +179,7 @@ internal static class FlexGridItemBlockification
         if (box?.ParentBox is not { } parent)
             return false;
 
-        // `inline-flex` is deliberately excluded: its cross size is shrink-to-fit, so a
-        // percentage against it is circular. Only a block-level `flex` container's cross size is
-        // settled without consulting the item.
-        if (parent.Display != "flex" || !parent.IsColumnFlexContainer() || !IsInFlowItem(box))
+        if (parent.Display is not ("flex" or "inline-flex") || !parent.IsColumnFlexContainer() || !IsInFlowItem(box))
             return false;
 
         // `align-self: auto` defers to the container's `align-items`; `normal` behaves as
@@ -207,36 +193,7 @@ internal static class FlexGridItemBlockification
         if (!string.IsNullOrEmpty(box.Width) && box.Width != CssConstants.Auto)
             return false;
 
-        if (box.MarginLeft == CssConstants.Auto || box.MarginRight == CssConstants.Auto)
-            return false;
-
-        return !HasInlineAxisSpacing(box);
-    }
-
-    /// <summary>
-    /// Whether the box has any inline-axis padding or border, which is what separates a
-    /// content-box percentage width from a border-box stretch.
-    /// </summary>
-    private static bool HasInlineAxisSpacing(CssBox box) =>
-        !IsZeroLength(box.PaddingLeft)
-        || !IsZeroLength(box.PaddingRight)
-        || DrawsBorder(box.BorderLeftStyle, box.BorderLeftWidth)
-        || DrawsBorder(box.BorderRightStyle, box.BorderRightWidth);
-
-    private static bool IsZeroLength(string? value)
-    {
-        var v = value?.Trim();
-        return string.IsNullOrEmpty(v) || v is "0" or "0px" or "0%" or "0em" or "0rem";
-    }
-
-    /// <summary>A border occupies space only when its style is neither <c>none</c> nor
-    /// <c>hidden</c>; the <c>medium</c> default width means nothing on its own.</summary>
-    private static bool DrawsBorder(string? style, string? width)
-    {
-        var s = style?.Trim();
-        if (string.IsNullOrEmpty(s) || s is CssConstants.None or "hidden")
-            return false;
-        return !IsZeroLength(width);
+        return box.MarginLeft != CssConstants.Auto && box.MarginRight != CssConstants.Auto;
     }
 
     /// <summary>

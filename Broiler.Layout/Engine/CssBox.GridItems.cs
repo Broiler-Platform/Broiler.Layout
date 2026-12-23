@@ -494,6 +494,10 @@ internal partial class CssBox
         else if (string.IsNullOrEmpty(width) || width == CssConstants.Auto || IsStretch(width) || IsIntrinsicSizingWidthKeyword(width))
         {
             MeasureItem(item, out double min, out double max);
+
+            if (item.HasNaturalWidth && IsIntrinsicSizingWidthKeyword(width))
+                min = max;
+
             used = width switch
             {
                 "min-content" => min,
@@ -539,6 +543,10 @@ internal partial class CssBox
 
         if (!IsCanvasItem(out _) || !TryGetReplacedContentWidths(out double least, out double greatest))
             return false;
+
+        // As for an image (GridItemInlineContribution).
+        if (Width == "max-content")
+            least = greatest;
 
         (min, max) = (ToBorderBoxWidth(least), ToBorderBoxWidth(greatest));
         return true;

@@ -215,6 +215,9 @@ public sealed class ZoomReplacedTests
     [InlineData("margin-left:auto", "", "zoom:2", 160, 40)]
     [InlineData("margin-left:15px;margin-right:auto", "", "zoom:2", 30, 40)]
     [InlineData("margin-left:auto;margin-right:auto;max-width:15px", "", "zoom:2", 85, 30)]
+    [InlineData("margin:0 auto;padding:0 5px", "", "zoom:2", 70, 60)]
+    [InlineData("margin:0 auto;padding:0 5px", "zoom:2", "", 170, 60)]
+    [InlineData("margin:0 auto;padding:0 15px;box-sizing:border-box", "", "zoom:2", 70, 60)]
     public void A_Centred_Image_Has_Its_Zoom_In_Both_Of_Its_Sizes(string style, string block, string image, double x, double width)
     {
         var parent = Add(_page.Block, "div", "width:200px;" + block);
