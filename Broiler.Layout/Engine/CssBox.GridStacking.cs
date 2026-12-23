@@ -146,7 +146,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         int rowCount = Math.Max(rowSpecs.Count, rowStart + rowSpan);
         GridTrackSpec implicitRow = ParseSingleImplicitSpec(GridAutoRows, em);
-        bool rowDefinite = TryGetDefiniteContentHeight(em, out double definiteHeight);
+        bool rowDefinite = TryGetDefiniteContentHeight(out double definiteHeight);
         double rowBasis = rowDefinite ? definiteHeight : 0;
         double rowGap = ResolveGridGap(RowGap, rowBasis, em);
 

@@ -44,6 +44,18 @@ internal sealed class OutOfFlowBox(CssBox box, CssLineBox line, double x, double
     /// <summary>The place: where the flow was, and where aligning the line has moved that since.</summary>
     internal double X { get; set; } = x;
 
+    /// <summary>
+    /// The place before the line was aligned. It is kept because a line can be aligned twice
+    /// (CssLineBox.AssignRectanglesToBoxes), and stretching it starts from there.
+    /// </summary>
+    internal double FlowX { get; set; } = x;
+
+    /// <summary>
+    /// How many spaces, and other places to stretch, come before that on a line that may be justified
+    /// (<see cref="CssLineBox.Justification"/>).
+    /// </summary>
+    internal int Opportunities { get; } = line.Justification?.Opportunities ?? 0;
+
     /// <summary>The top of the line when the flow came to the box.</summary>
     internal double LineTop { get; } = lineTop;
 
@@ -182,6 +194,7 @@ internal static class InlineStaticPositions
             else if (box.SpaceBefore is double space && box.ContentBefore == line.ContentCount)
             {
                 box.X -= space;
+                box.FlowX -= space;
                 box.SpaceBefore = null;
             }
         }

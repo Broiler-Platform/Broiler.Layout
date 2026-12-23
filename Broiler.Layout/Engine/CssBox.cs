@@ -678,8 +678,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // block-layout pass below does not shrink-wrap the height (which a fixed/abspos
         // descendant reads back as the sub-viewport for bottom/right/percentage
         // resolution).
-        subdocRoot.Width = contentWidth.ToString(System.Globalization.CultureInfo.InvariantCulture) + "px";
-        subdocRoot.Height = contentHeight.ToString(System.Globalization.CultureInfo.InvariantCulture) + "px";
+        subdocRoot.Width = subdocRoot.StatedWidth(contentWidth).ToString(System.Globalization.CultureInfo.InvariantCulture) + "px";
+        subdocRoot.Height = subdocRoot.StatedHeight(contentHeight).ToString(System.Globalization.CultureInfo.InvariantCulture) + "px";
         subdocRoot.Size = new SizeF((float)contentWidth, (float)contentHeight);
         subdocRoot.Location = new PointF((float)contentLeft, (float)contentTop);
         subdocRoot.ActualBottom = contentTop;

@@ -37,15 +37,17 @@ internal sealed class CssBoxHr : CssBox
         Location = new PointF((float)left, (float)top);
         ActualBottom = top;
 
+        // One pixel, with the zoom, as the borders below get it.
+        double pixel = EffectiveZoom;
         double height = ActualHeight;
 
-        if (height < 1)
+        if (height < pixel)
             height = Size.Height + ActualBorderTopWidth + ActualBorderBottomWidth;
 
-        if (height < 1)
-            height = 2;
+        if (height < pixel)
+            height = 2 * pixel;
 
-        if (height <= 2 && ActualBorderTopWidth < 1 && ActualBorderBottomWidth < 1)
+        if (height <= 2 * pixel && ActualBorderTopWidth < 1 && ActualBorderBottomWidth < 1)
         {
             BorderTopStyle = BorderBottomStyle = CssConstants.Solid;
             BorderTopWidth = "1px";

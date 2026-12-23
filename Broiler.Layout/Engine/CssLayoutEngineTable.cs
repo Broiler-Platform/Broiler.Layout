@@ -1104,7 +1104,6 @@ internal sealed class CssLayoutEngineTable
         // `height: 100%` table in it stayed as short as their content; for a `height: 50%` one 50px
         // tall it is 25px, and they came to 25px.
         double cbHeight = _tableBox.TryGetPercentageBlockSizeBasis(out double basis) ? basis : 0;
-        double em = _tableBox.GetEmHeight();
 
         double target = naturalBottom;
 
@@ -1114,7 +1113,7 @@ internal sealed class CssLayoutEngineTable
         // bottom border/spacing is added by the caller).
         if (!string.IsNullOrEmpty(_tableBox.Height) && _tableBox.Height != CssConstants.Auto)
         {
-            double specHeight = CssLengthParser.ParseLength(_tableBox.Height, cbHeight, em);
+            double specHeight = _tableBox.ParseUsedHeight(_tableBox.Height, cbHeight);
             if (!double.IsNaN(specHeight) && specHeight > 0)
             {
                 double specBottom = _tableBox.Location.Y + specHeight
@@ -1133,7 +1132,7 @@ internal sealed class CssLayoutEngineTable
         // table has a tall min-height (WPT table-grid-item-dynamic-002).
         if (!string.IsNullOrEmpty(_tableBox.MinHeight) && _tableBox.MinHeight != "0")
         {
-            double minH = CssLengthParser.ParseLength(_tableBox.MinHeight, cbHeight, em);
+            double minH = _tableBox.ParseUsedHeight(_tableBox.MinHeight, cbHeight);
             if (!double.IsNaN(minH) && minH > 0)
             {
                 double minBottom = rowAreaTop + minH
@@ -1210,8 +1209,7 @@ internal sealed class CssLayoutEngineTable
 
         string savedHeight = cell.SpecifiedHeight;
         var savedLocation = cell.Location;
-        // With the zoom in it, unlike a width (CssBox.StatedWidth): percentage heights take it as it is stated.
-        cell.Height = cssHeight.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "px";
+        cell.Height = cell.StatedHeight(cssHeight).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "px";
         cell.PerformLayout(g);
         // Keep the finalized cell geometry; only the children needed re-resolution.
         cell.Height = savedHeight;
@@ -1553,7 +1551,7 @@ internal sealed class CssLayoutEngineTable
             || h.EndsWith('%'))
             return 0;
 
-        double v = CssLengthParser.ParseLength(h, 0, row.GetEmHeight());
+        double v = row.ParseUsedHeight(h, 0);
         return double.IsNaN(v) || v < 0 ? 0 : v;
     }
 
