@@ -202,10 +202,18 @@ internal static class CssBoxHelper
         }
         else
         {
+            bool isFlexRow = box.IsRowFlexContainer();
+
             foreach (CssBox childBox in box.Boxes)
             {
                 // See GetMinMaxSumWords: a positioned child's words are out of flow with it.
                 if (IsOutOfFlowPositioned(childBox))
+                    continue;
+
+                // An item of a row can be narrower than its longest word, or an image in it, by its flex-basis or by a
+                // percentage, and GetMinMaxSumWords measures it so. A table cell would be as wide as those. Once laid out,
+                // they reach as far as they do all the same.
+                if (!asMeasured && isFlexRow && (childBox.HasLengthForItsFlexBasis() || childBox.CanBeAsNarrowAsItsRow()))
                     continue;
 
                 GetMinimumWidth_LongestWord(childBox, asMeasured, ref maxWidth, ref maxWidthWord);
