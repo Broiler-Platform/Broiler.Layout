@@ -175,11 +175,6 @@ internal sealed class LineFloatBands
     /// y, so an empty slice is treated as a hairline — otherwise a line whose height is not known yet
     /// would see no float at all.
     /// </summary>
-    /// <remarks>
-    /// Where they only touch they share none. A float as tall as a line ends where the next line starts, but a
-    /// box has its place in 32 bits, which can put its end a millionth of a pixel further down: below a 19.2px
-    /// float, a line 19.2px down was still beside it.
-    /// </remarks>
     private static bool Overlaps(CssBox floatBox, double top, double height)
     {
         double floatTop = floatBox.OuterTop;
