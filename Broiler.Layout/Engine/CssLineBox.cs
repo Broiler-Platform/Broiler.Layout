@@ -339,8 +339,20 @@ internal sealed class CssLineBox
     internal double? SettledBottom { get; set; }
 
     /// <summary>
+    /// The bottom of the line where the flow ended it, before vertical alignment moved what is on it: the
+    /// lowest the flow had reached when it began the next line, or when it ended. Null for a line made
+    /// outside the flow.
+    /// </summary>
+    /// <remarks>
+    /// So far down the line goes by the floats beside it when it is aligned, before <see cref="SettledBottom"/>
+    /// is known.
+    /// </remarks>
+    internal double? FlowBottom { get; set; }
+
+    /// <summary>
     /// How far the line's top has moved down since the flow put it at <see cref="FlowTop"/>: by as
-    /// much as content raised above the lines before it moved them (CSS2.1 §10.8.1).
+    /// much as content raised above the lines before it moved them (CSS2.1 §10.8.1). It is set before the
+    /// line is aligned, which goes by the floats beside it there.
     /// </summary>
     internal double RestackTop { get; set; }
 
