@@ -429,8 +429,9 @@ internal static class CssBoxHelper
             if (box.WhiteSpace is not (CssConstants.NoWrap or CssConstants.Pre) && !SoftWrapOpportunities.After(last)
                 && (box.Words.Count > 1 || SoftWrapOpportunities.BeforeFirstWord(box)))
             {
-                double start = path - SoftWrapOpportunities.InlinePathEdges(box, left: box.Words.Count > 1);
-                min = Math.Max(min, start + last.Width + SoftWrapOpportunities.RunAfterLastWord(null, box, double.PositiveInfinity));
+                bool rightToLeft = box.Direction == CssConstants.Rtl;
+                double start = path - SoftWrapOpportunities.InlinePathEdges(box, left: box.Words.Count > 1, rightToLeft);
+                min = Math.Max(min, start + last.Width + SoftWrapOpportunities.RunAfterLastWord(null, box, rightToLeft, double.PositiveInfinity));
             }
         }
         else if (box.TryGetFlexRowIntrinsicContentWidths(out double flexMin, out double flexMax))

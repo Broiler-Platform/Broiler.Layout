@@ -235,29 +235,15 @@ internal static class InlineStaticPositions
     }
 
     /// <summary>
-    /// Mirrors the places on <paramref name="line"/>, a right-to-left one, as its words are mirrored
-    /// between <paramref name="left"/> and <paramref name="right"/>. The boxes placed on the line whole
-    /// count too: the words leave them where they are, but what comes after them belongs to the left of
-    /// them all. What comes first is no further right than the line starts, however far the padding of an
-    /// inline box keeps the words from there.
+    /// Mirrors the places on <paramref name="line"/>, a right-to-left one, with what else is on it, between its
+    /// two edges, whose positions add up to <paramref name="edges"/>.
     /// </summary>
-    internal static void Mirror(CssLineBox line, double left = double.MaxValue, double right = double.MinValue)
+    internal static void Mirror(CssLineBox line, double edges)
     {
-        if (line.OutOfFlowBoxes.Count == 0)
-            return;
-
-        foreach (var (box, rect) in line.Rectangles)
-        {
-            left = Math.Min(left, rect.Left - box.ActualMarginLeft);
-            right = Math.Max(right, rect.Right + box.ActualMarginRight);
-        }
-
-        double start = Math.Max(right, line.OwnerBox.ClientRight);
-
         foreach (var box in line.OutOfFlowBoxes)
         {
             if (!box.IsAlone)
-                box.X = Math.Min(left + right - box.X, start);
+                box.X = edges - box.X;
         }
     }
 

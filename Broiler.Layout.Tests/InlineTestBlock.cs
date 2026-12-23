@@ -74,6 +74,19 @@ internal sealed class InlineTestBlock
     }
 
     /// <summary>
+    /// How far each element <paramref name="name"/> starts from the left of the block's content, in the order
+    /// of the text: a box placed on its line whole, or a positioned one.
+    /// </summary>
+    internal string LeftsOf(string name) => string.Join(' ', Descendants(Block).Where(box => box.HtmlTag?.Name == name).Select(box =>
+    {
+        // Its background is painted where its rectangle on the line is, and what is in it goes by its own place.
+        foreach (var rectangle in box.Rectangles.Values)
+            Assert.Equal(rectangle.X, box.Location.X, 0.01);
+
+        return Number(box.Location.X - Block.ClientLeft);
+    }));
+
+    /// <summary>
     /// Fails unless the words start at <paramref name="expected"/> (<see cref="Lefts"/>), to a tenth of a
     /// pixel: Chromium, where the numbers are measured, puts them on 64ths.
     /// </summary>
@@ -81,9 +94,13 @@ internal sealed class InlineTestBlock
         new InlineTestBlock(content, style, width).AssertLefts(expected);
 
     /// <inheritdoc cref="AssertLefts(string, string, string, int)"/>
-    internal void AssertLefts(string expected)
+    internal void AssertLefts(string expected) => AssertNear(expected, Lefts);
+
+    /// <summary>Fails unless the elements <paramref name="name"/> start at <paramref name="expected"/> (<see cref="LeftsOf"/>).</summary>
+    internal void AssertLeftsOf(string name, string expected) => AssertNear(expected, LeftsOf(name));
+
+    private static void AssertNear(string expected, string actual)
     {
-        string actual = Lefts;
         string[] wanted = expected.Split(' '), found = actual.Split(' ');
 
         bool same = wanted.Length == found.Length && wanted.Zip(found).All(pair => pair.First == pair.Second
@@ -101,7 +118,8 @@ internal sealed class InlineTestBlock
         foreach (var node in element.Nodes())
         {
             var child = node as XElement;
-            var box = new CssBox(parent, child == null ? null : new HtmlTag(child.Name.LocalName, false, null), BaseUrl);
+            var tag = child == null ? null : new HtmlTag(child.Name.LocalName, false, null);
+            var box = tag is { Name: "img" } ? new CssBoxImage(parent, tag, BaseUrl) : new CssBox(parent, tag, BaseUrl);
             box.InheritStyle();
             box.Display = CssConstants.Inline;
 
@@ -141,7 +159,7 @@ internal sealed class InlineTestBlock
         public SizeF ActualSize { get; set; }
         public int MarginTop => 0;
         public ImageIntrinsics GetImageIntrinsics(object imageHandle) => default;
-        public ILayoutImageLoader CreateImageLoader(Action<object?, RectangleF, bool> onComplete) => null!;
+        public ILayoutImageLoader CreateImageLoader(Action<object?, RectangleF, bool> onComplete) => new LayoutTestPage.ImageLoader(onComplete);
         public bool AvoidAsyncImagesLoading => true;
         public bool AvoidImagesLateLoading => true;
         public BColor ParseColor(string value) => default;
