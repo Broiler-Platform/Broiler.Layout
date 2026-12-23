@@ -106,6 +106,7 @@ public sealed class TableRowHeightsTests
     [InlineData("head 50%/16 body body", "0+16")]
     [InlineData("body foot /16", "272+16", "border-spacing:6px")]
     [InlineData("head /16 body foot /16", "6+16 272+16", "border-spacing:6px")]
+    [InlineData("head body /16 foot", "6+276", "border-spacing:6px")]
     [InlineData("body /16 body", "0+300")]
     [InlineData("body body /16 body /48", "0+75 75+225")]
     [InlineData("body body / body /", "100+100 200+100")]

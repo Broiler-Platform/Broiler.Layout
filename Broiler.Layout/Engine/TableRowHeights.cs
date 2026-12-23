@@ -85,23 +85,20 @@ internal static class TableRowHeights
     /// A body without a row takes it as well (<see cref="TableRow.RoomBefore"/>). A header above one, as in a table that waits
     /// for its data, was as tall as the table.
     /// </remarks>
-    /// <param name="emptyGroups">The groups of the body that have no row, each by how many of <paramref name="rows"/> are
+    /// <param name="emptyBodies">The groups of the body that have no row, each by how many of <paramref name="rows"/> are
     /// before it.</param>
-    internal static void GrowForTable(IReadOnlyList<TableRow> rows, double extra, double spacing, IReadOnlyList<int> emptyGroups)
+    internal static void GrowForTable(IReadOnlyList<TableRow> rows, double extra, double spacing, IReadOnlyList<int> emptyBodies)
     {
         var body = rows.Where(static row => !row.IsInHeaderOrFooter).ToList();
-        var groups = (body.Count + emptyGroups.Count > 0 ? body : rows)
+        var groups = (body.Count + emptyBodies.Count > 0 ? body : rows)
             .GroupBy(static row => row.Box.ParentBox).Select(static group => group.ToList()).ToList();
         double height = groups.Sum(group => Sum(group, spacing));
-
-        // There is spacing after an empty group, too, in Chromium.
-        extra = Math.Max(0, extra - spacing * emptyGroups.Count);
-        double equalPart = extra / (groups.Count + emptyGroups.Count);
+        double equalPart = extra / (groups.Count + emptyBodies.Count);
 
         foreach (var group in groups)
             GrowGroup(group, height > 0 ? extra * Sum(group, spacing) / height : equalPart, spacing);
 
-        foreach (int next in emptyGroups)
+        foreach (int next in emptyBodies)
         {
             if (height == 0 && next < rows.Count)
                 rows[next].RoomBefore += equalPart;

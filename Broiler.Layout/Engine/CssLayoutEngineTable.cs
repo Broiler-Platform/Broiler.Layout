@@ -1228,7 +1228,10 @@ internal sealed class CssLayoutEngineTable
 
         if (leastBottom > bottom + 0.01)
         {
-            TableRowHeights.GrowForTable(rows, leastBottom - bottom, verticalSpacing, GetEmptyBodyGroups(rows));
+            var emptyBodies = GetEmptyBodyGroups(rows, out int emptyGroups);
+
+            // In Chromium, a group without rows has spacing beside it as well.
+            TableRowHeights.GrowForTable(rows, Math.Max(0, leastBottom - bottom - emptyGroups * verticalSpacing), verticalSpacing, emptyBodies);
             bottom = leastBottom;
         }
 
@@ -1263,14 +1266,15 @@ internal sealed class CssLayoutEngineTable
     }
 
     /// <summary>
-    /// The row groups of the table that have none of <paramref name="rows"/>, except for its header and its footer, each by how
-    /// many of the rows are before it.
+    /// The groups of the table's body that have none of <paramref name="rows"/>, each by how many of those are before it.
     /// </summary>
-    private List<int> GetEmptyBodyGroups(List<TableRow> rows)
+    /// <param name="all">How many groups have none, with the header and the footer.</param>
+    private List<int> GetEmptyBodyGroups(List<TableRow> rows, out int all)
     {
         var laidOut = rows.Select(static row => row.Box).ToHashSet();
-        var empty = new List<int>();
-        int before = _headerBox?.Boxes.Count(laidOut.Contains) ?? 0;
+        var bodies = new List<int>();
+        int before = _headerBox is null ? 0 : CountRows(_headerBox);
+        all = (_headerBox is not null && before == 0 ? 1 : 0) + (_footerBox is not null && CountRows(_footerBox) == 0 ? 1 : 0);
 
         foreach (CssBox box in _tableBox.Boxes)
         {
@@ -1278,15 +1282,18 @@ internal sealed class CssLayoutEngineTable
                 continue;
 
             bool isGroup = AnonymousTableBoxes.IsRowGroup(box.Display);
-            int count = isGroup ? box.Boxes.Count(laidOut.Contains) : laidOut.Contains(box) ? 1 : 0;
+            int count = isGroup ? CountRows(box) : laidOut.Contains(box) ? 1 : 0;
 
             if (isGroup && count == 0)
-                empty.Add(before);
+                bodies.Add(before);
 
             before += count;
         }
 
-        return empty;
+        all += bodies.Count;
+        return bodies;
+
+        int CountRows(CssBox group) => group.Boxes.Count(laidOut.Contains);
     }
 
     /// <summary>
