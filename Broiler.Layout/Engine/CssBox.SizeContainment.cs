@@ -140,7 +140,7 @@ internal partial class CssBox
             || value.Contains('%'))
             return 0;
 
-        double length = ParseLength(value, 0);
+        double length = ParseUsedLength(value, 0);
 
         return double.IsNaN(length) || double.IsInfinity(length) || length < 0 ? 0 : length;
     }

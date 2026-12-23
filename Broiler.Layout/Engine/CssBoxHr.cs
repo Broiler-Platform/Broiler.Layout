@@ -37,20 +37,22 @@ internal sealed class CssBoxHr : CssBox
 
         //Check width if not auto
         if (Width != CssConstants.Auto && !string.IsNullOrEmpty(Width) && !StretchesWidth)
-            width = ParseLength(Width, width);
+            width = ParseUsedWidth(Width, width);
 
         if (width < minwidth || width >= 9999)
             width = minwidth;
 
+        // One pixel, with the zoom, as the borders below get it.
+        double pixel = EffectiveZoom;
         double height = ActualHeight;
 
-        if (height < 1)
+        if (height < pixel)
             height = Size.Height + ActualBorderTopWidth + ActualBorderBottomWidth;
 
-        if (height < 1)
-            height = 2;
+        if (height < pixel)
+            height = 2 * pixel;
 
-        if (height <= 2 && ActualBorderTopWidth < 1 && ActualBorderBottomWidth < 1)
+        if (height <= 2 * pixel && ActualBorderTopWidth < 1 && ActualBorderBottomWidth < 1)
         {
             BorderTopStyle = BorderBottomStyle = CssConstants.Solid;
             BorderTopWidth = "1px";

@@ -169,8 +169,8 @@ internal sealed class LayoutTestPage
         public SizeF ActualSize { get; set; }
         public int MarginTop => 0;
 
-        public ImageIntrinsics GetImageIntrinsics(object imageHandle) => imageHandle is ImageIntrinsics image ? image : default;
-        public ILayoutImageLoader CreateImageLoader(Action<object?, RectangleF, bool> onComplete) => new TestImageLoader(onComplete);
+        public ImageIntrinsics GetImageIntrinsics(object imageHandle) => (ImageIntrinsics)imageHandle;
+        public ILayoutImageLoader CreateImageLoader(Action<object?, RectangleF, bool> onComplete) => new ImageLoader(onComplete);
         public bool AvoidAsyncImagesLoading => true;
         public bool AvoidImagesLateLoading => true;
 
@@ -181,18 +181,17 @@ internal sealed class LayoutTestPage
         public void ReportLayoutError(string message, Exception? exception = null) => Errors.Add($"{message} {exception}");
     }
 
-    /// <summary>Has an image at once for a source that is a size, as <c>400x200</c>, and finds none for any other.</summary>
-    private sealed class TestImageLoader(Action<object?, RectangleF, bool> onComplete) : ILayoutImageLoader
+    /// <summary>Finds an image of the size its source names, as <c>20x10</c>, and none for any other source.</summary>
+    private sealed class ImageLoader(Action<object?, RectangleF, bool> onComplete) : ILayoutImageLoader
     {
         public object? Image { get; private set; }
         public RectangleF Rectangle => RectangleF.Empty;
 
         public void LoadImage(string src, IReadOnlyDictionary<string, string>? attributes, Uri baseUrl)
         {
-            if (src.Split('x') is not [var first, var second] || !int.TryParse(first, out int width) || !int.TryParse(second, out int height))
-                return;
+            if (src?.Split('x') is [var width, var height])
+                Image = new ImageIntrinsics(int.Parse(width), int.Parse(height), HasIntrinsicRatio: true);
 
-            Image = new ImageIntrinsics(width, height, HasIntrinsicRatio: true);
             onComplete(Image, Rectangle, false);
         }
 

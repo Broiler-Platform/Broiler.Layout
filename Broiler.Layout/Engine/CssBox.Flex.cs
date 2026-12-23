@@ -2605,11 +2605,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if (borderBoxHeight is { } height)
         {
-            child.Height = FormatCssPx(Math.Max(0, child.UsesBorderBoxSizing
+            child.Height = FormatCssPx(child.StatedHeight(Math.Max(0, child.UsesBorderBoxSizing
                 ? height
                 : height
                   - child.ActualPaddingTop - child.ActualPaddingBottom
-                  - child.ActualBorderTopWidth - child.ActualBorderBottomWidth));
+                  - child.ActualBorderTopWidth - child.ActualBorderBottomWidth)));
         }
 
         double? heightBeforeItsLimits = child.HeightBeforeItsLimits;
@@ -2713,7 +2713,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return TryGetInsetDerivedContentHeight(out double insetHeight) ? insetHeight : null;
         }
 
-        double specified = ParseLength(Height, PercentageHeightContainingBlockHeight());
+        double specified = ParseUsedHeight(Height, PercentageHeightContainingBlockHeight());
         double height = ResolveSpecifiedHeightToBorderBox(specified)
             - ActualPaddingTop - ActualPaddingBottom
             - ActualBorderTopWidth - ActualBorderBottomWidth;
@@ -3017,7 +3017,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             : ContainingBlock?.ParentBox == null && LayoutEnvironment != null ? LayoutEnvironment.ViewportSize.Height
             : ContainingBlock?.Size.Height ?? 0;
 
-        double length = ParseLength(Height, containingBlockHeight);
+        double length = ParseUsedHeight(Height, containingBlockHeight);
         double contentHeight = ResolveSpecifiedHeightToBorderBox(length)
             - ActualPaddingTop - ActualPaddingBottom
             - ActualBorderTopWidth - ActualBorderBottomWidth;
@@ -3497,7 +3497,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         string savedHeight = SpecifiedHeight;
 
-        Height = FormatCssPx(UsesBorderBoxSizing ? borderBoxHeight : contentHeight);
+        Height = FormatCssPx(StatedHeight(UsesBorderBoxSizing ? borderBoxHeight : contentHeight));
         FinishFlexColumnLayout(g);
         Height = savedHeight;
 

@@ -15,6 +15,7 @@ internal sealed class CssLineBox
         Words = [];
         OwnerBox = ownerBox;
         OwnerBox.LineBoxes.Add(this);
+        Justification = LineJustification.For(ownerBox);
     }
 
     public List<CssBox> RelatedBoxes { get; }
@@ -73,10 +74,36 @@ internal sealed class CssLineBox
     internal bool IsRightToLeft { get; set; }
 
     /// <summary>
-    /// Notes that the flow put a word or a box whole on the line, or a space its <c>white-space</c>
-    /// keeps, and how wide the collapsible space after a word is, null for none.
+    /// What justifying the line has to know of what the flow puts on it; null on the lines of a block
+    /// that justifies none.
     /// </summary>
-    internal void ReportContent(double? trailingSpace = null)
+    internal LineJustification? Justification { get; }
+
+    /// <summary>Notes that the flow put <paramref name="word"/> on the line, with the space after it.</summary>
+    internal void ReportContent(CssRect word)
+    {
+        ReportContent(word.HasSpaceAfter && CssLayoutEngine.CollapsesSpaces(word.OwnerBox) ? word.ActualWordSpacing : null);
+        Justification?.Add(word);
+
+        if (word.HasSpaceAfter)
+            Justification?.AddSpace();
+    }
+
+    /// <summary>Notes that the flow put <paramref name="box"/> on the line whole, where its rectangle is.</summary>
+    internal void ReportContent(CssBox box)
+    {
+        ReportContent(trailingSpace: null);
+        Justification?.Add(box, Rectangles[box].X);
+    }
+
+    /// <summary>Notes that the flow put a space on the line that its <c>white-space</c> keeps.</summary>
+    internal void ReportKeptSpace()
+    {
+        ReportContent(trailingSpace: null);
+        Justification?.AddSpace();
+    }
+
+    private void ReportContent(double? trailingSpace)
     {
         ContentCount++;
         TrailingSpace = trailingSpace;
@@ -94,7 +121,7 @@ internal sealed class CssLineBox
     /// stood 24px in after "a &lt;b&gt; b&lt;/b&gt;", "&lt;a&gt;a &lt;/a&gt; b" and "a
     /// &lt;i&gt;&lt;/i&gt; b" in a font whose characters are 8px wide, where browsers put it 16px in.
     /// A space that <c>pre</c>, <c>pre-wrap</c> or <c>break-spaces</c> keeps is content
-    /// (<see cref="ReportContent"/>), and one after it does not collapse.
+    /// (<see cref="ReportKeptSpace"/>), and one after it does not collapse.
     /// </para>
     /// <para>
     /// §4.1.3: nor does one take room at the start of a line, where it is removed, whatever empty
@@ -115,22 +142,32 @@ internal sealed class CssLineBox
             return 0;
 
         TrailingSpace = width;
+        Justification?.AddSpace();
         return width;
     }
+
+    /// <summary>What the flow has put on the line so far, for <see cref="RestoreFlowState"/>.</summary>
+    internal FlowState SaveFlowState() =>
+        new(ContentCount, TrailingSpace, Openings.Count, OpeningsBeforeBreak, Justification?.Save() ?? default);
 
     /// <summary>
     /// Takes the line back to what the flow had put on it before it laid out a box out of the flow
     /// there: its words, white space and inline boxes are no part of the line.
     /// </summary>
-    internal void RestoreFlowState(int contentCount, double? trailingSpace, int openings, int openingsBeforeBreak)
+    internal void RestoreFlowState(FlowState state)
     {
-        ContentCount = contentCount;
-        TrailingSpace = trailingSpace;
-        OpeningsBeforeBreak = openingsBeforeBreak;
+        ContentCount = state.ContentCount;
+        TrailingSpace = state.TrailingSpace;
+        OpeningsBeforeBreak = state.OpeningsBeforeBreak;
 
-        if (Openings.Count > openings)
-            Openings.RemoveRange(openings, Openings.Count - openings);
+        if (Openings.Count > state.Openings)
+            Openings.RemoveRange(state.Openings, Openings.Count - state.Openings);
+
+        Justification?.Restore(state.Justification);
     }
+
+    internal readonly record struct FlowState(
+        int ContentCount, double? TrailingSpace, int Openings, int OpeningsBeforeBreak, LineJustification.State Justification);
 
     /// <summary>
     /// The top of the line, where the flow put it, before vertical alignment moved what is on it;
@@ -504,7 +541,12 @@ internal sealed class CssLineBox
 /// How many words and boxes placed whole the flow had put on the line before the box; when it had
 /// put no more by the end of the line, nothing but white space and empty boxes follows the box there.
 /// </param>
-internal readonly record struct EmptyInlineBox(CssBox Box, double? SpaceBefore, int ContentBefore);
+/// <param name="X">Where the flow put the box: the left of its content.</param>
+/// <param name="Opportunities">
+/// How many spaces, and other places to stretch, come before the box on a line that may be justified
+/// (<see cref="CssLineBox.Justification"/>).
+/// </param>
+internal readonly record struct EmptyInlineBox(CssBox Box, double? SpaceBefore, int ContentBefore, double X, int Opportunities = 0);
 
 /// <summary>An inline box the flow opened on a line (<see cref="CssLineBox.Openings"/>).</summary>
 /// <param name="Box">The box.</param>
