@@ -92,6 +92,28 @@ public sealed class PercentageSizeTests
     }
 
     /// <summary>
+    /// A percentage is of the height the block ends up with, by its <c>min-height</c> or <c>max-height</c>
+    /// (CSS2.1 §10.7): 200px in each of these. It was of the <c>height</c> alone, and half of a block with
+    /// <c>height: 150px; min-height: 200px</c> was 75px.
+    /// </summary>
+    [Theory]
+    [InlineData("height:150px;min-height:200px")]
+    [InlineData("height:300px;max-height:200px")]
+    [InlineData("height:150px;min-height:220px;padding-top:20px;box-sizing:border-box")]
+    public void A_Percentage_Is_Of_The_Height_Its_Block_Ends_Up_With(string block)
+    {
+        foreach (string inner in (string[])["height:50%", "display:inline-block;height:50%", "min-height:50%"])
+        {
+            var page = new LayoutTestPage("400px");
+            var box = Styled(Styled(page.Block, block), inner);
+            Words(box, "word");
+            page.Layout();
+
+            Assert.Equal(100, Height(box), 1);
+        }
+    }
+
+    /// <summary>
     /// So is the height of a grid that is a function of a percentage there: its rows are as tall as the
     /// words in them. The 100px of the function were taken for the height, and made two rows of 50px.
     /// </summary>
