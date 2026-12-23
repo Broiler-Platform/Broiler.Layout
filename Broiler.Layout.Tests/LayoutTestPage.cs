@@ -140,6 +140,19 @@ internal sealed class LayoutTestPage
             return content.Length == 0 ? height : $"{height}({content})";
         }));
 
+    /// <summary>
+    /// How far each box in <paramref name="box"/> is from the left and from the top of its content box, and how
+    /// wide and tall it is, as <c>0,0 20x40 100,0 20x40</c>, with the same of what is in it in brackets after it.
+    /// </summary>
+    internal static string Places(CssBox box) =>
+        string.Join(" ", box.Boxes.Where(child => child.HtmlTag is not null).Select(child =>
+        {
+            string content = Places(child);
+            string place = $"{Rounded(child.Location.X - box.ClientLeft)},{Rounded(child.Location.Y - box.ClientTop)} "
+                + $"{Rounded(child.Size.Width)}x{Rounded(child.Size.Height)}";
+            return content.Length == 0 ? place : $"{place}({content})";
+        }));
+
     /// <summary><paramref name="value"/> to a tenth of a pixel, and never as <c>-0</c>.</summary>
     internal static string Rounded(double value) =>
         (Math.Round(value, 1, MidpointRounding.AwayFromZero) + 0.0).ToString(CultureInfo.InvariantCulture);
