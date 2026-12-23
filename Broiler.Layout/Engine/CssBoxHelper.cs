@@ -685,25 +685,9 @@ internal static class CssBoxHelper
             if (!matchesDirection)
                 return;
 
-            // Compute the float's margin-box bottom ("bottom outer edge"
-            // per CSS2.1 §9.5.2) so that clearance positions the cleared
-            // element below the float's full margin box.
-            // CSS2.1 §10.5: A percentage height is one of the containing
-            // block's, or auto when that is not explicitly specified, and
-            // ActualHeight takes it of the float's own — use OuterBottom
-            // (layout-computed) in that case, and for a table, whose rows
-            // may need more than its height.
-            double bottom;
-            bool hasLengthForHeight = box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height)
-                && !box.Height.Contains('%') && !box.IsTable;
-
-            if (hasLengthForHeight)
-                bottom = box.PlacedAt.Y + box.ActualHeight
-                    + box.ActualPaddingTop + box.ActualPaddingBottom
-                    + box.ActualBorderTopWidth + box.ActualBorderBottomWidth
-                    + box.ActualMarginBottom;
-            else
-                bottom = box.OuterBottom;
+            // The float's margin-box bottom ("bottom outer edge" per CSS2.1 §9.5.2), where its layout put it, so that
+            // clearance positions the cleared element below all of the float.
+            double bottom = box.OuterBottom;
 
             // One without a place is not there to clear, though the page's origin, where it stands,
             // is below a box above the page's top.
