@@ -144,8 +144,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// CSS2.1 §10.1: For absolutely positioned elements, the containing
-    /// block is the padding-box of the nearest ancestor with a computed
-    /// position of <c>absolute</c>, <c>relative</c>, or <c>fixed</c>.
+    /// block is the padding-box of the nearest positioned ancestor
+    /// (<see cref="IsPositioned"/>).
     /// Falls back to <see cref="ContainingBlock"/> if none is found.
     /// Also checks <see cref="SplitPositionedAncestor"/> which links back
     /// to positioned inlines that were restructured by the block-inside-
@@ -166,7 +166,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         var box = ParentBox;
         while (box != null)
         {
-            if (box.Position is CssConstants.Relative or CssConstants.Absolute or CssConstants.Fixed || box.ParentBox == null)
+            if (box.IsPositioned || box.ParentBox == null)
                 return box;
 
             // Native anchor mode (P5.8d.2b transform/contain CB expansion): a box that
@@ -190,8 +190,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // If the block-inside-inline correction split a positioned inline
             // and hoisted this branch out, SplitPositionedAncestor links back
             // to the original positioned inline ancestor.
-            if (box.SplitPositionedAncestor is { } spa
-                && spa.Position is CssConstants.Relative or CssConstants.Absolute or CssConstants.Fixed)
+            if (box.SplitPositionedAncestor is { IsPositioned: true } spa)
                 return spa;
 
             box = box.ParentBox;
@@ -199,6 +198,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         return ContainingBlock;
     }
+
+    /// <summary>
+    /// Whether this box is positioned, and so what the absolutely positioned boxes in it are placed by. That
+    /// includes one with <c>position: sticky</c> (CSS Positioned Layout 3 §2.1), which was left out: a menu
+    /// with <c>top: 100%</c> in a sticky header was placed at the end of the window.
+    /// </summary>
+    internal bool IsPositioned =>
+        Position is CssConstants.Relative or CssConstants.Absolute or CssConstants.Fixed || IsSticky;
 
     private bool IsInitialContainingBlock(CssBox cb) => cb.ParentBox == null && LayoutEnvironment != null;
 
@@ -350,6 +357,79 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         var vp = LayoutEnvironment?.ViewportSize ?? SizeF.Empty;
         return new RectangleF(0, 0, vp.Width, vp.Height);
     }
+
+    /// <summary>
+    /// What scrolls this box: the nearest scroll container on its chain of containing blocks, or else the root of the page
+    /// or of the frame that it is in, for the viewport of that. Null for a box that is fixed in the window, or in one that
+    /// is: nothing scrolls it.
+    /// </summary>
+    internal CssBox? FindScroller()
+    {
+        for (var box = FindContainer(); box is not null; box = box.FindContainer())
+        {
+            if (box.ParentBox is null || box.IsNestedViewportRoot || box.IsScrollContainer)
+                return box;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// What this box is laid out in, and is moved and clipped with. Null for the root, and for a box that is fixed in the
+    /// window (<see cref="FixedPositioningViewport"/>).
+    /// </summary>
+    private CssBox? FindContainer()
+    {
+        if (Position == CssConstants.Absolute)
+            return FindPositionedContainingBlock();
+
+        if (Position != CssConstants.Fixed)
+            return ParentBox;
+
+        for (var box = ParentBox; box is not null; box = box.ParentBox)
+        {
+            if (box.IsNestedViewportRoot
+                || (!IsTopLayerBox && !box.IsNonAtomicInline && box.EstablishesNonPositionAbsPosContainingBlock()))
+            {
+                return box;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Whether what is in this box can be scrolled, if only by a script (CSS Overflow 3 §3.1): with any <c>overflow</c> but
+    /// <c>visible</c> and <c>clip</c>, on either axis. The one of the root element is that of the window, and so is the one
+    /// of the body, unless the root element has one, too (§3.3).
+    /// </summary>
+    private bool IsScrollContainer =>
+        HasOverflow("hidden", "scroll", "auto")
+        && !IsNonAtomicInline && !HoldsCells
+        && !IsElement(this, "html")
+        && !(IsElement(this, "body") && ParentBox is { } root && IsElement(root, "html") && !root.HasOverflow("hidden", "scroll", "auto", "clip"));
+
+    private bool HasOverflow(params ReadOnlySpan<string> values)
+    {
+        foreach (string value in values)
+        {
+            if (Overflow.Contains(value, StringComparison.OrdinalIgnoreCase)
+                || OverflowX.Contains(value, StringComparison.OrdinalIgnoreCase)
+                || OverflowY.Contains(value, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether this is a row of a table, or a group of rows.</summary>
+    private bool HoldsCells => Display is CssConstants.TableRow
+        or CssConstants.TableRowGroup or CssConstants.TableHeaderGroup or CssConstants.TableFooterGroup;
+
+    private static bool IsElement(CssBox box, string name) =>
+        string.Equals(box.HtmlTag?.Name, name, StringComparison.OrdinalIgnoreCase);
 
     private void GetAbsoluteContainingBlockPaddingBox(CssBox cb,
         out double cbPadLeft,
@@ -800,7 +880,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private bool PlacesAbsposByItsHeight =>
         ParentBox is not null
-        && (Position is CssConstants.Relative or CssConstants.Absolute or CssConstants.Fixed
+        && (IsPositioned
             || IsNestedViewportRoot
             || NativeAnchorPlacement.Enabled && EstablishesNonPositionAbsPosContainingBlock());
 
@@ -830,7 +910,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 continue;
             }
 
-            if (child.Position is CssConstants.Relative or CssConstants.Fixed)
+            if (child.IsPositioned)
                 continue;
 
             CollectAbsposPlacedAgainstAnotherHeight(child, ref stale);

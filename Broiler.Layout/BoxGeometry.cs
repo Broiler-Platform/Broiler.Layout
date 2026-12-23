@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using Broiler.Layout.IR;
 
 namespace Broiler.Layout;
 
@@ -22,6 +23,12 @@ public readonly record struct BoxGeometry(
     RectangleF PaddingBox,
     RectangleF ContentBox)
 {
+    /// <summary>
+    /// How the box sticks to the window (<c>position: sticky</c>), or null if it does not. The rectangles are of a page that
+    /// is not scrolled, so this is what says where the box is on one that is.
+    /// </summary>
+    public StickyPosition? Sticky { get; init; }
+
     /// <summary>
     /// The three box-model levels of an <em>inline</em> box, whose border box has been rebuilt from
     /// the union of its per-line rectangles because a <c>display: inline</c> box lays out as one

@@ -1978,8 +1978,8 @@ internal abstract partial class CssBoxProperties
 
     /// <summary>
     /// <c>overflow-x</c>, where it is given by itself, as <see cref="OverflowY"/> is. All that reads them so far is how
-    /// tall an aspect ratio makes a box (<see cref="CssBox.LeastHeightBesideItsRatio"/>); the rest of layout goes by
-    /// <see cref="Overflow"/> alone.
+    /// tall an aspect ratio makes a box (<see cref="CssBox.LeastHeightBesideItsRatio"/>), and what a sticky box sticks to;
+    /// the rest of layout goes by <see cref="Overflow"/> alone.
     /// </summary>
     internal string OverflowX { get; set; } = "visible";
 
