@@ -459,7 +459,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <see cref="MeasureWordsSize"/> call at the start of
     /// <see cref="PerformLayoutImp"/>; only descendants need measuring.
     /// </summary>
-    private void EnsureDescendantWordsMeasured(ILayoutEnvironment g)
+    /// <param name="onlyNew">Whether an image that has been measured keeps the size it has.</param>
+    private void EnsureDescendantWordsMeasured(ILayoutEnvironment g, bool onlyNew = false)
     {
         var stack = new Stack<CssBox>();
 
@@ -469,7 +470,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         while (stack.Count > 0)
         {
             var box = stack.Pop();
-            box.MeasureWordsSize(g);
+            if (!onlyNew || !box._wordsSizeMeasured)
+                box.MeasureWordsSize(g);
 
             foreach (var child in box.Boxes)
                 stack.Push(child);

@@ -665,8 +665,8 @@ internal partial class CssBox
             max = min;
 
         // An image gives way for a percentage in its `max-width`, also where the anonymous block around it has its width, but
-        // not its padding and its borders.
-        if (item.FillingImage is { } image && IsPercentageWidth(image.SpecifiedMaxWidth))
+        // not its padding and its borders. With `min-width: max-content`, say, it does not (TryGetCyclicReplacedWidths).
+        if (item.FillingImage is { } image && IsPercentageWidth(image.SpecifiedMaxWidth) && !IsSizeByContent(item.MinWidth))
             min = item.ResolveSpecifiedWidthToBorderBox(0);
 
         item.HoldContributions(ref min, ref max);

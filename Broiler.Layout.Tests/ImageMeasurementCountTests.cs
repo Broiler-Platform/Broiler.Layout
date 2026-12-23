@@ -29,10 +29,25 @@ public sealed class ImageMeasurementCountTests
         Assert.InRange(Visits(16, style), visits, visits * 5);
     }
 
-    private static long Visits(int depth, string style)
+    /// <summary>
+    /// A block in a link in an inline-block has no width itself, and the images in it ask it for the one it would have (see
+    /// <see cref="ImageThatGivesWayTests.In_A_Block_In_A_Link"/>). Each block asks the one around it in turn, and measures its
+    /// content for a limit that goes by that. If what is in it asked again meanwhile, it would take ten times the
+    /// measurements with each level.
+    /// </summary>
+    [Fact]
+    public void Nested_Blocks_In_A_Link_With_Limits_By_Their_Content()
+    {
+        long visits = Visits(2, "max-width:max-content", inLink: true);
+
+        Assert.InRange(visits, 1, 1_000);
+        Assert.InRange(Visits(4, "max-width:max-content", inLink: true), visits, visits * 10);
+    }
+
+    private static long Visits(int depth, string style, bool inLink = false)
     {
         var page = new LayoutTestPage("1000px");
-        var parent = Styled(page.Block, "float:left");
+        var parent = inLink ? Styled(Styled(page.Block, "display:inline-block"), "display:inline") : Styled(page.Block, "float:left");
 
         for (int level = 0; level < depth; level++)
         {
