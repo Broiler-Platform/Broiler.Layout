@@ -174,7 +174,8 @@ internal static class CssBoxHelper
     /// </remarks>
     internal static double LoneSpaceWidth(CssBox box) => Math.Max(0, box.ActualWordSpacing);
 
-    public static void GetMinimumWidth_LongestWord(CssBox box, ref double maxWidth, ref CssRect? maxWidthWord)
+    /// <param name="asMeasured">See <see cref="CssBox.GetMinimumWidth"/>.</param>
+    public static void GetMinimumWidth_LongestWord(CssBox box, bool asMeasured, ref double maxWidth, ref CssRect? maxWidthWord)
     {
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.IntrinsicVisits);
 
@@ -190,22 +191,32 @@ internal static class CssBoxHelper
         {
             foreach (CssRect cssRect in box.Words)
             {
-                if (cssRect.Width > maxWidth)
+                double width = !asMeasured && box is CssBoxImage image ? image.ContributedWidth : cssRect.Width;
+
+                if (width > maxWidth)
                 {
-                    maxWidth = cssRect.Width;
+                    maxWidth = width;
                     maxWidthWord = cssRect;
                 }
             }
         }
         else
         {
+            bool isFlexRow = box.IsRowFlexContainer();
+
             foreach (CssBox childBox in box.Boxes)
             {
                 // See GetMinMaxSumWords: a positioned child's words are out of flow with it.
                 if (IsOutOfFlowPositioned(childBox))
                     continue;
 
-                GetMinimumWidth_LongestWord(childBox, ref maxWidth, ref maxWidthWord);
+                // An item of a row can be narrower than its longest word, or an image in it, by its flex-basis or by a
+                // percentage, and GetMinMaxSumWords measures it so. A table cell would be as wide as those. Once laid out,
+                // they reach as far as they do all the same.
+                if (!asMeasured && isFlexRow && (childBox.HasLengthForItsFlexBasis() || childBox.CanBeAsNarrowAsItsRow()))
+                    continue;
+
+                GetMinimumWidth_LongestWord(childBox, asMeasured, ref maxWidth, ref maxWidthWord);
             }
         }
     }
@@ -232,51 +243,6 @@ internal static class CssBoxHelper
         }
 
         return sum;
-    }
-
-    /// <summary>
-    /// How far down what is in <paramref name="startBox"/> reaches, without the relative offsets in it: like the
-    /// height of a table cell, the alignment of what is in it goes by where layout placed that
-    /// (<see cref="CssBoxProperties.PlacedAt"/>).
-    /// </summary>
-    internal static double GetMaximumBottom(CssBox startBox, double currentMaxBottom)
-    {
-        // One of its own has moved the box and all that is in it.
-        double moved = startBox.Location.Y - startBox.PlacedAt.Y;
-        return GetMaximumPlacedBottom(startBox, currentMaxBottom - moved, moved) + moved;
-    }
-
-    /// <summary>
-    /// How far down what is in <paramref name="startBox"/> reaches where layout placed it.
-    /// <paramref name="moved"/> is how far down relative offsets have moved the box since, and its words with it.
-    /// </summary>
-    private static double GetMaximumPlacedBottom(CssBox startBox, double currentMaxBottom, double moved)
-    {
-        // CSS2.1 §10.6.1: an inline, non-replaced box's bottom padding and border are not part of
-        // its line, so what a table cell centres ends at its words, not at its rectangles.
-        if (startBox.IsInlineNonReplaced)
-        {
-            foreach (var word in startBox.Words)
-                currentMaxBottom = Math.Max(currentMaxBottom, word.Bottom - moved);
-        }
-        else
-        {
-            foreach (var line in startBox.Rectangles.Keys)
-                currentMaxBottom = Math.Max(currentMaxBottom, startBox.Rectangles[line].Bottom - moved);
-        }
-
-        foreach (var b in startBox.Boxes)
-        {
-            // A box moves with the one it is in, and by an offset of its own. Only one that has an offset is asked
-            // how far: line layout gives text no place of its own to tell by. The box of a table row does not move at
-            // all (see CssBox.RowBounds), and layout gives rows no offset.
-            double movedChild = b.Position == CssConstants.Relative && b.RowBounds == null ? b.Location.Y - b.PlacedAt.Y : moved;
-
-            currentMaxBottom = Math.Max(currentMaxBottom, b.OuterBottom);
-            currentMaxBottom = Math.Max(currentMaxBottom, GetMaximumPlacedBottom(b, currentMaxBottom, movedChild));
-        }
-
-        return currentMaxBottom;
     }
 
     /// <summary>An atomic inline-level box (inline-block / inline-table /
@@ -793,9 +759,10 @@ internal static class CssBoxHelper
             // element below the float's full margin box.
             // CSS2.1 §10.5: Percentage heights resolve to auto when the
             // containing block's height is not explicitly specified —
-            // use OuterBottom (layout-computed) in that case.
+            // use OuterBottom (layout-computed) in that case, and for a
+            // table, whose rows may need more than its height.
             double bottom;
-            bool hasExplicitHeight = box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height);
+            bool hasExplicitHeight = box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height) && !box.IsTable;
 
             if (hasExplicitHeight && !box.HeightPercentageResolvesToAuto())
                 bottom = box.PlacedAt.Y + box.ActualHeight
@@ -1246,6 +1213,10 @@ internal static class CssBoxHelper
             if (child.Float != CssConstants.None
                 || child.Position == CssConstants.Absolute
                 || child.Position == CssConstants.Fixed)
+                continue;
+
+            // The margins above and below an inline box have no effect (CSS2.1 §8.3), here either.
+            if (child.Display == CssConstants.Inline)
                 continue;
 
             // CSS2.1 §9.2.4: a display:none element generates no box, so it has no margins to

@@ -457,23 +457,28 @@ public sealed class FlexColumnItemPercentageTests
 
     /// <summary>
     /// The columns in such an item leave their own items to the layout that resolves the percentages in it, and do
-    /// not lay them out in each, which doubles the work at every level of a nest. Twelve columns with a
-    /// <c>height</c> lay out 232 boxes, and 26,623 where they did not wait. So do the grids in the item, which are finished
-    /// with it: with one around each column, and a block in that, it is 91 boxes, and 412 where they did not.
+    /// not lay them out in each, which doubles the work at every level of a nest. Twelve <c>flex</c> columns with a
+    /// <c>height</c> lay out 67 boxes, and twelve <c>inline-flex</c> ones, which stand on a line by what is in them,
+    /// 232. Without the waiting it is 26,623. So do the grids in the item, which are finished with it: with one around each
+    /// column, and a block in that, it is 91 boxes, and 412 without.
     /// </summary>
     [Theory]
-    [InlineData("height", "", 250)]
-    [InlineData("height", "flex-basis:0px", 100)]
-    [InlineData("max-height", "flex-basis:0px", 100)]
-    [InlineData("", "flex-basis:0px", 100)]
-    [InlineData("", Column, 200)]
-    [InlineData("height", "", 350, "display:grid")]
-    [InlineData("height", "", 100, "display:grid;grid-template-columns:1fr;grid-template-rows:90px", "")]
-    public void Nested_Items_Do_Not_Double_The_Work_Per_Level(string size, string item, int most, params string[] around)
+    [InlineData("flex", "height", "", 70)]
+    [InlineData("flex", "height", "flex-grow:1", 70)]
+    [InlineData("flex", "height", "height:fit-content", 110)]
+    [InlineData("inline-flex", "height", "", 250)]
+    [InlineData("flex inline-flex", "height", "flex-basis:0px", 80)]
+    [InlineData("flex inline-flex", "max-height", "flex-basis:0px", 80)]
+    [InlineData("flex inline-flex", "", "flex-basis:0px", 80)]
+    [InlineData("flex inline-flex", "", Column, 140)]
+    [InlineData("flex inline-flex", "height", "", 320, "display:grid")]
+    [InlineData("flex inline-flex", "height", "", 100, "display:grid;grid-template-columns:1fr;grid-template-rows:90px", "")]
+    public void Nested_Items_Do_Not_Double_The_Work_Per_Level(
+        string displays, string size, string item, int most, params string[] around)
     {
         const int depth = 12;
 
-        foreach (string display in (string[])["flex", "inline-flex"])
+        foreach (string display in displays.Split(' '))
         {
             foreach (string direction in (string[])["column", "column-reverse"])
             {
@@ -498,6 +503,7 @@ public sealed class FlexColumnItemPercentageTests
 
                 Assert.True(laidOut <= most, $"{laidOut} boxes laid out for {depth} nested items, {display} {direction}");
                 Assert.All(items, box => Assert.Equal(box.Size.Height / 10, box.Boxes[0].Size.Height, 1));
+                page.AssertNothingWaits();
             }
         }
     }
@@ -578,6 +584,7 @@ public sealed class FlexColumnItemPercentageTests
 
                 Assert.Equal($"{display} {flexDirection}, {expected}",
                     $"{display} {flexDirection}, {Rounded(box.Size.Height)}: {Heights(box)}");
+                page.AssertNothingWaits();
             }
         }
     }
