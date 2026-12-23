@@ -6,17 +6,17 @@ namespace Broiler.Layout.Engine;
 
 internal sealed class CssSpacingBox : CssBox
 {
-    public CssSpacingBox(CssBox tableBox, ref CssBox extendedBox, int startRow, Uri baseUrl)
+    public CssSpacingBox(CssBox tableBox, CssBox extendedBox, int endRow, Uri baseUrl)
         : base(tableBox, new HtmlTag("none", false, new Dictionary<string, string> { { "colspan", "1" } }), baseUrl)
     {
         ExtendedBox = extendedBox;
         Display = CssConstants.None;
 
-        StartRow = startRow;
-        EndRow = startRow + HtmlTableSpans.GetRowSpan(extendedBox) - 1;
+        EndRow = endRow;
     }
 
     public CssBox ExtendedBox { get; }
-    public int StartRow { get; }
+
+    /// <summary>The last row that <see cref="ExtendedBox"/> spans, counted over all of the table's.</summary>
     public int EndRow { get; }
 }

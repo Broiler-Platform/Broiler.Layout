@@ -180,6 +180,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.BoxesLaidOut);
 
         ResetCollapsedMarginState();
+        WaitsForItsColumn = false;
+        LaidOutAtItsHeight = IsFlexContainer() ? !HeightPercentageResolvesToAuto() : !HeightOnThePage.Contains('%');
 
         ApplyViewportOverflowPropagation();
 
@@ -1605,6 +1607,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (!anyFloat)
             return;
 
+        // A box with no height, as a table with nothing displayed in it has none, is beside the floats
+        // that its top is beside.
+        boxHeight = Math.Max(boxHeight, 1);
+
         double containerLeft = ContainingBlock.Location.X + ContainingBlock.ActualPaddingLeft + ContainingBlock.ActualBorderLeftWidth;
         double containerRight = ContainingBlock.ClientLeft + ContainingBlock.AvailableWidth;
         double containingWidth = containerRight - containerLeft;
@@ -2267,12 +2273,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (bounds.IsUnconstrained)
             return;
 
-        double contentHeight = ActualBottom - Location.Y
-            - ActualPaddingTop - ActualPaddingBottom - ActualBorderTopWidth - ActualBorderBottomWidth;
-        double clamped = bounds.Clamp(contentHeight);
+        // Under `box-sizing: border-box` the limits are the border box's, and the height was held to
+        // them without its padding and borders: 20px tall with 10px of padding, a box with
+        // `min-height: 15px` was made 15px tall.
+        double edges = ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
+        double contentHeight = ActualBottom - Location.Y - edges;
+        double clamped = ToContentBoxBounds(bounds, edges).Clamp(contentHeight);
 
         if (clamped != contentHeight)
-            ActualBottom = Location.Y + ResolveSpecifiedHeightToBorderBox(clamped);
+            ActualBottom = Location.Y + clamped + edges;
     }
 
     /// <summary>
