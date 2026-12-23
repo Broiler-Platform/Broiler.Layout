@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Broiler.CSS;
 using Broiler.Layout.Engine;
@@ -12,7 +13,8 @@ namespace Broiler.Layout.Tests;
 /// They are what Broiler.HTML makes of it (its LayoutTreeBuilder), as far as these tests need: a <c>div</c> is a block and
 /// any other element an inline box, but for its <c>style</c>, in longhands; a <c>br</c> is a block, too; white space beside
 /// a block or a float is dropped; and a run of inline-level boxes beside a block is in an anonymous block, though not in an
-/// inline-block. It does not take apart an inline box that holds a block or a <c>br</c>. The markup is XML.
+/// inline-block. It does not take apart an inline box that holds a block or a <c>br</c>. The markup is XML, but a
+/// <c>&lt;br&gt;</c> and a <c>&lt;wbr&gt;</c> need no end.
 /// </remarks>
 internal static class MarkupBoxes
 {
@@ -22,7 +24,7 @@ internal static class MarkupBoxes
     internal static CssBox Add(CssBox parent, string markup)
     {
         int first = parent.Boxes.Count;
-        AddNodes(parent, XElement.Parse($"<markup>{markup}</markup>", LoadOptions.PreserveWhitespace));
+        AddNodes(parent, XElement.Parse($"<markup>{Regex.Replace(markup, "<(w?br)>", "<$1/>")}</markup>", LoadOptions.PreserveWhitespace));
         return parent.Boxes.Skip(first).First(box => box.HtmlTag != null);
     }
 
@@ -38,10 +40,12 @@ internal static class MarkupBoxes
     {
         foreach (var node in element.Nodes())
         {
+            // Word spacing is inherited, too, which the box model leaves to the cascade.
             if (node is XText text)
             {
                 var box = CssBoxHelper.CreateBox(parent, BaseUrl);
                 box.Display = CssConstants.Inline;
+                box.WordSpacing = parent.WordSpacing;
                 box.Text = text.Value.AsMemory();
                 box.ParseToWords();
             }
@@ -49,6 +53,7 @@ internal static class MarkupBoxes
             {
                 var box = CssBoxHelper.CreateBox(parent, BaseUrl, new HtmlTag(child.Name.LocalName, false, null));
                 box.Display = child.Name.LocalName is "div" or "br" ? CssConstants.Block : CssConstants.Inline;
+                box.WordSpacing = parent.WordSpacing;
                 LayoutTestPage.Style(box, child.Attribute("style")?.Value ?? "");
 
                 if (box.Float != CssConstants.None && box.Display is CssConstants.Inline or CssConstants.InlineBlock)
