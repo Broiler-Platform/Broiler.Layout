@@ -241,6 +241,8 @@ public sealed class PositionedImageContainerTests
         "a 0,17.2 16x16 | b 0,30 0x0 | img 0,17.2 8x8 | aa 0,17.2 | b 16,0 10x20")]
     [InlineData("<a style='position:relative'><b style='display:inline-block'><div><img src='8x8' style='position:absolute;right:0;bottom:0'/>cc</div></b>aa</a>",
         "a 0,0 32x16 | b 0,0 16x16 | img 24,8 8x8 | cc 0,0 | aa 16,0")]
+    [InlineData("<a style='position:sticky'><b style='display:inline-block'><div><img src='8x8' style='position:absolute;right:0;bottom:0'/>cc</div></b>aa</a>",
+        "a 0,0 32x16 | b 0,0 16x16 | img 24,8 8x8 | cc 0,0 | aa 16,0")]
     [InlineData("<a style='position:relative'><b style='display:inline-block'><div style='position:relative'><img src='8x8' style='position:absolute;left:0;top:0'/></div></b>aa</a>",
         "a 0,0 16x16 | b 0,12.8 0x0 | img 0,12.8 8x8 | aa 0,0")]
     public void So_Is_An_Icon_In_A_Block_In_The_Link(string page, string shows) => AssertShows(page, shows);
