@@ -32,8 +32,7 @@ namespace Broiler.Layout.Engine;
 /// table may need such blocks itself, so they are there when the pass gets to them. And it resolves
 /// the borders of a table in the collapsing border model, which the table's layout did when it came to
 /// it: whatever had been measured or placed by then went by the borders whole, and by the halves the
-/// table and its cells take in the next layout. It also settles which layout each table declares, while
-/// every width is still the one a box has of its own.
+/// table and its cells take in the next layout.
 /// </para>
 /// </remarks>
 internal static class AnonymousBlockBoxes
@@ -54,8 +53,6 @@ internal static class AnonymousBlockBoxes
             AnonymousTableBoxes.GenerateMissingChildren(root);
             CssLayoutEngineTable.EnsureCollapsedBorders(root);
         }
-
-        root.HasFixedTableLayout = CssLayoutEngineTable.DeclaresFixedLayout(root);
 
         if (HoldsBlockAndInlineLevelBoxes(root))
             WrapInlineRuns(root);

@@ -89,6 +89,185 @@ public sealed class TableWidthLimitsTests
     public void Min_Width_Wins_And_The_Columns_Keep_What_They_Need(string style, string rows, string widths) =>
         Assert.Equal(widths, LayOut(style, rows));
 
+    /// <summary>
+    /// Percentages take no more of a fixed table than the lengths beside them leave, or they would make it wider than its
+    /// <c>max-width</c>, or than its <c>width</c>. What is left of that goes to the lengths. A function of both is <c>auto</c>.
+    /// </summary>
+    [Theory]
+    [InlineData("width:300px;max-width:100px", "width:80px | width:25%", "100 80 20")]
+    [InlineData("width:300px;max-width:100px", "width:120px | width:25%", "120 120 0")]
+    [InlineData("width:300px;max-width:100px", "width:25% | width:80px |", "100 20 80 0")]
+    [InlineData("width:20px;min-width:60px", "width:60% | width:60%", "60 30 30")]
+    [InlineData("width:400px", "width:50% | width:50% | width:100px", "400 150 150 100")]
+    [InlineData("width:400px", "width:80px | width:25%", "400 300 100")]
+    [InlineData("width:400px", "width:25% | width:25%", "400 200 200")]
+    [InlineData("width:400px", "width:calc(25% + 10px) | width:80px", "400 320 80")]
+    [InlineData("width:400px", "width:25%;padding-left:20px;padding-right:20px | width:80px", "400 140 260")]
+    [InlineData("width:400px", "width:60% | width:90% |", "400 160 240 0")]
+    [InlineData("width:20px;padding:15px", "width:25% |", "30 0 0")]
+    public void Percentages_Take_What_The_Lengths_Leave(string style, string rows, string widths) =>
+        Assert.Equal(widths, LayOut("table-layout:fixed;" + style, rows));
+
+    /// <summary>
+    /// Of the percentages that a column element and the cell in its column give, the larger one counts, and a length of the
+    /// column element before either.
+    /// </summary>
+    [Theory]
+    [InlineData("width:25%", "width:40%", "160 240")]
+    [InlineData("width:40%", "width:25%", "160 240")]
+    [InlineData("width:25%", "width:300px", "100 300")]
+    [InlineData("width:120px", "width:80%", "120 280")]
+    public void The_Larger_Percentage_Counts(string column, string cell, string widths)
+    {
+        var table = Table(_page.Block, "table-layout:fixed;width:400px", "");
+        Styled(table, "display:table-column;" + column);
+        var row = Styled(table, "display:table-row");
+        var first = Styled(row, "display:table-cell;" + cell);
+        var second = Styled(row, "display:table-cell");
+
+        Assert.Equal(widths, Widths(first, second));
+    }
+
+    /// <summary>
+    /// A limit that goes by the content goes by the columns, wide enough for each percentage to hold what is in its column. In a
+    /// fixed table, the first row counts alone, and <c>min-content</c> are the lengths there.
+    /// </summary>
+    [Theory]
+    [InlineData("width:20px;min-width:max-content", "[30] | [50]", "80 30 50")]
+    [InlineData("width:300px;max-width:max-content", "[50] | [10] / [10] | [50]", "100 50 50 50 50")]
+    [InlineData("width:300px;max-width:fit-content", "[30] | [50]", "80 30 50")]
+    [InlineData("min-width:min-content", "[30] | [50]", "80 30 50")]
+    [InlineData("table-layout:fixed;width:20px;min-width:max-content", "[30] | [50]", "80 40 40")]
+    [InlineData("table-layout:fixed;width:300px;max-width:max-content", "[30] | [50]", "80 40 40")]
+    [InlineData("table-layout:fixed;width:300px;max-width:min-content", "[30] | width:20px[50]", "20 0 20")]
+    [InlineData("table-layout:fixed;width:300px;max-width:max-content", "[30] | width:20px[50]", "50 30 20")]
+    [InlineData("table-layout:fixed;width:300px;max-width:max-content", "[30] | [50] / [200] | [10]", "80 40 40 40 40")]
+    [InlineData("table-layout:fixed;width:60%;max-width:max-content", "[30] | [50]", "80 40 40")]
+    [InlineData("table-layout:fixed;width:60%;min-width:max-content", "[30] | [50]", "240 120 120")]
+    [InlineData("width:20px;min-width:max-content", "width:50%[40] | [10]", "80 40 40")]
+    [InlineData("width:20px;min-width:max-content", "width:90%[40] | [10]", "100 90 10")]
+    [InlineData("table-layout:fixed;width:20px;min-width:max-content", "width:50%[40] | [10]", "80 40 40")]
+    [InlineData("table-layout:fixed;width:300px;max-width:max-content", "width:60%[40] | width:60%[10]", "80 40 40")]
+    [InlineData("table-layout:fixed;width:300px;max-width:max-content", "width:50%;padding-left:20px[40] | [10]", "80 60 20")]
+    [InlineData("width:300px;max-width:max-content", "width:100%[40] | [10]", "300 290 10")]
+    [InlineData("width:20px;min-width:fit-content", "width:100%[40] | [10]", "400 390 10")]
+    [InlineData("width:max-content;max-width:max-content", "width:50%[40] | [10]", "50 40 10")]
+    public void A_Limit_By_The_Content_Goes_By_The_Columns(string style, string rows, string widths) =>
+        Assert.Equal(widths, LayOut(style, rows));
+
+    /// <summary>A cell that spans columns of a fixed table shares its content out over them, less the spacing between them.</summary>
+    [Fact]
+    public void A_Spanning_Cell_Shares_Its_Content_Out()
+    {
+        var table = Table(_page.Block, "table-layout:fixed;border-spacing:4px;width:300px;max-width:max-content", "");
+        var row = Styled(table, "display:table-row");
+        var tag = new HtmlTag("td", false, new Dictionary<string, string> { ["colspan"] = "2" });
+        var spanning = new CssBox(row, tag, BaseUrl) { Display = CssConstants.TableCell };
+        Styled(spanning, "width:50px;height:5px");
+        Styled(Styled(row, "display:table-cell"), "width:30px;height:5px");
+
+        // The table is as wide as columns of 23px, 23px and 30px with the spacing make it, and shares that out evenly.
+        Assert.Equal("92 54.7 25.3", Widths([table, .. CellsOf(table)]));
+    }
+
+    /// <summary>
+    /// No width is enough for a column with 100% beside other content. Chromium makes a table 1,000,000px wide for that minimum,
+    /// and here it goes without the percentages.
+    /// </summary>
+    [Theory]
+    [InlineData("width:20px;min-width:max-content", "50 40 10")]
+    [InlineData("min-width:max-content", "400 390 10")]
+    [InlineData("table-layout:fixed;width:20px;min-width:max-content", "50 50 0")]
+    public void A_Minimum_Without_End_Goes_Without_The_Percentages(string style, string widths) =>
+        Assert.Equal(widths, LayOut(style, "width:100%[40] | [10]"));
+
+    /// <summary>
+    /// A box around the table measures it with the percentages, too, but not in a cell, a flex container or a grid. With a
+    /// percentage for the width of a fixed table, that has no end, and the box takes the room there is.
+    /// </summary>
+    [Theory]
+    [InlineData("min-width:max-content", "80 80", "50 80")]
+    [InlineData("width:300px;max-width:max-content", "80 80", "50 80")]
+    [InlineData("table-layout:fixed;width:300px;max-width:max-content", "80 80", "50 80")]
+    [InlineData("table-layout:fixed;width:60%;max-width:max-content", "400 80", "400 80")]
+    public void What_Is_Around_It_Measures_The_Content_Of_The_Columns(string style, string inABlock, string inAFlexRow)
+    {
+        foreach (var (container, widths) in new[] { ("display:block", inABlock), ("display:flex", inAFlexRow) })
+        {
+            var page = new LayoutTestPage("400px");
+            var around = Styled(Styled(Styled(page.Block, container), "display:block"), "float:left");
+
+            Assert.Equal((container, widths), (container, Widths(page, around, Table(around, style, "width:50%[40] | [10]"))));
+        }
+    }
+
+    /// <summary>
+    /// Nor does that hold a box around it for a minimum: the table has 60% of the room there is. Chromium makes the box
+    /// 1,000,000px wide.
+    /// </summary>
+    [Fact]
+    public void A_Minimum_Without_End_Leaves_A_Box_Around_It_The_Room_There_Is()
+    {
+        var around = Styled(_page.Block, "float:left");
+
+        Assert.Equal("400 240", Widths(around, Table(around, "table-layout:fixed;width:60%;min-width:max-content", "[40] | [10]")));
+    }
+
+    /// <summary>
+    /// A fixed table that stretches is measured by the content of its first row, as one with a length, and not as one with a
+    /// percentage. Where that is in a cell, the first layout measured it as one without a width.
+    /// </summary>
+    [Theory]
+    [InlineData("float:left", "width:stretch", "50 50")]
+    [InlineData("float:left", "width:stretch;max-width:max-content", "50 50")]
+    [InlineData("float:left", "width:stretch;max-width:40px", "40 40")]
+    [InlineData("display:table-cell", "width:stretch", "50 50")]
+    [InlineData("position:absolute", "width:stretch", "50 50")]
+    public void A_Fixed_Table_That_Stretches_Is_Measured_By_Its_First_Row(string container, string style, string widths)
+    {
+        var parent = container == "display:table-cell"
+            ? Styled(Styled(_page.Block, "display:table"), "display:table-row") : Styled(_page.Block, "position:relative");
+        var around = Styled(parent, container);
+
+        Assert.Equal(widths, Widths(around, Table(around, "table-layout:fixed;" + style, "[40] | [10] / [90] | [20]")));
+    }
+
+    /// <summary>
+    /// A flex row holds its items to such limits, and a table has the width that it comes to there. A positioned table goes by the
+    /// same measurement.
+    /// </summary>
+    [Theory]
+    [InlineData("display:flex", "table-layout:fixed;width:60%;max-width:max-content", "240 120 120")]
+    [InlineData("display:flex", "table-layout:fixed;width:300px;max-width:max-content", "50 25 25")]
+    [InlineData("display:flex", "width:300px;max-width:max-content", "50 40 10")]
+    [InlineData("position:relative", "position:absolute;table-layout:fixed;width:60%;max-width:max-content", "240 120 120")]
+    [InlineData("position:relative", "position:absolute;table-layout:fixed;width:300px;max-width:max-content", "80 40 40")]
+    [InlineData("position:relative", "position:absolute;table-layout:fixed;width:60%;min-width:fit-content", "400 200 200")]
+    [InlineData("position:relative", "position:absolute;table-layout:fixed;width:stretch;max-width:max-content", "80 40 40")]
+    public void An_Item_Has_The_Width_That_Its_Row_Holds_It_To(string container, string style, string widths)
+    {
+        var table = Table(Styled(_page.Block, container), style, "width:50%[40] | [10]");
+
+        Assert.Equal(widths, Widths([table, .. CellsOf(table)]));
+    }
+
+    /// <summary><c>fit-content</c> is within the room that floats leave beside the table.</summary>
+    [Theory]
+    [InlineData("width:20px;min-width:fit-content", "300+100")]
+    [InlineData("width:350px;max-width:fit-content", "300+100")]
+    [InlineData("width:20px;min-width:max-content", "0+200")]
+    public void Fit_Content_Is_The_Room_Beside_Floats(string style, string place)
+    {
+        Styled(_page.Block, "float:left;width:300px;height:20px");
+        var table = Table(_page.Block, style, "");
+        var cell = Styled(Styled(table, "display:table-row"), "display:table-cell");
+
+        foreach (int width in (int[])[60, 60, 80])
+            Styled(cell, $"display:inline-block;height:5px;width:{width}px");
+
+        Assert.Equal(place, Places(table));
+    }
+
     /// <summary>The columns share the width that <c>min-width</c> gives the table as they share any other.</summary>
     [Theory]
     [InlineData("[10] | [30]", "300 75 225")]
@@ -148,6 +327,21 @@ public sealed class TableWidthLimitsTests
     [InlineData("table-layout:fixed;width:300px;max-width:100px", "100")]
     public void A_Table_Without_Rows_Has_Them_Too(string style, string width) =>
         Assert.Equal(width, LayOut(style, ""));
+
+    /// <summary>
+    /// In the collapsing border model, a table without cells has no border: there is nothing for its own to collapse with.
+    /// </summary>
+    [Theory]
+    [InlineData("table", "", 0)]
+    [InlineData("div", "", 0)]
+    [InlineData("div", "width:100px", 100)]
+    [InlineData("div", "min-width:100px", 100)]
+    public void A_Table_Without_Cells_Has_No_Collapsed_Border(string tag, string style, double width)
+    {
+        var table = Table(_page.Block, Edges + "border-collapse:collapse;" + style, "", tag);
+
+        Assert.Equal($"{width}", Widths(table));
+    }
 
     /// <summary>
     /// A caption is as wide as its table comes to, and the table at least as wide as the caption needs, whatever its limits.
@@ -408,6 +602,7 @@ public sealed class TableWidthLimitsTests
     /// <summary>
     /// A flex or a grid container gives its item a border box, and the table has it, with its border and padding inside. In a
     /// row, those of a <c>&lt;table&gt;</c> came on top of its widths, and in a column, both kinds ended short of it by them.
+    /// Stretched in a grid, a table was as wide as its column whatever its limits said.
     /// </summary>
     [Theory]
     [InlineData("display:flex", "min-width:200px", 200, 210)]
@@ -416,10 +611,16 @@ public sealed class TableWidthLimitsTests
     [InlineData("display:flex", "flex-grow:1;min-width:200px", 400, 400)]
     [InlineData("display:flex;flex-direction:column", "min-width:200px", 400, 400)]
     [InlineData("display:flex;flex-direction:column", "width:50px;min-width:200px", 200, 210)]
+    [InlineData("display:flex;flex-direction:column", "max-width:60px", 60, 70)]
+    [InlineData("display:flex;flex-direction:column", "max-width:25%", 100, 110)]
     [InlineData("display:flex;flex-direction:column;align-items:flex-start", "min-width:200px", 200, 210)]
     [InlineData("display:flex;flex-direction:column;align-items:flex-start", "min-width:50%", 200, 210)]
     [InlineData("display:grid", "min-width:200px", 400, 400)]
     [InlineData("display:grid", "table-layout:fixed;width:300px;max-width:100px", 100, 110)]
+    [InlineData("display:grid", "min-width:440px", 440, 450)]
+    [InlineData("display:grid", "max-width:60px", 60, 70)]
+    [InlineData("display:grid", "max-width:25%", 100, 110)]
+    [InlineData("display:grid;grid-template-columns:1fr", "max-width:60px", 60, 70)]
     [InlineData("display:grid;justify-items:start", "min-width:200px", 200, 210)]
     public void An_Item_Is_As_Wide_As_Its_Limits_Say(string container, string style, double table, double div)
     {
@@ -431,6 +632,103 @@ public sealed class TableWidthLimitsTests
 
             Assert.Equal($"{tag}: {width} {width - 10}", $"{tag}: {Widths(page, item, cell)}");
         }
+    }
+
+    /// <summary>
+    /// The containing block of an item is its grid area, 300px wide in the first column here, and 100px in the second one. A
+    /// percentage for its limits was one of the whole grid, one for its <c>width</c> made it fill the area, and beside a table
+    /// wider than its area, the grid had one column.
+    /// </summary>
+    [Theory]
+    [InlineData("stretch", "min-width:200px", "0+300 300+100", "300+200 0+300")]
+    [InlineData("stretch", "min-width:50%", "0+300 300+100", "300+100 0+300")]
+    [InlineData("stretch", "max-width:60px", "0+60 300+100", "300+60 0+300")]
+    [InlineData("stretch", "max-width:50%", "0+150 300+100", "300+50 0+300")]
+    [InlineData("stretch", "width:50px;min-width:200px", "0+200 300+100", "300+200 0+300")]
+    [InlineData("stretch", "width:100%;max-width:80px", "0+80 300+100", "300+80 0+300")]
+    [InlineData("stretch", "table-layout:fixed;width:50px;min-width:200px", "0+200 300+100", "300+200 0+300")]
+    [InlineData("start", "min-width:50%", "0+150 300+0", "300+50 0+0")]
+    [InlineData("start", "min-width:max-content", "0+50 300+0", "300+50 0+0")]
+    [InlineData("center", "min-width:200px", "50+200 350+0", "250+200 150+0")]
+    [InlineData("center", "width:50%;max-width:80px", "110+80 350+0", "325+50 150+0")]
+    [InlineData("stretch", "width:60%", "0+180 300+100", "300+60 0+300")]
+    public void An_Item_Goes_By_Its_Grid_Area(string alignment, string style, string beforeAnItem, string afterAnItem)
+    {
+        foreach (var (isFirst, places) in new[] { (true, beforeAnItem), (false, afterAnItem) })
+        {
+            var page = new LayoutTestPage("400px");
+            var grid = Styled(page.Block, "display:grid;grid-template-columns:300px 100px;grid-template-rows:auto auto;justify-items:" + alignment);
+            var other = isFirst ? null : Styled(grid, "height:5px");
+            var table = Table(grid, style, "[20] | [30]");
+            other ??= Styled(grid, "height:5px");
+
+            Assert.Equal((isFirst, places), (isFirst, Places(page, table, other)));
+        }
+    }
+
+    /// <summary>
+    /// The columns of the table share the width that it has in its area, which is 100px wide, and one that does not stretch
+    /// breaks its lines there.
+    /// </summary>
+    [Theory]
+    [InlineData("stretch", "min-width:50%", "100 40 60")]
+    [InlineData("stretch", "max-width:80%", "80 32 48")]
+    [InlineData("start", "min-width:70%", "70 28 42")]
+    [InlineData("start", "table-layout:fixed;width:50px;min-width:80%", "80 40 40")]
+    public void The_Columns_Share_The_Width_In_The_Grid_Area(string alignment, string style, string widths)
+    {
+        var grid = Styled(_page.Block, "display:grid;grid-template-columns:300px 100px;grid-template-rows:auto auto;justify-items:" + alignment);
+        Styled(grid, "height:5px");
+        var table = Table(grid, style, "[20] | [30]");
+
+        Assert.Equal(widths, Widths([table, .. CellsOf(table)]));
+    }
+
+    [Theory]
+    [InlineData("min-width:10px", 100)]
+    [InlineData("max-width:300px", 100)]
+    [InlineData("max-width:max-content", 100)]
+    [InlineData("width:max-content;max-width:120px", 120)]
+    public void A_Table_That_Does_Not_Stretch_Breaks_Its_Lines_In_Its_Grid_Area(string style, double width)
+    {
+        var grid = Styled(_page.Block, "display:grid;grid-template-columns:300px 100px;grid-template-rows:auto auto;justify-items:start");
+        Styled(grid, "height:5px");
+        var table = Table(grid, style, "");
+        Words(Styled(Styled(table, "display:table-row"), "display:table-cell"), "aaaaa aaaaa aaaaa");
+
+        Assert.Equal($"300+{width}", Places(table));
+    }
+
+    /// <summary>Columns of the grid that go by their content are as wide as the limits of a table in them say.</summary>
+    [Theory]
+    [InlineData("min-width:200px", "0+200 200+40")]
+    [InlineData("width:300px;max-width:80px", "0+80 80+40")]
+    [InlineData("max-width:20px", "0+50 50+40")]
+    [InlineData("table-layout:fixed;width:20px;min-width:90px", "0+90 90+40")]
+    public void The_Columns_Of_A_Grid_Go_By_The_Limits(string style, string places)
+    {
+        var grid = Styled(_page.Block, "display:grid;grid-template-columns:auto auto;grid-template-rows:auto auto;justify-content:start");
+        var table = Table(grid, style, "[20] | [30]");
+        var next = Styled(grid, "");
+        Styled(next, "width:40px;height:5px");
+
+        Assert.Equal(places, Places(table, next));
+    }
+
+    /// <summary>The rows of the grid are as tall as the table is at the width that it has in its area.</summary>
+    [Theory]
+    [InlineData("max-width:60px", 48)]
+    [InlineData("max-width:30%", 32)]
+    [InlineData("width:20px;min-width:140px", 16)]
+    public void The_Row_Of_A_Grid_Is_As_Tall_As_The_Table_In_Its_Area(string style, double height)
+    {
+        var grid = Styled(_page.Block, "display:grid;grid-template-columns:300px 100px;grid-template-rows:auto auto");
+        var table = Table(grid, style, "");
+        Words(Styled(Styled(table, "display:table-row"), "display:table-cell"), "aaaaa aaaaa aaaaa");
+        Styled(grid, "height:5px");
+        var below = Styled(grid, "height:5px");
+
+        Assert.Equal($"{height} {height}", Twice(() => $"{Format(table.Size.Height)} {Format(below.Location.Y)}"));
     }
 
     /// <summary>
@@ -449,6 +747,14 @@ public sealed class TableWidthLimitsTests
 
         Assert.Equal(widths, Widths([table, .. CellsOf(table)]));
     }
+
+    /// <summary>Nor does a grid that stretches it, and <c>min-width: stretch</c> wins over a <c>max-width</c> there.</summary>
+    [Theory]
+    [InlineData("max-width:60px", "[30] | [50]", "80")]
+    [InlineData("", "[240] | [200]", "440")]
+    [InlineData("min-width:stretch;max-width:90px", "|", "400")]
+    public void A_Stretched_Item_Of_A_Grid_Is_As_Wide_As_Its_Columns_Need(string style, string rows, string width) =>
+        Assert.Equal(width, Widths(Table(Styled(_page.Block, "display:grid"), style, rows)));
 
     /// <summary>
     /// The items of a flex row grow from their border and padding at the least, here 10px of a table's, which its widths have
@@ -479,6 +785,8 @@ public sealed class TableWidthLimitsTests
     [InlineData("display:flex;flex-direction:column", "min-width:200px", "400 150 250")]
     [InlineData("display:grid", "min-width:200px", "400 150 250")]
     [InlineData("display:flex", "flex-grow:1;width:200px", "400 200 200")]
+    [InlineData("display:flex", "width:fit-content", "80 40 40")]
+    [InlineData("display:flex", "width:max-content", "80 30 50")]
     [InlineData("display:flex", "width:200px;max-width:0", "0 0 0")]
     [InlineData("display:grid", "width:200px", "200 100 100")]
     [InlineData("display:block", "width:stretch", "400 200 200")]
@@ -548,6 +856,20 @@ public sealed class TableWidthLimitsTests
         Styled(cell, Vertical + "width:10px;height:60px");
 
         Assert.Equal(widths, Widths(around, table));
+    }
+
+    /// <summary>A control: nor do the limits of its width hold its lines where a float measures it.</summary>
+    [Fact]
+    public void Control_The_Width_Limits_Of_A_Table_With_Vertical_Text_Leave_Its_Lines()
+    {
+        const string Vertical = "writing-mode:vertical-rl;";
+        var table = Table(Styled(_page.Block, "float:left"), Vertical + "max-width:20px", "");
+        var cell = Styled(Styled(table, Vertical + "display:table-row"), Vertical + "display:table-cell");
+
+        for (int i = 0; i < 2; i++)
+            Styled(cell, Vertical + "display:inline-block;width:5px;height:40px");
+
+        Assert.Equal("80", Twice(() => Format(table.Size.Height)));
     }
 
     /// <summary>With native zoom, a table's limits are zoomed like its <c>width</c>, and percentages are not.</summary>
@@ -676,8 +998,10 @@ public sealed class TableWidthLimitsTests
         Twice(page, () => string.Join(' ', boxes.Select(static box => Format(box.Size.Width))));
 
     /// <summary>Where each box begins in the page, and how wide it is, as <c>200+100</c>.</summary>
-    private string Places(params CssBox[] boxes) =>
-        Twice(() => string.Join(' ', boxes.Select(static box => $"{Format(box.Location.X)}+{Format(box.Size.Width)}")));
+    private string Places(params CssBox[] boxes) => Places(_page, boxes);
+
+    private static string Places(LayoutTestPage page, params CssBox[] boxes) =>
+        Twice(page, () => string.Join(' ', boxes.Select(static box => $"{Format(box.Location.X)}+{Format(box.Size.Width)}")));
 
     private string Twice(Func<string> measure) => Twice(_page, measure);
 

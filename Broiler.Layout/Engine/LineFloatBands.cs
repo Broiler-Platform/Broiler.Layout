@@ -27,30 +27,52 @@ namespace Broiler.Layout.Engine;
 /// </remarks>
 internal sealed class LineFloatBands
 {
+    /// <summary>
+    /// The least height that a line and a float beside it share, or two floats beside each other, in
+    /// pixels. Those that share less only touch, and leave each other the whole width.
+    /// </summary>
+    /// <remarks>
+    /// A box keeps its place and its size in single precision, so a float put right below a line can
+    /// come out a millionth of a pixel above the line's bottom, and one as tall as a line can reach
+    /// as far below it. Taken for beside a line it only touches, a float shortened the line: after
+    /// 224px of text in a 500px block with lines of 18.4px, a 450px by 40px float had that text wrap
+    /// in the 50px beside it and went where the text then ended, 73.6px down, where browsers put it
+    /// 18.4px down. Browsers place boxes in steps of 1/64 or 1/60 of a pixel, and what overlaps there
+    /// overlaps by more than this.
+    /// </remarks>
+    internal const double LeastOverlap = 0.01;
+
     private static readonly LineFloatBands EmptyBands = new([]);
 
     private readonly List<CssBox> _floats;
+    private readonly bool _anyAbove;
 
     private LineFloatBands(List<CssBox> floats, bool anyAbove = false)
     {
         _floats = floats;
-        IsEmpty = floats.Count == 0 && !anyAbove;
+        _anyAbove = anyAbove;
     }
 
     internal static LineFloatBands Empty => EmptyBands;
 
     /// <summary>Whether there is no float before the block's lines at all, beside them or above.</summary>
-    internal bool IsEmpty { get; }
+    internal bool IsEmpty => _floats.Count == 0 && !_anyAbove;
 
     /// <summary>
-    /// The floats that shorten <paramref name="blockBox"/>'s lines: the ones earlier in its block
-    /// formatting context, plus its own floated children once they have been laid out.
+    /// The floats that shorten <paramref name="blockBox"/>'s lines from the first: the ones earlier in
+    /// its block formatting context.
     /// </summary>
     /// <remarks>
-    /// A float with no used size yet contributes nothing — on the first line-box pass a block's
-    /// own floats have not been placed (they are laid out from the block path once the inline
-    /// content that decides their vertical position exists), and a band drawn from their zero
-    /// rectangle at the origin would shorten every line for a float that is not there.
+    /// <para>
+    /// The floats among its inline content are not there yet. They take room from the line their
+    /// content reached and the ones below it, and never from the lines before (CSS 2.1 §9.5.1, rule 7),
+    /// so each joins these (<see cref="With"/>) when the flow has come to it
+    /// (<see cref="InlineFloats.Place"/>).
+    /// </para>
+    /// <para>
+    /// The floated children of a flex or grid container are not placed on its lines, which hold its
+    /// items, and count from the start once they have been laid out.
+    /// </para>
     /// </remarks>
     internal static LineFloatBands For(CssBox blockBox)
     {
@@ -62,15 +84,38 @@ internal sealed class LineFloatBands
             : CssBoxHelper.CollectPrecedingFloatsInBfc(blockBox, below: blockBox.Location.Y, sizedOnly: true, out anyAbove);
         List<CssBox>? floats = before.Count > 0 ? before : null;
 
-        // Its own floats include those inside the inline boxes it holds, which are placed in its
-        // lines as the ones beside them are.
-        foreach (var child in InlineFloats.Of(blockBox))
-            Add(ref floats, child);
+        if (InlineFloats.IsFlexOrGridContainer(blockBox))
+        {
+            foreach (var child in InlineFloats.Of(blockBox))
+                Add(ref floats, child);
+        }
 
         return floats == null && !anyAbove ? EmptyBands : new LineFloatBands(floats ?? NoFloats, anyAbove);
     }
 
     private static readonly List<CssBox> NoFloats = [];
+
+    /// <summary>These bands with <paramref name="floatBox"/> among the floats, if it takes any room.</summary>
+    internal LineFloatBands With(CssBox floatBox)
+    {
+        // An empty list may be a shared one.
+        List<CssBox>? floats = _floats.Count > 0 ? _floats : null;
+        Add(ref floats, floatBox);
+
+        return floats == null || floats == _floats ? this : new LineFloatBands(floats, _anyAbove);
+    }
+
+    /// <summary>
+    /// Lets go of <paramref name="floatBox"/>, the last float that <see cref="With"/> added or one of
+    /// the last: the line it was put on broke before it.
+    /// </summary>
+    internal void Remove(CssBox floatBox)
+    {
+        int last = _floats.LastIndexOf(floatBox);
+
+        if (last >= 0)
+            _floats.RemoveAt(last);
+    }
 
     /// <summary>The bands <paramref name="floats"/> leave, those of them that have been placed.</summary>
     internal static LineFloatBands Of(IEnumerable<CssBox> floats)
@@ -107,7 +152,7 @@ internal sealed class LineFloatBands
         foreach (var floatBox in _floats)
         {
             if (floatBox.Float == CssConstants.Left && Overlaps(floatBox, top, height))
-                edge = Math.Max(edge, floatBox.ActualRight + floatBox.ActualMarginRight);
+                edge = Math.Max(edge, floatBox.OuterRight);
         }
 
         return edge;
@@ -124,7 +169,7 @@ internal sealed class LineFloatBands
         foreach (var floatBox in _floats)
         {
             if (floatBox.Float == CssConstants.Right && Overlaps(floatBox, top, height))
-                edge = Math.Min(edge, floatBox.Location.X - floatBox.ActualMarginLeft);
+                edge = Math.Min(edge, floatBox.OuterLeft);
         }
 
         return edge;
@@ -145,7 +190,7 @@ internal sealed class LineFloatBands
             if (!Overlaps(floatBox, top, height))
                 continue;
 
-            double bottom = floatBox.ActualBottom + floatBox.ActualMarginBottom;
+            double bottom = floatBox.OuterBottom;
 
             if (bottom > top && (double.IsNaN(next) || bottom < next))
                 next = bottom;
@@ -155,15 +200,16 @@ internal sealed class LineFloatBands
     }
 
     /// <summary>
-    /// Whether a float's margin box shares any of the vertical slice <c>[top, top + height)</c>.
-    /// A zero-height line still occupies its own y, so an empty slice is treated as a hairline —
-    /// otherwise a line whose height is not known yet would see no float at all.
+    /// Whether a float's margin box shares any of the vertical slice <c>[top, top + height)</c>, and
+    /// does not only touch it (<see cref="LeastOverlap"/>). A zero-height line still occupies its own
+    /// y, so an empty slice is treated as a hairline — otherwise a line whose height is not known yet
+    /// would see no float at all.
     /// </summary>
     private static bool Overlaps(CssBox floatBox, double top, double height)
     {
-        double floatTop = floatBox.Location.Y - floatBox.ActualMarginTop;
-        double floatBottom = floatBox.ActualBottom + floatBox.ActualMarginBottom;
+        double floatTop = floatBox.OuterTop;
+        double floatBottom = floatBox.OuterBottom;
 
-        return floatTop < top + Math.Max(height, 0.01) && floatBottom > top;
+        return floatTop < top + Math.Max(height - LeastOverlap, LeastOverlap) && floatBottom > top + LeastOverlap;
     }
 }

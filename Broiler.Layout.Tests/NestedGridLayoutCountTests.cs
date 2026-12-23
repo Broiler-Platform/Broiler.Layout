@@ -47,6 +47,10 @@ public sealed class NestedGridLayoutCountTests
     [InlineData("display:grid;grid-template-columns:repeat(auto-fit,minmax(50px,1fr))")]
     [InlineData("display:grid;grid-template-columns:repeat(auto-fit,minmax(50px,1fr))", "display:flex;flex-direction:column")]
     [InlineData("display:grid;grid-template-areas:\"a b\" \"c b\"", "grid-area:b")]
+    [InlineData("writing-mode:vertical-rl;display:grid")]
+    [InlineData("writing-mode:vertical-rl;display:grid", "writing-mode:vertical-rl")]
+    [InlineData("writing-mode:vertical-rl;display:grid", "writing-mode:vertical-rl;display:flex")]
+    [InlineData("writing-mode:vertical-rl;display:grid;grid-template-columns:300px 1fr", "writing-mode:vertical-rl")]
     public void A_Box_Is_Laid_Out_Twice_At_Most(params string[] level)
     {
         foreach (int depth in (int[])[12, 24])
@@ -75,8 +79,8 @@ public sealed class NestedGridLayoutCountTests
 
     /// <summary>
     /// Boxes that are laid out twice themselves, before and after they have their width or the height they go
-    /// by, do not double what is in them either: the items of a column that wraps or has a height, and a box
-    /// positioned by the bottom of the box around it. Were each of the two layouts to finish the grids in the
+    /// by, do not double what is in them either: the items of a column that wraps, has a height or has vertical
+    /// text, and a box positioned by the bottom of the box around it. Were each of the two layouts to finish the grids in the
     /// box, twelve levels would take over 30,000 layouts. The heights that the first of them finds are for widths
     /// that depend on how deep in the nest it starts, so these nests take a few times as many as they have boxes
     /// for each level.
@@ -89,6 +93,7 @@ public sealed class NestedGridLayoutCountTests
     [InlineData("position:relative;display:grid;grid-template-columns:1fr 1fr", "position:absolute;grid-column:1 / 3;width:90%;display:grid")]
     [InlineData("display:grid", "display:flex;flex-direction:column;flex-wrap:wrap;height:{0}px", "flex:1")]
     [InlineData("display:grid", "display:flex;flex-direction:column-reverse", "height:7px")]
+    [InlineData("writing-mode:vertical-rl;display:grid", "writing-mode:vertical-rl;display:flex;flex-direction:column")]
     public void Boxes_Laid_Out_Twice_Do_Not_Double_The_Grids_In_Them(params string[] level)
     {
         foreach (int depth in (int[])[12, 24])
@@ -132,12 +137,77 @@ public sealed class NestedGridLayoutCountTests
     [InlineData("display:grid;grid-template-columns:auto auto;white-space:nowrap", "white-space:nowrap")]
     [InlineData("display:grid;white-space:nowrap", "display:flex;white-space:nowrap")]
     [InlineData("display:grid;grid-template-areas:\"a b\" \"c b\"", "grid-area:b")]
+    [InlineData("writing-mode:vertical-rl;display:grid;grid-template-columns:auto auto", "writing-mode:vertical-rl")]
     public void Nested_Grids_Do_Not_Double_What_Is_Measured(params string[] level)
     {
         var twelve = Count(12, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
         var twentyFour = Count(24, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
 
         Assert.True(twentyFour <= 5 * twelve, $"{twelve} at 12 levels, {twentyFour} at 24");
+    }
+
+    /// <summary>Nor do tables, which measure the ones in their cells for the widths of their columns.</summary>
+    [Theory]
+    [InlineData("display:table", "display:table-row", "display:table-cell")]
+    [InlineData("display:table;border-collapse:collapse", "display:table-row", "display:table-cell;border:1px solid")]
+    [InlineData("display:table;width:100%", "display:table-row", "display:table-cell;width:10%;white-space:nowrap")]
+    [InlineData("display:table;table-layout:fixed;width:100%", "display:table-row", "display:table-cell")]
+    [InlineData("float:left", "display:table", "display:table-row", "display:table-cell")]
+    [InlineData("display:flex", "display:table;width:max-content", "display:table-row", "display:table-cell")]
+    public void Nor_Do_Nested_Tables(params string[] level)
+    {
+        var six = Count(6, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
+        var twelve = Count(12, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
+
+        Assert.True(twelve <= 8 * six, $"{six} at 6 levels, {twelve} at 12");
+    }
+
+    /// <summary>
+    /// Nor do widths and limits that go by the content, in grids or not. The content of a box with both is measured for
+    /// one and once more for the other, and 24 levels of the fourth would have taken 25 seconds.
+    /// </summary>
+    [Theory]
+    [InlineData("max-width:max-content")]
+    [InlineData("width:300px;min-width:min-content;max-width:max-content")]
+    [InlineData("float:left;max-width:fit-content")]
+    [InlineData("width:min-content;min-width:max-content")]
+    [InlineData("display:inline-block;width:min-content;min-width:fit-content")]
+    [InlineData("display:flex;width:min-content;min-width:max-content")]
+    [InlineData("display:flex;flex-direction:column;max-width:max-content")]
+    [InlineData("display:grid;width:min-content;min-width:max-content")]
+    [InlineData("width:max-content")]
+    [InlineData("float:left;width:max-content;max-width:min-content")]
+    [InlineData("display:flex;width:max-content")]
+    [InlineData("display:grid;width:max-content;max-width:fit-content")]
+    [InlineData("float:left;white-space:nowrap", "display:inline-block;width:max-content")]
+    public void Nor_Do_Limits_That_Go_By_The_Content(params string[] level)
+    {
+        var twelve = Count(12, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
+        var twentyFour = Count(24, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
+
+        Assert.True(twentyFour <= 8 * twelve, $"{twelve} at 12 levels, {twentyFour} at 24");
+    }
+
+    /// <summary>
+    /// Nor do nested flex rows, whose items count by their <c>flex-basis</c> and are held to their minimum and maximum widths
+    /// for that. Were an item measured once more for its automatic minimum, or for a keyword, the work would double with
+    /// each level.
+    /// </summary>
+    [Theory]
+    [InlineData("display:flex", "flex:0 0 5px")]
+    [InlineData("display:flex", "width:900px;flex:0 0 5px")]
+    [InlineData("display:flex;flex:0 0 5px")]
+    [InlineData("display:flex;flex-wrap:wrap", "flex:0 0 5px")]
+    [InlineData("display:flex", "flex:0 0 900px;max-width:max-content")]
+    [InlineData("display:flex", "flex:0 0 5px;min-width:min-content")]
+    [InlineData("display:flex;white-space:nowrap", "flex:0 0 5px;white-space:nowrap")]
+    [InlineData("display:grid;grid-template-columns:auto auto", "display:flex;white-space:nowrap", "flex:0 0 5px;white-space:nowrap")]
+    public void Nested_Rows_Do_Not_Double_What_Is_Measured(params string[] level)
+    {
+        var twelve = Count(12, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
+        var twentyFour = Count(24, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
+
+        Assert.True(twentyFour <= 9 * twelve, $"{twelve} at 12 levels, {twentyFour} at 24");
     }
 
     /// <summary>

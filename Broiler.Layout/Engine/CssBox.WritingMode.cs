@@ -71,8 +71,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return length;
     }
 
-    /// <summary>Whether the lines of this box's text are turned after they have been laid out.</summary>
-    internal bool HasVerticalLines() => IsVerticalWritingMode(WritingMode) && WillBeVerticalTransposed();
+    /// <summary>
+    /// Whether the lines of this box's text are turned after they have been laid out. The box is laid out on its side until
+    /// then, as wide as it is high on the page.
+    /// </summary>
+    private bool HasVerticalLines() => IsVerticalWritingMode(WritingMode) && WillBeVerticalTransposed();
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Not those of an image or a canvas in vertical text. Its natural size is not turned, and its limits hold that; an image
+    /// is drawn as wide and as high as it is measured, too.
+    /// </remarks>
+    internal override bool HasTurnedLimits() => HasVerticalLines() && !IsImage && IntrinsicReplacedSize is null;
 
     private CssRect[]? _unturnedWords;
 
@@ -188,7 +198,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             double cbContentRight = cb.Location.X + cb.Size.Width
                 - cb.ActualPaddingRight - cb.ActualBorderRightWidth;
             double desiredRootRight = cbContentRight - ActualMarginRight;
-            double currentRootRight = rootX + logicalBlockExtent;
+            double currentRootRight = PlacedAt.X + logicalBlockExtent;
 
             blockOffset = desiredRootRight - currentRootRight;
         }
@@ -268,11 +278,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
         else if (blockOffset != 0)
         {
-            box.Location = new PointF(rootX + (float)blockOffset, rootY);
+            box.MoveAlone((float)blockOffset, 0);
         }
 
         box.Size = new SizeF((float)logicalHeight, (float)logicalWidth);
         box.ActualBottom = box.Location.Y + logicalWidth;
+
+        // The box of a row is empty, and stays where it is.
+        if (box.RowBounds is { } rows)
+            box.PlaceRows(RotateRect(rows));
 
         // Per-line rectangles cached on the box itself (inline backgrounds).
         var boxRectKeys = new List<CssLineBox>(box.Rectangles.Keys);
