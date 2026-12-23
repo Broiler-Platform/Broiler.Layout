@@ -957,8 +957,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // containing block has neither, and because `box-sizing: border-box` — where the
             // specified height already *is* the border box — takes the no-op path through
             // both conversions.
+            //
+            // And of the height it ends up with, by its min-height or max-height (§10.7): half of a
+            // block with `height: 150px; min-height: 200px` is 100px, and was 75.
             if (cssHeight > 0)
-                return flowCb.ResolveSpecifiedHeightToContentBox(cssHeight);
+                return flowCb.ClampToContentHeightBounds(flowCb.ResolveSpecifiedHeightToContentBox(cssHeight));
         }
 
         // §10.6.4 again: the containing block is out of flow with an auto height that its own
@@ -1029,7 +1032,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 double cssHeight = CssLengthParser.ParseLength(cb.Height, 0, cb.GetEmHeight());
                 if (cssHeight > 0)
                 {
-                    basis = cb.ResolveSpecifiedHeightToContentBox(cssHeight);
+                    basis = cb.ClampToContentHeightBounds(cb.ResolveSpecifiedHeightToContentBox(cssHeight));
                     return true;
                 }
 
