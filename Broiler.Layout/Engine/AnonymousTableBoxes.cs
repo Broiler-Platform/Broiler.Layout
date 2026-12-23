@@ -6,13 +6,12 @@ using System.Collections.Generic;
 namespace Broiler.Layout.Engine;
 
 /// <summary>
-/// CSS 2.1 §17.2.1 <em>generate missing parents</em>: wraps table-internal boxes whose
-/// parent is not the table box they require in the anonymous <c>table-row</c> /
-/// <c>table</c> boxes the spec calls for.
+/// The anonymous boxes of tables, CSS 2.1 §17.2.1.
 /// <para>
-/// <see cref="CssLayoutEngineTable"/> already implements the other half of §17.2.1 —
-/// <em>generate missing children</em> — but it only ever runs on a box that is already
-/// a table, so it could not see the mirror-image case: a <c>table-row</c>,
+/// <em>Generate missing parents</em> (<see cref="Generate"/>) wraps table-internal boxes whose
+/// parent is not the table box they require in the anonymous <c>table-row</c> /
+/// <c>table</c> boxes the spec calls for. The table layout only ever sees a box that is already
+/// a table, so it could not see a <c>table-row</c>,
 /// <c>table-row-group</c> or <c>table-cell</c> sitting directly inside a block or an
 /// inline. Such a box is neither <c>IsBlock</c> nor <c>IsInline</c>, so block layout
 /// walked straight past it and it was **dropped** — it never laid out, never painted,
@@ -22,9 +21,14 @@ namespace Broiler.Layout.Engine;
 /// those tests rendered a bare red table with the green overlay missing.
 /// </para>
 /// <para>
-/// The pass runs over the whole box tree after the other box fix-ups, before the
+/// That pass runs over the whole box tree after the other box fix-ups, before the
 /// inline/block corrections, so the anonymous table it inserts takes part in the
 /// inline↔block splitting as the block-level (or inline-level) box it is.
+/// </para>
+/// <para>
+/// <em>Generate missing children</em> (<see cref="GenerateMissingChildren"/>) gives a table that is
+/// there the rows and cells it lacks. <see cref="AnonymousBlockBoxes.Generate"/> does that for each,
+/// at the start of the document's layout.
 /// </para>
 /// </summary>
 internal static class AnonymousTableBoxes
@@ -46,7 +50,7 @@ internal static class AnonymousTableBoxes
 
     private static void GenerateMissingParents(CssBox box, Uri baseUrl)
     {
-        // A proper table parent's interior is CssLayoutEngineTable's job: it generates the
+        // A proper table parent's interior is GenerateMissingChildren's job: it generates the
         // missing *children* there (anonymous rows for stray cells in a table or a row
         // group, anonymous cells for stray content in a row). Leaving those alone keeps
         // this pass strictly additive — it only reaches boxes that are dropped today.
@@ -188,6 +192,112 @@ internal static class AnonymousTableBoxes
     }
 
     /// <summary>
+    /// §17.2.1 missing children: gives <paramref name="table"/> the anonymous rows and cells it lacks,
+    /// so that it has rows in it, or row groups with rows, and a row cells. Does nothing to one that has
+    /// them.
+    /// </summary>
+    /// <remarks>
+    /// Consecutive boxes that lack the same parent share one. What is not displayed generates no box
+    /// (CSS 2.1 §9.2.4), so it needs no parent and does not separate the boxes around it. The same goes
+    /// for white space between them, which Chromium does not render there.
+    /// <para>
+    /// The table layout did this to a table when it came to it, and the boxes around a table had been
+    /// measured by then: a box around two blocks in a <c>display: table</c> was as wide as one of them,
+    /// and as both in the next layout. It gave each of them a cell of its own, so they stood side by
+    /// side, where browsers put one below the other. And it gave cells to what is not displayed: each
+    /// row a script had hidden after the first made the table a column wider, and all of them together
+    /// gave it an empty row. So did, in each layout after the first, the boxes that it puts into the
+    /// rows below a cell spanning rows.
+    /// </para>
+    /// </remarks>
+    internal static void GenerateMissingChildren(CssBox table)
+    {
+        WrapStrayChildren(table, IsProperTableChild, CssConstants.TableRow);
+
+        foreach (var child in table.Boxes)
+        {
+            if (child.Display == CssConstants.TableRow)
+                CompleteRow(child);
+            else if (IsRowGroup(child.Display))
+                CompleteRowGroup(child);
+        }
+    }
+
+    private static void CompleteRowGroup(CssBox group)
+    {
+        WrapStrayChildren(group, static display => display == CssConstants.TableRow, CssConstants.TableRow);
+
+        foreach (var child in group.Boxes)
+        {
+            if (child.Display == CssConstants.TableRow)
+                CompleteRow(child);
+        }
+    }
+
+    private static void CompleteRow(CssBox row) =>
+        WrapStrayChildren(row, static display => display == CssConstants.TableCell, CssConstants.TableCell);
+
+    /// <summary>
+    /// Puts each run of the children of <paramref name="box"/> whose display does not
+    /// <paramref name="belong"/> there into an anonymous box of <paramref name="wrapperDisplay"/>, where
+    /// the run begins.
+    /// </summary>
+    private static void WrapStrayChildren(CssBox box, Func<string, bool> belong, string wrapperDisplay)
+    {
+        bool anyStray = false;
+        foreach (var child in box.Boxes)
+        {
+            if (!belong(child.Display) && NeedsParent(child))
+            {
+                anyStray = true;
+                break;
+            }
+        }
+
+        if (!anyStray)
+            return;
+
+        // They are collected in a list of their own. A box that changes its parent is searched for in
+        // the list it leaves, and that one is empty by then.
+        var children = box.Boxes.ToArray();
+        var completed = new List<CssBox>(children.Length);
+        box.Boxes.Clear();
+        CssBox? wrapper = null;
+
+        foreach (var child in children)
+        {
+            if (belong(child.Display))
+            {
+                wrapper = null;
+                completed.Add(child);
+            }
+            else if (!NeedsParent(child))
+            {
+                completed.Add(child);
+            }
+            else
+            {
+                if (wrapper == null)
+                {
+                    wrapper = CssBoxHelper.CreateBox(box, box.BaseUrl);
+                    wrapper.Display = wrapperDisplay;
+                    completed.Add(wrapper);
+                    box.Boxes.Clear();
+                }
+
+                child.ParentBox = wrapper;
+            }
+        }
+
+        box.Boxes.AddRange(completed);
+    }
+
+    private static bool NeedsParent(CssBox box) => box.Display != CssConstants.None && !IsIgnorableWhitespace(box);
+
+    private static bool IsRowGroup(string display) =>
+        display is CssConstants.TableRowGroup or CssConstants.TableHeaderGroup or CssConstants.TableFooterGroup;
+
+    /// <summary>
     /// Whether the box is an anonymous run of white space that §17.2.1 treats as
     /// <c>display:none</c> when it falls between two table-internal siblings. A
     /// <c>pre</c>-family <c>white-space</c> makes the run meaningful, so it is excluded.
@@ -219,7 +329,7 @@ internal static class AnonymousTableBoxes
 
     /// <summary>
     /// Whether a box with this display may legally parent table-internal boxes, i.e.
-    /// whether <see cref="CssLayoutEngineTable"/> owns its interior.
+    /// whether <see cref="GenerateMissingChildren"/> completes its interior.
     /// </summary>
     private static bool IsProperTableParent(string display) =>
         display is CssConstants.Table

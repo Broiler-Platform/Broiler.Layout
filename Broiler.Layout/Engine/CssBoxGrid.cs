@@ -76,12 +76,15 @@ internal partial class CssBox
     }
 
     /// <summary>One grid item's span and content contributions along one axis.</summary>
-    private readonly struct AxisItem(int start, int span, double minContent, double maxContent)
+    private readonly struct AxisItem(int start, int span, double minContent, double maxContent, double? minimum = null)
     {
         public readonly int Start = start;
         public readonly int Span = span;
         public readonly double MinContent = minContent;
         public readonly double MaxContent = maxContent;
+
+        /// <summary>Its minimum contribution to a column (see <see cref="GridItemMinimumContribution"/>), and null in a row.</summary>
+        public readonly double? Minimum = minimum;
     }
 
     /// <summary>
@@ -298,7 +301,8 @@ internal partial class CssBox
 
             GridItemInlineContribution(p.Item, out double minW, out double maxW);
             double marginX = p.Item.ActualMarginLeft + p.Item.ActualMarginRight;
-            colItems.Add(new AxisItem(p.PlacedCol, p.ColSpan, minW + marginX, maxW + marginX));
+            colItems.Add(new AxisItem(p.PlacedCol, p.ColSpan, minW + marginX, maxW + marginX,
+                GridItemMinimumContribution(p.Item, p.ColSpan, minW) + marginX));
         }
 
         // CSS Grid §11.7: the default (normal) / explicit stretch content
@@ -336,14 +340,17 @@ internal partial class CssBox
             // margins and padding refer to the area's width, the padding counted into what follows.
             UseGridAreaAsPercentageBasis(p.Item, colWidth);
 
-            GridItemInlineContribution(p.Item, out _, out double maxW);
+            GridItemInlineContribution(p.Item, out double minW, out double maxW);
 
             double marginX = p.Item.ActualMarginLeft + p.Item.ActualMarginRight;
             // The item was measured at the container width; if its resolved column
             // area is narrower than that max-content width, its measured height is
-            // stale — decline any content-based row sizing rather than guess.
+            // stale — decline any content-based row sizing rather than guess. One that
+            // can be no narrower than that runs out of its area as it is: a block with
+            // `min-width: 120px` in a 100px column took the grid's columns away.
             if (RowNeedsMeasuredHeight(rowSpecs, implicitRow, p.PlacedRow, p.RowSpan, rowDefinite)
-                && colWidth + 0.5 < maxW + marginX)
+                && colWidth + 0.5 < maxW + marginX
+                && minW + 0.5 < maxW)
                 return false;
 
             // Its content was laid out at the width it was measured at; an item that takes its
@@ -540,6 +547,32 @@ internal partial class CssBox
             item.GetContentMinMaxWidth(out min, out max);
         else
             item.GetMinMaxWidth(out min, out max);
+    }
+
+    /// <summary>
+    /// What an item adds to a column whose minimum is <c>auto</c>, as that of <c>1fr</c> is: its minimum contribution
+    /// (CSS Grid §11.5). That is <paramref name="minContent"/>, its min-content contribution, if it has a width of
+    /// its own. Otherwise it is its <c>min-width</c>, and where that is <c>auto</c>, its min-content contribution
+    /// again, but nothing for an item that scrolls or spans an <c>fr</c> column and others (§6.6).
+    /// </summary>
+    /// <remarks>
+    /// <c>min-width: 0</c> on the item is how a page keeps something wide in it from widening the column. The
+    /// minimums that form controls have by default are too wide, and never widen it (see
+    /// <see cref="CssBoxHelper.IsFormControlWithDefaultMinWidth"/>).
+    /// </remarks>
+    private static double GridItemMinimumContribution(CssBox item, int span, double minContent)
+    {
+        if (!FillsArea(item.SpecifiedWidth))
+            return minContent;
+
+        if (!item.IsMinWidthSpecified || item.MinWidth.Equals(CssConstants.Auto, StringComparison.OrdinalIgnoreCase))
+            return span == 1 && IsVisibleOverflow(item.Overflow) ? minContent : 0;
+
+        if (!IsSizeConstraintLength(item.MinWidth))
+            return minContent;
+
+        double minWidth = item.ResolveSpecifiedWidthToBorderBox(item.ResolveMinWidthLength(0));
+        return CssBoxHelper.IsFormControlWithDefaultMinWidth(item) ? Math.Min(minContent, minWidth) : minWidth;
     }
 
     /// <summary>Total pixel span of tracks <c>[start, start+span)</c>, gaps included.</summary>
@@ -959,11 +992,14 @@ internal partial class CssBox
             double free = (areaWidth - marginL - marginR) - newWidth;
             bool autoLeft = item.IsSpecifiedMarginLeftAuto, autoRight = item.IsSpecifiedMarginRightAuto;
 
-            // Auto margins take the free space before justify-self aligns anything (CSS Grid §10.2).
+            // Auto margins take the free space before justify-self aligns anything (CSS Grid §10.2). An item
+            // wider than its area is aligned in it too, or starts where its area does if it has auto margins,
+            // and in right-to-left text it runs out of the area to the left.
             if (free > 0.5 && (autoLeft || autoRight))
                 targetLeft += autoLeft && autoRight ? free / 2 : autoLeft ? free : 0;
-            else if (free > 0.5)
-                targetLeft += GridAxisAlignmentOffset(item.JustifySelf, JustifyItems, free, item.Direction == "rtl");
+            else if (Math.Abs(free) > 0.5)
+                targetLeft += GridAxisAlignmentOffset(autoLeft || autoRight ? "start" : item.JustifySelf,
+                    JustifyItems, free, item.Direction == "rtl");
         }
 
         if (!heightFills)
@@ -1954,7 +1990,8 @@ internal partial class CssBox
 
         v = (v ?? "").Trim().ToLowerInvariant();
 
-        if (v.StartsWith("safe ")) v = v[5..].Trim();
+        // `safe` aligns what does not fit to the start (CSS Box Alignment §4.4).
+        if (v.StartsWith("safe ")) v = free < 0 ? "start" : v[5..].Trim();
         else if (v.StartsWith("unsafe ")) v = v[7..].Trim();
 
         return v switch
@@ -2672,7 +2709,11 @@ internal partial class CssBox
 
             if (minKind[t] is GridSizeKind.Auto or GridSizeKind.MinContent or GridSizeKind.MaxContent)
             {
-                double c = minKind[t] == GridSizeKind.MaxContent ? it.MaxContent : it.MinContent;
+                // §11.5: an `auto` minimum is the item's minimum contribution. A track with a fixed maximum
+                // holds what is in it instead, as nothing here grows it to that maximum (§11.6).
+                double c = minKind[t] == GridSizeKind.MaxContent ? it.MaxContent
+                    : minKind[t] == GridSizeKind.Auto && maxKind[t] != GridSizeKind.Fixed ? it.Minimum ?? it.MinContent
+                    : it.MinContent;
                 contentBase[t] = Math.Max(contentBase[t], c);
             }
 
@@ -2689,6 +2730,14 @@ internal partial class CssBox
         foreach (var it in items)
         {
             if (it.Span <= 1) continue;
+
+            // §11.5: one across an fr column adds its minimum contribution, and nothing to the growth of the
+            // others. A title across `auto 1fr` made the first column as wide as itself.
+            if (it.Minimum is { } minimum && SpansFlexibleTrack(it, isFr))
+            {
+                DistributeSpanContribution(it, minKind, contentBase, count, gap, minimum);
+                continue;
+            }
 
             DistributeSpanContribution(it, minKind, contentBase, count, gap, it.MinContent);
             DistributeSpanContribution(it, maxKind, contentGrow, count, gap, it.MaxContent);
@@ -2777,6 +2826,15 @@ internal partial class CssBox
         }
 
         return sizes;
+    }
+
+    private static bool SpansFlexibleTrack(AxisItem it, bool[] isFr)
+    {
+        for (int t = Math.Max(0, it.Start); t < Math.Min(isFr.Length, it.Start + it.Span); t++)
+            if (isFr[t])
+                return true;
+
+        return false;
     }
 
     private static void DistributeSpanContribution(AxisItem it, GridSizeKind[] kinds, double[] target,
