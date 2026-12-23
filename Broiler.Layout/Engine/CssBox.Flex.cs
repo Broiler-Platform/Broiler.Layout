@@ -215,9 +215,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         string.Equals(FlexDirection?.Trim(), "column-reverse", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// CSS Flexbox §9.9.1: the min- and max-content widths of a row flex container's content box.
-    /// Its items sit side by side on one line, so their contributions add up, where the children
-    /// of a block container, each on a line of its own, contribute the widest.
+    /// CSS Flexbox §9.9.1: the min- and max-content widths of a flex container's content box, where it
+    /// puts what is in it side by side: the items of a row, or the lines of a column that wraps. The
+    /// children of a block container, each on a line of its own, contribute the widest.
+    /// </summary>
+    /// <returns><see langword="false"/> for any other box, and in a vertical writing mode.</returns>
+    internal bool TryGetFlexIntrinsicContentWidths(out double minContent, out double maxContent) =>
+        TryGetFlexRowIntrinsicContentWidths(out minContent, out maxContent)
+        || TryGetFlexColumnIntrinsicContentWidths(out minContent, out maxContent);
+
+    /// <summary>
+    /// <see cref="TryGetFlexIntrinsicContentWidths"/> for a row: its items sit side by side on one line, so
+    /// their contributions add up.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -242,7 +251,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </remarks>
     /// <returns><see langword="false"/> for anything but a row flex container in a horizontal
     /// writing mode, whose width is then its main size.</returns>
-    internal bool TryGetFlexRowIntrinsicContentWidths(out double minContent, out double maxContent)
+    private bool TryGetFlexRowIntrinsicContentWidths(out double minContent, out double maxContent)
     {
         minContent = 0;
         maxContent = 0;
@@ -260,11 +269,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (!IsInFlowFlexItem(child) || IsCollapsibleWhitespaceItem(child))
                 continue;
 
-            child.GetMinMaxWidth(out double childMin, out double childMax);
-            double margins = child.ActualMarginLeft + child.ActualMarginRight;
-
-            childMin = child.HoldContribution(double.IsNaN(childMin) ? 0 : childMin) + (double.IsNaN(margins) ? 0 : margins);
-            childMax = child.HoldContribution(double.IsNaN(childMax) ? 0 : childMax) + (double.IsNaN(margins) ? 0 : margins);
+            child.MeasureFlexItemContribution(out double childMin, out double childMax);
 
             sumOfMins += childMin;
             sumOfMaxes += childMax;
@@ -277,6 +282,172 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         minContent = multiLine ? largestMin : sumOfMins + gaps;
         return true;
     }
+
+    /// <summary>
+    /// What this flex item adds to the min- and max-content widths of its container: its own, within its
+    /// limits, and its side margins (CSS Sizing 3 §5.2).
+    /// </summary>
+    private void MeasureFlexItemContribution(out double minContent, out double maxContent)
+    {
+        GetMinMaxWidth(out minContent, out maxContent);
+        double margins = ActualMarginLeft + ActualMarginRight;
+
+        minContent = HoldContribution(double.IsNaN(minContent) ? 0 : minContent) + (double.IsNaN(margins) ? 0 : margins);
+        maxContent = HoldContribution(double.IsNaN(maxContent) ? 0 : maxContent) + (double.IsNaN(margins) ? 0 : margins);
+    }
+
+    /// <summary>
+    /// <see cref="TryGetFlexIntrinsicContentWidths"/> for a column that breaks its items into lines at a
+    /// height or a <c>max-height</c> (<see cref="FlexColumnLineLimit"/>): the lines are side by side, each as
+    /// wide as its widest item, with a column gap between each two. As a row that wraps, the column can be as
+    /// narrow as the one of its items that needs the most.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// It was as wide as its widest item, as a column is whose items are all on one line, and the other lines
+    /// ran out of it: with two lines of 20px, one that is <c>inline-flex</c> or floats was 20px wide, where
+    /// browsers make it 40px wide.
+    /// </para>
+    /// <para>
+    /// Which items share a line depends on how tall they are, and only their layout tells that. So they are
+    /// laid out for it (<see cref="StackFlexColumnLines"/>), as they are in browsers. That is done once for
+    /// each height to break the lines at in a layout of the page. Each box around the column asks for its
+    /// width, too, and in a nest of such columns the work would double at every level.
+    /// </para>
+    /// </remarks>
+    /// <returns><see langword="false"/> for anything but such a column in a horizontal writing mode, and for one
+    /// that is measured for the first time once the page is laid out, which would move its items.</returns>
+    private bool TryGetFlexColumnIntrinsicContentWidths(out double minContent, out double maxContent)
+    {
+        minContent = 0;
+        maxContent = 0;
+
+        if (!IsColumnFlexContainer() || IsVerticalWritingMode(WritingMode))
+            return false;
+
+        double? definiteMain = TryGetDefiniteMainAxisContentHeight();
+        double limit = FlexColumnLineLimit(definiteMain);
+
+        if (double.IsPositiveInfinity(limit))
+            return false;
+
+        if (_lineWidths is not { } known || known.LayoutPass != LayoutPass || known.Limit != limit)
+        {
+            if (!IsLayingOut)
+                return false;
+
+            known = (LayoutPass, limit, MeasureFlexColumnLineWidths(LayoutEnvironment, definiteMain));
+            _lineWidths = known;
+        }
+
+        (minContent, maxContent) = known.Widths;
+        return true;
+    }
+
+    /// <summary>
+    /// The min- and max-content widths of this column's lines, for
+    /// <see cref="TryGetFlexColumnIntrinsicContentWidths"/>.
+    /// </summary>
+    private (double MinContent, double MaxContent) MeasureFlexColumnLineWidths(ILayoutEnvironment g, double? definiteMain)
+    {
+        ApplyOrderModifiedDocumentOrder();
+
+        var items = CollectFlexColumnItems();
+        var widths = new Dictionary<CssBox, double>(items.Count);
+        double minContent = 0, widest = 0;
+
+        foreach (var child in items)
+        {
+            child.MeasureFlexItemContribution(out double childMin, out double childMax);
+            widths[child] = childMax;
+            minContent = Math.Max(minContent, childMin);
+            widest = Math.Max(widest, childMax);
+        }
+
+        // One item makes one line, however tall it is.
+        if (items.Count < 2)
+            return (minContent, widest);
+
+        var lines = StackFlexColumnLines(g, items, definiteMain, widest);
+        double maxContent = (lines.Count - 1) * Math.Max(0, ResolveFlexGap(ColumnGap, 0));
+
+        foreach (var line in lines)
+        {
+            double lineWidth = 0;
+
+            foreach (var child in line.Items)
+                lineWidth = Math.Max(lineWidth, widths[child]);
+
+            maxContent += lineWidth;
+        }
+
+        return (minContent, maxContent);
+    }
+
+    /// <summary>
+    /// The lines that <paramref name="items"/> of this column break into where its content box is
+    /// <paramref name="contentWidth"/> wide. They are found by laying the items out one below the other, as
+    /// they are before the column's passes (<see cref="FinishFlexColumnLayout"/>). The size of the box, and
+    /// what the document has come to, stay as they are.
+    /// </summary>
+    /// <remarks>
+    /// CSS Sizing 3 §5.2.1: a percentage of the width that is being measured is <c>auto</c>, or no limit, or
+    /// nothing in a margin or a padding. The text in an item with <c>width: 30%</c> wraps as in one without,
+    /// and does not make the item taller than it is there.
+    /// </remarks>
+    private List<FlexColumnLine> StackFlexColumnLines(
+        ILayoutEnvironment g, List<CssBox> items, double? definiteMain, double contentWidth)
+    {
+        var size = Size;
+        double bottom = ActualBottom;
+        var documentExtent = g.ActualSize;
+        var widths = items
+            .FindAll(child => IsPercentageWidth(child.Width) || IsPercentageWidth(child.MinWidth) || IsPercentageWidth(child.MaxWidth))
+            .ConvertAll(child => (Box: child, Width: child.SpecifiedWidth, Min: child.SpecifiedMinWidth, Max: child.SpecifiedMaxWidth));
+
+        try
+        {
+            foreach (var (box, width, min, max) in widths)
+            {
+                box.Width = IsPercentageWidth(width) ? CssConstants.Auto : width;
+                box.MinWidth = IsPercentageWidth(min) ? "0" : min;
+                box.MaxWidth = IsPercentageWidth(max) ? "none" : max;
+            }
+
+            Size = new SizeF((float)ToBorderBoxWidth(contentWidth), size.Height);
+            IsFindingItsLines = true;
+            CssLayoutEngine.CreateLineBoxes(g, this);
+
+            return CollectFlexColumnLines(g, items, definiteMain, ResolveFlexColumnRowGap(definiteMain));
+        }
+        finally
+        {
+            foreach (var (box, width, min, max) in widths)
+                (box.Width, box.MinWidth, box.MaxWidth) = (width, min, max);
+
+            IsFindingItsLines = false;
+            Size = size;
+            ActualBottom = bottom;
+            g.ActualSize = documentExtent;
+        }
+    }
+
+    /// <summary>
+    /// Whether this column flex container is laying its items out to find its lines
+    /// (<see cref="StackFlexColumnLines"/>). The items have their widths then, and that layout has to give them
+    /// their heights: a box around the column that lays them out again later is too late for that.
+    /// </summary>
+    /// <remarks>
+    /// In a row in a column, which is laid out again once it is stretched, a nested column was measured
+    /// without its row gaps, and a grid as if it had no height.
+    /// </remarks>
+    internal bool IsFindingItsLines { get; private set; }
+
+    /// <summary>
+    /// What <see cref="MeasureFlexColumnLineWidths"/> has found: in which layout of the page, and for lines
+    /// broken at which height.
+    /// </summary>
+    private (long LayoutPass, double Limit, (double MinContent, double MaxContent) Widths)? _lineWidths;
 
     internal void PerformFlexRowLayout(ILayoutEnvironment g)
     {
@@ -2760,7 +2931,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         ColumnItemLayout.Measure => true,
         ColumnItemLayout.Finish => false,
-        _ => ParentBox is { } container && (container.MayStretchColumnItem(this) || container.MayFlexColumnItem(this)),
+        _ => ParentBox is { } container
+            && (container.IsFindingItsLines || container.MayStretchColumnItem(this) || container.MayFlexColumnItem(this)),
     };
 
     /// <summary>

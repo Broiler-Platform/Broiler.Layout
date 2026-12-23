@@ -2068,10 +2068,13 @@ internal static class CssLayoutEngine
     /// a nest, 65 layouts for twelve levels aligned in turn <c>flex-start</c> and <c>stretch</c>,
     /// and eight times as many for every six more. The stretch sets the item's width while it lays
     /// it out again, so in that layout the item no longer reads as one to stretch.
+    /// <para>
+    /// A column that is finding its lines cannot wait for that: what is around it does not count.
+    /// </para>
     /// </remarks>
     private static CssBox? ItemLaidOutAgainByAStretch(CssBox box)
     {
-        for (var item = box; item.ParentBox is { } container; item = container)
+        for (var item = box; item.ParentBox is { IsFindingItsLines: false } container; item = container)
         {
             if (container.WillStretchColumnItem(item))
                 return item;

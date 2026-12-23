@@ -572,6 +572,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// Nor does what a side margin came to in an earlier layout count into the measurement, but the
     /// margin as it is specified: see <see cref="CssBoxProperties.SetSolvedSideMargins"/>.
     /// </para>
+    /// <para>
+    /// What is in an item of a column that wraps is not measured, but laid out, where that column finds its
+    /// lines (<see cref="StackFlexColumnLines"/>). The item has its width then, and a percentage of it counts:
+    /// it can make the item taller, and with that the lines other ones.
+    /// </para>
     /// </remarks>
     protected override bool IsInsideContentMeasurement()
     {
@@ -582,6 +587,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             if (box._contentMeasurementDepth > 0)
                 return true;
+
+            if (box.ParentBox is { IsFindingItsLines: true })
+                return false;
         }
 
         return false;

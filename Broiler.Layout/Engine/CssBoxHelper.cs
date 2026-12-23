@@ -433,11 +433,12 @@ internal static class CssBoxHelper
                 min = Math.Max(min, start + last.Width + SoftWrapOpportunities.RunAfterLastWord(null, box, double.PositiveInfinity));
             }
         }
-        else if (box.TryGetFlexRowIntrinsicContentWidths(out double flexMin, out double flexMax))
+        else if (box.TryGetFlexIntrinsicContentWidths(out double flexMin, out double flexMax))
         {
             // CSS Flexbox §9.9.1: a row flex container's items sit side by side on this box's line,
-            // so their widths add up. Walked as children below, each blockified item would start a
-            // line of its own and the row would measure as its widest item.
+            // so their widths add up, and so do the lines of a column that wraps. Walked as children
+            // below, each blockified item would start a line of its own and the container would
+            // measure as its widest item.
             lines.AddBox(flexMax);
             min = Math.Max(min, path + flexMin);
         }

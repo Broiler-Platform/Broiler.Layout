@@ -22,7 +22,8 @@ internal readonly record struct GridAreaLines(double? Left, double? Top, double?
 /// its content where the narrow layout had put it: in a 200px grid, the two items of a flex container
 /// with <c>justify-content: flex-end</c> stood 0 and 40px in, where browsers have them 130 and 170px in.
 /// The columns are sized from what the items measure (<see cref="GetMinMaxWidth"/>), which takes no
-/// layout, so an item is laid out only where its area is known.
+/// layout but of what is in a column that wraps (<see cref="TryGetFlexIntrinsicContentWidths"/>), so an
+/// item is laid out only where its area is known.
 /// </para>
 /// <para>
 /// Its height sizes the rows, and the rows can then make it taller, which what is in a flex container or
@@ -175,11 +176,15 @@ internal partial class CssBox
     /// items from them into its height, where it has one, and keeps an item from being less tall than that by
     /// its <c>flex-basis</c>.
     /// </para>
+    /// <para>
+    /// One that wraps lays its items out to find its lines, too (<see cref="IsFindingItsLines"/>). It needs the
+    /// heights they have there, whatever a container around it does later.
+    /// </para>
     /// </remarks>
     private GridLayoutContext FindGridLayoutContext()
     {
         CssBox? provisionalBox = null;
-        bool isInAGridItem = false, setsABaseline = false, isLaidOutAgain = false;
+        bool isInAGridItem = false, setsABaseline = false, isLaidOutAgain = false, findsLines = false;
         var box = this;
 
         while (true)
@@ -196,7 +201,8 @@ internal partial class CssBox
             if (box.ParentBox is not { } container)
                 return new GridLayoutContext(box._pageLayout, provisionalBox, isInAGridItem, isLaidOutAgain);
 
-            isLaidOutAgain |= container.WillStretchColumnItem(box)
+            findsLines |= container.IsFindingItsLines;
+            isLaidOutAgain |= !findsLines && container.WillStretchColumnItem(box)
                 && container.FlexWrap is not ("wrap" or "wrap-reverse")
                 && (string.Equals(container.FlexDirection?.Trim(), "column", StringComparison.OrdinalIgnoreCase)
                     || !IsGiven(box.UsedFlexBasis(isWidth: false))

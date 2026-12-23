@@ -508,6 +508,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private static long LayoutPass => _layoutPass;
 
+    /// <summary>Whether a layout is in progress on this thread.</summary>
+    private static bool IsLayingOut => _layoutDepth > 0;
+
     public void PerformLayout(ILayoutEnvironment g)
     {
         if (_layoutDepth++ == 0)

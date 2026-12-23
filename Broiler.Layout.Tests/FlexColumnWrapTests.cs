@@ -254,13 +254,17 @@ public sealed class FlexColumnWrapTests
 
     /// <summary>
     /// Columns in the lines of each other lay their items out a few times more at each level, and not twice as
-    /// often. Twelve lay out 79 boxes, and 48 where each grows to the line beside it, which it waits for. With a
-    /// block that grows between them it is 320.
+    /// often. Twelve lay out 166 boxes, and 82 where each grows to the line beside it, which it waits for. With
+    /// a block that grows between them it is 568. Where each is as wide as its own lines, it is 81: to tell how
+    /// wide that is, it lays out what is in it, but only once for all the columns around it. With a grid between
+    /// them it is 51, as that leaves what is in it to the layout after.
     /// </summary>
     [Theory]
-    [InlineData("", "", 100)]
+    [InlineData("", "", 200)]
     [InlineData("flex-grow:1;", "", 100)]
-    [InlineData("", "flex-grow:1", 400)]
+    [InlineData("", "flex-grow:1", 650)]
+    [InlineData("align-items:flex-start;", "display:grid", 70)]
+    [InlineData("align-items:flex-start;", "", 100)]
     public void Nested_Columns_Do_Not_Double_The_Work_Per_Level(string style, string between, int most)
     {
         const int depth = 12;
@@ -285,6 +289,26 @@ public sealed class FlexColumnWrapTests
         Assert.True(laidOut <= most, $"{laidOut} boxes laid out for {depth} nested columns");
         Assert.Equal(200, columns[0].Size.Height, 1);
         Assert.Equal(0, columns[1].Boxes[1].Location.Y - columns[1].ClientTop, 1);
+    }
+
+    /// <summary>
+    /// One item is on one line, however tall it is, so a column with only one is not laid out to tell how wide it
+    /// is. Twelve in each other lay out 4 boxes in all.
+    /// </summary>
+    [Theory]
+    [InlineData("max-height:200px")]
+    [InlineData("height:200px")]
+    public void A_Column_With_One_Item_Is_Measured_Without_A_Layout(string limit)
+    {
+        var page = new LayoutTestPage("800px");
+        var parent = page.Block;
+
+        for (int level = 0; level < 12; level++)
+            parent = Styled(parent, $"{Column}flex-wrap:wrap;align-items:flex-start;{limit}");
+
+        Styled(parent, "width:10px;height:10px");
+
+        Assert.Equal(4, BoxesLaidOut(page));
     }
 
     /// <summary>
