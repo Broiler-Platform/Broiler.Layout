@@ -73,6 +73,21 @@ public sealed class CollapsibleSpaceTests
         Assert.Equal(expected, Words(Layout("width:200px", markup)));
 
     /// <summary>
+    /// The space at the start of an inline box follows the text before the box, also if the box starts with
+    /// something that is not on the line. After a float, "aa" and "bb" were one word.
+    /// </summary>
+    [Theory]
+    [InlineData("aa<b><i style='float:right'>x</i> bb</b>", "aa@0 x@192 bb@24")]
+    [InlineData("aa<b><i style='display:none'>x</i> bb</b>", "aa@0 bb@24")]
+    [InlineData("aa<b><i style='position:absolute'>x</i> bb</b>", "aa@0 x@16 bb@24")]
+    [InlineData("aa<b><i style='float:right'>x</i><i style='display:none'>x</i> <u> bb</u></b>", "aa@0 x@192 bb@24")]
+    [InlineData("aa <b><i style='float:right'>x</i> bb</b>", "aa@0 x@192 bb@24")]
+    [InlineData("aa<b><i style='float:right'>x</i>bb</b>", "aa@0 x@192 bb@16")]
+    [InlineData("<b><i style='float:right'>x</i> bb</b>", "x@192 bb@0")]
+    public void A_Space_After_What_Is_Not_On_The_Line_Follows_The_Text(string markup, string expected) =>
+        Assert.Equal(expected, Words(Layout("width:200px", markup)));
+
+    /// <summary>
     /// A space that <c>white-space</c> keeps does not collapse with one before it, and one after it
     /// does not collapse with it, nor at the start of a line that it starts.
     /// </summary>
