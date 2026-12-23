@@ -810,10 +810,7 @@ internal partial class CssBox
     /// </remarks>
     private (double Left, double Top, double Right, double Bottom) AreaOfOnlyItem(CssBox child)
     {
-        bool isContainingBlock = child.Position == CssConstants.Absolute
-            && Position is CssConstants.Relative or CssConstants.Absolute or CssConstants.Fixed;
-
-        if (!isContainingBlock)
+        if (child.Position != CssConstants.Absolute || !IsPositioned)
             return (ClientLeft, ClientTop, ClientRight, ClientBottom);
 
         child.GetAbsoluteContainingBlockPaddingBox(this, out double left, out double top, out double width, out double height);

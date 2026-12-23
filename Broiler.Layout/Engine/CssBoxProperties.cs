@@ -1425,6 +1425,7 @@ internal abstract partial class CssBoxProperties
     public string PositionArea { get; set; } = "none";
     public string PositionTry { get; set; } = "normal";
     public string PositionTryFallbacks { get; set; } = "none";
+    public string PositionTryOrder { get; set; } = "normal";
     // Default "normal" is a sentinel for UNSET (the cascade only emits position-visibility
     // when authored, since it is not in CssComputedDefaults). It lets the visibility pass
     // distinguish an unset target — which, when it has position-area + position-anchor, takes
@@ -1595,6 +1596,12 @@ internal abstract partial class CssBoxProperties
     public string TextTransform { get; set; } = "none";
 
     public string Visibility { get; set; } = "visible";
+
+    /// <summary>
+    /// <c>pointer-events</c>, which is inherited. With <c>none</c> the box gets no clicks: they go to what is behind it.
+    /// Layout does not read it; who looks for what is at a point does.
+    /// </summary>
+    public string PointerEvents { get; set; } = "auto";
 
     /// <summary>
     /// CSS Image Animation 1 <c>image-animation</c>: whether the animated images this box paints
@@ -2084,8 +2091,8 @@ internal abstract partial class CssBoxProperties
 
     /// <summary>
     /// <c>overflow-x</c>, where it is given by itself, as <see cref="OverflowY"/> is. All that reads them so far is how
-    /// tall an aspect ratio makes a box (<see cref="CssBox.LeastHeightBesideItsRatio"/>); the rest of layout goes by
-    /// <see cref="Overflow"/> alone.
+    /// tall an aspect ratio makes a box (<see cref="CssBox.LeastHeightBesideItsRatio"/>), and what a sticky box sticks to;
+    /// the rest of layout goes by <see cref="Overflow"/> alone.
     /// </summary>
     internal string OverflowX { get; set; } = "visible";
 
@@ -3696,6 +3703,7 @@ internal abstract partial class CssBoxProperties
         WhiteSpace = p.WhiteSpace;
         TextTransform = p.TextTransform;
         Visibility = p.Visibility;
+        PointerEvents = p.PointerEvents;
         ImageAnimation = p.ImageAnimation;
         // CSS Color Adjust §2.1: `color-scheme` is an inherited property. It was read only off the
         // root element (for the canvas backdrop), which never inherits anything, so its absence

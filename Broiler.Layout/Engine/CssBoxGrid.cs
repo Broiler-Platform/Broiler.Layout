@@ -274,7 +274,7 @@ internal partial class CssBox
         // auto-placement, but when the grid container is their containing block
         // (i.e. it is positioned) their grid area forms their containing block
         // (CSS Grid §9), which the abspos pass below resolves once tracks exist.
-        bool gridIsAbsposContainingBlock = Position is CssConstants.Relative or CssConstants.Absolute or CssConstants.Fixed;
+        bool gridIsAbsposContainingBlock = IsPositioned;
 
         int explicitCols = colSpecs.Count, explicitRows = rowSpecs.Count;
 
