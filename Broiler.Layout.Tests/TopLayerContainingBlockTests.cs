@@ -17,6 +17,7 @@ namespace Broiler.Layout.Tests;
 /// The bridge marks a top-layer element with its order (<c>data-broiler-top-layer</c>). The box was centred in
 /// the container, and its <c>::backdrop</c> covered the container alone.
 /// </remarks>
+[StandardsMode]
 public sealed class TopLayerContainingBlockTests
 {
     private static readonly Uri BaseUrl = new("file:///top-layer-containing-block.html");
