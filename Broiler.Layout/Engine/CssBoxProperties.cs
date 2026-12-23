@@ -655,8 +655,10 @@ internal abstract partial class CssBoxProperties
         get => ResolveStretch(SpecifiedWidth, CssConstants.Auto, isWidth: true);
         set
         {
+            // Of vertical text, this is the height that layout reads (ResolvePhysicalSize).
             _width = value;
             _actualWidth = double.NaN;
+            _actualHeight = double.NaN;
         }
     }
     public string MaxWidth
@@ -706,14 +708,14 @@ internal abstract partial class CssBoxProperties
 
     /// <summary>
     /// The sizes as the author gave them, <c>stretch</c> among them, which <see cref="Width"/> and the
-    /// others give layout worked out for this box: what a copy of the box, or a child that inherits one,
-    /// takes, and what is put back after layout has stated a size of its own for a pass. One that goes by the
-    /// content has its name of today (<see cref="WithoutPrefix"/>).
+    /// others give layout worked out for this box: what a child that inherits one takes. While layout has
+    /// stated a width or a height of its own for a pass, that is the one (<see cref="StatedSizes"/>). One that
+    /// goes by the content has its name of today (<see cref="WithoutPrefix"/>).
     /// </summary>
-    internal string SpecifiedWidth => WithoutPrefix(ResolvePhysicalSize(_width, isWidth: true));
+    internal string SpecifiedWidth => _statedWidth ?? WithoutPrefix(ResolvePhysicalSize(_width, isWidth: true));
     internal string SpecifiedMinWidth => WithoutPrefix(ResolvePhysicalBound(_minWidth, MinInlineSize, MinBlockSize, "0"));
     internal string SpecifiedMaxWidth => WithoutPrefix(ResolvePhysicalBound(_maxWidth, MaxInlineSize, MaxBlockSize, "none"));
-    internal string SpecifiedHeight => WithoutPrefix(ResolvePhysicalSize(_height, isWidth: false));
+    internal string SpecifiedHeight => _statedHeight ?? WithoutPrefix(ResolvePhysicalSize(_height, isWidth: false));
     internal string SpecifiedMinHeight => WithoutPrefix(ResolvePhysicalBound(_minHeight, MinBlockSize, MinInlineSize, "0"));
     internal string SpecifiedMaxHeight => WithoutPrefix(ResolvePhysicalBound(_maxHeight, MaxBlockSize, MaxInlineSize, "none"));
 
@@ -725,6 +727,31 @@ internal abstract partial class CssBoxProperties
         size is ['-', 'w' or 'W' or 'm' or 'M', ..] && size.EndsWith("-content", StringComparison.OrdinalIgnoreCase)
             ? size[(size.IndexOf('-', 1) + 1)..]
             : size;
+
+    /// <summary>
+    /// The sizes that layout has stated for this box for a pass, which it reads as <see cref="Width"/> and
+    /// <see cref="Height"/> in place of the box's own, each null where it has stated none. What they were
+    /// before the pass is put back after it.
+    /// </summary>
+    /// <remarks>
+    /// They are not written over the box's own, because those are not always read as they are written
+    /// (<see cref="ResolvePhysicalSize"/>). The two sizes of vertical text are swapped where they are read, and
+    /// an <c>inline-size</c> or a <c>block-size</c> is read before them, or in horizontal text in place of an
+    /// <c>auto</c>.
+    /// </remarks>
+    internal (string? Width, string? Height) StatedSizes
+    {
+        get => (_statedWidth, _statedHeight);
+        set
+        {
+            (_statedWidth, _statedHeight) = value;
+            _actualWidth = double.NaN;
+            _actualHeight = double.NaN;
+        }
+    }
+
+    private string? _statedWidth;
+    private string? _statedHeight;
 
     /// <summary>
     /// <paramref name="size"/>, one of the box's sizes, as layout reads it: <c>stretch</c> worked out for
@@ -813,7 +840,7 @@ internal abstract partial class CssBoxProperties
     /// The height of its containing block's padding box this absolutely positioned box was last
     /// placed against, or null before it was. A containing block whose height comes from its content
     /// has none yet while the box is laid out, and lays the box out again once it has
-    /// (<c>CssBox.LayOutAbsposAgainstResolvedHeight</c>).
+    /// (<c>CssBox.LayOutAbsposAgainstResolvedHeight</c>). Of one with vertical text, the width.
     /// </summary>
     internal double? AbsposContainingBlockHeight { get; set; }
 
@@ -850,7 +877,9 @@ internal abstract partial class CssBoxProperties
     /// </summary>
     internal GridAreaLines? AbsposGridLines { get; set; }
 
-    /// <summary><see cref="AbsposGridLines"/> as they were when this box was last placed.</summary>
+    /// <summary>
+    /// <see cref="AbsposGridLines"/> as they were on the page when this box was last placed.
+    /// </summary>
     internal GridAreaLines? PlacedBetweenGridLines { get; set; }
 
     /// <summary>
@@ -883,6 +912,7 @@ internal abstract partial class CssBoxProperties
         set
         {
             _height = value;
+            _actualWidth = double.NaN;
             _actualHeight = double.NaN;
         }
     }
@@ -892,8 +922,8 @@ internal abstract partial class CssBoxProperties
     /// <c>CssBox.LayOutForItsRow</c>). Null at any other time, when it is the box's own.
     /// </summary>
     /// <remarks>
-    /// Not stated as the height itself, as other passes do. <c>auto</c> would leave a <c>block-size</c> in force, and in a
-    /// vertical table the height of a cell is its <c>width</c>.
+    /// Not one of the <see cref="StatedSizes"/>, as what other passes state is: this pass asks for the height that the cell
+    /// declares, too (<c>CssBox.TryGetOwnHeight</c>).
     /// </remarks>
     private protected string? HeightFromItsRow
     {
@@ -3762,7 +3792,7 @@ internal abstract partial class CssBoxProperties
         MaxBlockSize = p.MaxBlockSize;
         MinInlineSize = p.MinInlineSize;
         MaxInlineSize = p.MaxInlineSize;
-        Height = p.SpecifiedHeight;
+        _height = p._height;
         InlineSize = p.InlineSize;
         MarginBottom = p.MarginBottom;
         MarginLeft = p.MarginLeft;
@@ -3785,7 +3815,7 @@ internal abstract partial class CssBoxProperties
         _top = p._top;
         Position = p.Position;
         VerticalAlign = p.VerticalAlign;
-        Width = p.SpecifiedWidth;
+        _width = p._width;
         MaxWidth = p.SpecifiedMaxWidth;
         MinWidth = p.SpecifiedMinWidth;
         IsMinWidthSpecified = p.IsMinWidthSpecified;

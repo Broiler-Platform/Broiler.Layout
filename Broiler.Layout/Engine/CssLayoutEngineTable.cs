@@ -1045,11 +1045,11 @@ internal sealed class CssLayoutEngineTable
         // until LayoutCells completes — so pin an explicit content-box width here
         // (only when the author left it auto) to avoid the caption shrinking to a
         // stale/zero container width and wrapping every word onto its own line.
-        string savedWidth = caption.SpecifiedWidth;
-        bool pinWidth = string.IsNullOrEmpty(savedWidth) || savedWidth == CssConstants.Auto || caption.StretchesWidth;
+        var stated = caption.StatedSizes;
+        string specified = caption.SpecifiedWidth;
 
-        if (pinWidth)
-            caption.Width = caption.StatedWidth(contentWidth).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "px";
+        if (string.IsNullOrEmpty(specified) || specified == CssConstants.Auto || caption.StretchesWidth)
+            caption.StateWidth(caption.StatedWidth(contentWidth).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "px");
 
         double targetX = x + caption.ActualMarginLeft;
         double targetY = y + caption.ActualMarginTop;
@@ -1058,8 +1058,7 @@ internal sealed class CssLayoutEngineTable
         caption.Size = new SizeF((float)contentWidth, 0f);
         caption.PerformLayout(g);
 
-        if (pinWidth)
-            caption.Width = savedWidth;
+        caption.StatedSizes = stated;
 
         // PerformLayoutImp positions a block's content relative to a flow origin
         // it recomputes, so the caption (and its line boxes) may not honour the
