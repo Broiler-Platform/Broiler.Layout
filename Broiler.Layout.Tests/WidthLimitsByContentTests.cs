@@ -307,6 +307,19 @@ public sealed class WidthLimitsByContentTests
     }
 
     /// <summary>
+    /// The width of an item with vertical text in a flex row without is not held to the length of its lines, 144px here, as in
+    /// browsers. They stand side by side in it.
+    /// </summary>
+    [Theory]
+    [InlineData("width:50px;min-width:max-content")]
+    [InlineData("width:50px;min-width:fit-content")]
+    public void They_Do_Not_Hold_Its_Width_In_A_Flex_Row(string style)
+    {
+        foreach (string row in (string[])["display:flex", "display:inline-flex", "display:flex;float:left"])
+            Assert.Equal((row, "50x400"), (row, SizeOf(Lay($"height:400px;{row}", $"padding:0;writing-mode:vertical-rl;{style}"))));
+    }
+
+    /// <summary>
     /// On a line, too, <c>fit-content</c> has the height of the block for its room then, and not its width of 500px.
     /// </summary>
     [Theory]
