@@ -254,17 +254,17 @@ public sealed class FlexColumnWrapTests
 
     /// <summary>
     /// Columns in the lines of each other lay their items out a few times more at each level, and not twice as
-    /// often. Twelve lay out 166 boxes, and 82 where each grows to the line beside it, which it waits for. With
-    /// a block that grows between them it is 568. Where each is as wide as its own lines, it is 81: to tell how
-    /// wide that is, it lays out what is in it, but only once for all the columns around it. With a grid between
-    /// them it is 51, as that leaves what is in it to the layout after.
+    /// often. Twelve lay out 101 boxes, and 82 where each grows to the line beside it, which it waits for. With
+    /// a block that grows between them it is 568. Where each is as wide as its own lines, it is 16, and 41 with a
+    /// grid between them: to tell how wide that is, it lays out what is in it, but only once for all the columns
+    /// around it, and leaves what it can of that to the layout after.
     /// </summary>
     [Theory]
-    [InlineData("", "", 200)]
+    [InlineData("", "", 130)]
     [InlineData("flex-grow:1;", "", 100)]
     [InlineData("", "flex-grow:1", 650)]
-    [InlineData("align-items:flex-start;", "display:grid", 70)]
-    [InlineData("align-items:flex-start;", "", 100)]
+    [InlineData("align-items:flex-start;", "display:grid", 55)]
+    [InlineData("align-items:flex-start;", "", 25)]
     public void Nested_Columns_Do_Not_Double_The_Work_Per_Level(string style, string between, int most)
     {
         const int depth = 12;

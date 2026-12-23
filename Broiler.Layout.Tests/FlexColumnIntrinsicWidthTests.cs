@@ -152,22 +152,14 @@ public sealed class FlexColumnIntrinsicWidthTests
         Assert.Equal(new SizeF(24, 50), table.Size);
     }
 
-    /// <summary>
-    /// An item that is as wide as its content counts with that width. (Columns do not lay such an item out at it
-    /// yet, whether they wrap or not, so where the lines are is left out here.)
-    /// </summary>
-    [Theory(Timeout = 600000)]
-    [InlineData("max-content", 76)]
-    [InlineData("fit-content", 76)]
-    [InlineData("min-content", 52)]
-    public void An_Item_As_Wide_As_Its_Content_Counts_With_That(string width, int expected)
+    /// <summary>An item that is as wide as its content counts with that width: 56px, or 32px for its longest word.</summary>
+    [Fact(Timeout = 600000)]
+    public void An_Item_As_Wide_As_Its_Content_Counts_With_That()
     {
-        var page = new LayoutTestPage("300px");
-        Column("display:inline-flex;max-height:50px", Text("ab abcd", $"width:{width};height:40px"), Box(20, 40))(page.Block);
-
-        page.Layout();
-
-        Assert.Equal(new SizeF(expected, 40), page.Block.Boxes[0].Size);
+        AssertPlaces("0,0 76x40(0,0 56x40 56,0 20x40)", Column("display:inline-flex;max-height:50px", Text("ab abcd", "width:max-content;height:40px"), Box(20, 40)));
+        AssertPlaces("0,0 76x40(0,0 56x16 56,0 20x40)", Column("display:inline-flex;max-height:50px", Text("ab abcd", "width:fit-content"), Box(20, 40)));
+        AssertPlaces("0,0 52x40(0,0 32x32 32,0 20x40)", Column("display:inline-flex;max-height:50px", Text("ab abcd", "width:min-content"), Box(20, 40)));
+        AssertPlaces("0,0 52x50(0,0 52x50(0,0 32x32 32,0 20x40))", Item("float:left", Column("display:flex;height:50px", Text("ab abcd", "width:min-content"), Box(20, 40))));
     }
 
     /// <summary>
@@ -209,6 +201,23 @@ public sealed class FlexColumnIntrinsicWidthTests
         AssertPlaces("0,0 300x40(0,0 300x40(0,0 40x40(0,0 20x40(0,0 20x40(0,0 20x40)) 20,0 20x20) 40,0 20x10))", Page(Row(Item("display:grid", Item("", Box(20, 40))))));
         AssertPlaces("0,0 300x40(0,0 300x40(0,0 40x40(0,0 20x40(0,0 20x40(0,0 20x10(0,0 20x10) 0,30 20x10(0,0 20x10))) 20,0 20x20) 40,0 20x10))",
             Page(Row(Item("", Item("display:grid;row-gap:20px", Item("", Box(20, 10)), Item("", Box(20, 10)))))));
+    }
+
+    /// <summary>
+    /// So does one with a column on a line of text: that line is as tall as the baseline of the column makes it, which
+    /// is at the bottom of its first item. Shrunk to 30px, that leaves room for the box after it below, and all are on
+    /// one line, 40px wide. By the 60px that the item declares, there would be two.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void A_Column_On_A_Line_In_An_Item_Is_As_Tall_As_It_Gets()
+    {
+        var page = new LayoutTestPage("300px");
+        Column("display:inline-flex;max-height:60px",
+            Item("", Item("display:inline-flex;flex-direction:column;max-height:30px", Box(20, 60))), Box(40, 20))(page.Block);
+
+        page.Layout();
+
+        Assert.Equal(40, page.Block.Boxes[0].Size.Width);
     }
 
     /// <summary>
