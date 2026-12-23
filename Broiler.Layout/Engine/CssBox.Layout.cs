@@ -259,6 +259,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 Location = new PointF(prevSibling.Location.X, (float)prevSibling.ActualBottom);
                 ActualBottom = prevSibling.ActualBottom;
             }
+
+            // The text in it is not laid out, and kept its place in the same way (see CssLayoutEngine.FlowBox).
+            foreach (var child in Boxes)
+                child.Location = Location;
         }
 
         // CSS Overflow 4 §5: the clamp runs once the children are laid out (the
