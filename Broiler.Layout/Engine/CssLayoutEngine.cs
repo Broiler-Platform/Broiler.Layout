@@ -362,7 +362,6 @@ internal static class CssLayoutEngine
 
         //Flow words and boxes
         FlowBox(g, blockBox, blockBox, limitRight, 0, startx, ref line, ref curx, ref cury, ref maxRight, ref maxBottom);
-        line.FlowBottom = maxBottom;
 
         DropTrailingForcedBreakLine(blockBox);
 
@@ -716,6 +715,7 @@ internal static class CssLayoutEngine
             if (lineBottoms[linebox] > double.MinValue)
             {
                 lineAboveBottom = lineBottoms[linebox] + linebox.RestackBottom;
+                linebox.SettledBottom = lineAboveBottom;
                 settledBottom = Math.Max(settledBottom, lineAboveBottom);
             }
         }
@@ -1231,16 +1231,6 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
-    /// Begins a line at <paramref name="top"/> and ends <paramref name="previous"/> at
-    /// <paramref name="bottom"/>, the lowest the flow has reached on it.
-    /// </summary>
-    private static CssLineBox NextLine(CssBox blockbox, CssLineBox previous, double bottom, double top)
-    {
-        previous.FlowBottom = bottom;
-        return new CssLineBox(blockbox) { FlowTop = top };
-    }
-
-    /// <summary>
     /// The flow has just begun <paramref name="next"/> with content in <paramref name="inner"/>:
     /// moves the inline boxes around that content that opened at the end of
     /// <paramref name="line"/>, after all it holds, to <paramref name="next"/>, with the empty inline
@@ -1685,7 +1675,7 @@ internal static class CssLayoutEngine
                         if (box != blockbox && b == box.Boxes[0] && !word.IsLineBreak && word == b.Words[0])
                             curx += box.ActualMarginLeft + box.ActualBorderLeftWidth + box.ActualPaddingLeft;
 
-                        line = NextLine(blockbox, line, maxbottom, cury);
+                        line = new CssLineBox(blockbox) { FlowTop = cury };
 
                         if (word.IsImage || word.Equals(b.FirstWord))
                             curx += leftspacing;
@@ -1810,7 +1800,7 @@ internal static class CssLayoutEngine
                     {
                         cury = maxbottom;
                         curx = startx;
-                        line = NextLine(blockbox, line, maxbottom, cury);
+                        line = new CssLineBox(blockbox) { FlowTop = cury };
 
                         // The item's right margin, border and padding end the line the item was
                         // on. The next line starts at the content edge, so they are not carried
@@ -1842,7 +1832,7 @@ internal static class CssLayoutEngine
                         {
                             cury = maxbottom;
                             curx = startx;
-                            line = NextLine(blockbox, line, maxbottom, cury);
+                            line = new CssLineBox(blockbox) { FlowTop = cury };
                         }
                     }
 
@@ -1852,7 +1842,7 @@ internal static class CssLayoutEngine
                     {
                         cury = maxbottom;
                         curx = startx;
-                        line = NextLine(blockbox, line, maxbottom, cury);
+                        line = new CssLineBox(blockbox) { FlowTop = cury };
                     }
                 }
             }
@@ -2241,7 +2231,7 @@ internal static class CssLayoutEngine
                         blockbox, maxbottom + linespacing, lineHeight, startx, limitRight, totalExtent);
                     double nextLineLeft = BandLeftAt(blockbox, cury, lineHeight, startx);
                     curx = nextLineLeft + leftspacing;
-                    line = NextLine(blockbox, line, maxbottom, cury);
+                    line = new CssLineBox(blockbox) { FlowTop = cury };
 
                     if (b.ParentBox is { } parent
                         && CarryOpenedInlineBoxes(blockbox, parent, lineBeforeWrap, line, curxBeforeWrap, lineRight, nextLineLeft, cury) is double carried)

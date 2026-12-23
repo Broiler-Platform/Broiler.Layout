@@ -74,7 +74,7 @@ public sealed class AlignedLineBesideFloatTests
         AssertLines(line, $"<div style='text-align:{textAlign}'>{floats}some text</div>");
 
     /// <summary>
-    /// A line that ends where a float starts, or starts where one ends, is not beside it (<see cref="LineTouchingFloatTests"/>),
+    /// A line that ends where a float starts, or starts where one ends, is not beside it (<see cref="FloatBelowItsLineTests"/>),
     /// and is aligned in the whole width. The first float is on the second line. The other holds two lines itself, the first
     /// two here, and is beside two of the four after them.
     /// </summary>

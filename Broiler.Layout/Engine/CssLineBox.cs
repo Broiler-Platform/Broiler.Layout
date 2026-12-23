@@ -188,16 +188,24 @@ internal sealed class CssLineBox
     internal double? Baseline { get; set; }
 
     /// <summary>
-    /// The bottom of the line, where the flow ended it, before vertical alignment moved what is on
-    /// it: the lowest the flow had reached when it began the next line, or when it ended. Null for a
-    /// line made outside the flow.
+    /// The bottom of the line, once what is on it is aligned and the line has moved below the one
+    /// above it: the bottom of its lowest box, or of its strut (CSS 2.1 §10.8.1). Null for a line with
+    /// nothing on it, and for one that holds an item of a flex column.
     /// </summary>
     /// <remarks>
     /// A float that does not fit beside what is on its line goes below the line (CSS 2.1 §9.5.1),
     /// which is here, not at the next line's top: that line may be moved further down, past floats
     /// it does not fit beside.
+    /// <para>
+    /// It went below where the flow had ended the line, which is before the alignment, and for the
+    /// block's last line after the flow had taken up the block's <c>height</c>, or gone back to its
+    /// top where it is absolutely positioned. In a block with <c>height: 200px</c>, a float that did
+    /// not fit beside a line of 16px text went 200px down, to the bottom of the block, where browsers
+    /// put it 16px down. In an absolutely positioned block it went beside the line, and then to where
+    /// the text ended that wrapped there; and below text lowered by 10px it covered the text.
+    /// </para>
     /// </remarks>
-    internal double? FlowBottom { get; set; }
+    internal double? SettledBottom { get; set; }
 
     /// <summary>
     /// How far the line's top has moved down since the flow put it at <see cref="FlowTop"/>: by as
@@ -206,7 +214,7 @@ internal sealed class CssLineBox
     internal double RestackTop { get; set; }
 
     /// <summary>
-    /// How far the line's bottom has moved down since the flow ended it at <see cref="FlowBottom"/>:
+    /// How far the line's bottom has moved down since vertical alignment placed what is on it:
     /// <see cref="RestackTop"/>, and as much again as content raised above the line's own top.
     /// </summary>
     internal double RestackBottom { get; set; }
