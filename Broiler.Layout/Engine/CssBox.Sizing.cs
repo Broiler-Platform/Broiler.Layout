@@ -340,10 +340,17 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         bool inlineBasisIsDefinite = percentBasis is null ? TryGetWidthLimitBasis(out cbWidth) : !double.IsNaN(cbWidth);
         string minWidth = FrameMinWidth, maxWidth = FrameMaxWidth;
 
+        // CSS Sizing 3 §5.2.1: while a box around this one is measured by its content, a percentage minimum refers to the
+        // very width that is being measured, and is resolved against zero: `calc(10% + 20px)` is 20px. That box has a
+        // width all the same: a float has all there is room for, and any box what the layout before this gave it. Taken
+        // of that, `min-width: 50%` on a 100px image made a float in 400px 200px wide, where browsers make it 100px
+        // wide, and `min-width: 150%` made an inline-block wider with every layout.
+        double minBasis = inlineBasisIsDefinite && (percentBasis is not null || !IsInsideContentMeasurement()) ? cbWidth : 0;
+
         double min = 0;
-        if (IsSizeConstraintLength(minWidth) && (inlineBasisIsDefinite || !minWidth.Contains('%')))
+        if (IsSizeConstraintLength(minWidth))
         {
-            double v = ParseUsedWidth(minWidth, cbWidth);
+            double v = ParseUsedWidth(minWidth, minBasis);
             if (v > 0 && !double.IsNaN(v))
                 min = v;
         }
@@ -791,7 +798,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return false;
     }
 
-    internal double GetMinimumWidth()
+    /// <summary>The width of the longest word in this box, with the borders and padding around it.</summary>
+    /// <param name="asMeasured">
+    /// Whether every image counts with the width that it has now, which is how far it reaches once it is laid out, and not
+    /// with the one that it adds to a box measured by its content (see <see cref="CssBoxImage.ContributedWidth"/>).
+    /// </param>
+    internal double GetMinimumWidth(bool asMeasured = false)
     {
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.IntrinsicCalls);
         using var trace = LayoutWorkTrace.Measure(LayoutWorkTrace.Ops.Intrinsic);
@@ -799,7 +811,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         double maxWidth = 0;
         CssRect? maxWidthWord = null;
-        CssBoxHelper.GetMinimumWidth_LongestWord(this, ref maxWidth, ref maxWidthWord);
+        CssBoxHelper.GetMinimumWidth_LongestWord(this, asMeasured, ref maxWidth, ref maxWidthWord);
 
         double padding = 0f;
         if (maxWidthWord != null)
