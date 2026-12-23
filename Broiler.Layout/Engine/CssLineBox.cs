@@ -14,6 +14,10 @@ internal sealed class CssLineBox
         RelatedBoxes = [];
         Words = [];
         OwnerBox = ownerBox;
+
+        if (OwnerBox.LineBoxes.Count > 0)
+            ContentStart = OwnerBox.LineBoxes[^1].ContentStart + OwnerBox.LineBoxes[^1].ContentCount;
+
         OwnerBox.LineBoxes.Add(this);
         Justification = LineJustification.For(ownerBox);
     }
@@ -59,10 +63,22 @@ internal sealed class CssLineBox
     internal int ContentCount { get; private set; }
 
     /// <summary>
+    /// How many of them the flow had put on the lines before this one. With <see cref="ContentCount"/>
+    /// it tells what is on the line (<see cref="SettledLineHeights"/>).
+    /// </summary>
+    internal int ContentStart { get; }
+
+    /// <summary>
     /// The inline boxes the flow opened on the line, in the order it opened them, and what it had
     /// put on the line when it did (CssLayoutEngine.CarryOpenedInlineBoxes).
     /// </summary>
     internal List<InlineBoxOpening> Openings { get; } = [];
+
+    /// <summary>
+    /// The floats the flow came to on the line, in that order, beside it or to go below it
+    /// (<see cref="InlineFloats"/>).
+    /// </summary>
+    internal List<FloatOnLine> Floats { get; } = [];
 
     /// <summary>
     /// The absolutely and fixed positioned boxes the flow came to on the line, in that order, with their
@@ -162,12 +178,15 @@ internal sealed class CssLineBox
     /// </para>
     /// <para>
     /// White space that does not fit hangs at the end of the line, and no box out of the flow after it stays.
-    /// But an inline box does that has more white space in it before the content, or an inline box that ends
-    /// with nothing in it.
+    /// But an inline box does that has more white space in it before the content, an inline box that ends
+    /// with nothing in it, or a float, which stays with it. A float that comes after what begins the next line
+    /// goes along otherwise (<see cref="InlineFloats.TakeBack"/>).
     /// </para>
     /// <para>
     /// This follows Chromium 159, which does so in all but one of the arrangements of up to five spaces, starts
     /// and ends of inline boxes, and boxes out of the flow, that it breaks the line in after the first space.
+    /// With floats among them it is the same, but where white space of its own, between two inline boxes, fits
+    /// on the line only without the float after it: Chromium takes that float along, and it stays here.
     /// </para>
     /// </remarks>
     /// <returns>
@@ -189,8 +208,16 @@ internal sealed class CssLineBox
         if (opening == Openings.Count && !startsOutOfFlow)
             return null;
 
-        bool spaceFits = TrailingSpace == null
-            || (startsOutOfFlow ? OutOfFlowBoxes[outOfFlow].X : Openings[opening].X) <= lineRight;
+        // Whether the white space fits is for where the first of all that comes after it is, floats too.
+        double startX = startsOutOfFlow ? OutOfFlowBoxes[outOfFlow].X : Openings[opening].X;
+
+        if (Floats.Find(box => IsAfterBreak(box.ContentBefore, box.SpaceBefore)) is { } firstFloat
+            && firstFloat.OpeningsBefore <= opening && firstFloat.OutOfFlowBefore <= outOfFlow)
+        {
+            startX = firstFloat.X;
+        }
+
+        bool spaceFits = TrailingSpace == null || startX <= lineRight;
 
         // What comes before a box out of the flow that stays, stays with it.
         int staying = OutOfFlowBoxes.FindLastIndex(box => !box.FollowsOpening && (box.SpaceBefore == null || box.X <= lineRight));
@@ -214,6 +241,9 @@ internal sealed class CssLineBox
         else
         {
             int after = Math.Max(opening, first?.OpeningsBeforeBreak ?? OpeningsBeforeBreak);
+
+            if (Floats.FindLast(box => box.OutOfFlowBefore <= outOfFlow) is { } lastFloat)
+                after = Math.Max(after, lastFloat.OpeningsBefore);
 
             for (opening = end; opening > after && Holds(opening - 1);)
                 opening--;
@@ -265,6 +295,23 @@ internal sealed class CssLineBox
     internal double? FlowTop { get; set; }
 
     /// <summary>
+    /// The left edge of the line when the flow began it: that of the block, or of the floats before the
+    /// line. The first line's <c>text-indent</c> comes after it.
+    /// </summary>
+    internal double FlowLeft { get; set; }
+
+    /// <summary>
+    /// How much of the line's width the floats at its left take that the flow has come to since it began
+    /// the line. The flow goes on along the line as it began it, with a right edge that is as much closer,
+    /// and once it is through, what is on the line moves right by this.
+    /// </summary>
+    /// <remarks>
+    /// A left float shortens the whole line it is on, and what came before it there moves over too (CSS 2.1
+    /// §9.5): after "aaa", an 80px left float and "bbb", the line begins with "aaa", 80px in.
+    /// </remarks>
+    internal double FloatShift { get; set; }
+
+    /// <summary>
     /// Where <c>ApplyVerticalAlignment</c> put the line's baseline, and where moving the line or
     /// the box it belongs to has taken it since; null before the alignment has put it, or for a
     /// line with nothing on it.
@@ -314,6 +361,21 @@ internal sealed class CssLineBox
     /// <see cref="RestackTop"/>, and as much again as content raised above the line's own top.
     /// </summary>
     internal double RestackBottom { get; set; }
+
+    /// <summary>
+    /// How far the floats beside the line reach into its block from the left (CSS 2.1 §9.5), where layout
+    /// has put the line; 0 where there is none.
+    /// </summary>
+    /// <remarks>
+    /// The floats can say it only as long as nothing has moved. An offset moves a block with its lines and the
+    /// floats in it, but not <see cref="FlowTop"/>, nor the floats outside the block, and what is on the line
+    /// keeps to the room it was laid out in: with <c>top: 100px</c>, a line stays as short as it was beside a
+    /// float before its block.
+    /// </remarks>
+    internal double FloatsAtLeft { get; set; }
+
+    /// <summary>How far they reach into it from the right (see <see cref="FloatsAtLeft"/>).</summary>
+    internal double FloatsAtRight { get; set; }
 
     public double LineBottom
     {
@@ -541,10 +603,11 @@ internal sealed class CssLineBox
                 // Moving the box has to move what is in it. Descendant positions are absolute, so
                 // rewriting this box's own rectangle and Location alone left its content behind —
                 // which no existing case noticed only because an inline-block being aligned had
-                // nothing inside it to leave. OffsetTop walks the subtree; Location and
+                // nothing inside it to leave. OffsetTopInFlow walks the subtree, and leaves what is
+                // placed in a box further out, as an image at the top of the page; Location and
                 // ActualBottom are then set to the aligned position, as they were before, because
                 // the box's own placement is what the rest of the pass reads back.
-                b.OffsetTop(inlineBlockShift);
+                b.OffsetTopInFlow(inlineBlockShift);
                 Rectangles[b] = new RectangleF(r.X, (float)baseline, r.Width, r.Height);
                 b.Location = new PointF(b.Location.X, (float)baseline);
                 b.ActualBottom = baseline + r.Height;
@@ -659,3 +722,36 @@ internal readonly record struct EmptyInlineBox(CssBox Box, double? SpaceBefore, 
 /// <param name="SpaceBefore">The line's <see cref="CssLineBox.TrailingSpace"/> when it opened.</param>
 /// <param name="EmptyBefore">How many empty inline boxes the flow had put on the line when it opened.</param>
 internal readonly record struct InlineBoxOpening(CssBox Box, double X, int ContentBefore, double? SpaceBefore, int EmptyBefore);
+
+/// <summary>
+/// How tall the lines of a block came out once aligned, for the flow to begin the next line below them when it lays
+/// the same content out on a line again.
+/// </summary>
+/// <remarks>
+/// The flow begins a line where it has come to on the line before. Vertical alignment, which comes after it, can make a
+/// line taller than that (CSS 2.1 §10.8.1), and the lines after it move down then, away from the floats the flow had
+/// beside them.
+/// </remarks>
+internal sealed class SettledLineHeights
+{
+    private readonly Dictionary<(int Start, int Count), double> _heights = [];
+
+    /// <summary>Notes how tall each line of <paramref name="block"/> is, which have been laid out.</summary>
+    internal void Note(CssBox block)
+    {
+        foreach (var line in block.LineBoxes)
+        {
+            if (line.SettledBottom is double bottom && line.FlowTop is double top)
+                _heights[(line.ContentStart, line.ContentCount)] = bottom - top - line.RestackTop;
+        }
+    }
+
+    /// <summary>
+    /// Where <paramref name="line"/>, which the flow is through with, ends once it is aligned: null when
+    /// what is on it was not on one line before.
+    /// </summary>
+    internal double? BottomOf(CssLineBox line) =>
+        line.FlowTop is double top && _heights.TryGetValue((line.ContentStart, line.ContentCount), out double height)
+            ? top + height
+            : null;
+}

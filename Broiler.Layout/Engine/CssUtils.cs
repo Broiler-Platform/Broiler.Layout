@@ -228,6 +228,8 @@ internal static partial class CssUtils
             return;
         }
 
+        // A function has spaces of its own: split at those, `0 0 calc(50% - 10px)` had `calc(50%` for its basis, which
+        // is no length, and the item was as narrow as its longest word.
         string? grow = null, shrink = null, basis = null;
         foreach (var token in SplitOutsideFunctions(v))
         {

@@ -185,6 +185,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         ResetCollapsedMarginState();
         HeightBeforeItsLimits = HeightBeforeItsRowsFlexed = null;
         WaitsForItsColumn = false;
+        ForgetWaitingContent();
         LaidOutAtItsHeight = IsFlexContainer() ? !HeightPercentageResolvesToAuto() : !HeightOnThePage.Contains('%');
 
         ApplyViewportOverflowPropagation();
@@ -259,6 +260,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 Location = new PointF(prevSibling.Location.X, (float)prevSibling.ActualBottom);
                 ActualBottom = prevSibling.ActualBottom;
             }
+
+            // The text in it is not laid out, and kept its place in the same way (see CssLayoutEngine.FlowBox).
+            foreach (var child in Boxes)
+                child.Location = Location;
         }
 
         // CSS Overflow 4 §5: the clamp runs once the children are laid out (the
@@ -1149,17 +1154,21 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // those nested inside non-BFC siblings (CSS2.1 §9.5.1).
                 var precedingFloats = CssBoxHelper.CollectFloatsToPlaceBeside(this, out double lowestFloatTop);
 
+                // CSS2.1 §9.5.2: a float with clear goes below the floats it clears, by outer
+                // edges, and finds its place beside the others from there.
+                double clearedBottom = Clear != CssConstants.None ? CssBoxHelper.GetMaxFloatBottom(this) : double.NegativeInfinity;
+
                 // CSS2.1 §9.5.1 rule 7: among inline content, the float goes no higher than the
                 // line the content before it reached, at that line's top when it fits beside what
                 // is on the line and below the line when it does not (see InlineFloats). It went to
                 // the top of its block, beside lines its content had not reached. The line is inside
                 // the containing block, which keeps rule 4; and the float's parent, which may be an
                 // inline box with no place of its own, is not asked.
-                InlineFloatTopFloor = InlineFloats.TopFloor(this);
+                InlineFloatFloor = InlineFloats.FloorOf(this, precedingFloats, Math.Max(lowestFloatTop, clearedBottom));
 
-                if (InlineFloatTopFloor is double lineFloor)
+                if (InlineFloatFloor is { } lineFloor)
                 {
-                    top = lineFloor + ActualMarginTop;
+                    top = lineFloor.Top + ActualMarginTop;
                 }
 
                 // CSS2.1 §9.5.1 rule 4: A floating box's outer top
@@ -1182,10 +1191,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // in the source document.
                 top = Math.Max(top, lowestFloatTop + ActualMarginTop);
 
-                // CSS2.1 §9.5.2: a float with clear goes below the floats it clears, by outer
-                // edges, and finds its place beside the others from there.
-                if (Clear != CssConstants.None)
-                    top = Math.Max(top, CssBoxHelper.GetMaxFloatBottom(this) + ActualMarginTop);
+                top = Math.Max(top, clearedBottom + ActualMarginTop);
 
                 if (Float == CssConstants.Left)
                 {
@@ -1685,6 +1691,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private void PreResolveDefiniteHeightForDescendants()
     {
+        if (DefiniteHeightBeforeContent() is double height)
+            Size = new SizeF(Size.Width, (float)height);
+    }
+
+    /// <summary>
+    /// The height of this box's border box where a percentage of a definite height or its aspect ratio
+    /// gives it one, whatever is in it; null for any other box, one with a length for its height too.
+    /// </summary>
+    private double? DefiniteHeightBeforeContent()
+    {
         // CSS2.1 §10.5: Pre-resolve percentage heights so that children
         // can use ContainingBlock.Size.Height for their own percentage
         // height resolution.  This must run AFTER position assignment
@@ -1694,9 +1710,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             double cbHeight = PercentageHeightContainingBlockHeight();
             double length = ParseUsedLength(Height, cbHeight);
-            double preHeight = ResolveSpecifiedHeightToBorderBox(length);
 
-            Size = new SizeF(Size.Width, (float)preHeight);
+            return ResolveSpecifiedHeightToBorderBox(length);
         }
 
         // CSS Sizing 4 §4: likewise pre-resolve an aspect-ratio block size from
@@ -1705,21 +1720,34 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // aspect-ratio height. The final ActualBottom is re-established after
         // child layout below; this only makes the height visible to
         // descendants beforehand, mirroring the §10.5 pre-resolution above.
-        else if (CanTransferAspectRatioToBlockHeight
+        if (CanTransferAspectRatioToBlockHeight
             && TryResolveAspectRatioBlockHeight(out double aspectRatioPreHeight))
         {
-            Size = new SizeF(Size.Width, (float)aspectRatioPreHeight);
+            return aspectRatioPreHeight;
         }
+
+        return null;
     }
 
     /// <summary>
-    /// CSS2.1 §9.5: lays out the floats among this box's inline content, which
-    /// <c>CssLayoutEngine.CreateLineBoxes</c> has just flowed, skipping them as out of flow, so
-    /// they are positioned and painted; and flows the lines again beside them.
+    /// CSS2.1 §9.5: lays the lines of this box out again, which <c>CssLayoutEngine.CreateLineBoxes</c>
+    /// has just laid out with the floats among its inline content, until each line and each float is
+    /// where the flow had it.
     /// </summary>
     /// <remarks>
-    /// The floats inside the inline boxes this box holds are among them: they were never laid out,
-    /// and a float in a <c>&lt;span&gt;</c> was left 0 × 0 where it was built.
+    /// <para>
+    /// The flow places each float as it comes to it (<see cref="InlineFloats.Place"/>), and mostly that
+    /// is where it stays, however many there are. But the flow goes by lines that are not aligned yet.
+    /// Where vertical alignment makes one taller, the lines after it are further down than the flow had
+    /// them, and so are the floats on them, beside other lines. The lines are laid out again then, each
+    /// from where the one before it ended, and that can move content to another line, whose height the
+    /// flow does not know yet. What comes first settles first, so it comes to an end, and
+    /// <see cref="MaxInlineFloatPasses"/> bounds it.
+    /// </para>
+    /// <para>
+    /// A page of no given width is laid out in unbounded space first, where a float has no side to go to,
+    /// and its floats are placed here, once it has the width of its content.
+    /// </para>
     /// </remarks>
     internal void LayOutFloatedChildren(ILayoutEnvironment g)
     {
@@ -1728,55 +1756,76 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (floats.Count == 0)
             return;
 
-        // A float's own vertical position is decided by the content before it, so it can
-        // only be placed after that content has flowed — which leaves the lines that
-        // should have been shortened beside it already flowed at full width. Re-flow them
-        // now that the geometry exists. Blocks with no float of their own — nearly all of
-        // them — never pay for this.
-        //
-        // The float goes on the line its content reached (see InlineFloats), and the lines laid
-        // out beside the floats can move that content to another line: past the first float,
-        // the text before a second one runs over more, narrower lines. So the floats whose line
-        // has moved are placed again from the lines just laid out, and the lines laid out again
-        // beside them, until none moves: a float after text that no float before it narrows is
-        // placed right the first time. The passes are bounded, a pass for each float and no more
-        // than MaxInlineFloatPasses, for floats that would go on moving each other.
-        if (!PlaceInlineFloats(g, floats))
-            return;
-
-        int passes = Math.Min(floats.Count, MaxInlineFloatPasses);
-
-        for (int pass = 0; pass <= passes; pass++)
+        if (InlineFloats.IsFlexOrGridContainer(this))
         {
+            LayOutFloatedItems(g, floats);
+            return;
+        }
+
+        SettledLineHeights? settledHeights = null;
+
+        for (int pass = 0; pass < MaxInlineFloatPasses && InlineFloats.AnyMoved(this, floats); pass++)
+        {
+            (settledHeights ??= new SettledLineHeights()).Note(this);
             ActualBottom = Location.Y;
-            CssLayoutEngine.CreateLineBoxes(g, this);
-
-            if (pass == passes || !InlineFloats.AnyMoved(floats))
-                break;
-
-            PlaceInlineFloats(g, floats);
+            CssLayoutEngine.CreateLineBoxes(g, this, settledHeights);
         }
     }
 
     /// <summary>
-    /// The most times a block places its inline floats again after laying its lines out beside
-    /// them (see <see cref="LayOutFloatedChildren"/>).
+    /// Places this float, which has been laid out, again from where the content before it in its block's
+    /// lines is now, and moves it there with what it holds.
+    /// </summary>
+    /// <remarks>
+    /// What a float holds does not depend on where the float is, but for lines that a page ends in
+    /// (<see cref="CssRect.BreakPage"/>), and is not laid out again otherwise: once for each time that the
+    /// lines of its block are, floats nested in each other would be laid out twice as often at every level.
+    /// </remarks>
+    internal void PlaceFloatAgain(ILayoutEnvironment g)
+    {
+        var (placed, location, size) = (PlacedAt, Location, Size);
+
+        ComputeStaticAndFloatPosition();
+        double dx = Location.X - placed.X, dy = Location.Y - placed.Y;
+
+        // Back to where it was, by its relative offset from where it had been placed, and on from there.
+        Location = placed;
+        MoveAlone(location.X - placed.X, location.Y - placed.Y, keepsPlace: true);
+        Size = size;
+
+        if (dx == 0 && dy == 0)
+            return;
+
+        if (dx != 0)
+            OffsetLeftInFlow(dx);
+
+        if (dy != 0)
+            OffsetTopInFlow(dy);
+
+        if (IsAcrossPages(placed.Y, size.Height) || IsAcrossPages(PlacedAt.Y, size.Height))
+            PerformLayout(g);
+        else
+            RecordExtents([this]);
+    }
+
+    /// <summary>
+    /// The most times a block lays its lines out again for the floats among them (see
+    /// <see cref="LayOutFloatedChildren"/>).
     /// </summary>
     private const int MaxInlineFloatPasses = 8;
 
     /// <summary>
-    /// Lays out <paramref name="floats"/> in document order, each placed from the lines this box
-    /// has just laid out, and returns whether any of them takes room.
+    /// Lays out <paramref name="floats"/>, the floated children of this flex or grid container, in
+    /// document order, and then the lines that hold its items again, beside those that take room.
     /// </summary>
-    private bool PlaceInlineFloats(ILayoutEnvironment g, IReadOnlyList<CssBox> floats)
+    private void LayOutFloatedItems(ILayoutEnvironment g, IReadOnlyList<CssBox> floats)
     {
-        bool laidOutOwnFloat = false;
+        bool takesRoom = false;
 
         foreach (var childBox in floats)
         {
             childBox.PerformLayout(g);
-            laidOutOwnFloat |= childBox.Display != CssConstants.None
-                && childBox.Size is { Width: > 0, Height: > 0 };
+            takesRoom |= childBox.Size is { Width: > 0, Height: > 0 };
 
             // CSS2.1 §13.3.1: When page-break-inside:avoid is
             // set on a float's containing block, move the float
@@ -1786,7 +1835,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 childBox.BreakPage();
         }
 
-        return laidOutOwnFloat;
+        if (!takesRoom)
+            return;
+
+        ActualBottom = Location.Y;
+        CssLayoutEngine.CreateLineBoxes(g, this);
     }
 
     /// <summary>
@@ -1836,6 +1889,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                 ApplyOrderModifiedDocumentOrder();
             }
+
+            if (LeavesItsContentToALaterLayout(isOnALine: false))
+                return;
 
             if (IsRowFlexContainer())
             {

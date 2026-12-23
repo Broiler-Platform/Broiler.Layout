@@ -225,6 +225,34 @@ public sealed class MixedUnitFunctionTests
         }
     }
 
+    /// <summary>
+    /// The <c>zoom</c> of a grid or a flex container, here 2, is in the lengths of a function in its tracks and gaps, but not in
+    /// a percentage. Where the second item is from the left, and the third from the top.
+    /// </summary>
+    [Theory]
+    [InlineData("grid-template-columns:calc(1rem + 4px) max(2rem, 10px)", 40, 10)]
+    [InlineData("grid-template-columns:calc(50% - 10px) calc(10% + 1rem)", 180, 10)]
+    [InlineData("grid-template-columns:repeat(auto-fit, minmax(min(100%, 6rem), 1fr))", 200, 10)]
+    [InlineData("grid-template-columns:50px 50px;grid-auto-rows:calc(1rem + 4px)", 100, 40)]
+    [InlineData("grid-template-columns:50px 50px;gap:calc(1rem + 2px)", 136, 46)]
+    [InlineData("display:flex;gap:calc(1rem + 2px)", 36, 0)]
+    public void Tracks_And_Gaps_Are_Zoomed(string style, double left, double top)
+    {
+        bool zoomed = NativeZoom.Enabled;
+        NativeZoom.Enabled = true;
+
+        try
+        {
+            var (_, items) = LayGrid($"{style};width:200px;zoom:2", items: 4);
+
+            Assert.Equal((left, top), (Math.Round(items[1].Location.X, 1), Math.Round(items[2].Location.Y, 1)));
+        }
+        finally
+        {
+            NativeZoom.Enabled = zoomed;
+        }
+    }
+
     // ── border-spacing ───────────────────────────────────────────────────────────────────────
 
     [Theory]

@@ -63,6 +63,13 @@ internal sealed class InlineTestBlock
         line.Words.Where(word => !word.IsSpaces || word.IsImage).Select(word => Number(word.Left - Block.ClientLeft)))));
 
     /// <summary>
+    /// How far each word in the block, on lines of its own or of a box in it, is from the top of the block's content, in
+    /// the order of the markup: <c>42 58</c>. Words that are not displayed are left out.
+    /// </summary>
+    internal string Tops => string.Join(' ', Displayed(Block).SelectMany(box => box.Words)
+        .Where(word => !word.IsSpaces || word.IsImage).Select(word => Number(word.Top - Block.ClientTop)));
+
+    /// <summary>
     /// Where the block and the elements in it are, in the order of the markup and without the inline ones
     /// (<see cref="LayoutTestPage.Boxes"/>).
     /// </summary>
@@ -136,6 +143,10 @@ internal sealed class InlineTestBlock
 
     private static IEnumerable<CssBox> Descendants(CssBox box) =>
         box.Boxes.SelectMany(child => Descendants(child).Prepend(child));
+
+    /// <summary>The box and those in it, without what is not displayed.</summary>
+    private static IEnumerable<CssBox> Displayed(CssBox box) =>
+        box.Display == CssConstants.None ? [] : box.Boxes.SelectMany(Displayed).Prepend(box);
 
     private sealed class TestEnvironment : ILayoutEnvironment
     {

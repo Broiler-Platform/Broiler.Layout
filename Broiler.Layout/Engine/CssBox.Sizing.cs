@@ -249,6 +249,29 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
+    /// The positioned inline element that is the containing block of this box, or null where another box is.
+    /// </summary>
+    /// <remarks>
+    /// Being positioned makes it a block (CSS2.1 §9.7), and it is laid out as one, but its <c>display</c> still reads
+    /// <c>inline</c>, and <see cref="ContainingBlock"/> passes over it. An image with <c>min-width: 82%</c> in a link at the
+    /// right of a 400px card was 82% of the card, while the link was as wide as the image is without: it stuck out of the
+    /// card by 228px.
+    /// </remarks>
+    private CssBox? PositionedInlineAround()
+    {
+        if (CssBoxHelper.IsOutOfFlowPositioned(this))
+            return null;
+
+        for (var box = ParentBox; box is { Display: CssConstants.Inline }; box = box.ParentBox)
+        {
+            if (CssBoxHelper.IsOutOfFlowPositioned(box))
+                return box;
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// The same for <see cref="CssBoxProperties.FrameMinHeight"/> and <see cref="CssBoxProperties.FrameMaxHeight"/>.
     /// </summary>
     private bool TryGetHeightLimitBasis(out double basis)
@@ -437,6 +460,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>What <see cref="ResolveBlockSizeBounds"/> is for any box but a cell, for that as well.</summary>
     private ReplacedBoxSizing.Bounds ResolveDeclaredBlockSizeBounds(double? percentBasis = null)
     {
+        // The height that what has waited in this column is laid out in is within them already.
+        if (_hasWaitedFor is not null)
+            return ReplacedBoxSizing.Bounds.Unconstrained;
+
         string minHeight = FrameMinHeight, maxHeight = FrameMaxHeight;
 
         double min = 0;
@@ -511,6 +538,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 ? around.ContentWidthToFill() + around.ActualPaddingLeft + around.ActualPaddingRight
                 : width;
         }
+
+        if (!FillsItsWrapper && (AnonymousBlockAroundImage ?? this).PositionedInlineAround() is { } inline)
+            return inline.AvailableWidth;
 
         if (ParentBox is { Display: "grid" or "inline-grid" } && GridAreaWidth is { } area)
             return area;

@@ -2477,7 +2477,7 @@ internal partial class CssBox
                 return true;
             }
 
-            double limit = ParseLength(inner, 0);
+            double limit = ParseUsedLength(inner, 0, percentAgainstContainingBlock: false);
 
             if (double.IsNaN(limit) || double.IsInfinity(limit) || limit < 0)
                 return false;
@@ -2543,9 +2543,9 @@ internal partial class CssBox
         if (t.Contains('('))
             return TryParseGridCalculation(t, out size);
 
-        // A <length>. Resolve em-relative and absolute units to pixels now (the
-        // percent basis is irrelevant for a non-percentage length).
-        double px = ParseLength(t, 0);
+        // A <length>. Resolve em-relative and absolute units to pixels now, with this
+        // grid's zoom (the percent basis is irrelevant for a non-percentage length).
+        double px = ParseUsedLength(t, 0, percentAgainstContainingBlock: false);
 
         if (double.IsNaN(px) || double.IsInfinity(px) || px < 0)
             return false;
@@ -2567,10 +2567,12 @@ internal partial class CssBox
             return false;
 
         size = function.Contains('%')
-            ? new GridSize(GridSizeKind.Percent, calculation: basis => Math.Max(0, ParseLength(function, basis)))
-            : new GridSize(GridSizeKind.Fixed, Math.Max(0, ParseLength(function, 0)));
+            ? new GridSize(GridSizeKind.Percent, calculation: basis => Math.Max(0, Resolve(basis)))
+            : new GridSize(GridSizeKind.Fixed, Math.Max(0, Resolve(basis: 0)));
 
         return true;
+
+        double Resolve(double basis) => ParseUsedLength(function, basis, percentAgainstContainingBlock: false);
     }
 
     private static int SplitTopLevelComma(string s)
@@ -2586,13 +2588,16 @@ internal partial class CssBox
         return -1;
     }
 
-    /// <summary>Grid gap: <c>normal</c>/empty computes to 0 (unlike multicol).</summary>
+    /// <summary>
+    /// Grid gap: <c>normal</c>/empty computes to 0 (unlike multicol). A length has this grid's zoom, and a
+    /// percentage none of its own, as <paramref name="percentBasis"/>, the size of this grid, has it.
+    /// </summary>
     private double ResolveGridGap(string gap, double percentBasis)
     {
         if (string.IsNullOrEmpty(gap) || gap == "normal")
             return 0;
 
-        double v = ParseLength(gap, percentBasis);
+        double v = ParseUsedLength(gap, percentBasis, percentAgainstContainingBlock: false);
         return v > 0 ? v : 0;
     }
 

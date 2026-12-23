@@ -710,6 +710,28 @@ public sealed class ImageThatGivesWayTests
     }
 
     /// <summary>
+    /// A link that is positioned is what an image in it goes by, 100px wide, 200px between its sides, or as wide as the image,
+    /// 60px. Its <c>display</c> still reads <c>inline</c>, and the image went by the block around it, 300px wide.
+    /// </summary>
+    [Theory]
+    [InlineData("width:100px", "width:50%", 50)]
+    [InlineData("width:100px", "display:block;width:50%", 50)]
+    [InlineData("left:50px;right:50px", "width:100%", 200)]
+    [InlineData("", "width:50%", 30)]
+    public void In_A_Positioned_Link(string linkStyle, string style, double expected)
+    {
+        var page = new LayoutTestPage("300px");
+        page.Block.Position = "relative";
+        CssBox[] links = [.. Enumerable.Range(0, 2).Select(_ => Styled(page.Block, "display:inline;position:absolute;" + linkStyle))];
+        var image = Image(links[0], 60, 30, style);
+        var canvas = Canvas(links[1], 60, 30, style.Replace("display:block;", ""));
+        LayOutAsFixedUp(page);
+
+        Assert.Equal(expected, image.Words[0].Width, 1);
+        Assert.Equal(expected, canvas.Size.Width, 1);
+    }
+
+    /// <summary>
     /// What it is positioned against can have no width of its own then. A block in a link in an inline-block is as wide as the
     /// lines, 32px of text and its padding. A table gets its width last, from its cells, and a limit that is a percentage of
     /// that holds nothing. The image was 0px wide in both.
