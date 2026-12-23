@@ -1634,6 +1634,17 @@ internal sealed class CssLayoutEngineTable
     // A table box is always laid out inside its containing box.
     private CssBox TableParent => _tableBox.ParentBox ?? throw new InvalidOperationException("Table box has no parent box.");
 
+    /// <summary>Whether the table is on a line, as an inline-block is, and not a block of its own.</summary>
+    private bool IsOnLine => _tableBox.Display == CssConstants.InlineTable;
+
+    /// <summary>How wide the content of the box is that the table is in, which a percentage of its width is of.</summary>
+    /// <remarks>
+    /// For a table on a line that is the block with the line (CSS 2.1 §10.1). An inline element around the
+    /// table was taken for it, which has no width while its line is laid out: in a span, an inline table
+    /// holding "aaaa bbbb cccc dddd" was 32px wide, on four lines, in a block of any width.
+    /// </remarks>
+    private double ContainerWidth => (IsOnLine ? _tableBox.ContainingBlock : TableParent).AvailableWidth;
+
     /// <summary>
     /// What <paramref name="size"/>, the table's <c>width</c> or <c>max-width</c>, comes to, where it is
     /// a length or a percentage above 0, or a function that comes to one.
@@ -1649,7 +1660,7 @@ internal sealed class CssLayoutEngineTable
         if (!isLength && size?.Contains('(') != true)
             return false;
 
-        width = _tableBox.ParseUsedWidth(size, TableParent.AvailableWidth);
+        width = _tableBox.ParseUsedWidth(size, ContainerWidth);
         return isLength || width > 0;
     }
 
@@ -1668,9 +1679,15 @@ internal sealed class CssLayoutEngineTable
             // narrowed to it. The algorithm took its container's whole width: beside a 100px float
             // in 1024px, a table with an auto width and a long line of text came out 1024px wide
             // and ran 100px past the edge, where browsers make it 924px wide and wrap the text.
-            return _tableBox.WidthBesideFloats is double space
-                ? Math.Min(TableParent.AvailableWidth, space)
-                : TableParent.AvailableWidth;
+            if (_tableBox.WidthBesideFloats is double space)
+                return Math.Min(ContainerWidth, space);
+
+            // CSS 2.1 §10.3.9, §10.3.5: a table on a line has its container's width less its own
+            // margins, as an inline-block has (CssLayoutEngine.FlowInlineBlock). They came on top of
+            // it: with margins of 20px, a long line of text in one ran 40px past the edge of a block.
+            return IsOnLine
+                ? Math.Max(0, ContainerWidth - _tableBox.ActualMarginLeft - _tableBox.ActualMarginRight)
+                : ContainerWidth;
         }
     }
 
