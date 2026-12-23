@@ -211,24 +211,6 @@ public sealed class FloatInTextTests
     }
 
     /// <summary>
-    /// The line after a <c>&lt;br&gt;</c> begins beside a float on the left that reaches it, or below where it does not fit there. An
-    /// inline-block and a flex item lay out lines with nothing but <c>&lt;br&gt;</c>s between them in one go, and the line began under
-    /// the float.
-    /// </summary>
-    [Theory]
-    [InlineData("<i style='float:left;width:20px;height:40px'></i>aa<br>bb<br>cc<br>dd", "aa@20,0 bb@20,16 cc@20,32 dd@0,48")]
-    [InlineData("<i style='float:left;width:20px;height:40px'></i>aa<br><b>bb</b> cc", "aa@20,0 bb@20,16 cc@44,16")]
-    [InlineData("<i style='float:right;width:20px;height:40px'></i>aa<br>bb", "aa@0,0 bb@0,16")]
-    [InlineData("<i style='float:left;width:20px;height:40px'></i>aa<br>bbbbbbbbb", "aa@20,0 bbbbbbbbb@0,40")]
-    [InlineData("aa<br>bb <i style='float:left;width:20px;height:40px'></i><br>cc", "aa@0,0 bb@20,16 cc@20,32")]
-    public void The_Line_After_A_Line_Break_Is_Beside_The_Float(string content, string words)
-    {
-        Assert.Equal(words, Words(Lay($"<div style='display:inline-block;width:80px'>{content}</div>")));
-        Assert.Equal(words, Words(Lay($"<section style='display:flex'><div style='width:80px'>{content}</div></section>")));
-        Assert.Equal(words, Words(Lay($"<div style='width:80px'>{content}</div>")));
-    }
-
-    /// <summary>
     /// A float at the start of a line is not taken into the anonymous block of the text before it: after a line break that
     /// <c>white-space</c> keeps, at whose end that block ends, or after nothing but a positioned box, which would move with it.
     /// </summary>

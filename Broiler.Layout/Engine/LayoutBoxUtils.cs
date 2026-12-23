@@ -119,41 +119,28 @@ internal static class LayoutBoxUtils
         return null;
     }
 
-    public static CssBox? GetPreviousContainingBlockSibling(CssBox b)
-    {
-        var conBlock = b;
-        int index = IndexAfterInFlowSibling(conBlock);
-
-        while (conBlock.ParentBox != null && index < 1 && conBlock.Display != CssConstants.Block && conBlock.Display != CssConstants.Table && conBlock.Display != CssConstants.TableCell && conBlock.Display != CssConstants.ListItem)
-        {
-            conBlock = conBlock.ParentBox;
-            index = IndexAfterInFlowSibling(conBlock);
-        }
-
-        return conBlock.ParentBox is { } parent && index > 0 ? parent.Boxes[index - 1] : null;
-    }
-
     /// <summary>
-    /// One more than the place of the last box in the flow before <paramref name="box"/> among its parent's, or 0
-    /// where there is none.
+    /// The box in the flow that comes before <paramref name="b"/>, or, where that begins its parent, before the
+    /// boxes that it begins, as far out as its block.
     /// </summary>
     /// <remarks>
-    /// A float is out of the flow too (CSS2.1 §9.5): the space after one is the space after the text before it, and
-    /// was dropped, so "a&lt;i style=float:left&gt;&lt;/i&gt; b" read "ab", and "b" in an inline box that starts with
-    /// the float still did.
+    /// Boxes out of the flow, floats among them, are nothing before it (CSS2.1 §9.5, §9.6.1): the space after one is
+    /// the space after the text before it, and was dropped, so "a&lt;i style=float:left&gt;&lt;/i&gt; b" read "ab". It
+    /// still was where the float began an inline box, as in "a&lt;a&gt;&lt;i style=float:left&gt;&lt;/i&gt; b&lt;/a&gt;".
     /// </remarks>
-    private static int IndexAfterInFlowSibling(CssBox box)
+    public static CssBox? GetPreviousContainingBlockSibling(CssBox b)
     {
-        int index = box.SiblingIndex;
+        CssBox box = b;
+        CssBox? before;
 
-        while (index > 0 && box.ParentBox!.Boxes[index - 1] is { } sibling
-            && (sibling.Display == CssConstants.None || sibling.Float != CssConstants.None
-                || sibling.Position is CssConstants.Absolute or CssConstants.Fixed))
+        while ((before = GetPreviousInFlowSibling(box)) == null
+            && box.ParentBox != null
+            && box.Display is not (CssConstants.Block or CssConstants.Table or CssConstants.TableCell or CssConstants.ListItem))
         {
-            index--;
+            box = box.ParentBox;
         }
 
-        return index;
+        return before;
     }
 
     public static bool IsBoxHasWhitespace(CssBox box)

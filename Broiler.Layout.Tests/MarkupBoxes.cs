@@ -1,3 +1,5 @@
+using System.Drawing;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Broiler.CSS;
@@ -11,8 +13,9 @@ namespace Broiler.Layout.Tests;
 /// </summary>
 /// <remarks>
 /// They are what Broiler.HTML makes of it (its LayoutTreeBuilder), as far as these tests need: a <c>div</c> is a block and
-/// any other element an inline box, but for its <c>style</c>, in longhands; a <c>br</c> is a block, too; an <c>img</c> has
-/// the size its <c>src</c> names, as <c>20x10</c>; white space beside a block is dropped; and a run of inline-level boxes
+/// any other element an inline box, but for its <c>style</c>, in longhands; an <c>img</c> is an image if it has a
+/// <c>src</c>, which is not loaded unless it names a size, as <c>40x80</c>; a <c>canvas</c> has the size its <c>width</c> and
+/// <c>height</c> name; a <c>br</c> is a block, too; white space beside a block is dropped; and a run of inline-level boxes
 /// beside a block is in an anonymous block, with the floats and hidden boxes after its first one, though not in an
 /// inline-block. It does not take apart an inline box that holds a block or a <c>br</c>. The markup is XML, but a
 /// <c>&lt;br&gt;</c> and a <c>&lt;wbr&gt;</c> need no end.
@@ -42,7 +45,8 @@ internal static class MarkupBoxes
     /// <summary>The words in <paramref name="box"/>, in document order.</summary>
     internal static IEnumerable<CssRect> WordsIn(CssBox box) => InDocumentOrder(box).SelectMany(b => b.Words);
 
-    private static IEnumerable<CssBox> InDocumentOrder(CssBox box) => box.Boxes.SelectMany(InDocumentOrder).Prepend(box);
+    /// <summary><paramref name="box"/> and the boxes in it, in document order.</summary>
+    internal static IEnumerable<CssBox> InDocumentOrder(CssBox box) => box.Boxes.SelectMany(InDocumentOrder).Prepend(box);
 
     private static void AddNodes(CssBox parent, XElement element, bool splitAtFloats)
     {
@@ -59,11 +63,19 @@ internal static class MarkupBoxes
             }
             else if (node is XElement child)
             {
-                var box = child.Attribute("src") is { } source
-                    ? Image(parent, source.Value)
-                    : CssBoxHelper.CreateBox(parent, BaseUrl, new HtmlTag(child.Name.LocalName, false, null));
-                box.Display = child.Name.LocalName is "div" or "br" ? CssConstants.Block : CssConstants.Inline;
+                var attributes = child.Attributes().Where(a => a.Name != "style").ToDictionary(a => a.Name.LocalName, a => a.Value);
+                var tag = new HtmlTag(child.Name.LocalName, false, attributes.Count > 0 ? attributes : null);
+                var box = attributes.ContainsKey("src") ? new CssBoxImage(parent, tag, BaseUrl) : new CssBox(parent, tag, BaseUrl);
+                box.InheritStyle();
+                box.Display = tag.Name is "div" or "br" ? CssConstants.Block : CssConstants.Inline;
                 box.WordSpacing = parent.WordSpacing;
+
+                if (tag.Name == "canvas")
+                {
+                    float Size(string name) => float.Parse(attributes[name], CultureInfo.InvariantCulture);
+                    (box.Display, box.IntrinsicReplacedSize) = (CssConstants.InlineBlock, new SizeF(Size("width"), Size("height")));
+                }
+
                 LayoutTestPage.Style(box, child.Attribute("style")?.Value ?? "");
 
                 if (box.Float != CssConstants.None && box.Display is CssConstants.Inline or CssConstants.InlineBlock)
@@ -77,13 +89,6 @@ internal static class MarkupBoxes
 
         if (parent.Display != CssConstants.InlineBlock)
             WrapInlineRuns(parent, splitAtFloats);
-    }
-
-    private static CssBox Image(CssBox parent, string source)
-    {
-        var box = new CssBoxImage(parent, new HtmlTag("img", true, new Dictionary<string, string> { ["src"] = source }), BaseUrl);
-        box.InheritStyle();
-        return box;
     }
 
     private static void DropWhiteSpaceBesideBlocks(CssBox parent, bool splitAtFloats)

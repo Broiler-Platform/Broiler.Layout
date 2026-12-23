@@ -62,6 +62,17 @@ public sealed class GridCanvasTests
     public void Its_Height_Is_Its_Own_In_Its_Row(string columns, string style, string expected) =>
         Assert.Equal(expected, Lay(columns, style));
 
+    /// <summary>
+    /// A vertical writing mode of its own does not turn it, though layout reads the width of a box with one as its height.
+    /// </summary>
+    [Theory]
+    [InlineData("width:60px", "0,0,60,40 120,0,200,90")]
+    [InlineData("height:50px", "0,0,75,50 120,0,200,90")]
+    [InlineData("width:100%", "0,0,120,80 120,0,200,90")]
+    [InlineData("max-width:100%;width:60px;height:50px", "0,0,60,50 120,0,200,90")]
+    public void A_Vertical_Writing_Mode_Does_Not_Turn_It(string style, string expected) =>
+        Assert.Equal(expected, Lay("120px 200px", "writing-mode:vertical-lr;" + style));
+
     private static string Lay(string columns, string style)
     {
         var page = new LayoutTestPage("400px");
