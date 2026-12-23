@@ -1365,12 +1365,17 @@ internal static class CssLayoutEngine
         var localCurx = curx;
         var localMaxRight = maxRight;
         var localmaxbottom = maxbottom;
+        bool isGrid = box.Display is "grid" or "inline-grid";
 
         foreach (CssBox b in box.Boxes)
         {
             // CSS2.1 §9.2.4: display:none elements generate no boxes and
             // must not participate in layout — skip them entirely.
             if (b.Display == CssConstants.None)
+                continue;
+
+            // The grid lays it out once it knows its area (CssBox.GridItems.cs).
+            if (isGrid && b.IsLaidOutInItsGridArea)
                 continue;
 
             // CSS2.1 §9.5: Floated elements are out of normal flow and
@@ -2072,9 +2077,9 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
-    /// Whether <paramref name="box"/>, or a flex item it is in, is an item its column flex
+    /// The nearest of <paramref name="box"/> and the flex items it is in that its column flex
     /// container will lay out again at its stretched width, so that this layout of the box is a
-    /// first one the stretch redoes.
+    /// first one the stretch redoes, or null.
     /// </summary>
     /// <remarks>
     /// Inside such an item as well as for the item itself, the column passes wait for the layout
@@ -2084,15 +2089,15 @@ internal static class CssLayoutEngine
     /// and eight times as many for every six more. The stretch sets the item's width while it lays
     /// it out again, so in that layout the item no longer reads as one to stretch.
     /// </remarks>
-    private static bool IsLaidOutAgainByAStretch(CssBox box)
+    private static CssBox? ItemLaidOutAgainByAStretch(CssBox box)
     {
         for (var item = box; item.ParentBox is { } container; item = container)
         {
             if (container.WillStretchColumnItem(item))
-                return true;
+                return item;
         }
 
-        return false;
+        return null;
     }
 
     /// <summary>
@@ -2144,6 +2149,13 @@ internal static class CssLayoutEngine
         // below are skipped for it and the height branch reads the result back.
         double replacedContentHeight = 0;
         double ibContentWidth;
+
+        // The content width that a `width`, `min-width` or `max-width` of the box comes to.
+        double ContentWidthOf(string size) =>
+            Math.Max(0, b.ResolveSpecifiedWidthToBorderBox(b.ParseUsedWidth(size, containerWidth))
+                - b.ActualBorderLeftWidth - b.ActualBorderRightWidth
+                - b.ActualPaddingLeft - b.ActualPaddingRight);
+
         if (isReplaced)
         {
             b.ResolveReplacedContentSize(b.ZoomNaturalSize(intrinsic!.Value.Width, intrinsic.Value.Height),
@@ -2151,14 +2163,7 @@ internal static class CssLayoutEngine
         }
         else if (b.Width != CssConstants.Auto && !string.IsNullOrEmpty(b.Width))
         {
-            ibContentWidth = b.ParseUsedWidth(b.Width, containerWidth);
-            if (b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase))
-            {
-                ibContentWidth -= b.ActualBorderLeftWidth + b.ActualBorderRightWidth
-                    + b.ActualPaddingLeft + b.ActualPaddingRight;
-                if (ibContentWidth < 0)
-                    ibContentWidth = 0;
-            }
+            ibContentWidth = ContentWidthOf(b.Width);
         }
         else
         {
@@ -2194,11 +2199,7 @@ internal static class CssLayoutEngine
         // shrink-to-fit for auto-width inline-blocks).
         if (!isReplaced && b.MinWidth != "0" && !string.IsNullOrEmpty(b.MinWidth))
         {
-            double minW = b.ParseUsedWidth(b.MinWidth, containerWidth);
-            double minContentW = b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase)
-                ? minW - b.ActualBorderLeftWidth - b.ActualBorderRightWidth
-                    - b.ActualPaddingLeft - b.ActualPaddingRight
-                : minW;
+            double minContentW = ContentWidthOf(b.MinWidth);
 
             if (minContentW > ibContentWidth)
                 ibContentWidth = minContentW;
@@ -2210,11 +2211,7 @@ internal static class CssLayoutEngine
         // exceeds max-width (CSS2.1 §10.4).
         if (!isReplaced && b.MaxWidth != "none" && !string.IsNullOrEmpty(b.MaxWidth))
         {
-            double maxW = b.ParseUsedWidth(b.MaxWidth, containerWidth);
-            double maxContentW = b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase)
-                ? maxW - b.ActualBorderLeftWidth - b.ActualBorderRightWidth
-                    - b.ActualPaddingLeft - b.ActualPaddingRight
-                : maxW;
+            double maxContentW = ContentWidthOf(b.MaxWidth);
             if (maxContentW < ibContentWidth)
                 ibContentWidth = maxContentW;
         }
@@ -2297,6 +2294,9 @@ internal static class CssLayoutEngine
         if (!isReplaced)
             PreResolvePercentageHeight(b, containerWidth);
 
+        b.HasUnfinishedContent = false;
+        b.HeightBeforeItsRowsFlexed = null;
+
         // --- Lay out children inside the inline-block ---
         // CSS Flexbox §5.4: a flex container lays its items out, and paints them, in order-modified
         // document order, and a grid container places its items in it. LayoutBlockChildren sorts a
@@ -2348,12 +2348,17 @@ internal static class CssLayoutEngine
             }
             else
             {
-                foreach (var child in b.Boxes)
-                    child.PerformLayout(g);
-
                 double childMaxBottom = b.Location.Y;
+
                 foreach (var child in b.Boxes)
+                {
+                    // The grid lays it out once it knows its area (CssBox.GridItems.cs).
+                    if (child.IsLaidOutInItsGridArea)
+                        continue;
+
+                    child.PerformLayout(g);
                     childMaxBottom = Math.Max(childMaxBottom, child.ActualBottom);
+                }
 
                 b.ActualBottom = childMaxBottom;
             }
@@ -2403,11 +2408,20 @@ internal static class CssLayoutEngine
             // passes, and running them here too would lay out each level of nested column
             // containers twice, a twelve-level nest 6,145 times instead of 26. Every other one
             // runs them here, as nothing else will: one its container aligns `flex-start` or
-            // `center`, one with a width or an `auto` margin of its own, and one in a grid, which
-            // stretches an item without laying it out again. Those had no row gaps, no flexing,
-            // no alignment of their items and no `column-reverse`.
-            if (b.IsColumnFlexContainer() && (b.Display == "inline-flex" || !IsLaidOutAgainByAStretch(b)))
-                b.FinishFlexColumnLayout(g);
+            // `center`, and one with a width or an `auto` margin of its own. Those had no row
+            // gaps, no flexing, no alignment of their items and no `column-reverse`. One in a grid
+            // is laid out in its grid area, through block layout, and does not come this way.
+            //
+            // A column that wraps does not lay an item again that is as wide as its line already,
+            // unless it knows that the item is not finished: aligned `flex-start` on such a line,
+            // a nested column never had them.
+            if (b.IsColumnFlexContainer())
+            {
+                if (b.Display != "inline-flex" && ItemLaidOutAgainByAStretch(b) is { } stretched)
+                    stretched.HasUnfinishedContent = true;
+                else
+                    b.FinishFlexColumnLayout(g);
+            }
         }
         else if (b.Boxes.Count > 0)
         {
@@ -2500,11 +2514,7 @@ internal static class CssLayoutEngine
         }
         else if (TryResolveAtomicInlineSpecifiedHeight(b, containerWidth, out double cssHeight))
         {
-            ibHeight = b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase)
-                ? cssHeight
-                : cssHeight
-                    + b.ActualBorderTopWidth + b.ActualBorderBottomWidth
-                    + b.ActualPaddingTop + b.ActualPaddingBottom;
+            ibHeight = b.ResolveSpecifiedHeightToBorderBox(cssHeight);
         }
         // CSS Sizing 4 §4: an auto block axis takes its used size from the used
         // inline size through the box's preferred aspect ratio. An atomic
@@ -2536,10 +2546,10 @@ internal static class CssLayoutEngine
 
         }
 
-        b.HeightBeforeItsLimits = ibHeight;
+        b.HeightBeforeItsLimits = b.HeightBeforeItsRowsFlexed ?? ibHeight;
 
         // CSS 2.1 §10.7: clamp the block axis to min-height / max-height. ibHeight is a border-box
-        // height, so a content-box bound has the box's own border and padding added to it.
+        // height, so the bounds are taken to the border box as a height is.
         // max-height had no arm here at all until now, which is why a `display: inline-block` box
         // with `height: 1000px; max-height: 60px` stayed 1000px tall while the same declarations on
         // a `display: block` box clamped correctly (WPT issue #1562 problem 30 recorded it as the
@@ -2547,14 +2557,9 @@ internal static class CssLayoutEngine
         var blockBounds = isReplaced ? ReplacedBoxSizing.Bounds.Unconstrained : b.ResolveBlockSizeBounds();
         if (!blockBounds.IsUnconstrained)
         {
-            double borderAndPadding = b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase)
-                ? 0
-                : b.ActualBorderTopWidth + b.ActualBorderBottomWidth
-                  + b.ActualPaddingTop + b.ActualPaddingBottom;
-
             ibHeight = new ReplacedBoxSizing.Bounds(
-                    blockBounds.Min > 0 ? blockBounds.Min + borderAndPadding : 0,
-                    double.IsPositiveInfinity(blockBounds.Max) ? blockBounds.Max : blockBounds.Max + borderAndPadding)
+                    b.ResolveSpecifiedHeightToBorderBox(blockBounds.Min),
+                    b.ResolveSpecifiedHeightToBorderBox(blockBounds.Max))
                 .Clamp(ibHeight);
         }
 
@@ -2565,7 +2570,7 @@ internal static class CssLayoutEngine
         // against it, and was laid out with its content before, may depend on that. A box with
         // `bottom: 0` in a child of an inline-block stood above the inline-block's top.
         if (!b.WaitsForItsColumn)
-            b.LayOutAbsposAgainstResolvedHeight(g);
+            b.FinishOutOfFlowChildren(g);
 
         // --- Rotate a vertical writing-mode inline-block into physical space ---
         // An inline-block that is a vertical writing-mode root lays its content
@@ -2823,13 +2828,7 @@ internal static class CssLayoutEngine
             return;
         }
 
-        double height = b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase)
-            ? cssHeight
-            : cssHeight
-                + b.ActualBorderTopWidth + b.ActualBorderBottomWidth
-                + b.ActualPaddingTop + b.ActualPaddingBottom;
-
-        b.Size = new SizeF(b.Size.Width, (float)height);
+        b.Size = new SizeF(b.Size.Width, (float)b.ResolveSpecifiedHeightToBorderBox(cssHeight));
     }
 
     /// <summary>

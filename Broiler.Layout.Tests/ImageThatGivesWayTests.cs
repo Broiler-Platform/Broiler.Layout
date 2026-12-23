@@ -295,9 +295,28 @@ public sealed class ImageThatGivesWayTests
     }
 
     /// <summary>
-    /// Text under the image wraps in the column. The grid gave its columns up for text that is wider than one of them, and
-    /// the image had to be wider still for it not to.
+    /// A line that does not wrap counts whole in the least width of a column, but an image in it can give way.
     /// </summary>
+    [Theory]
+    [InlineData("1fr 1fr", 600, 300, 300)]
+    [InlineData("1fr 1fr", 80, 48, 48)]
+    [InlineData("auto auto", 100, 100, 100)]
+    [InlineData("auto 50px", 300, 250, 250)]
+    public void In_A_Line_That_Does_Not_Wrap(string columns, int room, double image, double second)
+    {
+        var page = new LayoutTestPage(room + "px");
+        var grid = Styled(page.Block, $"display:grid;grid-template-columns:{columns}");
+        var line = Styled(Styled(grid, ""), "white-space:nowrap");
+        Words(line, "aa aa ");
+        var word = Image(line, 400, 200, "width:min(100%, 300px)").Words[0];
+        var beside = Styled(grid, "height:10px");
+        page.Layout();
+
+        Assert.Equal(image, word.Width, 1);
+        Assert.Equal(second, beside.Location.X, 1);
+    }
+
+    /// <summary>Text under the image wraps in the column, and the row is as tall as both.</summary>
     [Theory]
     [InlineData("50px 1fr", 50, 50, 25 + 32)]
     [InlineData("100px 100px", 100, 100, 50 + 16)]
