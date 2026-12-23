@@ -154,6 +154,13 @@ internal static class CssLayoutEngine
         bool hasImageTagWidth = TryResolveDefiniteImageLength(imageWord.OwnerBox, imageWord.OwnerBox.Width, out double tagWidthPx);
         bool hasImageTagHeight = TryResolveDefiniteImageLength(imageWord.OwnerBox, imageWord.OwnerBox.Height, out double tagHeightPx);
 
+        // The size measured here is the content box's, and a length is the border box's under
+        // `box-sizing: border-box`, as a percentage is (see TryResolveSpecifiedReplacedContentWidth). It was
+        // taken for the content box's: with `width: 100px; height: 50px; padding: 10px`, an image was 120px by
+        // 70px, where browsers make it 100px by 50px.
+        tagWidthPx = imageWord.OwnerBox.ResolveSpecifiedWidthToContentBox(tagWidthPx);
+        tagHeightPx = imageWord.OwnerBox.ResolveSpecifiedHeightToContentBox(tagHeightPx);
+
         // A percentage width is a stated width too — resolved against the containing block rather
         // than read off the declaration, which is the only reason it is not a "tag" width here.
         // The aspect-ratio pass below must not treat it as `auto` and derive it back from the

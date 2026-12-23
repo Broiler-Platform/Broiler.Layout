@@ -123,12 +123,21 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// height a specified <c>height</c> names. A percentage child resolves against this, not against
     /// the border box (CSS2.1 §10.5 — percentages are relative to the containing block's
     /// <em>content</em> height).</summary>
-    private double ResolveSpecifiedHeightToContentBox(double cssHeight)
+    internal double ResolveSpecifiedHeightToContentBox(double cssHeight)
     {
         if (UsesBorderBoxSizing)
             cssHeight -= ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
 
         return Math.Max(0, cssHeight);
+    }
+
+    /// <summary>The same for the width: the content-box width that a specified <c>width</c> names.</summary>
+    internal double ResolveSpecifiedWidthToContentBox(double cssWidth)
+    {
+        if (UsesBorderBoxSizing)
+            cssWidth -= ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth;
+
+        return Math.Max(0, cssWidth);
     }
 
     /// <summary>
@@ -321,12 +330,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return false;
 
         // A function of a percentage that comes to less than nothing is nothing, not auto.
-        specified = Math.Max(0, specified);
-
-        contentWidth = UsesBorderBoxSizing
-            ? Math.Max(0, specified - ActualBorderLeftWidth - ActualBorderRightWidth
-                          - ActualPaddingLeft - ActualPaddingRight)
-            : specified;
+        contentWidth = ResolveSpecifiedWidthToContentBox(specified);
         return true;
     }
 
