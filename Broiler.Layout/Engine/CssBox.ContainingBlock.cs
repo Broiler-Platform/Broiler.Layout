@@ -400,6 +400,24 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 cbPadHeight = bbox.Height;
                 return;
             }
+
+            // One with no rectangle is where the flow opened it, which is the left of its content, at
+            // the top of its line (CssLayoutEngine.FlowBox). Of one that the host broke around a block,
+            // that is the first piece.
+            var opened = cb.SplitFragments is [var first, ..] ? first : cb;
+            cbPadLeft = opened.Location.X - opened.ActualPaddingLeft;
+            cbPadTop = opened.Location.Y + opened.ActualBorderTopWidth;
+            cbPadWidth = cb.ActualPaddingLeft + cb.ActualPaddingRight;
+            cbPadHeight = 0;
+
+            // Its text is still to come on that line where the block is only around something positioned.
+            if (opened.LastHostingLineBox is { } hosting && CssLayoutEngine.IsBrokenAroundNothing(opened, hosting.OwnerBox))
+            {
+                cbPadTop = opened.Location.Y + CssLayoutEngine.HalfLeading(opened) - opened.ActualPaddingTop;
+                cbPadHeight = opened.ActualPaddingTop + opened.ActualFont.Height + opened.ActualPaddingBottom;
+            }
+
+            return;
         }
 
         if (IsInitialContainingBlock(cb))
@@ -537,12 +555,27 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             // Try the inline's own Rectangles (populated when the
             // inline element has direct text words).
-            foreach (var rect in box.Rectangles.Values)
+            foreach (var (line, rect) in box.Rectangles)
             {
-                if (rect.Left < minX) minX = rect.Left;
-                if (rect.Top < minY) minY = rect.Top;
-                if (rect.Right > maxX) maxX = rect.Right;
-                if (rect.Bottom > maxY) maxY = rect.Bottom;
+                // The rectangle has the border in it, at the left of the line the inline starts on and
+                // at the right of the one it ends on, and the padding box does not.
+                double left = rect.Left + (box.FirstHostingLineBox == line ? box.ActualBorderLeftWidth : 0);
+                double right = rect.Right - (box.LastHostingLineBox == line ? box.ActualBorderRightWidth : 0);
+                double top = rect.Top + box.ActualBorderTopWidth;
+                double bottom = rect.Bottom - box.ActualBorderBottomWidth;
+
+                // CSS2.1 §10.6.1: the inline is as tall as its own font whatever it holds, where
+                // its rectangle is fitted around that: around an 8px image, a link was 8px tall.
+                if (CssLayoutEngine.InlinePaddingBoxOn(line, box) is var (fontTop, fontBottom))
+                {
+                    top = Math.Min(top, fontTop);
+                    bottom = Math.Max(bottom, fontBottom);
+                }
+
+                minX = Math.Min(minX, (float)left);
+                minY = Math.Min(minY, (float)top);
+                maxX = Math.Max(maxX, (float)right);
+                maxY = Math.Max(maxY, (float)bottom);
             }
 
             // Also scan child boxes (inline-blocks etc.) for their
