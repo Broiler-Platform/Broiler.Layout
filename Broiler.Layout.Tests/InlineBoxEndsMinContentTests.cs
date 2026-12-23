@@ -62,6 +62,22 @@ public sealed class InlineBoxEndsMinContentTests
         AssertMinContent(width, markup);
 
     /// <summary>
+    /// A negative margin can take a line back before its start, where it has no width. Its text breaks only at a
+    /// word that would go past that: 999px further left, all of it is outside.
+    /// </summary>
+    [Theory]
+    [InlineData("<b style='margin:0 17px 0 -37px'>w </b>", 0)]
+    [InlineData("<b style='margin:0 17px 0 -37px'>w-</b>", 0)]
+    [InlineData("<b style='margin:0 60px 0 -37px'>w </b>", 31)]
+    [InlineData("<b style='margin:0 60px 0 -37px'>w w </b>", 47)]
+    [InlineData("<b style='margin:0 17px 0 -37px'>w www </b>", 41)]
+    [InlineData("<b style='margin-left:-37px'>w w www w</b>", 24)]
+    [InlineData("<b style='margin-left:-999px'>ww www</b>", 0)]
+    [InlineData("<b style='margin-left:-999px'>ww www</b> www wwww", 32)]
+    public void Margins_Can_Take_A_Line_Back_Before_Its_Start(string markup, float width) =>
+        AssertMinContent(width, markup);
+
+    /// <summary>
     /// Where two boxes that wrap end one right after the other, Chromium breaks the line at a space that comes
     /// next, in whatever box: a box that begins with the space is on the next line.
     /// </summary>

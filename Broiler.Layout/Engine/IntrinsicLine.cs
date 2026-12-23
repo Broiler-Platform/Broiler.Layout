@@ -335,35 +335,46 @@ internal struct IntrinsicLine
 
         var last = words[^1];
         bool wraps = Wraps(box);
-        double others = 0;
+        double space = 0, others = 0;
 
         if (wraps)
         {
             int next = 0;
 
-            // With anything before it, the first word is on that line, and the others begin lines of their own.
-            if (_min != 0 && words.Count > 1)
+            // With anything before it, the first word is on that line, and the others begin lines of their own. Margins
+            // can take the line back before its start, and then it breaks only where a word would go past that.
+            if (_min != 0)
             {
-                MinWidth = Math.Max(MinWidth, _min + first.Width);
-                _min = 0;
-                next = 1;
+                do
+                {
+                    _min += space + words[next].Width;
+                    space = SpaceAfter(words[next++]);
+                }
+                while (next < words.Count && _min + space + words[next].Width <= 0);
+
+                if (next < words.Count)
+                {
+                    MinWidth = Math.Max(MinWidth, _min);
+                    _min = 0;
+                }
             }
 
-            for (; next < words.Count - 1; next++)
-                others = Math.Max(others, words[next].Width);
-
-            _min += last.Width;
-
-            if (SoftWrapOpportunities.After(last))
+            if (next < words.Count)
             {
-                _min = Math.Max(_min, others);
-                others = 0;
+                for (; next < words.Count - 1; next++)
+                    others = Math.Max(others, words[next].Width);
+
+                _min = last.Width;
+
+                if (SoftWrapOpportunities.After(last))
+                {
+                    _min = Math.Max(_min, others);
+                    others = 0;
+                }
             }
         }
         else
         {
-            double space = 0;
-
             foreach (var word in words)
             {
                 if (word.IsLineBreak)
@@ -371,7 +382,7 @@ internal struct IntrinsicLine
                 else
                     _min += space + word.Width;
 
-                space = word.HasSpaceAfter ? WordSpacing(box) : 0;
+                space = SpaceAfter(word);
             }
 
             _space = last.HasSpaceAfter ? space : null;
@@ -466,6 +477,8 @@ internal struct IntrinsicLine
     private static bool Wraps(CssBox box) => box.WhiteSpace is not (CssConstants.NoWrap or CssConstants.Pre);
 
     private static bool ParentWraps(CssBox box) => box.ParentBox is not { } parent || Wraps(parent);
+
+    private static double SpaceAfter(CssRect word) => word.HasSpaceAfter ? WordSpacing(word.OwnerBox) : 0;
 
     // Text that was never measured, as that in an <object>, takes no room, and the rest of its line still does.
     private static double WordSpacing(CssBox box) => double.IsNaN(box.ActualWordSpacing) ? 0 : box.ActualWordSpacing;
