@@ -615,16 +615,16 @@ public sealed class CompressibleImageTests
     [InlineData("max-width:max-content", "max-width:100%", "300,200", "150,100")] // Its width goes by the image, and not back again.
     public void In_A_Block_On_A_Line_It_Goes_By_The_Width_That_The_Block_Would_Have(string blocks, string style, string in300, string in150)
     {
-        foreach (string display in new[] { "display:block;", "display:inline;vertical-align:top;" })
+        foreach (var (element, display) in new[] { ("img", "display:block;"), ("img", "display:inline;"), ("canvas", "display:inline-block;") })
         {
             foreach (var (room, expected) in new[] { ("300px", in300), ("150px", in150) })
             {
                 var page = new LayoutTestPage(room);
                 var link = Nested(page.Block, "display:inline-block", "display:inline");
-                var image = Picture(Nested(link, blocks.Split(" > ")), "img", "300x200", display + style);
+                var image = Picture(Nested(link, blocks.Split(" > ")), element, "300x200", $"{display}vertical-align:top;{style}");
                 Lay(page);
 
-                Assert.Equal((display, room, expected), (display, room, SizeOf(image)));
+                Assert.Equal((element, display, room, expected), (element, display, room, SizeOf(image)));
             }
         }
     }

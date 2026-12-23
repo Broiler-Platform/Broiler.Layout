@@ -2233,7 +2233,7 @@ internal static class CssLayoutEngine
         if (isReplaced)
         {
             b.ResolveReplacedContentSize(b.ZoomNaturalSize(intrinsic!.Value.Width, intrinsic.Value.Height),
-                containerWidth, out ibContentWidth, out replacedContentHeight, limitBasis: b.LimitBasisWidth());
+                b.WidthBasis(), out ibContentWidth, out replacedContentHeight, limitBasis: b.LimitBasisWidth());
         }
         else if (b.Width != CssConstants.Auto && !string.IsNullOrEmpty(b.Width))
         {
