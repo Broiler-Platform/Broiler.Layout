@@ -154,6 +154,32 @@ public sealed class FlexColumnFlexibleLengthsTests
     }
 
     /// <summary>
+    /// An item that a negative margin moves over the one before it gives up its share, too. Items 50 and
+    /// 100px tall, the second 10px over the first, are 40px too tall for a 100px column, and the first has
+    /// a 50px minimum, so the second gives all of it, down to 60px. What rounding left of its margin,
+    /// added and taken off again, counted as a limit it had reached, and it stopped at 73px.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void An_Item_With_A_Negative_Margin_Gives_Its_Share()
+    {
+        var (_, items) = Lay("100px", [50, 100], style: (i, item) =>
+        {
+            if (i == 0)
+            {
+                item.MinHeight = "50px";
+                item.IsMinHeightSpecified = true;
+            }
+            else
+            {
+                item.MarginTop = "-10px";
+            }
+        });
+
+        AssertHeights(items, 50, 60);
+        AssertSpan(items, 0, 100);
+    }
+
+    /// <summary>
     /// Growing, an item held at its <c>max-height</c> leaves what it cannot take to the others.
     /// Three 10px items have <c>flex-grow: 1</c>. In a 200px column, the middle one stops at a
     /// 30px maximum, and the other two share the 150px left over equally, to 85px each. In a
