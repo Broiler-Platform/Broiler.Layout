@@ -472,6 +472,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         ActualBottom = contentTop + contentExtent + ActualPaddingBottom + ActualBorderBottomWidth;
         ActualRight = Location.X + Size.Width;
 
+        LayOutWhatWaitsInItems(g);
         LayoutOutOfFlowFlexChildren(g, contentLeft, contentTop);
 
         // The lines are stretched to those already. As an item of a column the container flexes from what
@@ -1178,6 +1179,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             ApplyFlexColumnMainAxisSizing(g, stretchChangedHeights);
             AlignFlexColumnItems();
         }
+
+        LayOutWhatWaitsInItems(g);
     }
 
     /// <summary>
@@ -1262,7 +1265,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         double rowGap = ResolveFlexColumnRowGap(definiteMain);
         bool flexes = definiteMain is not null || FlexesIntoItsLimits() || FlexesFromABasis()
-            || items.Exists(child => child.NeedsLayoutAtItsHeight);
+            || items.Exists(child => child.StillNeedsLayoutAtItsHeight(g, container: this));
         double mainSize = 0, contentSize = 0;
 
         foreach (var child in items)
@@ -1572,9 +1575,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // where an item held at its automatic minimum ends. It is still laid out without a height
             // then, and so is what is in it: a column with `height: 100px; max-height: 10px`, measured
             // at 10px, held a 100px item it had not flexed.
+            //
+            // Whether what is in the item needs that comes last, as what waits in it is laid out for the answer.
             if (MissesFlexedHeight(items[i], targets[i])
-                || items[i].NeedsLayoutAtItsHeight
-                || !HasContentLaidOutInItsHeight(items[i], targets[i], percentageBase, measured: contentHeights[i] is not null))
+                || !HasContentLaidOutInItsHeight(items[i], targets[i], percentageBase, measured: contentHeights[i] is not null)
+                || items[i].StillNeedsLayoutAtItsHeight(g, container: this))
             {
                 laidOutAgain.Add(i);
             }
@@ -2087,6 +2092,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
               - child.ActualPaddingLeft - child.ActualPaddingRight
               - child.ActualBorderLeftWidth - child.ActualBorderRightWidth;
 
+        bool waitedForItsColumn = child.WaitsForItsColumn;
+        double heightBefore = child.Size.Height;
+
         child.Width = FormatCssPx(child.StatedWidth(Math.Max(0, cssWidth)));
         child.Height = CssConstants.Auto;
         child._isMeasuredForItsColumn = !IsIntrinsicSizingHeightKeyword(savedHeight);
@@ -2095,6 +2103,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         child.Width = savedWidth;
         child.Height = savedHeight;
         child.KeepContentHeight(borderBoxWidth);
+
+        // An item whose content an earlier layout has measured (TryGetContentHeight) is laid out at its flexed
+        // height alone. One that was left out of that layout is measured only now, which lays it out without a
+        // height, so that a percentage of it comes to nothing. It is laid out at its flexed height as well, then,
+        // even if that is the one measured, unless it was laid out at that before.
+        if ((waitedForItsColumn || Math.Abs(child.Size.Height - heightBefore) > 0.1)
+            && child.ParentBox!.LeftItsItemsOutBefore())
+        {
+            child.NeedsLayoutAtItsHeight = true;
+        }
 
         return child.LaidOutContentHeight();
     }
@@ -3213,7 +3231,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// Whether this column, which has no height, leaves laying its items out at their flexed heights to a
     /// later layout: to its row, which gives it a height, or to the one that an item it is, or is in, gets
     /// from its own container (<see cref="LeavesHeightsToALaterLayout"/>). The column is no taller or
-    /// shorter for it.
+    /// shorter for it. One with a height does not lay them out at all before that
+    /// (<see cref="LeavesItsContentToALaterLayout"/>).
     /// </summary>
     private bool LeavesItemsToALaterLayout()
     {
@@ -3239,7 +3258,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// (<see cref="WaitsForItsColumn"/>), or a flex container, the item itself or one in it, left items of its
     /// own at the height of their content, for that layout: a row the flex containers it stretches
     /// (<see cref="LeavesHeightsToALaterLayout"/>), and a column those it flexes
-    /// (<see cref="LeavesItemsToALaterLayout"/>).
+    /// (<see cref="LeavesItemsToALaterLayout"/>). What waits in the item can come to that, too:
+    /// see <see cref="StillNeedsLayoutAtItsHeight"/>.
     /// </summary>
     internal bool NeedsLayoutAtItsHeight { get; private set; }
 
@@ -3384,19 +3404,38 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </remarks>
     private bool LeavesHeightsToALaterLayout()
     {
+        if (FindItemLaidOutAgain() is not { } item)
+            return false;
+
+        item.NeedsLayoutAtItsHeight = true;
+        return true;
+    }
+
+    /// <summary>
+    /// The nearest flex item, of this box and those it is in, that its container lays out again after the layout
+    /// it is in (see <see cref="LeavesHeightsToALaterLayout"/>), or null.
+    /// </summary>
+    /// <remarks>
+    /// What has waited in a column for such an item (<see cref="LeavesItsContentToALaterLayout"/>) is laid out as
+    /// in the layout of the item that it was left out of.
+    /// </remarks>
+    private CssBox? FindItemLaidOutAgain()
+    {
         for (var item = this; item.LaidOutIn is { } container; item = container)
         {
+            if (item._hasWaitedFor is { } waitedFor)
+                return waitedFor;
+
             if (!item.IsFlowedWithItsContainer
                 && (item._isMeasuredForItsColumn
                     || container.WillStretchColumnItem(item) || container.WillLayOutColumnItemAgain(item)
                     || container.WillStretchRowItem(item)))
             {
-                item.NeedsLayoutAtItsHeight = true;
-                return true;
+                return item;
             }
         }
 
-        return false;
+        return null;
     }
 
     /// <summary>
@@ -3423,7 +3462,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         for (var item = this; item.LaidOutIn is { } container; item = container)
         {
-            if (!item.IsFlowedWithItsContainer && container.WillStretchColumnItem(item))
+            // The item that this has waited for has been stretched by now.
+            if (item._hasWaitedFor is { } waitedFor)
+                container = waitedFor.ParentBox!;
+            else if (!item.IsFlowedWithItsContainer && container.WillStretchColumnItem(item))
                 return true;
         }
 
@@ -3488,7 +3530,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // they are the ones they have.
             if (settles && child.IsColumnFlexContainer() && StretchesFlexContainer(child)
                 && (changes || !child.ResolveBlockSizeBounds().IsUnconstrained
-                    || child.NeedsLayoutAtItsHeight
+                    || child.StillNeedsLayoutAtItsHeight(g, container: this)
                     || child.Boxes.Exists(columnItem => columnItem.NeedsLayoutAtItsHeight)))
             {
                 child.FinishStretchedFlexColumnLayout(g, target);
@@ -3497,7 +3539,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // A row aligns and stretches its items in the height as it lays them out, and is laid out
             // again for that.
             else if (settles && child.IsRowFlexContainer() && StretchesFlexContainer(child)
-                && (changes || child.NeedsLayoutAtItsHeight))
+                && (changes || child.StillNeedsLayoutAtItsHeight(g, container: this)))
             {
                 LayoutFlexItemAtTargetSize(
                     g, child, item.TargetOuterWidth, target + child.ActualMarginTop + child.ActualMarginBottom);

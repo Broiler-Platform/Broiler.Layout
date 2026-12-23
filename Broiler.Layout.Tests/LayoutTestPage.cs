@@ -171,13 +171,15 @@ internal sealed class LayoutTestPage
 
     /// <summary>
     /// Fails if a box on the page still waits for a layout at the height its flex container has settled on
-    /// (<see cref="CssBox.NeedsLayoutAtItsHeight"/>). After a layout of the page none does.
+    /// (<see cref="CssBox.NeedsLayoutAtItsHeight"/>), or what is in a column for any at all
+    /// (<see cref="CssBox.HasWaitingContent"/>). After a layout of the page none does.
     /// </summary>
     internal void AssertNothingWaits(string where = "") => AssertNothingWaits(Root, where);
 
     private static void AssertNothingWaits(CssBox box, string where)
     {
         Assert.False(box.NeedsLayoutAtItsHeight, "a box waits for a layout at its height" + where);
+        Assert.False(box.HasWaitingContent, "what is in a column waits to be laid out" + where);
 
         foreach (var child in box.Boxes)
             AssertNothingWaits(child, where);

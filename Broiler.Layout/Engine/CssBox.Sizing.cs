@@ -230,6 +230,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     internal ReplacedBoxSizing.Bounds ResolveBlockSizeBounds()
     {
+        // The height that what has waited in this column is laid out in is within them already.
+        if (_hasWaitedFor is not null)
+            return ReplacedBoxSizing.Bounds.Unconstrained;
+
         double? percentBasis = null;
 
         double min = 0;

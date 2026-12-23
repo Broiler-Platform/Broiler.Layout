@@ -765,8 +765,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </remarks>
     internal void LayOutAbsposAgainstResolvedHeight(ILayoutEnvironment g)
     {
-        // The initial containing block's height is the viewport's, known from the start.
-        if (ParentBox is null)
+        // The initial containing block's height is the viewport's, known from the start. And what waits in a
+        // column is laid out later, in its height.
+        if (ParentBox is null || HasWaitingContent)
             return;
 
         bool containsAbspos = Position is CssConstants.Relative or CssConstants.Absolute or CssConstants.Fixed
@@ -812,7 +813,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 continue;
             }
 
-            if (child.Position is CssConstants.Relative or CssConstants.Fixed)
+            if (child.Position is CssConstants.Relative or CssConstants.Fixed || child.HasWaitingContent)
                 continue;
 
             CollectAbsposPlacedAgainstAnotherHeight(child, ref stale);
