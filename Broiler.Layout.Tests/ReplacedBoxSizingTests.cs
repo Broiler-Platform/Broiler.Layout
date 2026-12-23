@@ -15,6 +15,8 @@ namespace Broiler.Layout.Tests;
 /// </remarks>
 public sealed class ReplacedBoxSizingTests
 {
+    private const double None = double.PositiveInfinity;
+
     private static (double Width, double Height) Constrain(
         double width, double height, double ratio,
         double minWidth = 0, double maxWidth = double.PositiveInfinity,
@@ -103,6 +105,34 @@ public sealed class ReplacedBoxSizingTests
         Assert.Equal((100d, 80d), Constrain(400, 20, ratio: 20, maxWidth: 100, minHeight: 80));
     }
 
+    // §10.4 raises a maximum to its minimum before it reads the table, so the minimum wins there as well, and the other
+    // axis follows it through the ratio. The maximum won: the first of these was 60×30. Every size is what Chromium 159
+    // makes a 100×50 canvas or image with these limits.
+    [Theory]
+    [InlineData(120, 60, 0, None, 120, 60)]
+    [InlineData(80, 60, 0, None, 80, 40)]
+    [InlineData(0, None, 120, 30, 240, 120)]
+    [InlineData(0, None, 40, 30, 80, 40)]
+    [InlineData(100, 60, 0, None, 100, 50)] // raised to the size it has, the maximum holds nothing
+    [InlineData(120, 0, 0, None, 120, 60)]
+    // The other axis has a limit too, and that one still holds.
+    [InlineData(120, 60, 100, None, 120, 100)]
+    [InlineData(80, 60, 0, 30, 80, 30)]
+    [InlineData(0, 70, 120, 30, 70, 120)]
+    [InlineData(300, None, 120, 30, 300, 120)]
+    // Both axes conflict.
+    [InlineData(120, 60, 120, 30, 120, 120)]
+    [InlineData(80, 60, 45, 20, 80, 45)]
+    [InlineData(300, 60, 60, 30, 300, 60)]
+    // Right before: the size is below both limits, or the maximum of the other axis bites harder.
+    [InlineData(300, 200, 0, None, 300, 150)]
+    [InlineData(120, 60, 0, 20, 120, 20)]
+    public void With_A_Ratio_A_Minimum_Beats_A_Smaller_Maximum_Too(
+        double minWidth, double maxWidth, double minHeight, double maxHeight, double width, double height)
+    {
+        Assert.Equal((width, height), Constrain(100, 50, ratio: 2, minWidth, maxWidth, minHeight, maxHeight));
+    }
+
     // With no intrinsic ratio the axes are independent — which is also the whole of the correct
     // behaviour for a non-replaced inline-block.
     [Fact(Timeout = 600000)]
@@ -136,6 +166,7 @@ public sealed class ReplacedBoxSizingTests
     public void Clamping_A_Stated_Width_Re_Derives_The_Auto_Height()
     {
         Assert.Equal((100d, 50d), Constrain(1000, 500, ratio: 2, maxWidth: 100, widthIsAuto: false));
+        Assert.Equal((120d, 60d), Constrain(90, 45, ratio: 2, minWidth: 120, maxWidth: 60, widthIsAuto: false));
     }
 
     // A stated size of nothing is raised like any other, and the auto one follows it. That was left at nothing.

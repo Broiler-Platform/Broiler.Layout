@@ -554,7 +554,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             // CSS2.1 §10.3.7: Shrink-to-fit gives the content
             // width; add own borders and padding for the border-box
-            // width that Size.Width represents, which is also what the limits hold.
+            // width that Size.Width represents.
             Size = new SizeF((float)HoldToWidthLimits(stfWidth + ownPadBorder, basisWidth), Size.Height);
         }
         else if (!replacedSizeSettled
@@ -801,28 +801,29 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// border.
     /// </summary>
     /// <remarks>
-    /// The limits are the border box's under <c>box-sizing: border-box</c>. A box as wide as its content had its
-    /// content held to them, and its padding and border added: a float, a positioned box or one with
-    /// <c>width: fit-content</c> was 220px wide with <c>min-width: 200px; padding: 0 10px</c>, where browsers make it
-    /// 200px wide.
+    /// They are limits of the box that <c>box-sizing</c> names. A box as wide as its content had its content
+    /// box held to them, whichever it was: under <c>border-box</c>, a float with <c>min-width: 200px</c> and
+    /// 10px of padding at its sides was 220px wide, where browsers make it 200px wide. And it was held to them
+    /// in vertical text, too, where they are not limits of the length of its lines: <c>min-width: 200px</c>
+    /// made it 200px tall.
     /// </remarks>
     private double HoldToWidthLimits(double borderBoxWidth, double containingWidth)
     {
-        double edges = ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth;
-
         // Vertical text is laid out on its side, and its height is the width here.
         bool turned = HasVerticalLines();
-
-        // Where the box around this one is not vertical, a percentage of that height refers to the height there, and
-        // not to the containing width.
-        if (turned && !IsVerticalWritingMode(ParentBox?.WritingMode))
-        {
-            var heights = ResolveBlockSizeBounds();
-            borderBoxWidth = Math.Min(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(heights.Max));
-            return Math.Max(edges, Math.Max(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(heights.Min)));
-        }
-
         string max = turned ? MaxHeight : MaxWidth, min = turned ? MinHeight : MinWidth;
+
+        if (turned)
+        {
+            // A percentage is one of the containing block's height then, which is its width here only if it is laid
+            // out on its side as well. Where that height is auto, the percentage holds nothing (§10.7). Nor does a
+            // keyword, as max-content, which is no length.
+            bool hasBasis = ContainingBlock.HasVerticalLines() || TryGetPercentageBlockSizeBasis(out containingWidth);
+            bool Holds(string limit) => !IsIntrinsicSizingHeightKeyword(limit) && (hasBasis || !limit.Contains('%'));
+
+            max = Holds(max) ? max : "none";
+            min = Holds(min) ? min : "0";
+        }
 
         if (max != "none" && !string.IsNullOrEmpty(max))
             borderBoxWidth = Math.Min(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(turned
@@ -834,7 +835,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 ? ParseLengthWithLineHeight(min, containingWidth, percentAgainstContainingBlock: true)
                 : ResolveMinWidthLength(containingWidth)));
 
-        return Math.Max(borderBoxWidth, edges);
+        return Math.Max(borderBoxWidth, ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth);
     }
 
     /// <summary>
@@ -1026,16 +1027,17 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// Whether this float, its border box at <paramref name="top"/>, is beside
-    /// <paramref name="floatBox"/>: whether their margin boxes share a height. One that negative
-    /// margins leave no height is still beside the floats at its top, and one they leave no width
-    /// takes no room from the floats after it.
+    /// <paramref name="floatBox"/>: whether their margin boxes share a height, and this one does not
+    /// only touch the bottom of the other (<see cref="LineFloatBands.LeastOverlap"/>). One that
+    /// negative margins leave no height is still beside the floats at its top, and one they leave no
+    /// width takes no room from the floats after it.
     /// </summary>
     private bool MeetsFloat(CssBox floatBox, double top, double floatHeight)
     {
         double outerTop = top - ActualMarginTop;
         double otherTop = floatBox.Location.Y - floatBox.ActualMarginTop;
 
-        return outerTop < floatBox.ActualBottom + floatBox.ActualMarginBottom
+        return outerTop < floatBox.ActualBottom + floatBox.ActualMarginBottom - LineFloatBands.LeastOverlap
             && (outerTop >= otherTop || top + floatHeight + ActualMarginBottom > otherTop)
             && floatBox.ActualMarginLeft + floatBox.Size.Width + floatBox.ActualMarginRight > 0;
     }
@@ -2182,15 +2184,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (CanTransferAspectRatioToBlockHeight
             && TryResolveAspectRatioBlockHeight(out double aspectRatioBorderBoxHeight))
         {
-            double contentBottom = ActualBottom;
-            ActualBottom = Location.Y + aspectRatioBorderBoxHeight;
-
             // CSS Sizing 4 §5.1: the automatic minimum size of a box with a preferred aspect ratio
             // is its content-based minimum, so a ratio that would make the box shorter than its own
             // content does not — the ratio gives way. `min-height` says otherwise the moment it is
             // given a value, and a scroll container's content does not push its box out at all.
-            if (AutomaticMinimumSizeApplies && contentBottom > ActualBottom)
-                ActualBottom = contentBottom;
+            double contentHeight = ActualBottom - Location.Y;
+            double height = Math.Max(aspectRatioBorderBoxHeight, LeastHeightBesideItsRatio(contentHeight));
+
+            ActualBottom = Location.Y + height;
+
+            // What is in a block has found the height already (PreResolveDefiniteHeightForDescendants).
+            if (IsFlexContainer() || Display is "grid" or "inline-grid")
+                NoteHeightOfItsRatio(height, contentHeight);
         }
 
         // Quirks-mode "the body element fills the html element" / "the html
