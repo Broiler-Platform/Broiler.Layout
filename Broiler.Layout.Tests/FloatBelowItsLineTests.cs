@@ -122,6 +122,55 @@ public sealed class FloatBelowItsLineTests
     }
 
     /// <summary>
+    /// Floats right after the last word are below its line, one beside the other, in a box of 200px by 120px with lines of 20px.
+    /// They were at the bottom of the box, 120px down. Those with something below their line after them, as text, a line break
+    /// or a block, were in their place already, and so was one that fits beside the line.
+    /// </summary>
+    [Theory]
+    [InlineData("aaaa bbbb cccc dddd eeee{F}", "170,20", "0,2 aaaa bbbb cccc dddd eeee")]
+    [InlineData("aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj{F}", "170,40", "0,2 aaaa bbbb cccc dddd eeee | 0,22 ffff gggg hhhh iiii jjjj")]
+    [InlineData("aaaa bbbb cccc dddd eeee{F}{F}", "170,20 140,20", "0,2 aaaa bbbb cccc dddd eeee")]
+    [InlineData("aaaa bbbb cccc dddd eeee{F} ff", "170,20", "0,2 aaaa bbbb cccc dddd eeee | 0,22 ff")]
+    [InlineData("aaaa bbbb cccc dddd eeee{F}<br>ff", "170,20", "0,2 aaaa bbbb cccc dddd eeee | 0,22 ff")]
+    [InlineData("aaaa bbbb cccc dddd eeee{F}<div>ff</div>", "170,20", "0,2 aaaa bbbb cccc dddd eeee | 0,22 ff")]
+    [InlineData("aaaa bbbb cccc{F}", "170,0", "0,2 aaaa bbbb cccc")]
+    public void Floats_After_The_Last_Word_Are_Below_Its_Line(string content, string floats, string lines)
+    {
+        foreach (string box in new[]
+        {
+            "<div style='{0}'>{1}</div>",
+            "<div style='{0};display:inline-block'>{1}</div>",
+            "<section style='display:flex'><div style='{0}'>{1}</div></section>",
+            "<section style='display:table'><p style='display:table-row'><div style='{0};display:table-cell'>{1}</div></p></section>",
+        })
+        {
+            var block = Lay(string.Format(box, "width:200px;height:120px;line-height:20px", content.Replace("{F}", Float("right", 30, 20))));
+
+            Assert.Equal(floats, Floats(block));
+            Assert.Equal(lines, Lines(block));
+        }
+    }
+
+    /// <summary>
+    /// The next block begins where the height of the box ends, and its line has the whole width. A block that goes below the
+    /// floats was 140px down, below the one at the bottom of the box, and the last word of any other wrapped beside that float.
+    /// </summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("clear:both")]
+    [InlineData("overflow:hidden")]
+    public void The_Next_Block_Begins_Where_The_Height_Ends(string style)
+    {
+        const string Line = "aaaa bbbb cccc dddd eeee";
+        var block = Lay($"<div style='width:200px;height:120px;line-height:20px'>{Line}{Float("right", 30, 20)}</div>"
+            + $"<div style='width:200px;line-height:20px;{style}'>{Line}</div>");
+        var next = block.ParentBox!.Boxes[^1];
+
+        Assert.Equal("0,120", Place(block, next.Location.X, next.Location.Y));
+        Assert.Equal($"0,2 {Line}", Lines(next));
+    }
+
+    /// <summary>
     /// The line ends below the lowest box on it, wherever vertical alignment puts that, and whether it comes before the float
     /// or after it. Below a 30px box aligned <c>bottom</c>, the float was 44px down, and below text lowered by 10px it was
     /// 16px down, over the text.

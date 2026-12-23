@@ -388,8 +388,8 @@ public sealed class FlexStretchedColumnTests
 
     /// <summary>
     /// A growing item in which no row left anything to the layout at its flexed height, and that has that
-    /// height already, is not laid out for it: 58 boxes for 12 levels of columns with a height, as before.
-    /// Laid out regardless, 30,716.
+    /// height already, is not laid out for it: 33 boxes for 12 levels of columns with a height, and 58 before what
+    /// is in those waited for it. Laid out regardless, it was 30,716.
     /// </summary>
     [Fact]
     public void An_Item_That_Has_Its_Flexed_Height_Is_Not_Laid_Out_For_It()
@@ -403,7 +403,7 @@ public sealed class FlexStretchedColumnTests
 
         long laidOut = BoxesLaidOut(page);
 
-        Assert.True(laidOut <= 60, $"{laidOut} boxes laid out for 12 nested columns with a height");
+        Assert.True(laidOut <= 40, $"{laidOut} boxes laid out for 12 nested columns with a height");
     }
 
     /// <summary>
@@ -435,7 +435,7 @@ public sealed class FlexStretchedColumnTests
 
     /// <summary>
     /// One that is too tall for its column is laid out for the height of its content first, which it does not
-    /// shrink below, and that is not done again at each level: 91 boxes for 8 levels, and 4,737 before.
+    /// shrink below, and that is not done again at each level: 35 boxes for 8 levels, and 4,737 before.
     /// </summary>
     [Fact]
     public void Nested_Items_That_Are_Too_Tall_Do_Not_Double_The_Work_Per_Level()
@@ -445,7 +445,7 @@ public sealed class FlexStretchedColumnTests
 
         long laidOut = BoxesLaidOut(page);
 
-        Assert.True(laidOut <= 100, $"{laidOut} boxes laid out for 8 nested columns");
+        Assert.True(laidOut <= 40, $"{laidOut} boxes laid out for 8 nested columns");
     }
 
     /// <summary>
