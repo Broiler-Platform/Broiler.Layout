@@ -461,7 +461,7 @@ internal static class SoftWrapOpportunities
     }
 
     /// <summary>
-    /// The border and padding of <paramref name="box"/> and of each inline box around it that
+    /// The margin, border and padding of <paramref name="box"/> and of each inline box around it that
     /// <see cref="RunAfterLastWord"/> walks out of: on their right sides, and on their left sides
     /// where a run from the box's last word does not start next to them: on all of them with
     /// <paramref name="left"/>, and otherwise on those around a box with content before it.
@@ -481,10 +481,10 @@ internal static class SoftWrapOpportunities
 
         for (var node = box; SharesLines(node) && node.ParentBox is { } parent; node = parent)
         {
-            edges += node.ActualBorderRightWidth + node.ActualPaddingRight;
+            edges += node.ActualMarginRight + node.ActualBorderRightWidth + node.ActualPaddingRight;
 
             if (left)
-                edges += node.ActualBorderLeftWidth + node.ActualPaddingLeft;
+                edges += node.ActualMarginLeft + node.ActualBorderLeftWidth + node.ActualPaddingLeft;
 
             if (MakesOpportunity(node))
                 break;
