@@ -27,18 +27,18 @@ internal partial class CssBox
     internal bool IsTable => Display is CssConstants.Table or CssConstants.InlineTable;
 
     /// <summary>
-    /// Whether this table declares a <c>height</c> other than <c>auto</c>. Percentages of the heights of its cells refer to
-    /// those then, once its rows have theirs. So browsers have it for a percentage of nothing and for <c>fit-content</c>,
-    /// too, but not for a <c>min-height</c>, or for the height that a column flexes the table to.
+    /// Whether this table has a height that is known: a length, or a percentage of one that is. Percentages of the heights
+    /// of its cells refer to those then, once its rows have theirs. They do not for a <c>min-height</c>, as in browsers.
     /// </summary>
     /// <remarks>
-    /// A percentage of its area in a grid counts once the grid has that. It lays the table out before, and not always
-    /// again after, which would leave a box that only takes the room in its row (<see cref="OnlyTakesTheRoomInItsRow"/>)
-    /// without any.
+    /// A column measures the table without its height, and lays it out at the one that it has flexed it to. What counts in
+    /// browsers is whether the table has a <c>height</c> of its own, and not what that comes to.
     /// </remarks>
-    internal bool DeclaresTableHeight =>
-        DeclaredHeight is not ("" or CssConstants.Auto)
-        && !(IsPercentage(DeclaredHeight) && ParentBox is { Display: "grid" or "inline-grid" } && !TryGetHeightLimitBasis(out _));
+    internal bool HasKnownTableHeight =>
+        HasFlexedHeight || _isMeasuredForItsColumn
+            ? !IsAutoSize(OwnHeight)
+            : !HasAutoHeight && !IsIntrinsicSizingHeightKeyword(Height)
+                && (!Height.Contains('%') || TryGetHeightLimitBasis(out _));
 
     /// <summary>
     /// How tall this table is at the least, from border edge to border edge, as its last layout found: as its rows are by
@@ -334,7 +334,8 @@ internal partial class CssBox
 
     /// <summary>
     /// Whether a cell around the table that this one is in is laid out for its row now, and is sure to be laid out again at
-    /// the row's height, and all in it once more: one with a height of its own.
+    /// the row's height, and all in it once more: one with a height of its own. The same goes for a column that only
+    /// measures the table, or a box around it.
     /// </summary>
     /// <remarks>
     /// This cell needs no second layout in the first of the other then. With one in both, a nest of tables with
@@ -344,7 +345,7 @@ internal partial class CssBox
     {
         for (CssBox? box = ParentBox; box != null; box = box.ParentBox)
         {
-            if (box._awaitsItsRow && box.TryGetOwnHeight(out _))
+            if (box._awaitsItsRow && box.TryGetOwnHeight(out _) || box._isMeasuredForItsColumn)
                 return true;
         }
 

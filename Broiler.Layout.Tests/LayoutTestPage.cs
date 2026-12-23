@@ -140,24 +140,6 @@ internal sealed class LayoutTestPage
             return content.Length == 0 ? height : $"{height}({content})";
         }));
 
-    /// <summary>
-    /// Where each box in <paramref name="box"/> is on the page and how large, as <c>0,0 30x40</c>, with the same of
-    /// what is in it in brackets after it. An inline box and the row of a table have no place of their own, and what is
-    /// in them stands for them.
-    /// </summary>
-    internal static string Places(CssBox box) =>
-        string.Join(" ", box.Boxes.Where(child => child.HtmlTag is not null).Select(child =>
-        {
-            string content = Places(child);
-
-            if (child.Display is CssConstants.Inline or CssConstants.TableRow)
-                return content;
-
-            string place = $"{Rounded(child.Location.X)},{Rounded(child.Location.Y)} "
-                + $"{Rounded(child.Size.Width)}x{Rounded(child.ActualBottom - child.Location.Y)}";
-            return content.Length == 0 ? place : $"{place}({content})";
-        }));
-
     /// <summary><paramref name="value"/> to a tenth of a pixel, and never as <c>-0</c>.</summary>
     internal static string Rounded(double value) =>
         (Math.Round(value, 1, MidpointRounding.AwayFromZero) + 0.0).ToString(CultureInfo.InvariantCulture);
@@ -201,7 +183,25 @@ internal sealed class LayoutTestPage
     }
 
     /// <summary>
-    /// Puts <paramref name="content"/> in an 800px wide block, and asserts its <see cref="Places"/> after one layout
+    /// Where each box in <paramref name="box"/> is on the page and how large, as <c>0,0 30x40</c>, with the same of
+    /// what is in it in brackets after it. An inline box and the row of a table have no place of their own, and what is
+    /// in them stands for them.
+    /// </summary>
+    internal static string PlacesOnThePage(CssBox box) =>
+        string.Join(" ", box.Boxes.Where(child => child.HtmlTag is not null).Select(child =>
+        {
+            string content = PlacesOnThePage(child);
+
+            if (child.Display is CssConstants.Inline or CssConstants.TableRow)
+                return content;
+
+            string place = $"{Rounded(child.Location.X)},{Rounded(child.Location.Y)} "
+                + $"{Rounded(child.Size.Width)}x{Rounded(child.ActualBottom - child.Location.Y)}";
+            return content.Length == 0 ? place : $"{place}({content})";
+        }));
+
+    /// <summary>
+    /// Puts <paramref name="content"/> in an 800px wide block, and asserts its <see cref="PlacesOnThePage"/> after one layout
     /// and after another.
     /// </summary>
     internal static void AssertPlaces(string expected, params Action<CssBox>[] content)
@@ -212,9 +212,9 @@ internal sealed class LayoutTestPage
             add(page.Block);
 
         page.Layout();
-        Assert.Equal(expected, Places(page.Block));
+        Assert.Equal(expected, PlacesOnThePage(page.Block));
         page.Layout();
-        Assert.Equal("again: " + expected, "again: " + Places(page.Block));
+        Assert.Equal("again: " + expected, "again: " + PlacesOnThePage(page.Block));
     }
 
     /// <summary>Lays the page out, and fails if layout reports an error, which it goes on after.</summary>
