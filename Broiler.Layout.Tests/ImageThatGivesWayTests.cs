@@ -307,7 +307,7 @@ public sealed class ImageThatGivesWayTests
         var page = new LayoutTestPage(room + "px");
         var grid = Styled(page.Block, $"display:grid;grid-template-columns:{columns}");
         var line = Styled(Styled(grid, ""), "white-space:nowrap");
-        Words(line, "aa aa ");
+        Words(line, "aa aa ").WhiteSpace = line.WhiteSpace; // It inherits that in a page.
         var word = Image(line, 400, 200, "width:min(100%, 300px)").Words[0];
         var beside = Styled(grid, "height:10px");
         page.Layout();

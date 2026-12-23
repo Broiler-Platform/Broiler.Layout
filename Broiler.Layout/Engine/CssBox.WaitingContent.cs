@@ -219,14 +219,14 @@ internal partial class CssBox
     private void LayOutWaitingContent(ILayoutEnvironment g, WaitingContent waiting, CssBox item)
     {
         var size = Size;
-        string savedHeight = SpecifiedHeight;
+        var stated = StatedSizes;
 
         _waitingContent = null;
         _hasWaitedFor = item;
         _leftOut = waiting.LeftOutBefore;
 
         // Its own can be a percentage of a height that an item around it had in that layout alone.
-        Height = FormatCssPx(StatedHeight(UsesBorderBoxSizing ? ToBorderBoxHeight(waiting.Height) : waiting.Height));
+        StateBorderBoxHeight(ToBorderBoxHeight(waiting.Height));
 
         try
         {
@@ -245,7 +245,7 @@ internal partial class CssBox
         finally
         {
             Size = size;
-            Height = savedHeight;
+            StatedSizes = stated;
             _hasWaitedFor = null;
         }
     }

@@ -174,6 +174,7 @@ internal static partial class CssUtils
             "grid-auto-rows" => cssBox.GridAutoRows,
             "grid-auto-columns" => cssBox.GridAutoColumns,
             "contain" => cssBox.Contain,
+            "container-type" => cssBox.ContainerType,
             "contain-intrinsic-size" => JoinContainIntrinsicSize(cssBox),
             "contain-intrinsic-width" => cssBox.ContainIntrinsicWidth,
             "contain-intrinsic-height" => cssBox.ContainIntrinsicHeight,
@@ -534,6 +535,9 @@ internal static partial class CssUtils
                 break;
             case "contain":
                 cssBox.Contain = value;
+                break;
+            case "container-type":
+                cssBox.ContainerType = value;
                 break;
             case "contain-intrinsic-size":
                 ApplyContainIntrinsicSizeShorthand(cssBox, value);
