@@ -14,7 +14,7 @@ internal partial class CssBox
     /// 150px that browsers do, as its <c>width</c> and <c>height</c>, and those are not to be held to an empty box.
     /// </remarks>
     protected override bool KnowsWidthOfContent() =>
-        !HasVerticalLines() && (!IsReplaced || IsFormControl || TryGetNaturalReplacedSize(out _));
+        !HasTurnedLimits() && (!IsReplaced || IsFormControl || TryGetNaturalReplacedSize(out _));
 
     /// <summary>
     /// Whether the content of this box has to be measured for its width or a limit of it: one that is
@@ -23,12 +23,11 @@ internal partial class CssBox
     internal bool HasWidthByContent => IsIntrinsicSizingWidthKeyword(Width) || HasWidthLimitByContent;
 
     /// <summary>
-    /// The same for the limits alone. Those of vertical text, which is laid out on its side, are the limits of its
-    /// height.
+    /// The same for the limits alone, those of the width that this box is laid out with
+    /// (<see cref="CssBoxProperties.FrameMinWidth"/>).
     /// </summary>
-    private bool HasWidthLimitByContent => HasVerticalLines()
-        ? IsIntrinsicSizingHeightKeyword(MaxHeight) || IsIntrinsicSizingHeightKeyword(MinHeight)
-        : IsIntrinsicSizingWidthKeyword(MaxWidth) || IsIntrinsicSizingWidthKeyword(MinWidth);
+    private bool HasWidthLimitByContent =>
+        IsIntrinsicSizingWidthKeyword(FrameMaxWidth) || IsIntrinsicSizingWidthKeyword(FrameMinWidth);
 
     /// <summary>
     /// How wide <paramref name="size"/>, a <c>width</c>, <c>min-width</c> or <c>max-width</c> of this box, makes it
@@ -105,7 +104,7 @@ internal partial class CssBox
         min = Math.Max(double.IsNaN(min) ? 0 : min, WidestUnwrappedLine(this, byContentAlone: true));
 
         // Nothing in a text field says how wide it is, which browsers know. Its default style has a minimum instead.
-        if (CssBoxHelper.IsFormControlWithDefaultMinWidth(this) && IsGiven(MinWidth))
+        if (CssBoxHelper.IsFormControlWithDefaultMinWidth(this) && IsGiven(FrameMinWidth))
             min = Math.Max(min, ResolveSpecifiedWidthToBorderBox(ResolveMinWidthLength(0)));
 
         return (min, double.IsNaN(max) ? min : Math.Max(min, max));
