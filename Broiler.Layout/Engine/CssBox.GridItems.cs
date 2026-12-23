@@ -503,9 +503,17 @@ internal partial class CssBox
         {
             used = Math.Max(0, filled);
         }
+        else if ((string.IsNullOrEmpty(width) || width == CssConstants.Auto) && CssLayoutEngine.BlockLevelImageOf(item) is { } image)
+        {
+            used = image.MeasureAsItem(LayoutEnvironment, filled);
+        }
         else if (string.IsNullOrEmpty(width) || width == CssConstants.Auto || IsStretch(width) || IsIntrinsicSizingWidthKeyword(width))
         {
             item.GetMinMaxWidth(out double min, out double max);
+
+            if (item.HasNaturalWidth && IsIntrinsicSizingWidthKeyword(width))
+                min = max;
+
             used = width switch
             {
                 "min-content" => min,
@@ -549,21 +557,23 @@ internal partial class CssBox
     {
         min = max = 0;
 
-        if (!IsCanvasItem(out var natural))
+        if (!IsCanvasItem(out _))
             return false;
 
+        // A writing mode of its own does not turn it (ResolveCanvasContentSize).
         var stated = StatedSizes;
-        bool isPercentage = IsPercentageWidth(SpecifiedWidthOnThePage);
+        if (IsLaidOutOnItsSide)
+            StatedSizes = (SpecifiedHeight, SpecifiedWidth);
 
-        if (isPercentage)
-            StateWidth(CssConstants.Auto);
+        bool isMeasured = TryGetReplacedContentWidths(out double least, out double greatest);
 
-        ResolveCanvasContentSize(natural, 0, limitBasis: double.NaN, out double content, out _);
+        // As for an image (GridItemInlineContribution).
+        if (Width == "max-content")
+            least = greatest;
+
         StatedSizes = stated;
-
-        max = ToBorderBoxWidth(content);
-        min = isPercentage || IsPercentageWidth(MaxWidth) ? Math.Min(max, HoldToWidthLimits(0, 0)) : max;
-        return true;
+        (min, max) = (ToBorderBoxWidth(least), ToBorderBoxWidth(greatest));
+        return isMeasured;
     }
 
     /// <summary>
