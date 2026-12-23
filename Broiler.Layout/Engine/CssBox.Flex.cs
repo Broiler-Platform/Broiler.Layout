@@ -788,18 +788,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
-    /// The least border-box width of an item of a row: that of its border and padding, around a content box
-    /// of no width, or that of a table around its cells at their narrowest.
-    /// </summary>
-    /// <remarks>
-    /// Not so a table with vertical text: its cells are above each other, and its own layout makes it as wide as
-    /// the widest.
-    /// </remarks>
-    private static double LeastFlexItemBorderBoxWidth(CssBox child) =>
-        !child.IsTable ? child.ToBorderBoxWidth(0)
-        : child.IsLaidOutOnItsSide ? 0 : CssLayoutEngineTable.GetLeastWidth(child);
-
-    /// <summary>
     /// CSS Flexbox §4.5 <em>specified size suggestion</em>: the item's own <c>width</c> as a
     /// border-box length when that width is definite, which is what caps the content-based
     /// minimum. An <c>auto</c> width, an intrinsic keyword or an absent one has no suggestion —
@@ -953,7 +941,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         // §9.2 step 3 and §9.7 step 4 floor the content box at zero, too, so the item is as wide as its
         // border and padding at the least. It would shrink to less where its minimum is zero.
-        double leastBorderBoxWidth = LeastFlexItemBorderBoxWidth(child);
+        double leastBorderBoxWidth = child.IsTable ? 0 : child.ToBorderBoxWidth(0);
+
+        // CSS 2.1 §17.5.2: a table is as wide as its cells need, whatever its width and its limits are. Those of
+        // vertical text are above each other, and the layout of the table makes it as wide as the widest.
+        if (child.IsTable && !child.IsLaidOutOnItsSide)
+        {
+            content ??= ContentWidths(child, definiteCrossContentHeight);
+            leastBorderBoxWidth = content.Value.Min;
+        }
 
         // The definite maximum, which caps the automatic minimum below too. One that goes by the content does not
         // count, and is no less than that minimum anyway.
