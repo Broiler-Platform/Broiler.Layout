@@ -745,50 +745,27 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return false;
 
         double ratio = hasNatural ? natural.Width / natural.Height : 0;
-        if (TryParseAspectRatio(child.AspectRatio, out double preferred) && preferred > 0)
+        bool isDeclared = TryParseAspectRatio(child.AspectRatio, out double preferred) && preferred > 0;
+
+        if (isDeclared)
             ratio = preferred;
 
         if (ratio <= 0)
             return false;
 
-        borderBoxWidth = child.TransferToBorderBox(
-            crossContentHeight, BlockEdges(child), InlineEdges(child), ratio);
+        // CSS Sizing 4 §4: a ratio is that of the content box, and the border and padding go on top
+        // of what it gives, but one the author declares without `auto` is that of the box
+        // `box-sizing` names. They were left out of both under `border-box`: a 2:1 image with 10px of
+        // padding was 60px wide in a row 50px tall, where browsers make it 80px wide.
+        bool isOfTheBorderBox = isDeclared
+            && child.UsesBorderBoxSizing
+            && !child.AspectRatio.Contains(CssConstants.Auto, StringComparison.OrdinalIgnoreCase);
+
+        borderBoxWidth = isOfTheBorderBox
+            ? child.ToBorderBoxHeight(crossContentHeight) * ratio
+            : child.ToBorderBoxWidth(crossContentHeight * ratio);
         return borderBoxWidth > 0;
     }
-
-    /// <summary>
-    /// The border-box size this box's preferred aspect ratio gives it along one axis for its size
-    /// across it.
-    /// </summary>
-    /// <param name="crossContentSize">The size of its content box across the axis.</param>
-    /// <param name="crossEdges">Its border and padding across the axis.</param>
-    /// <param name="edges">Its border and padding along the axis.</param>
-    /// <param name="ratio">The ratio of the size along the axis to the one across it.</param>
-    /// <remarks>
-    /// CSS Sizing 4 §4: a declared ratio is that of the box <c>box-sizing</c> names. A natural one,
-    /// or one with <c>auto</c>, is always that of the content box, so the border and padding go on
-    /// top of what it gives. Under <c>box-sizing: border-box</c> they were left out, as if that were
-    /// a size the author gave, which has them in it: a 2:1 image with 10px of padding was 60px wide
-    /// in a row 50px tall, where browsers make it 80px wide.
-    /// </remarks>
-    private double TransferToBorderBox(double crossContentSize, double crossEdges, double edges, double ratio)
-    {
-        bool isOfTheBorderBox = UsesBorderBoxSizing
-            && TryParseAspectRatio(AspectRatio, out double declared) && declared > 0
-            && !AspectRatio.Contains(CssConstants.Auto, StringComparison.OrdinalIgnoreCase);
-
-        return isOfTheBorderBox
-            ? (crossContentSize + crossEdges) * ratio
-            : crossContentSize * ratio + edges;
-    }
-
-    /// <summary>The border and padding at the left and right of <paramref name="box"/>.</summary>
-    private static double InlineEdges(CssBox box) =>
-        box.ActualBorderLeftWidth + box.ActualBorderRightWidth + box.ActualPaddingLeft + box.ActualPaddingRight;
-
-    /// <summary>The border and padding at the top and bottom of <paramref name="box"/>.</summary>
-    private static double BlockEdges(CssBox box) =>
-        box.ActualBorderTopWidth + box.ActualBorderBottomWidth + box.ActualPaddingTop + box.ActualPaddingBottom;
 
     private static double ParseFlexLengthOrZero(CssBox box, string value, double percentBase)
     {
@@ -808,6 +785,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double containerContentWidth,
         double? definiteCrossContentHeight)
     {
+        // §9.2 step 3 and §9.7 step 4 floor the content box at zero, too, so the item is as wide as its
+        // border and padding at the least. Its width can be less where `box-sizing: border-box` has
+        // them in it, or where its minimum is zero. Not so a table: one given no width at all keeps
+        // the width of its cells, which its own layout gives it.
+        double leastBorderBoxWidth = child.Display == CssConstants.Table ? 0 : child.ToBorderBoxWidth(0);
+
         // The definite maximum, which caps the automatic minimum below too. An intrinsic keyword
         // does not count: it is no length, and parsing one as 0 would cap the minimum at nothing.
         double? definiteMaxBorderBoxWidth = null;
@@ -831,7 +814,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // CSS Flexbox §4.5: an item that scrolls has an automatic minimum of zero. A pane with
             // `flex: 1; overflow: auto` was as wide as the widest thing in it.
             if (!IsVisibleOverflow(child.Overflow))
-                return Math.Max(0, borderBoxWidth);
+                return Math.Max(leastBorderBoxWidth, borderBoxWidth);
 
             // CSS Flexbox §4.5 automatic minimum size. The content-based minimum is the *content
             // size suggestion* — the item's min-content size — and, when the item has a definite
@@ -851,9 +834,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // holds runs out of them. The measurement above takes the grid's items for blocks.
             if (child.TryComputeGridIntrinsicContentWidth(useMax: false, out double columns))
             {
-                contentSuggestion = columns
-                    + child.ActualBorderLeftWidth + child.ActualBorderRightWidth
-                    + child.ActualPaddingLeft + child.ActualPaddingRight;
+                contentSuggestion = child.ToBorderBoxWidth(columns);
             }
 
             // §4.5 *content size suggestion*: the item's min-content main size. For a replaced item
@@ -866,7 +847,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // method a different question — so the correction lives here.
             if (child.TryGetNaturalReplacedSize(out SizeF naturalItem) && naturalItem.Width > 0)
             {
-                contentSuggestion = naturalItem.Width + InlineEdges(child);
+                contentSuggestion = child.ToBorderBoxWidth(naturalItem.Width);
             }
 
             // §4.5 *transferred size suggestion*: when the item has a preferred aspect ratio and a
@@ -921,11 +902,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 borderBoxWidth = minWidth;
         }
 
-        // §9.2 step 3 and §9.7 step 4 floor the content box at zero, too. The width can be less than
-        // the border and padding where `box-sizing: border-box` has them in it, or `min-width: 0`
-        // lets the item shrink to nothing, and the item is as wide as they are then. Not a table:
-        // one given no width at all keeps the width of its cells, which its own layout gives it.
-        return Math.Max(child.Display == CssConstants.Table ? 0 : InlineEdges(child), borderBoxWidth);
+        return Math.Max(leastBorderBoxWidth, borderBoxWidth);
     }
 
     /// <summary>
@@ -1824,7 +1801,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (ratio <= 0)
             return false;
 
-        double inlineEdges = InlineEdges(child);
+        double inlineEdges = child.ActualBorderLeftWidth + child.ActualBorderRightWidth
+                           + child.ActualPaddingLeft + child.ActualPaddingRight;
         double crossContentWidth = child.Size.Width - inlineEdges;
 
         if (crossContentWidth <= 0)
@@ -1847,6 +1825,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private double ToBorderBoxHeight(double contentHeight) =>
         contentHeight + ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
+
+    /// <summary>The border-box width around a content width, as <see cref="ToBorderBoxHeight"/> has it for heights.</summary>
+    private double ToBorderBoxWidth(double contentWidth) =>
+        contentWidth + ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth;
 
     private static bool IsVisibleOverflow(string overflow) =>
         string.IsNullOrEmpty(overflow)

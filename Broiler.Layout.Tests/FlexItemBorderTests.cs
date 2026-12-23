@@ -55,6 +55,16 @@ public sealed class FlexItemBorderTests
         AssertWidth(width, row, item, edge: 10, word: true);
 
     /// <summary>
+    /// A grid with two 40px columns is as wide as they are and its borders, whether they fit in the row or
+    /// not.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("40px")]
+    [InlineData("200px")]
+    public void A_Grid_Is_As_Wide_As_Its_Columns_And_Its_Borders(string row) =>
+        AssertWidth(100, row, "display:grid;grid-template-columns:40px 40px", edge: 10, word: false);
+
+    /// <summary>
     /// What the item takes is what the row has left for the others. Beside it, a 48px word with
     /// nothing around it starts where the item ends, goes on the same 120px line, and grows by half of
     /// what the two leave of 300px.
@@ -84,9 +94,9 @@ public sealed class FlexItemBorderTests
 
     /// <summary>
     /// An item is never narrower than its borders and padding, whatever width it is given with
-    /// <c>box-sizing: border-box</c> or shrinks to with <c>min-width: 0</c>: the content box is floored
-    /// at zero (§9.7 step 4). With the borders counted twice the first was 25px wide, and with padding,
-    /// or without a minimum, as narrow as it was told to be.
+    /// <c>box-sizing: border-box</c>, or shrinks to with <c>min-width: 0</c> or where it scrolls: the
+    /// content box is floored at zero (§9.7 step 4). With the borders counted twice the first was 25px
+    /// wide, and with padding, or without a minimum, as narrow as it was told to be.
     /// </summary>
     [Theory(Timeout = 600000)]
     [InlineData("200px", "box-sizing:border-box;width:5px")]
@@ -95,6 +105,7 @@ public sealed class FlexItemBorderTests
     [InlineData("200px", "box-sizing:border-box;width:100px;max-width:5px")]
     [InlineData("10px", "box-sizing:border-box;width:100px;min-width:0")]
     [InlineData("10px", "width:100px;min-width:0")]
+    [InlineData("10px", "width:100px;overflow:hidden")]
     public void An_Item_Is_Never_Narrower_Than_Its_Borders(string row, string item) =>
         AssertWidth(20, row, item, edge: 10, word: false);
 
@@ -190,8 +201,8 @@ public sealed class FlexItemBorderTests
     }
 
     /// <summary>
-    /// But the automatic minimum height of a replaced item had none of them in it under
-    /// <c>box-sizing: border-box</c>: in a 10px column the 300px by 150px one was 150px tall.
+    /// Control, which passes before and after: and so are those of a replaced item, 300px by 150px, in
+    /// a column 10px tall.
     /// </summary>
     [Theory(Timeout = 600000)]
     [InlineData("box-sizing:content-box", 320, 170)]
@@ -201,8 +212,7 @@ public sealed class FlexItemBorderTests
     [InlineData("box-sizing:border-box;width:100px", 100, 60)]
     [InlineData("box-sizing:content-box;width:100px;aspect-ratio:1", 120, 120)]
     [InlineData("box-sizing:border-box;width:100px;aspect-ratio:1", 100, 100)]
-    public void A_Replaced_Item_Of_A_Column_Shrinks_To_Its_Content_And_Its_Borders(
-        string item, double width, double height)
+    public void Control_A_Column_Counts_Those_Of_A_Replaced_Item_Once(string item, double width, double height)
     {
         foreach (string edges in (string[])["border", "padding"])
         {
