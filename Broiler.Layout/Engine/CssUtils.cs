@@ -472,7 +472,7 @@ internal static partial class CssUtils
             case "gap":
             case "grid-gap":
                 {
-                    var parts = SplitOutsideFunctions(value, ' ');
+                    var parts = SplitOutsideFunctions(value);
                     if (parts.Count == 1)
                     {
                         cssBox.RowGap = parts[0];
@@ -561,7 +561,7 @@ internal static partial class CssUtils
                 // CSS Multi-column §3: 'columns' is a shorthand for
                 // 'column-width' and 'column-count'.  A bare integer
                 // value sets column-count; a length sets column-width.
-                foreach (var part in SplitOutsideFunctions(value, ' '))
+                foreach (var part in SplitOutsideFunctions(value))
                 {
                     if (part == "auto")
                         continue;
@@ -1361,12 +1361,13 @@ internal static partial class CssUtils
     }
 
     /// <summary>
-    /// The parts of a value that <paramref name="separator"/> separates, or white space without one, but not that
-    /// in a function: <c>calc(1rem + 4px)</c> was split into the three parts <c>calc(1rem</c>, <c>+</c> and
-    /// <c>4px)</c>, which left the corners of a <c>border-radius</c> square and a <c>gap</c> 0. A function ends
-    /// with its parenthesis, with or without white space after it: minifiers write <c>calc(1rem + 4px)0</c>.
+    /// The parts of a value that white space separates, but not that in a function: <c>calc(1rem + 4px)</c> was split
+    /// into the three parts <c>calc(1rem</c>, <c>+</c> and <c>4px)</c>, which left the corners of a
+    /// <c>border-radius</c> square and a <c>gap</c> 0. A function ends with its parenthesis, with or without white
+    /// space after it: minifiers write <c>calc(1rem + 4px)0</c>.
     /// </summary>
-    internal static List<string> SplitOutsideFunctions(string value, char? separator = null)
+    /// <param name="separator">What else separates the parts: a comma does those of a <c>clip</c>.</param>
+    internal static List<string> SplitOutsideFunctions(string value, char separator = ' ')
     {
         var parts = new List<string>(4);
         int depth = 0, start = 0;
@@ -1378,20 +1379,19 @@ internal static partial class CssUtils
             if (c == '(')
                 depth++;
             else if (c == ')' && depth > 0 && --depth == 0)
-                Add(i + 1);
-            else if (depth == 0 && (separator is null ? char.IsWhiteSpace(c) : c == separator))
-                Add(i);
+                Add(i + 1, next: i + 1);
+            else if (depth == 0 && (c == separator || char.IsWhiteSpace(c)))
+                Add(i, next: i + 1);
         }
 
-        Add(value.Length);
+        Add(value.Length, next: value.Length);
         return parts;
 
-        void Add(int end)
+        void Add(int end, int next)
         {
-            string part = value[start..end].Trim();
-            if (part.Length > 0)
-                parts.Add(part);
-            start = end;
+            if (end > start)
+                parts.Add(value[start..end]);
+            start = next;
         }
     }
 

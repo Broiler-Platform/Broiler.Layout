@@ -44,6 +44,9 @@ public sealed class MixedUnitFunctionTests
     [InlineData("calc(1rem - 20px)", 0)] // Below 0 counts as 0 (CSS Values 4 §10.12).
     [InlineData("10px 20px", 20)]
     [InlineData(" 10px  20px ", 20)]
+    [InlineData("10px\n20px", 20)] // Any white space separates the two: this was no gap at all.
+    [InlineData("10px\t20px", 20)]
+    [InlineData("\r\n  calc(1rem\r\n    + 4px)\r\n  max(2rem, 4px)\r\n", 32)]
     [InlineData("10px", 10)]
     [InlineData("normal", 0)]
     public void A_Gap_Of_Columns(string gap, double expected)
@@ -116,6 +119,7 @@ public sealed class MixedUnitFunctionTests
     [InlineData("calc(5rem + 4px) 2", "calc(5rem + 4px)", "2")]
     [InlineData("3 max(5rem, 4vw)", "max(5rem, 4vw)", "3")]
     [InlineData("2 100px", "100px", "2")]
+    [InlineData("2\n\t100px", "100px", "2")]
     [InlineData("auto 100px", "100px", "auto")]
     [InlineData("calc(10% + 4px)", "auto", "auto")] // A width of columns takes no percentage.
     public void The_Width_In_Columns(string columns, string width, string count)
