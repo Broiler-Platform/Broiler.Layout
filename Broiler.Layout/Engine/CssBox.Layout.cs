@@ -119,7 +119,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// The height the host's DOM parser gives a <c>&lt;br&gt;</c> it takes to make an empty line
-    /// (see <see cref="PerformLayoutImp"/>).
+    /// (see <see cref="ResolveBrLineHeight"/>).
     /// </summary>
     private const string ParserEmptyLineHeight = ".95em";
 
@@ -127,31 +127,22 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// Gives a <c>&lt;br&gt;</c> the height of the empty line it makes, or none where it ends a
     /// line of content instead of making one.
     /// </summary>
+    /// <param name="lineOwner">
+    /// The box on whose lines it is flowed, or null where it is laid out as a block (see
+    /// <see cref="CssLayoutEngine.BrEndsLine"/>).
+    /// </param>
     /// <remarks>
     /// <para>
-    /// CI fallback for the Broiler.HTML submodule <c>&lt;br&gt;</c> patch
-    /// (patches/0002-broiler-html-br-after-inline-block.patch): DomParser gives a <c>&lt;br&gt;</c>
-    /// a ".95em" empty-line height when it "follows a block". An atomic inline-block carries no
-    /// text words, so it is misclassified as block-level and a <c>&lt;br&gt;</c> after it
-    /// spuriously inserts a full empty line, pushing every following block sibling ~1em down.
-    /// Such a <c>&lt;br&gt;</c> merely ends the inline-block's line, so its empty-line height is
-    /// dropped. The previous in-flow sibling (an anonymous block wrapping the inline-block, or the
-    /// inline-block itself) is already laid out by the time this runs. Harmless once the submodule
-    /// patch lands (the <c>&lt;br&gt;</c> then carries no .95em height to drop).
+    /// The parser gives a height, too, but it goes by the boxes right before the <c>&lt;br&gt;</c>,
+    /// and not by the line. It takes <c>&lt;a&gt;one&lt;/a&gt;</c> for no text, as that is in the
+    /// element, and there was an empty line after it. In <c>one&lt;b&gt;&lt;br&gt;&lt;/b&gt;</c> it
+    /// does not see that the line has ended, and a <c>&lt;br&gt;</c> after it made no empty line. So
+    /// it is decided here for each <c>&lt;br&gt;</c>, whatever the parser says.
     /// </para>
     /// <para>
-    /// An inline element holding the line's text is misclassified the same way: the text is in
-    /// the element's children, not in the element, so <c>&lt;a&gt;one&lt;/a&gt;&lt;br&gt;two</c>
-    /// was three lines, the middle one empty and 15.2px tall, where browsers make it two. The
-    /// <c>&lt;br&gt;</c> ends the line of any inline content that holds text or an image (see
-    /// <see cref="CssLayoutEngine.BrEndsLineOf"/>), so its height is dropped there too.
-    /// </para>
-    /// <para>
-    /// The empty line a <c>&lt;br&gt;</c> does make, after a block, at the start of one or after
-    /// another <c>&lt;br&gt;</c>, is a line box holding nothing but the <c>&lt;br&gt;</c>, as tall
-    /// as the line height (CSS2.1 §10.8). The parser's .95em is shorter than that: 15.2px against
-    /// a 20px line height, where browsers make the line 20px, and against the 19px of a 16px
-    /// font's own.
+    /// The empty line is a line box holding nothing but the <c>&lt;br&gt;</c>, as tall as the line
+    /// height (CSS2.1 §10.8). The parser's .95em is shorter than that: 15.2px against a 20px line
+    /// height, where browsers make the line 20px, and against the 19px of a 16px font's own.
     /// </para>
     /// <para>
     /// A block lays a <c>&lt;br&gt;</c> out through <see cref="PerformLayoutImp"/>, which calls
@@ -159,16 +150,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// it in <c>CssLayoutEngine.FlowBox</c>, which calls this too.
     /// </para>
     /// </remarks>
-    internal void ResolveBrLineHeight()
+    internal void ResolveBrLineHeight(CssBox? lineOwner)
     {
-        if (!IsBrElement)
-            return;
-
-        var previous = LayoutBoxUtils.GetPreviousSibling(this);
-
-        if (!string.IsNullOrEmpty(Height) && Height != CssConstants.Auto && previous != null && CssLayoutEngine.BrEndsLineOf(previous))
+        if (CssLayoutEngine.BrEndsLine(this, lineOwner))
+        {
             Height = CssConstants.Auto;
-        else if (Height == ParserEmptyLineHeight && ActualLineHeight > 0)
+        }
+        else if ((string.IsNullOrEmpty(Height) || Height is CssConstants.Auto or ParserEmptyLineHeight) && ActualLineHeight > 0)
         {
             // Without the zoom the line height has: a height is zoomed when it is resolved.
             Height = (ActualLineHeight / EffectiveZoom).ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + "px";
@@ -197,7 +185,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             MeasureWordsSize(g);
         }
 
-        ResolveBrLineHeight();
+        if (IsBrElement)
+            ResolveBrLineHeight(lineOwner: null);
 
         // CSS Box Model 4 §6.2: margin-trim zeroes the block-axis margins of
         // this container's first/last in-flow block-level children before they
@@ -1133,9 +1122,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 if (flexContainer.IsRowFlexContainer())
                     top = flexContainer.ClientTop + ActualMarginTop;
             }
-            else if (GridOfOutOfFlowChild is { } grid)
+            else if (Position is CssConstants.Absolute or CssConstants.Fixed
+                && ParentBox is { Display: "grid" or "inline-grid" } grid)
             {
-                // Its alignment moves it from there, once it is as tall as what it holds makes it.
+                // Its alignment moves it from there, once it is as tall as what it holds makes it. In a grid
+                // with vertical text it stays, and it does not go after the items there, either.
                 top = grid.AreaOfOnlyItem(this).Top + ActualMarginTop;
             }
 
@@ -1385,8 +1376,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 var cb = FindPositionedContainingBlock();
 
                 GetAbsoluteContainingBlockPaddingBox(cb, out double cbPadLeft, out double cbPadTop, out double cbPadWidth, out double cbPadHeight);
-                AbsposContainingBlockHeight = cbPadHeight;
-                PlacedBetweenGridLines = AbsposGridLines;
+                AbsposContainingBlockHeight = cb.IsOnItsSideForNow ? cbPadWidth : cbPadHeight;
+                PlacedBetweenGridLines = GridLinesOnThePage;
 
                 ResolveOverconstrainedAutoMargins(cbPadWidth, cbPadHeight);
 
