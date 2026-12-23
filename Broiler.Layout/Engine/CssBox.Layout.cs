@@ -794,16 +794,28 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             containingWidth = LayoutEnvironment.ViewportSize.Height;
         }
 
+        double most = double.PositiveInfinity;
+
         if (max != "none" && !string.IsNullOrEmpty(max))
         {
-            borderBoxWidth = Math.Min(borderBoxWidth, TryGetWidthByContent(max, containingWidth, out double most) ? most
-                : ResolveSpecifiedWidthToBorderBox(turned || isOnALine ? Length(max) : ResolveMaxWidthLength(containingWidth)));
+            if (!TryGetWidthByContent(max, containingWidth, out most))
+                most = ResolveSpecifiedWidthToBorderBox(turned || isOnALine ? Length(max) : ResolveMaxWidthLength(containingWidth));
+
+            borderBoxWidth = Math.Min(borderBoxWidth, most);
         }
 
         if (min != "0" && !string.IsNullOrEmpty(min))
         {
-            borderBoxWidth = Math.Max(borderBoxWidth, TryGetWidthByContent(min, containingWidth, out double least) ? least
-                : ResolveSpecifiedWidthToBorderBox(turned || isOnALine ? Length(min) : ResolveMinWidthLength(containingWidth)));
+            if (!TryGetWidthByContent(min, containingWidth, out double least))
+                least = ResolveSpecifiedWidthToBorderBox(turned || isOnALine ? Length(min) : ResolveMinWidthLength(containingWidth));
+
+            // Broiler.HTML's default style gives an <input>, a <select> and a <textarea> a minimum that browsers do not
+            // have, and on a line, a maximum still wins over that one. Otherwise, a text field with `max-width: 100px`
+            // would be 173px wide.
+            if (isOnALine && CssBoxHelper.IsFormControlWithDefaultMinWidth(this))
+                least = Math.Min(least, most);
+
+            borderBoxWidth = Math.Max(borderBoxWidth, least);
         }
 
         return Math.Max(borderBoxWidth, ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth);
@@ -1012,16 +1024,17 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// Whether this float, its border box at <paramref name="top"/>, is beside
-    /// <paramref name="floatBox"/>: whether their margin boxes share a height. One that negative
-    /// margins leave no height is still beside the floats at its top, and one they leave no width
-    /// takes no room from the floats after it.
+    /// <paramref name="floatBox"/>: whether their margin boxes share a height, and this one does not
+    /// only touch the bottom of the other (<see cref="LineFloatBands.LeastOverlap"/>). One that
+    /// negative margins leave no height is still beside the floats at its top, and one they leave no
+    /// width takes no room from the floats after it.
     /// </summary>
     private bool MeetsFloat(CssBox floatBox, double top, double floatHeight)
     {
         double outerTop = top - ActualMarginTop;
         double otherTop = floatBox.Location.Y - floatBox.ActualMarginTop;
 
-        return outerTop < floatBox.ActualBottom + floatBox.ActualMarginBottom
+        return outerTop < floatBox.ActualBottom + floatBox.ActualMarginBottom - LineFloatBands.LeastOverlap
             && (outerTop >= otherTop || top + floatHeight + ActualMarginBottom > otherTop)
             && floatBox.ActualMarginLeft + floatBox.Size.Width + floatBox.ActualMarginRight > 0;
     }
@@ -2168,15 +2181,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (CanTransferAspectRatioToBlockHeight
             && TryResolveAspectRatioBlockHeight(out double aspectRatioBorderBoxHeight))
         {
-            double contentBottom = ActualBottom;
-            ActualBottom = Location.Y + aspectRatioBorderBoxHeight;
-
             // CSS Sizing 4 §5.1: the automatic minimum size of a box with a preferred aspect ratio
             // is its content-based minimum, so a ratio that would make the box shorter than its own
             // content does not — the ratio gives way. `min-height` says otherwise the moment it is
             // given a value, and a scroll container's content does not push its box out at all.
-            if (AutomaticMinimumSizeApplies && contentBottom > ActualBottom)
-                ActualBottom = contentBottom;
+            double contentHeight = ActualBottom - Location.Y;
+            double height = Math.Max(aspectRatioBorderBoxHeight, LeastHeightBesideItsRatio(contentHeight));
+
+            ActualBottom = Location.Y + height;
+
+            // What is in a block has found the height already (PreResolveDefiniteHeightForDescendants).
+            if (IsFlexContainer() || Display is "grid" or "inline-grid")
+                NoteHeightOfItsRatio(height, contentHeight);
         }
 
         // Quirks-mode "the body element fills the html element" / "the html
