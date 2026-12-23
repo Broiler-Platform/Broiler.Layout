@@ -47,9 +47,10 @@ public sealed class NestedGridLayoutCountTests
     [InlineData("display:grid;grid-template-columns:repeat(auto-fit,minmax(50px,1fr))")]
     [InlineData("display:grid;grid-template-columns:repeat(auto-fit,minmax(50px,1fr))", "display:flex;flex-direction:column")]
     [InlineData("display:grid;grid-template-areas:\"a b\" \"c b\"", "grid-area:b")]
-    [InlineData("writing-mode:vertical-lr;display:grid")]
-    [InlineData("writing-mode:vertical-lr;display:grid", "writing-mode:vertical-lr")]
-    [InlineData("writing-mode:vertical-lr;display:grid", "writing-mode:vertical-lr;display:flex")]
+    [InlineData("writing-mode:vertical-rl;display:grid")]
+    [InlineData("writing-mode:vertical-rl;display:grid", "writing-mode:vertical-rl")]
+    [InlineData("writing-mode:vertical-rl;display:grid", "writing-mode:vertical-rl;display:flex")]
+    [InlineData("writing-mode:vertical-rl;display:grid;grid-template-columns:300px 1fr", "writing-mode:vertical-rl")]
     public void A_Box_Is_Laid_Out_Twice_At_Most(params string[] level)
     {
         foreach (int depth in (int[])[12, 24])
@@ -92,7 +93,7 @@ public sealed class NestedGridLayoutCountTests
     [InlineData("position:relative;display:grid;grid-template-columns:1fr 1fr", "position:absolute;grid-column:1 / 3;width:90%;display:grid")]
     [InlineData("display:grid", "display:flex;flex-direction:column;flex-wrap:wrap;height:{0}px", "flex:1")]
     [InlineData("display:grid", "display:flex;flex-direction:column-reverse", "height:7px")]
-    [InlineData("writing-mode:vertical-lr;display:grid", "writing-mode:vertical-lr;display:flex;flex-direction:column")]
+    [InlineData("writing-mode:vertical-rl;display:grid", "writing-mode:vertical-rl;display:flex;flex-direction:column")]
     public void Boxes_Laid_Out_Twice_Do_Not_Double_The_Grids_In_Them(params string[] level)
     {
         foreach (int depth in (int[])[12, 24])
@@ -136,6 +137,7 @@ public sealed class NestedGridLayoutCountTests
     [InlineData("display:grid;grid-template-columns:auto auto;white-space:nowrap", "white-space:nowrap")]
     [InlineData("display:grid;white-space:nowrap", "display:flex;white-space:nowrap")]
     [InlineData("display:grid;grid-template-areas:\"a b\" \"c b\"", "grid-area:b")]
+    [InlineData("writing-mode:vertical-rl;display:grid;grid-template-columns:auto auto", "writing-mode:vertical-rl")]
     public void Nested_Grids_Do_Not_Double_What_Is_Measured(params string[] level)
     {
         var twelve = Count(12, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;

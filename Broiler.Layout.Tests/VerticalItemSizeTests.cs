@@ -4,140 +4,172 @@ using static Broiler.Layout.Tests.LayoutTestPage;
 namespace Broiler.Layout.Tests;
 
 /// <summary>
-/// The sizes that a container with vertical text gives what is in it, and those that a box with vertical text has of
-/// its own, which layout leaves as they are.
+/// A flex or grid container gives an item with vertical text its width and height on the page, or on its side where the
+/// container has vertical text, too, and is laid out on its side with it.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Vertical text is laid out on its side, and its width there is its height on the page. The two were swapped where
-/// layout read them, and not where it wrote them. So the width that a flex container or a table stated for an item, to
-/// lay it out, was read as the item's height, and when it put the item's own sizes back, it swapped those. Each layout
-/// of the page began with what the last had left.
+/// A box with vertical text gives its height as its width while it is laid out, and its width as its height, but takes the
+/// two as they are. So the height that a row with vertical text flexed an item to became its width; a grid put an item's
+/// width back as its height, which had the two exchanged after each layout; and an item with a height alone was stretched
+/// down its area, and not across.
 /// </para>
 /// <para>
-/// The boxes are those of the markup, in its order, each as <c>left,top,width,height</c> from the top left of the
-/// page. Every number is Chromium 159's, in a font whose characters are 8px wide and whose lines are 16px.
+/// The items hold "some words of text", which is 144px long, on lines of 16px. All sizes and places are Chromium 159's, and
+/// a second layout of each page gives the same.
 /// </para>
 /// </remarks>
 public sealed class VerticalItemSizeTests
 {
+    private const string Text = "some words of text";
+    private const string VerticalRow = "writing-mode:vertical-rl;display:flex;width:300px;height:400px";
+
+    /// <summary>The items of a row with vertical text lie one below the other, and grow and shrink down the page.</summary>
+    [Theory]
+    [InlineData(VerticalRow, "height:100px|height:200px", "0,0 300x100 0,100 300x200")]
+    [InlineData(VerticalRow, "height:300px|height:300px", "0,0 300x200 0,200 300x200")]
+    [InlineData(VerticalRow, "flex-grow:1|flex-grow:3", "0,0 300x172 0,172 300x228")]
+    [InlineData(VerticalRow, "height:100px;flex-grow:1|height:100px", "0,0 300x300 0,300 300x100")]
+    [InlineData(VerticalRow, "flex-grow:1;max-height:100px|flex-grow:1", "0,0 300x100 0,100 300x300")]
+    [InlineData(VerticalRow, "height:300px;min-height:250px|height:300px", "0,0 300x250 0,250 300x150")]
+    [InlineData(VerticalRow + ";align-items:flex-start", "width:50px;height:100px|min-width:80px", "250,0 50x100 220,100 80x144")]
+    public void The_Items_Of_A_Vertical_Row_Flex_Down_The_Page(string row, string items, string expected) =>
+        AssertPlaces(expected, row, items);
+
+    /// <summary>Without a height it is as high as its items are together. It was as high as the highest, and squeezed them.</summary>
+    [Theory]
+    [InlineData("writing-mode:vertical-rl;display:flex", "height:100px|height:200px;width:40px", "0,0 40x100 0,100 40x200")]
+    [InlineData("writing-mode:vertical-rl;display:flex;float:left", "|min-height:200px", "0,0 16x144 0,144 16x200")]
+    public void A_Vertical_Row_Is_As_High_As_Its_Items_Together(string row, string items, string expected) =>
+        AssertPlaces(expected, row, items);
+
     /// <summary>
-    /// An item in a row is as wide as its lines, and it was as wide as it is long: 40px by 40px, or 50px by 50px where
-    /// it grows. One in a column that stretches it was 0px wide, or, with a width of its own, came out right only
-    /// because its height had been read as 0px before.
+    /// An item of a row in horizontal text flexes from the width it is given. It flexed from its height. Without a width it
+    /// is as wide as its lines are long still, where browsers have it as wide as its lines make it.
     /// </summary>
     [Theory]
-    [InlineData("", "<div>a b c</div>", "0,0,16,40 0,0,16,40")]
-    [InlineData("height:50px", "<div style=\"flex-grow:1\">bb</div>", "0,0,16,50 0,0,16,50")]
-    [InlineData("height:50px;justify-content:center", "<div>x</div>", "0,0,16,50 0,21,16,8")]
-    [InlineData("width:90px", "<div style=\"height:20px\">aa</div>", "0,0,90,20 0,0,90,20")]
-    [InlineData("flex-direction:column;height:50px", "<div>bb</div>", "0,0,16,50 0,0,16,50")]
-    [InlineData("flex-direction:column;height:50px", "<div style=\"width:20px\">bb</div>", "0,0,20,50 0,0,20,50")]
-    [InlineData("flex-direction:column", "<div>bbbb cccc</div><div style=\"width:20px\">bb</div>", "0,0,36,72 0,0,16,72 16,0,20,72")]
-    public void Flex_Items_Are_As_Wide_As_Their_Lines(string container, string items, string expected) =>
-        Assert.Equal(expected, Lay($"<div style=\"writing-mode:vertical-lr;display:flex;{container}\">{items}</div>"));
+    [InlineData("height:200px;display:flex", "width:100px;height:50px", "0,0 100x50")]
+    [InlineData("height:200px;display:flex", "width:100px", "0,0 100x200")]
+    [InlineData("display:flex", "width:100px;height:50px;max-width:40px", "0,0 40x50")]
+    [InlineData("height:200px;display:flex", "width:100px;height:50px;max-height:30px", "0,0 100x30")]
+    public void An_Item_Of_A_Row_Flexes_From_Its_Width(string row, string item, string expected) =>
+        AssertPlaces(expected, row, item);
 
     /// <summary>
-    /// The caption of a table is as long as the table and as wide as its lines. It was the other way round, and the cell
-    /// after it stood that much further in.
-    /// </summary>
-    [Fact]
-    public void A_Caption_Is_As_Wide_As_Its_Lines() =>
-        Assert.Equal("0,0,48,50 0,0,16,50 16,0,32,50", Lay(
-            "<div style=\"writing-mode:vertical-lr;display:table;border-spacing:0;height:50px\">"
-            + "<div style=\"display:table-caption\">aa</div>" + Row("<div>bbbb cccc</div>") + "</div>"));
-
-    /// <summary>A percentage width in a cell is one of the cell, 90px. It counted for nothing.</summary>
-    [Fact]
-    public void A_Percentage_In_A_Cell_Is_One_Of_Its_Width() =>
-        Assert.Equal("0,0,90,16 0,0,90,16 0,0,45,16", Lay(
-            "<div style=\"writing-mode:vertical-lr;display:table;border-spacing:0;width:90px\">"
-            + Row("<div><div style=\"width:50%\">aa</div></div>") + "</div>"));
-
-    /// <summary>
-    /// A box still has the sizes its author gave it once a container has laid it out in others, whether that has vertical
-    /// text as well or not, and the next layout of the page comes out the same. The two were swapped, once for each time
-    /// the container had laid the box out.
+    /// A grid stretches the sides that the item is not given, and leaves the others. Its lines are as long as the item is
+    /// high, also in a column narrower than that, which made the grid lay it out as wide as itself.
     /// </summary>
     [Theory]
-    [InlineData("writing-mode:vertical-lr;display:grid;width:90px;height:50px")]
-    [InlineData("writing-mode:vertical-lr;display:flex;width:90px;height:50px")]
-    [InlineData("writing-mode:vertical-lr;display:flex;flex-direction:column;width:90px;height:50px")]
-    [InlineData("display:grid;width:90px;height:50px")]
-    [InlineData("display:flex;width:90px;height:50px")]
-    [InlineData("display:flex;flex-direction:column;width:90px;height:50px")]
-    public void A_Box_Keeps_Its_Own_Sizes(string container)
+    [InlineData("", "", "0,0 500x400")]
+    [InlineData("", "width:100px", "0,0 100x400")]
+    [InlineData("", "height:100px", "0,0 500x100")]
+    [InlineData("", "height:100px;max-width:20px", "0,0 20x100")]
+    [InlineData("", "height:100px;max-height:60px", "0,0 500x60")]
+    [InlineData("grid-template-columns:100px 200px;align-items:start", "", "0,0 100x144")]
+    [InlineData("grid-template-columns:100px 200px;align-items:start", "height:50px", "0,0 100x50")]
+    [InlineData("grid-template-columns:100px 200px;justify-items:start", "width:30px", "0,0 30x400")]
+    [InlineData("grid-template-rows:80px;justify-items:start", "", "0,0 32x80")]
+    [InlineData("align-items:start;justify-items:start", "max-height:25%", "0,0 32x100")]
+    [InlineData("height:auto;grid-template-columns:50px 50px", "", "0,0 50x144")]
+    [InlineData("height:auto;grid-template-columns:50px 50px", "height:60px", "0,0 50x60")]
+    [InlineData("writing-mode:vertical-rl;width:300px", "", "0,0 300x400")]
+    [InlineData("writing-mode:vertical-rl;width:300px", "width:100px", "200,0 100x400")]
+    [InlineData("writing-mode:vertical-rl;width:300px;grid-template-columns:100px 200px", "height:50px", "0,0 300x50")]
+    public void A_Grid_Stretches_The_Sides_That_Are_Not_Given(string grid, string item, string expected) =>
+        AssertPlaces(expected, "display:grid;height:400px;" + grid, item);
+
+    /// <summary>
+    /// The columns of a grid with vertical text lie one below the other. An item in a shorter one than its line has two
+    /// lines, and one that reaches out of its column leaves the others where they are. The grid was laid out as one column
+    /// with either.
+    /// </summary>
+    [Theory]
+    [InlineData("grid-template-columns:100px 200px", "|", "0,0 300x100 0,100 300x200")]
+    [InlineData("grid-template-columns:100px 200px;align-items:start", "|", "268,0 32x100 284,100 16x200")]
+    [InlineData("grid-template-columns:100px 200px;align-items:start;justify-items:start", "|", "268,0 32x100 284,100 16x144")]
+    [InlineData("grid-template-columns:200px 150px", "max-height:280px|width:45px;height:165px", "0,0 300x200 255,200 45x165")]
+    [InlineData("grid-template-columns:200px 150px", "|width:45px;height:100px;min-height:180px", "0,0 300x200 255,200 45x180")]
+    [InlineData("grid-template-columns:200px 150px;align-items:start", "width:20%;height:25%|", "240,0 60x50 284,200 16x150")]
+    [InlineData("grid-template-columns:1fr 1fr;height:100px", "min-height:0|min-height:0", "0,0 300x50 0,50 300x50")]
+    [InlineData("grid-template-columns:1fr 1fr;height:100px", "min-height:0|min-height:70px", "0,0 300x30 0,30 300x70")]
+    public void The_Items_Of_A_Vertical_Grid_Fit_In_Its_Columns(string grid, string items, string expected) =>
+        AssertPlaces(expected, "writing-mode:vertical-rl;display:grid;width:300px;height:400px;" + grid, items);
+
+    /// <summary>Without a height, it is as high as its columns are together. It was as high as the longest item.</summary>
+    [Theory]
+    [InlineData("grid-template-columns:auto auto", "|height:50px", "0,0 64x144 0,144 64x50")]
+    [InlineData("grid-template-columns:auto auto;column-gap:10px", "|min-height:200px", "0,0 16x144 0,154 16x200")]
+    [InlineData("grid-template-columns:1fr 1fr;max-height:100px", "max-height:30px|", "0,0 64x30 0,50 64x50")]
+    public void A_Vertical_Grid_Is_As_High_As_Its_Columns_Together(string grid, string items, string expected) =>
+        AssertPlaces(expected, "writing-mode:vertical-rl;display:grid;float:left;" + grid, items);
+
+    /// <summary>
+    /// The cases of <see cref="VerticalTextLimitsTests"/>, <c>min-width: 200px</c>, <c>min-height: 200px</c>, and a height
+    /// of 100px with <c>max-width: 20px</c> or <c>max-height: 60px</c>, in containers with vertical text.
+    /// </summary>
+    [Theory]
+    [InlineData("display:flex;align-items:flex-start")]
+    [InlineData("display:flex;flex-direction:column;align-items:flex-start")]
+    [InlineData("display:grid;align-items:start;justify-items:start")]
+    public void A_Limit_Holds_An_Item_In_A_Vertical_Container(string container)
     {
-        foreach (string display in (string[])["block", "flex"])
+        foreach (var (limit, size) in new[]
         {
-            foreach (string style in (string[])["width:20px", "height:30px", "width:20px;height:30px", "inline-size:30px;height:10px"])
-            {
-                var page = new LayoutTestPage("800px");
-                var outer = Styled(page.Block, container);
-                var item = Styled(outer, $"writing-mode:vertical-lr;display:{display};{style}");
-                Words(Styled(item, "writing-mode:vertical-lr"), "aa bb");
-                var own = (item.SpecifiedWidth, item.SpecifiedHeight);
-                page.Layout();
-                string once = Boxes(outer, item);
-                page.Layout();
-
-                Assert.Equal(
-                    (display, style, own, once),
-                    (display, style, (item.SpecifiedWidth, item.SpecifiedHeight), Boxes(outer, item)));
-            }
+            ("min-width:200px", "200x144"), ("min-height:200px", "16x200"),
+            ("height:100px;max-width:20px", "20x100"), ("height:100px;max-height:60px", "48x60"),
+        })
+        {
+            var item = Lay("writing-mode:vertical-rl;width:400px;height:400px;" + container, limit, layouts: 1).Boxes[0];
+            Assert.Equal($"{limit}: {size}", $"{limit}: {SizeOf(item)}");
         }
     }
 
     /// <summary>
-    /// A block with vertical text that gets another <c>width</c> or <c>height</c> has it in the next layout. The new
-    /// width was not: layout had kept what the old one came to.
+    /// The rows of a grid with vertical text lie side by side, and share what its <c>min-width</c> leaves, or are held by
+    /// its <c>max-width</c> where they are flexible (CSS Grid 2 §12.7, §12.8). The items are 10 and 20px wide at the least.
     /// </summary>
-    [Fact]
-    public void A_New_Size_Is_Laid_Out()
+    [Theory]
+    [InlineData("min-width:90px", "0,0 40x12 40,0 50x12")]
+    [InlineData("min-width:90px;align-content:end", "60,0 10x12 70,0 20x12")]
+    [InlineData("min-width:90px;grid-template-rows:1fr 2fr", "0,0 30x12 30,0 60x12")]
+    [InlineData("max-width:20px;grid-template-rows:1fr 1fr", "0,0 10x12 10,0 20x12")]
+    public void The_Rows_Of_A_Vertical_Grid_Share_Its_Minimum_Width(string grid, string expected)
     {
-        var page = new LayoutTestPage("800px");
-        var block = Styled(page.Block, "writing-mode:vertical-lr;width:100px;height:50px");
-        Words(block, "aa");
+        const string vertical = "writing-mode:vertical-lr;";
+        var page = new LayoutTestPage("500px");
+        var laidOut = Styled(Styled(page.Block, "height:160px"), vertical + "display:grid;height:12px;" + grid);
+        Styled(laidOut, vertical + "min-width:10px");
+        Styled(laidOut, vertical + "min-width:20px");
         page.Layout();
-        Assert.Equal("0,0,100,50", Boxes(block));
 
-        block.Width = "200px";
-        page.Layout();
-        Assert.Equal("0,0,200,50", Boxes(block));
-
-        block.Height = "70px";
-        page.Layout();
-        Assert.Equal("0,0,200,70", Boxes(block));
+        Assert.Equal(expected, PlacesIn(laidOut));
     }
 
-    /// <summary>A copy of a box with vertical text has the sizes of that box. It had its width for its height.</summary>
-    [Fact]
-    public void A_Copy_Has_The_Same_Sizes()
+    private static void AssertPlaces(string expected, string container, string items)
     {
-        var page = new LayoutTestPage("800px");
-        var block = Styled(page.Block, "writing-mode:vertical-lr;width:100px;height:50px");
-        var copy = Box(page.Block);
-        copy.InheritStyle(block, everything: true);
-        page.Layout();
-
-        Assert.Equal("0,0,100,50 0,50,100,50", Boxes(block, copy));
+        for (int layouts = 1; layouts <= 2; layouts++)
+            Assert.Equal($"{layouts}: {expected}", $"{layouts}: {PlacesIn(Lay(container, items, layouts))}");
     }
-
-    private static string Row(string cell) =>
-        $"<div style=\"display:table-row\">{cell.Insert("<div".Length, " style=\"display:table-cell;padding:0\"")}</div>";
 
     /// <summary>
-    /// Where the boxes of <paramref name="markup"/> are, alone on a page that is 800px wide, but for the rows of a table,
-    /// which have no place of their own here.
+    /// Lays out a container with these declarations and items of vertical text in it, whose own <c>|</c> separates, and
+    /// returns the container.
     /// </summary>
-    private static string Lay(string markup)
+    private static CssBox Lay(string container, string items, int layouts)
     {
-        var page = new LayoutTestPage("800px");
-        MarkupBoxes.Add(page.Block, markup);
-        page.Layout();
-        return Boxes([.. Elements(page.Block)]);
+        var page = new LayoutTestPage("500px");
+        var laidOut = MarkupBoxes.Add(page.Block, $"<div style='{container}'>"
+            + string.Concat(items.Split('|').Select(item => $"<div style='writing-mode:vertical-rl;{item}'>{Text}</div>")) + "</div>");
+
+        for (int i = 0; i < layouts; i++)
+            page.Layout();
+
+        return laidOut;
     }
 
-    private static IEnumerable<CssBox> Elements(CssBox box) => box.Boxes.SelectMany(child =>
-        child.HtmlTag is null || child.Display == "table-row" ? Elements(child) : Elements(child).Prepend(child));
+    /// <summary>Where the items are from the top left of their container, and how large.</summary>
+    private static string PlacesIn(CssBox container) => string.Join(" ", container.Boxes.Select(item =>
+        $"{Rounded(item.Location.X - container.Location.X)},{Rounded(item.Location.Y - container.Location.Y)} {SizeOf(item)}"));
+
+    private static string SizeOf(CssBox box) => $"{Rounded(box.Size.Width)}x{Rounded(box.ActualBottom - box.Location.Y)}";
 }

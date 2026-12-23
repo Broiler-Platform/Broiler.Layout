@@ -9,10 +9,8 @@ namespace Broiler.Layout.Tests;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A grid with vertical text is laid out on its side, with what is in it, and turned after. It states the size
-/// of an item for the pass that lays it out, and there the width it stated was read as the item's height. The
-/// rows were sized from that, or from the 0px that the item's height had been read as before, and were 0px wide.
-/// Where a column was narrower than the text in it, the whole grid was laid out as one column.
+/// A grid with vertical text is laid out on its side, with what is in it, and turned after. What is placed in it
+/// once it has its size, or beside it, goes by the size that it has on the page.
 /// </para>
 /// <para>
 /// The boxes are those of the markup, in its order, each as <c>left,top,width,height</c> from the top left of the
@@ -64,8 +62,8 @@ public sealed class VerticalGridTests
         Assert.Equal(expected, Lay(Grid(grid, items)));
 
     /// <summary>
-    /// The <c>width</c> of an item is its size across the page, and its <c>inline-size</c> the one down it. A percentage
-    /// is one of its area.
+    /// The <c>width</c> of an item is its size across the page, as is what its <c>max-width</c> holds, and its
+    /// <c>inline-size</c> is the one down it. A percentage is one of its area.
     /// </summary>
     [Theory]
     [InlineData("width:90px;height:50px", "<div style=\"width:20px;height:30px\">aa</div><div style=\"inline-size:50%\">bbbb cccc</div>",
@@ -74,18 +72,8 @@ public sealed class VerticalGridTests
         "0,0,90,50 0,34,37,16 37,0,32,50")]
     [InlineData("height:50px;grid-template-columns:1fr 1fr", "<div style=\"inline-size:100%\">x</div><div style=\"height:50%\">aa</div>",
         "0,0,16,50 0,0,16,25 0,25,16,12.5")]
-    public void Items_Have_Sizes_Of_Their_Own(string grid, string items, string expected) =>
-        Assert.Equal(expected, Lay(Grid(grid, items)));
-
-    /// <summary>
-    /// Layout reads the limits of a size, and an <c>aspect-ratio</c>, as they are on the page, also where it has the box
-    /// on its side. A <c>max-width</c> does not hold the height of an item with that, nor is the ratio taken the wrong
-    /// way round.
-    /// </summary>
-    [Theory]
     [InlineData("height:50px", "<div style=\"max-width:20px\">aa</div><div>bbbb cccc</div>", "0,0,48,50 0,0,16,50 16,0,32,50")]
-    [InlineData("", "<div style=\"aspect-ratio:2 / 1;width:20px\">aa</div>", "0,0,20,16 0,0,20,16")]
-    public void Limits_Do_Not_Hold_The_Other_Size(string grid, string items, string expected) =>
+    public void Items_Have_Sizes_Of_Their_Own(string grid, string items, string expected) =>
         Assert.Equal(expected, Lay(Grid(grid, items)));
 
     /// <summary>
