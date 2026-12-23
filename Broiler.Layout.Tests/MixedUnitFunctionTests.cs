@@ -516,7 +516,8 @@ public sealed class MixedUnitFunctionTests
     [InlineData("1.5rem", "11.25pt")]
     [InlineData("larger", "18.0pt")]
     [InlineData("20px", "20.0px")]
-    [InlineData("large", "large")]
+    [InlineData("large", "13.5pt")]
+    [InlineData("medium", "medium")]
     public void The_Style_For_Paint_Has_What_It_Comes_To(string fontSize, string expected)
     {
         var parent = Child(Html("10px"), fontSize == "1.5em" ? "calc(1rem + 10px)" : "20px");

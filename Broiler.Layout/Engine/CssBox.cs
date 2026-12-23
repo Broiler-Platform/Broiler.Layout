@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
+using System.Threading;
 
 
 namespace Broiler.Layout.Engine;
@@ -505,8 +506,21 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     internal Uri BaseUrl { get; set; }
 
+    private static long _layoutPasses;
+    [ThreadStatic] private static long _layoutPass;
+    [ThreadStatic] private static int _layoutDepth;
+
+    /// <summary>
+    /// The number of the layout in progress on this thread, the same for every box that is laid out in it, and
+    /// not that of any other layout, on any thread. What is in a box does not change during one.
+    /// </summary>
+    private static long LayoutPass => _layoutPass;
+
     public void PerformLayout(ILayoutEnvironment g)
     {
+        if (_layoutDepth++ == 0)
+            _layoutPass = Interlocked.Increment(ref _layoutPasses);
+
         try
         {
             // Multithreading item #8: a document's images are loaded and decoded one at a time,
@@ -526,8 +540,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 TablesInheritColorFromBodyQuirk.Apply(this);
 
                 // The anonymous blocks the parser leaves out, around text beside a block in an
-                // inline-block or anywhere inside an inline-level box. Before anything is measured,
-                // so every intrinsic width sees the same tree; a no-op once they are there.
+                // inline-block or anywhere inside an inline-level box, and the rows and cells that
+                // tables lack. Before anything is measured, so every intrinsic width sees the same
+                // tree; a no-op once they are there.
                 AnonymousBlockBoxes.Generate(this);
 
                 // Every block with lines looks for the floats before it. In most documents most
@@ -613,6 +628,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         catch (Exception ex)
         {
             LayoutEnvironment.ReportLayoutError("Exception in box layout", ex);
+        }
+        finally
+        {
+            _layoutDepth--;
         }
     }
 
