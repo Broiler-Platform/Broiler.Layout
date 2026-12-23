@@ -117,23 +117,22 @@ public sealed class ShrinkToFitLimitsTests
 
     /// <summary>
     /// The lines of vertical text go down the page, so the limits of its height hold their length, and those of its
-    /// width don't. It was the other way round: <c>min-width: 200px</c> made such a box 220px tall. The last row is a
-    /// control, which passes before and after: a keyword is no length to hold them to.
+    /// width don't, but how wide they make the box. It was the other way round: <c>min-width: 200px</c> made such a box
+    /// 220px tall. The last row is a control, which passes before and after: a keyword is no length to hold them to.
     /// </summary>
     /// <remarks>
-    /// Only the heights are compared, in a block 400px tall. The width of these boxes is still held to the limits of
-    /// their height, as that of every box with vertical text is.
+    /// The block is 400px tall. The text is 96px long, and goes on a second line, 16px further, where it has less room.
     /// </remarks>
     [Theory]
-    [InlineData("min-height:200px", 200, 220)]
-    [InlineData("max-height:100px", 100, 116)]
-    [InlineData("min-height:200px;max-height:100px", 200, 220)]
-    [InlineData("min-height:50%", 200, 220)]
-    [InlineData("max-height:25%", 100, 116)]
-    [InlineData("min-width:200px", 116, 116)]
-    [InlineData("max-width:20px", 116, 116)]
-    [InlineData("max-height:max-content", 116, 116)]
-    public void The_Limits_Of_Its_Height_Hold_The_Lines_Of_Vertical_Text(string limit, double borderBox, double contentBox)
+    [InlineData("min-height:200px", "16x200", "16x220")]
+    [InlineData("max-height:100px", "32x100", "16x116")]
+    [InlineData("min-height:200px;max-height:100px", "16x200", "16x220")]
+    [InlineData("min-height:50%", "16x200", "16x220")]
+    [InlineData("max-height:25%", "32x100", "16x116")]
+    [InlineData("min-width:200px", "200x116", "200x116")]
+    [InlineData("max-width:20px", "16x116", "16x116")]
+    [InlineData("max-height:max-content", "16x116", "16x116")]
+    public void The_Limits_Of_Its_Height_Hold_The_Lines_Of_Vertical_Text(string limit, string borderBox, string contentBox)
     {
         string[] boxes =
         [
@@ -146,11 +145,11 @@ public sealed class ShrinkToFitLimitsTests
 
         foreach (string box in boxes)
         {
-            foreach (var (sizing, height) in new[] { ("border-box", borderBox), ("content-box", contentBox) })
+            foreach (var (sizing, size) in new[] { ("border-box", borderBox), ("content-box", contentBox) })
             {
                 var laidOut = Lay("position:relative;height:400px",
                     $"writing-mode:vertical-rl;box-sizing:{sizing};padding:10px 0;{box};{limit}");
-                Assert.Equal($"{box}, {sizing}: {height}", $"{box}, {sizing}: {HeightOf(laidOut)}");
+                Assert.Equal($"{box}, {sizing}: {size}", $"{box}, {sizing}: {SizeOf(laidOut)}");
             }
         }
     }

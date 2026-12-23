@@ -9,7 +9,7 @@ namespace Broiler.Layout.Engine;
 
 internal partial class CssBox : CssBoxProperties, IDisposable
 {
-    private bool UsesBorderBoxSizing =>
+    private protected bool UsesBorderBoxSizing =>
         BoxSizing != null && BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
@@ -54,7 +54,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>
     /// Whether this box gives its height as its width, and its width as its height, but has its borders and
     /// padding where they are on the page: a box with vertical text outside of the frame it is laid out in, as
-    /// an inline-block is on its line. Its borders are not those of the size then, and no floor for it.
+    /// where the box around it is measured by it. Its borders are not those of the size then, and no floor for it.
     /// </summary>
     private bool HasOnlyItsSizesTurned() => HasVerticalLines() && !InVerticalFrameLayout;
 
@@ -202,7 +202,93 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         ResolveBlockSizeBounds().Clamp(specifiedHeight);
 
     /// <summary>
-    /// CSS2.1 §10.4: this box's <c>min-width</c>/<c>max-width</c> as used lengths, in the frame
+    /// Whether this box is laid out on its side in a containing block that is not, so that a limit of its width until it is
+    /// turned lies along the height of that (<see cref="HasTurnedLimits"/>). In a box with vertical text both are laid out on
+    /// their sides, and a positioned box is placed in the containing block as that is on the page
+    /// (<see cref="GetAbsoluteContainingBlockPaddingBox"/>).
+    /// </summary>
+    private bool IsTurnedInItsContainingBlock() =>
+        HasTurnedLimits() && (Position is CssConstants.Absolute or CssConstants.Fixed || !ContainingBlock.HasVerticalLines());
+
+    /// <summary>
+    /// What a percentage in <see cref="CssBoxProperties.FrameMinWidth"/> or <see cref="CssBoxProperties.FrameMaxWidth"/>
+    /// refers to, or <see langword="false"/> where that is not known, and the percentage holds nothing.
+    /// </summary>
+    private bool TryGetWidthLimitBasis(out double basis)
+    {
+        basis = 0;
+
+        if (IsGridItemWithVerticalText())
+            return false;
+
+        if (IsTurnedInItsContainingBlock())
+            return TryGetPercentageBlockSizeBasis(out basis) || TryGetLineLengthInAnAutoHeight(out basis);
+
+        basis = PercentageSizeBasisWidth();
+        return basis > 0;
+    }
+
+    /// <summary>
+    /// The same for <see cref="CssBoxProperties.FrameMinHeight"/> and <see cref="CssBoxProperties.FrameMaxHeight"/>.
+    /// </summary>
+    private bool TryGetHeightLimitBasis(out double basis)
+    {
+        basis = 0;
+
+        if (IsGridItemWithVerticalText())
+            return false;
+
+        if (!IsTurnedInItsContainingBlock())
+            return TryGetPercentageBlockSizeBasis(out basis);
+
+        // A <body> with vertical text makes the <html> around it vertical, too, which is as wide as that text then, unless
+        // it has a width of its own (CSS Writing Modes 4 §8).
+        if (EstablishesPrincipalWritingMode && ContainingBlock is { ParentBox: not null } html && IsAutoSize(html.Width))
+            return false;
+
+        basis = PercentageSizeBasisWidth();
+        return basis > 0;
+    }
+
+    /// <summary>
+    /// Whether this is a grid item with vertical text that its grid lays out before it knows the item's area, which is what a
+    /// percentage refers to. It holds the item to its limits there (<see cref="ItemWidthInArea"/>).
+    /// </summary>
+    private bool IsGridItemWithVerticalText() =>
+        HasTurnedLimits() && ParentBox is { Display: "grid" or "inline-grid" }
+        && Position is not (CssConstants.Absolute or CssConstants.Fixed) && !IsSizedByItsGridArea;
+
+    /// <summary>
+    /// How long the lines of this box with vertical text are taken to have room for in a containing block without, whose
+    /// height is <c>auto</c>: as high as the view is, or as the <c>max-height</c> of that block lets it be
+    /// (CSS Writing Modes 4 §7.3.1). Not in a view without a height of its own.
+    /// </summary>
+    private bool TryGetLineLengthInAnAutoHeight(out double length)
+    {
+        length = 0;
+
+        if (Position is CssConstants.Absolute or CssConstants.Fixed
+            || LayoutEnvironment is not { ViewportSize.Height: > 0 and < UnlimitedHeight })
+        {
+            return false;
+        }
+
+        double mostHeight = ContainingBlock.ClampToContentHeightBounds(double.PositiveInfinity);
+        length = Math.Min(LayoutEnvironment.ViewportSize.Height, mostHeight);
+        return length > 0;
+    }
+
+    /// <summary>
+    /// How long the lines of this box with vertical text can be in a containing block without: as high as that is, or as
+    /// <see cref="TryGetLineLengthInAnAutoHeight"/> has it. A grid holds its items to their areas once it knows those.
+    /// </summary>
+    internal double RoomForVerticalLines() =>
+        TryGetPercentageBlockSizeBasis(out double height) || TryGetLineLengthInAnAutoHeight(out height)
+            ? height : double.PositiveInfinity;
+
+    /// <summary>
+    /// CSS2.1 §10.4: the limits of the width this box is laid out with, its <c>min-width</c>/<c>max-width</c> unless
+    /// it has vertical text (<see cref="CssBoxProperties.FrameMinWidth"/>), as used lengths, in the frame
     /// <c>box-sizing</c> names (the caller converts). A percentage resolves against the containing
     /// block's inline size, which is always definite; <c>max-width: none</c> is
     /// <see cref="double.PositiveInfinity"/>.
@@ -219,8 +305,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 : ReplacedBoxSizing.Bounds.Unconstrained;
         }
 
-        double cbWidth = percentBasis ?? PercentageSizeBasisWidth();
-
         // CSS Sizing 3 §5.1: an inline-axis percentage resolves against a containing block width
         // that is not known yet whenever this box is being measured to *decide* that width — a
         // shrink-to-fit float, an inline-block, a table cell. Such a percentage takes the
@@ -235,20 +319,22 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // around a thumbnail that was not there. A plain `max-width: 100%` reached zero the same
         // way but clamped to the same zero the box already had, which is why only the calc()
         // form was visible.
-        bool inlineBasisIsDefinite = percentBasis is { } given ? !double.IsNaN(given) : cbWidth > 0;
+        double cbWidth = percentBasis ?? 0;
+        bool inlineBasisIsDefinite = percentBasis is null ? TryGetWidthLimitBasis(out cbWidth) : !double.IsNaN(cbWidth);
+        string minWidth = FrameMinWidth, maxWidth = FrameMaxWidth;
 
         double min = 0;
-        if (IsSizeConstraintLength(MinWidth) && (inlineBasisIsDefinite || !MinWidth.Contains('%')))
+        if (IsSizeConstraintLength(minWidth) && (inlineBasisIsDefinite || !minWidth.Contains('%')))
         {
-            double v = ParseUsedWidth(MinWidth, cbWidth);
+            double v = ParseUsedWidth(minWidth, cbWidth);
             if (v > 0 && !double.IsNaN(v))
                 min = v;
         }
 
         double max = double.PositiveInfinity;
-        if (IsSizeConstraintLength(MaxWidth) && (inlineBasisIsDefinite || !MaxWidth.Contains('%')))
+        if (IsSizeConstraintLength(maxWidth) && (inlineBasisIsDefinite || !maxWidth.Contains('%')))
         {
-            double v = ParseUsedWidth(MaxWidth, cbWidth);
+            double v = ParseUsedWidth(maxWidth, cbWidth);
             if (v >= 0 && !double.IsNaN(v))
                 max = v;
         }
@@ -292,7 +378,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
-    /// CSS2.1 §10.7: this box's <c>min-height</c>/<c>max-height</c> as used lengths, in the frame
+    /// CSS2.1 §10.7: the limits of the height this box is laid out with, its <c>min-height</c>/<c>max-height</c> unless
+    /// it has vertical text (<see cref="CssBoxProperties.FrameMinHeight"/>), as used lengths, in the frame
     /// <c>box-sizing</c> names (the caller converts). A percentage against an <em>indefinite</em>
     /// containing block takes the property's initial value — <c>0</c> for <c>min-height</c>,
     /// <c>none</c> for <c>max-height</c> — so an unresolvable percentage never clamps anything.
@@ -301,18 +388,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// as the box finds it: for a grid item, the height of its area.</param>
     internal ReplacedBoxSizing.Bounds ResolveBlockSizeBounds(double? percentBasis = null)
     {
+        string minHeight = FrameMinHeight, maxHeight = FrameMaxHeight;
 
         double min = 0;
-        if (IsSizeConstraintLength(MinHeight)
-            && TryResolveBlockSizeLength(MinHeight, ref percentBasis, out double minLength)
+        if (IsSizeConstraintLength(minHeight)
+            && TryResolveBlockSizeLength(minHeight, ref percentBasis, out double minLength)
             && minLength > 0)
         {
             min = minLength;
         }
 
         double max = double.PositiveInfinity;
-        if (IsSizeConstraintLength(MaxHeight)
-            && TryResolveBlockSizeLength(MaxHeight, ref percentBasis, out double maxLength)
+        if (IsSizeConstraintLength(maxHeight)
+            && TryResolveBlockSizeLength(maxHeight, ref percentBasis, out double maxLength)
             && maxLength >= 0)
         {
             max = maxLength;
@@ -331,7 +419,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (value.Contains('%'))
         {
             if (percentBasis is null)
-                percentBasis = TryGetPercentageBlockSizeBasis(out double basis) ? basis : double.NaN;
+                percentBasis = TryGetHeightLimitBasis(out double basis) ? basis : double.NaN;
 
             if (double.IsNaN(percentBasis.Value))
                 return false;
@@ -456,25 +544,37 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // CSS Sizing 4 §4: an author `aspect-ratio` is a *preferred* ratio that replaces the
         // natural one for filling in whichever axis is auto.
         double ratio = natural.Height > 0 ? natural.Width / natural.Height : 0;
-        if (TryParseAspectRatio(AspectRatio, out double preferred) && preferred > 0)
-            ratio = preferred;
+        (double, double) edgesInRatio = default;
 
-        if (ratio > 0)
+        if (TryParseAspectRatio(AspectRatio, out double preferred) && preferred > 0)
         {
-            if (widthIsAuto && !heightIsAuto)
-                contentWidth = contentHeight * ratio;
-            else if (heightIsAuto && !widthIsAuto)
-                contentHeight = contentWidth / ratio;
+            ratio = preferred;
+            edgesInRatio = EdgesInDeclaredRatio();
         }
 
-        ReplacedBoxSizing.ApplyMinMax(
-            ref contentWidth, ref contentHeight, widthIsAuto, heightIsAuto, ratio,
+        ReplacedBoxSizing.Resolve(
+            ref contentWidth, ref contentHeight, widthIsAuto, heightIsAuto, ratio, edgesInRatio,
             ToContentBoxBounds(ResolveInlineSizeBounds(limitBasis),
                 ActualBorderLeftWidth + ActualBorderRightWidth + ActualPaddingLeft + ActualPaddingRight),
             ToContentBoxBounds(
                 ignoresHeightLimits ? ReplacedBoxSizing.Bounds.Unconstrained : ResolveBlockSizeBounds(),
                 ActualBorderTopWidth + ActualBorderBottomWidth + ActualPaddingTop + ActualPaddingBottom));
     }
+
+    /// <summary>
+    /// The padding and the borders of this box, across and down, where the <c>aspect-ratio</c> it declares is one of its border
+    /// box, and nothing where it is one of the content box.
+    /// </summary>
+    /// <remarks>
+    /// CSS Sizing 4 §4: a declared ratio is that of the box <c>box-sizing</c> names, but one with <c>auto</c> is that of the
+    /// content box, as a natural one is. An image had each as one of its content box: under <c>border-box</c>, with
+    /// <c>width: 200px; padding: 10px; aspect-ratio: 2</c>, it was 110px high, where browsers make it 100px high.
+    /// </remarks>
+    internal (double Width, double Height) EdgesInDeclaredRatio() =>
+        UsesBorderBoxSizing && !AspectRatio.Contains(CssConstants.Auto, StringComparison.OrdinalIgnoreCase)
+            ? (ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth,
+               ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth)
+            : default;
 
     /// <summary>
     /// A natural size of this box, zoomed as browsers zoom it: with <c>zoom: 2</c>, a canvas of 20 × 10 is 40 × 20.
@@ -561,7 +661,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     internal bool HasWidthLimits =>
         (IsBlock || Display is CssConstants.ListItem or CssConstants.InlineBlock or "inline-flex" or "inline-grid")
-        && (MaxWidth is not (null or "" or "none") || MinWidth is not (null or "" or "0" or CssConstants.Auto));
+        && (MaxWidthOnThePage is not (null or "" or "none") || MinWidthOnThePage is not (null or "" or "0" or CssConstants.Auto));
 
     /// <summary>
     /// <paramref name="borderBoxWidth"/>, a width measured from this box's content or its <c>width</c>, held
@@ -575,17 +675,27 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// 100px wide.
     /// <para>
     /// A percentage refers to the width being measured: a maximum with one holds nothing, and a minimum
-    /// takes it for zero (§5.2.1). A vertical box is laid out turned, and measured by its height. The form
-    /// controls are left out for the minimums they have by default (see
+    /// takes it for zero (§5.2.1). The form controls are left out for the minimums they have by default (see
     /// <see cref="CssBoxHelper.IsFormControlWithDefaultMinWidth"/>).
+    /// </para>
+    /// <para>
+    /// A box with vertical text in one without is measured by the length of its lines, which is its height, as only its
+    /// layout tells how wide they make it. Whatever that comes to, it is within the limits of its width.
     /// </para>
     /// </remarks>
     internal double HoldContribution(double borderBoxWidth)
     {
-        if (!HasWidthLimits || IsVerticalWritingMode(WritingMode))
+        if (!HasWidthLimits || HasVerticalLines() && !HasTurnedLimits())
             return borderBoxWidth;
 
-        string max = MaxWidth, min = MinWidth;
+        if (IsLaidOutOnItsSide)
+        {
+            var bounds = WidthBoundsOnThePage(percentBasis: double.NaN);
+            return new ReplacedBoxSizing.Bounds(
+                ResolveSpecifiedWidthToBorderBox(bounds.Min), ResolveSpecifiedWidthToBorderBox(bounds.Max)).Clamp(borderBoxWidth);
+        }
+
+        string max = FrameMaxWidth, min = FrameMinWidth;
 
         if (IsSizeConstraintLength(max) && !max.Contains('%'))
             borderBoxWidth = Math.Min(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(ResolveMaxWidthLength(0)));
@@ -860,26 +970,52 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// against a definite containing block.</para>
     /// </summary>
     /// <summary>
-    /// CSS Sizing 4 §5.1: whether this box's <c>min-height: auto</c> resolves to its content-based
-    /// minimum, which is what stops a preferred aspect ratio from sizing a box shorter than the
-    /// content it holds. An explicit <c>min-height</c> replaces the automatic minimum, and a scroll
-    /// container's content scrolls instead of pushing its box out.
+    /// How tall a border box this box has at the least, whose content comes to
+    /// <paramref name="contentHeight"/>, where a preferred aspect ratio would make it shorter.
     /// </summary>
-    private bool AutomaticMinimumSizeApplies
+    /// <remarks>
+    /// <para>
+    /// CSS Sizing 4 §5.1: as tall as its content, which is what <c>min-height: auto</c> comes to there. A
+    /// <c>min-height</c>, <c>0</c> as well, replaces that, a scroll container's content scrolls instead of
+    /// pushing its box out, and content that <c>content-visibility</c> hides takes no room. Nor does it count, as
+    /// browsers have it, beside a <c>max-height</c> that is that of the content, <c>min-content</c> say, which
+    /// comes to what the ratio makes it. A table is as tall as its rows whatever it says (CSS2.1 §17.5.3).
+    /// </para>
+    /// <para>
+    /// An item of a column is no taller for it than its <c>max-width</c> makes it through the ratio (CSS Flexbox
+    /// §4.5): with a ratio of 2, <c>max-width: 60px</c> and 40px of content, 30px. Nor is it for the size that
+    /// <c>contain-intrinsic-size</c> gives it instead of its content, or with a <c>height</c> that is that of its
+    /// content.
+    /// </para>
+    /// </remarks>
+    internal double LeastHeightBesideItsRatio(double contentHeight)
     {
-        get
-        {
-            var minimum = MinHeight?.Trim();
-            if (!string.IsNullOrEmpty(minimum)
-                && !minimum.Equals("0", StringComparison.Ordinal)
-                && !minimum.Equals(CssConstants.Auto, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
+        // A box that scrolls along one axis does along the other (CSS Overflow 3 §3.1).
+        bool scrolls = !IsVisibleOverflow(Overflow) || !IsVisibleOverflow(OverflowX) || !IsVisibleOverflow(OverflowY);
 
-            return string.IsNullOrEmpty(Overflow)
-                || Overflow.Equals(CssConstants.Visible, StringComparison.OrdinalIgnoreCase);
+        // The height that vertical text is laid out with is its width on the page.
+        bool hasMinimum = HasTurnedLimits() ? IsMinWidthSpecified && !IsAutoSize(FrameMinHeight) : !HasAutomaticMinHeight(this);
+
+        if (Display is not (CssConstants.Table or CssConstants.InlineTable)
+            && (hasMinimum || scrolls
+                || IsIntrinsicSizingHeightKeyword(FrameMaxHeight)
+                || ContentVisibility.Equals("hidden", StringComparison.OrdinalIgnoreCase)))
+        {
+            return 0;
         }
+
+        if (!IsFlexItem() || !ParentBox!.IsColumnFlexContainer())
+            return contentHeight;
+
+        if (AppliesSizeContainment || IsMeasuredForAHeightOfItsContent)
+            return 0;
+
+        double widest = ResolveInlineSizeBounds().Clamp(double.PositiveInfinity);
+
+        return !double.IsPositiveInfinity(widest)
+            && TryGetHeightOfItsRatio(ResolveSpecifiedWidthToBorderBox(widest), out double most)
+                ? Math.Min(contentHeight, most)
+                : contentHeight;
     }
 
     private bool CanTransferAspectRatioToBlockHeight
@@ -905,7 +1041,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (!string.IsNullOrEmpty(Width) && Width != CssConstants.Auto)
                 return true;
 
-            return Display == CssConstants.Block && Float == CssConstants.None;
+            // An item of a flex column has a width before it has a height, too, that of its content or of its line,
+            // whatever it is laid out as inside. One with `display: flex` was as tall as its content.
+            return (Display == CssConstants.Block && Float == CssConstants.None)
+                || (IsFlexItem() && ParentBox!.IsColumnFlexContainer()
+                    && Display is not (CssConstants.Table or CssConstants.InlineTable));
         }
     }
 
@@ -956,14 +1096,17 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return TryGetContainedPresentationalRatio(out ratio) && ratio > 0;
     }
 
-    private bool TryResolveAspectRatioBlockHeight(out double borderBoxHeight)
+    private bool TryResolveAspectRatioBlockHeight(out double borderBoxHeight) =>
+        TryGetHeightOfItsRatio(Size.Width, out borderBoxHeight);
+
+    /// <summary>The border-box height that the preferred aspect ratio of this box gives it at a border-box width.</summary>
+    private bool TryGetHeightOfItsRatio(double borderBoxWidth, out double borderBoxHeight)
     {
         borderBoxHeight = 0;
 
         if (!TryGetPreferredRatioForBlockTransfer(out double ratio))
             return false;
 
-        double borderBoxWidth = Size.Width;
         if (!(borderBoxWidth > 0))
             return false;
 
@@ -1007,7 +1150,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// settled — for a grid item, the one its area gave it — because this transfer is only
     /// unambiguous when the block axis does not itself depend on the width being derived.</para>
     /// </remarks>
-    internal bool TryResolveAspectRatioInlineWidth(double borderBoxHeight, out double borderBoxWidth)
+    /// <param name="onThePage">Whether the two are the sizes the box has on the page, and not those it is laid out with
+    /// (<see cref="CssBoxProperties.FrameMinWidth"/>).</param>
+    internal bool TryResolveAspectRatioInlineWidth(double borderBoxHeight, out double borderBoxWidth, bool onThePage = false)
     {
         borderBoxWidth = 0;
 
@@ -1042,7 +1187,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // instead double-counts padding against the bound: a `content-box` item with
         // `padding: 0 20px; max-width: 60px` and a 100px transferred content width is 100px
         // wide (60 + 40), not the 60 a border-box clamp leaves.
-        borderBoxWidth = ResolveSpecifiedWidthToBorderBox(ResolveInlineSizeBounds().Clamp(specifiedWidth));
+        var bounds = onThePage ? WidthBoundsOnThePage() : ResolveInlineSizeBounds();
+        borderBoxWidth = ResolveSpecifiedWidthToBorderBox(bounds.Clamp(specifiedWidth));
 
         return borderBoxWidth > 0
             && !double.IsNaN(borderBoxWidth) && !double.IsInfinity(borderBoxWidth);
