@@ -362,6 +362,21 @@ internal sealed class CssLineBox
     /// </summary>
     internal double RestackBottom { get; set; }
 
+    /// <summary>
+    /// How far the floats beside the line reach into its block from the left (CSS 2.1 §9.5), where layout
+    /// has put the line; 0 where there is none.
+    /// </summary>
+    /// <remarks>
+    /// The floats can say it only as long as nothing has moved. An offset moves a block with its lines and the
+    /// floats in it, but not <see cref="FlowTop"/>, nor the floats outside the block, and what is on the line
+    /// keeps to the room it was laid out in: with <c>top: 100px</c>, a line stays as short as it was beside a
+    /// float before its block.
+    /// </remarks>
+    internal double FloatsAtLeft { get; set; }
+
+    /// <summary>How far they reach into it from the right (see <see cref="FloatsAtLeft"/>).</summary>
+    internal double FloatsAtRight { get; set; }
+
     public double LineBottom
     {
         get
