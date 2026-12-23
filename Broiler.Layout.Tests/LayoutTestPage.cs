@@ -162,6 +162,26 @@ internal sealed class LayoutTestPage
         return box;
     }
 
+    /// <summary>
+    /// Where <paramref name="boxes"/> are, each as <c>left,top,width,height</c> of its border box from the top
+    /// left of the page, to a tenth of a pixel.
+    /// </summary>
+    internal static string Boxes(params CssBox[] boxes) => string.Join(" ", boxes.Select(box => string.Create(
+        CultureInfo.InvariantCulture, $"{box.Location.X:0.#},{box.Location.Y:0.#},{box.Size.Width:0.#},{box.Size.Height:0.#}")));
+
+    /// <summary>
+    /// Where the items of a grid with the declarations of <paramref name="style"/> are, alone on a page that is 800px wide:
+    /// one box, 20px tall, with the declarations of each of <paramref name="items"/>.
+    /// </summary>
+    internal static string GridItems(string style, params string[] items)
+    {
+        var page = new LayoutTestPage("800px");
+        var grid = Styled(page.Block, "display:grid;" + style);
+        var boxes = Array.ConvertAll(items, item => Styled(grid, "height:20px;" + item));
+        page.Layout();
+        return Boxes(boxes);
+    }
+
     /// <summary>Lays the page out, and fails if layout reports an error, which it goes on after.</summary>
     internal void Layout()
     {
@@ -171,8 +191,9 @@ internal sealed class LayoutTestPage
 
     /// <summary>
     /// Fails if a box on the page still waits for a layout at the height its flex container has settled on
-    /// (<see cref="CssBox.NeedsLayoutAtItsHeight"/>), or what is in a column for any at all
-    /// (<see cref="CssBox.HasWaitingContent"/>). After a layout of the page none does.
+    /// (<see cref="CssBox.NeedsLayoutAtItsHeight"/>), or something in it for any at all
+    /// (<see cref="CssBox.HasWaitingContent"/>, <see cref="CssBox.HasUnfinishedContent"/>). After a layout of the page
+    /// none does.
     /// </summary>
     internal void AssertNothingWaits(string where = "") => AssertNothingWaits(Root, where);
 
@@ -180,6 +201,7 @@ internal sealed class LayoutTestPage
     {
         Assert.False(box.NeedsLayoutAtItsHeight, "a box waits for a layout at its height" + where);
         Assert.False(box.HasWaitingContent, "what is in a column waits to be laid out" + where);
+        Assert.False(box.HasUnfinishedContent, "something in a box waits to be finished" + where);
 
         foreach (var child in box.Boxes)
             AssertNothingWaits(child, where);

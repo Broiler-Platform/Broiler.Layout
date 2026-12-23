@@ -25,6 +25,7 @@ namespace Broiler.Layout.Tests;
 /// <c>left: 0</c>. Words are 16px tall and 8px wide a letter, and a line is 16px tall.
 /// </para>
 /// </remarks>
+[StandardsMode]
 public sealed class AbsposAlignSelfTests
 {
     private static readonly Uri BaseUrl = new("file:///abspos-align-self.html");

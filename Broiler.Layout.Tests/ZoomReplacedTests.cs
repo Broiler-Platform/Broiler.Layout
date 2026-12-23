@@ -103,6 +103,7 @@ public sealed class ZoomReplacedTests
     [InlineData("width:stretch;margin-left:10px", 380, 190)]
     [InlineData("aspect-ratio:1;width:30px", 60, 60)]
     [InlineData("padding-left:3px;border-top-width:2px;border-top-style:solid;width:20px;height:10px", 46, 24)]
+    [InlineData("box-sizing:border-box;padding-left:3px;border-top-width:2px;border-top-style:solid;width:20px;height:10px", 40, 20)]
     public void Each_Length_Of_A_Replaced_Box_Is_Zoomed(string style, double width, double height)
     {
         var block = Add(_page.Block, "div", Zoomed);

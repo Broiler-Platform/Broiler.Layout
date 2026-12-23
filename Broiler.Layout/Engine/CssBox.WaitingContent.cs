@@ -82,17 +82,28 @@ internal partial class CssBox
         item._holdsWaitingContent = true;
 
         // On a line, a column does not flex its items where it is stretched after (CssLayoutEngine.LayOutOnLines).
-        if (!isOnALine || !IsLaidOutAgainByAStretch())
+        if (!isOnALine || ItemLaidOutAgainByAStretch() is null)
             _leftOut = (LayoutPass, Size.Width);
 
         return true;
     }
 
+    /// <summary>
+    /// Whether the last layout of this item of a column found the height of its content, and did so only because the
+    /// column left the item out of an earlier one (<see cref="LeftItsItemsOutBefore"/>).
+    /// </summary>
+    /// <remarks>
+    /// An item whose content was measured before is laid out at its flexed height alone. This one was laid out without
+    /// a height, so that a percentage of it came to nothing, and is laid out at its flexed height as well, even if that
+    /// is the one measured.
+    /// </remarks>
+    private bool _isMeasuredLate;
+
     /// <summary>Forgets what waits in this box, as another layout of it begins.</summary>
     internal void ForgetWaitingContent()
     {
         _waitingContent = null;
-        _holdsWaitingContent = false;
+        _holdsWaitingContent = _isMeasuredLate = false;
     }
 
     /// <summary>

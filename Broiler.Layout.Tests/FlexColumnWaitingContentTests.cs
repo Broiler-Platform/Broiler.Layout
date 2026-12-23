@@ -32,8 +32,8 @@ public sealed class FlexColumnWaitingContentTests
 
     /// <summary>
     /// Columns with a height, each in the growing item of the one around it, which is 30px taller, lay out five boxes
-    /// more for every level, and four where that item is a column, too. It was twice as many boxes with every level:
-    /// 17,409 and 3,583 for ten, where it is 53 and 42.
+    /// more for every level, and four where that item is a column, too. It was twice as many boxes with every level,
+    /// 17,409 for ten, where it is 53.
     /// </summary>
     [Theory]
     [InlineData("", "flex-grow:1", 5)]
@@ -171,6 +171,30 @@ public sealed class FlexColumnWaitingContentTests
                 Item("display:flex;flex-grow:1",
                     Item(Column + "width:50px", Item("flex-grow:1"), Item("height:10px")),
                     Item("width:50px")))));
+
+    /// <summary>
+    /// A grid in it leaves its items to the next layout of the item around it all, as in any layout that can be done
+    /// again, if they are not finished: a row in the first is stretched to 60px by it, and a column in that again. In the
+    /// other there is no more to do to them, and none comes.
+    /// </summary>
+    [Fact]
+    public void A_Grid_In_It_Finishes_Its_Items()
+    {
+        AssertHeights("0+60(0+60(0+60(0+60(0+60(0+60(0+60(0+55 55+5)))))))",
+            Item("display:flex",
+                Item(Column + "flex-grow:1",
+                    Item("flex-grow:1",
+                        Item(Column + "height:60px",
+                            Item("display:grid;flex-grow:1",
+                                Item("display:flex",
+                                    Item(Column + "width:20px", Item("flex-grow:1"), Item("height:5px")))))))));
+
+        AssertHeights("0+100(0+100(0+100(0+30(0+10(0+10) 10+20(0+20)))))",
+            Item(Column + "height:100px",
+                Item("max-width:100px;flex-grow:1",
+                    Item(Column + "height:100px",
+                        Item("display:grid", Item("", Item("height:10px")), Item("", Item("height:20px")))))));
+    }
 
     /// <summary>What is in a column in it has waited in turn, and is laid out as well.</summary>
     [Fact]

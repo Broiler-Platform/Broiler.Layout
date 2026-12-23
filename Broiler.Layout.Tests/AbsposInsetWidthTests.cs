@@ -23,6 +23,7 @@ namespace Broiler.Layout.Tests;
 /// 16px tall and 8px wide a letter, and a space is 4px wide.
 /// </para>
 /// </remarks>
+[StandardsMode]
 public sealed class AbsposInsetWidthTests
 {
     private static readonly Uri BaseUrl = new("file:///abspos-inset-width.html");

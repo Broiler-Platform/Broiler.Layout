@@ -16,6 +16,7 @@ namespace Broiler.Layout.Tests;
 /// button <c>display: block</c>, and Chromium draws it 57px wide where it filled the form here.
 /// Words are 8px wide.
 /// </remarks>
+[StandardsMode]
 public sealed class BlockFormControlWidthTests
 {
     private static readonly Uri BaseUrl = new("file:///block-controls.html");

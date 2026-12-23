@@ -25,15 +25,17 @@ public sealed class FlexItemsLeftUnfinishedTests
     /// <summary>
     /// The document in a frame is laid out by itself once the page is, and no layout of an item around the frame comes
     /// after that. In a frame that fills what is left of a page, a column with a <c>min-height</c> waited for one, and so
-    /// did a column in a row: the 210px item between two of 20px was 10px tall, and the last at 30px.
+    /// did a column in a row, and in a grid: the 210px item between two of 20px was 10px tall, and the last at 30px.
     /// </summary>
     [Theory]
     [InlineData("none", Column + "height:250px")]
     [InlineData("none", Column + "min-height:250px")]
     [InlineData("none", "display:flex;height:250px")]
+    [InlineData("none", "display:grid;height:250px")]
     [InlineData("block", Column + "height:250px")]
     [InlineData("block", Column + "min-height:250px")]
     [InlineData("block", "display:flex;height:250px")]
+    [InlineData("block", "display:grid;height:250px")]
     public void Columns_In_A_Frame_Do_Not_Wait_For_An_Item_Around_It(string display, string container)
     {
         var page = new LayoutTestPage("200px");
@@ -55,6 +57,20 @@ public sealed class FlexItemsLeftUnfinishedTests
         Assert.Equal("0+250(0+250(0+20 20+210(0+10) 230+20))", Heights(body));
         page.AssertNothingWaits();
     }
+
+    /// <summary>
+    /// A column lays an item with a grid in it out once more as it is, if the grid has left something for that. This is
+    /// the last layout of the item, and a row in the grid waited for another: a column in the row, stretched to the 60px
+    /// of its row and with an item that grows to 55px, was 5px tall.
+    /// </summary>
+    [Fact]
+    public void Rows_In_A_Grid_Do_Not_Wait_For_A_Layout_After_The_Last() =>
+        AssertHeights("0+100(0+60(0+60(0+60(0+60(0+55 55+5)))))",
+            Item(Column + "height:100px",
+                Item(Column + "min-height:60px",
+                    Item("display:grid;flex-grow:1",
+                        Item("display:flex",
+                            Item(Column + "width:20px", Item("flex-grow:1"), Item("height:5px")))))));
 
     /// <summary>
     /// A positioned box is laid out again for the height of its containing block, after the item it is in. In an item
@@ -122,12 +138,19 @@ public sealed class FlexItemsLeftUnfinishedTests
         var page = Page(
             Item("display:inline",
                 Item(Column, Item("flex-basis:50px", Item("height:20px"))),
-                Item(Column, Item("writing-mode:vertical-lr;flex-basis:50px", Item("display:flex", Item("display:flex"))))));
+                Item(Column, Item("writing-mode:vertical-lr;flex-basis:50px", Item("display:flex", Item("display:flex")))),
+                Item(Column,
+                    Item("flex-basis:50px",
+                        Item("display:grid;height:60px",
+                            Item("display:flex",
+                                Item(Column + "width:20px", Item("flex-grow:1"), Item("height:5px"))))))));
 
         page.Layout();
 
+        var containers = page.Block.Boxes[0].Boxes;
         page.AssertNothingWaits();
-        Assert.Equal(20, page.Block.Boxes[0].Boxes[0].Boxes[0].Boxes[0].Size.Height, 1);
+        Assert.Equal(20, containers[0].Boxes[0].Boxes[0].Size.Height, 1);
+        Assert.Equal("0+60(0+60(0+55 55+5))", Heights(containers[2].Boxes[0].Boxes[0]));
     }
 
     /// <summary>Nothing waits in random flex containers in each other when the page is laid out, once or twice.</summary>

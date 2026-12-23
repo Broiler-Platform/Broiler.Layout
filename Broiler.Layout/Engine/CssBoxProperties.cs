@@ -796,14 +796,15 @@ internal abstract partial class CssBoxProperties
     internal double? InlineFloatTopFloor { get; set; }
 
     /// <summary>
-    /// When this box is an absolutely-positioned grid item, the grid container's
-    /// track-sizing pass records the item's resolved grid area here in absolute
-    /// coordinates (X/Y = area origin, Width/Height = area size). CSS Grid §9
-    /// makes that area — not the grid container's padding box — the box's
-    /// containing block, so <see cref="CssBox.GetAbsoluteContainingBlockPaddingBox"/>
-    /// returns it when set. Null for every other box.
+    /// The lines this absolutely positioned child of a grid is placed between (CSS Grid §9), where it names
+    /// any: the grid's track-sizing pass finds them, and
+    /// <see cref="CssBox.GetAbsoluteContainingBlockPaddingBox"/> has the area between them as the containing
+    /// block. Null for every other box.
     /// </summary>
-    internal RectangleF? GridAreaContainingBlock { get; set; }
+    internal GridAreaLines? AbsposGridLines { get; set; }
+
+    /// <summary><see cref="AbsposGridLines"/> as they were when this box was last placed.</summary>
+    internal GridAreaLines? PlacedBetweenGridLines { get; set; }
 
     /// <summary>
     /// When this box is an in-flow grid item, the width of the grid area the grid container's
@@ -1776,6 +1777,7 @@ internal abstract partial class CssBoxProperties
     // (CssBoxGrid.TryApplyGridTrackLayout). "none"/empty means no explicit grid.
     public string GridTemplateColumns { get; set; } = "none";
     public string GridTemplateRows { get; set; } = "none";
+    public string GridTemplateAreas { get; set; } = "none";
     public string GridAutoFlow { get; set; } = "row";
     public string GridAutoRows { get; set; } = "auto";
     public string GridAutoColumns { get; set; } = "auto";
@@ -1973,6 +1975,17 @@ internal abstract partial class CssBoxProperties
     public string FontWeight { get; set; } = "normal";
     public string ListStyle { get; set; } = string.Empty;
     public string Overflow { get; set; } = "visible";
+
+    /// <summary>
+    /// <c>overflow-x</c>, where it is given by itself, as <see cref="OverflowY"/> is. All that reads them so far is how
+    /// tall an aspect ratio makes a box (<see cref="CssBox.LeastHeightBesideItsRatio"/>); the rest of layout goes by
+    /// <see cref="Overflow"/> alone.
+    /// </summary>
+    internal string OverflowX { get; set; } = "visible";
+
+    /// <summary><c>overflow-y</c>, where it is given by itself (see <see cref="OverflowX"/>).</summary>
+    internal string OverflowY { get; set; } = "visible";
+
     public string ListStylePosition { get; set; } = "outside";
     public string ListStyleImage { get; set; } = string.Empty;
     public string ListStyleType { get; set; } = "disc";
@@ -3600,6 +3613,8 @@ internal abstract partial class CssBoxProperties
         _left = p._left;
         _lineHeight = p._lineHeight;
         Overflow = p.Overflow;
+        OverflowX = p.OverflowX;
+        OverflowY = p.OverflowY;
         _paddingLeft = p._paddingLeft;
         _paddingBottom = p._paddingBottom;
         _paddingRight = p._paddingRight;
