@@ -45,7 +45,7 @@ public sealed class RuleSideMarginTests
 
     /// <summary>
     /// In a block 100px wide with <c>zoom: 2</c>, the rule is twice as wide, too, its border with it, and in the
-    /// middle of the 200px. Its <c>width</c> was not zoomed.
+    /// middle of the 200px. It was 100px wide, without its border, and at the left.
     /// </summary>
     [Fact(Timeout = 600000)]
     public void Its_Width_Is_Zoomed_As_A_Blocks_Is()
