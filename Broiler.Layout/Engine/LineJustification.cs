@@ -33,10 +33,6 @@ namespace Broiler.Layout.Engine;
 internal sealed class LineJustification
 {
     private readonly List<Item> _items = [];
-    private Place _here;
-
-    // Whether a collapsible space put on the line next collapses into the one before it.
-    private bool _afterSpace;
 
     // Whether the last thing on the line is an opportunity, which the near side of an ideograph then
     // adds nothing to. So is the start of the line, where nothing is stretched.
@@ -55,8 +51,8 @@ internal sealed class LineJustification
     /// <summary>The words on the line, and the boxes placed on it whole.</summary>
     internal IReadOnlyList<Item> Items => _items;
 
-    /// <summary>Where what the flow puts on the line next stands.</summary>
-    internal Place Here => _here;
+    /// <summary>How many opportunities are on the line so far, before what the flow puts there next.</summary>
+    internal int Opportunities { get; private set; }
 
     /// <summary>
     /// The room the flow has left on the line, once it is aligned. Like where the flow put things
@@ -66,27 +62,17 @@ internal sealed class LineJustification
     internal double? Room { get; set; }
 
     /// <summary>
-    /// Notes a space on the line. A run of white space that collapses is one space, the first of it
-    /// (CSS Text 3 §4.1.1), across the edges of elements too, where the flow leaves in the others. One
-    /// that <c>break-spaces</c> keeps at the start of the line is left as wide as it is.
+    /// Notes a space that takes room on the line: not one that collapses into the space before it (CSS
+    /// Text 3 §4.1.1). One that <c>break-spaces</c> keeps at the start of the line is left as wide as it is.
     /// </summary>
-    internal void AddSpace(double width, bool collapses)
+    internal void AddSpace()
     {
-        if (_items.Count == 0)
-            return;
-
-        if (collapses && _afterSpace)
-        {
-            _here = _here with { CollapsedSpace = _here.CollapsedSpace + width };
-            return;
-        }
-
-        AddOpportunities(1);
-        _afterSpace = collapses;
+        if (_items.Count > 0)
+            AddOpportunities(1);
     }
 
     /// <summary>Notes a box placed on the line whole, with its left at <paramref name="x"/>.</summary>
-    internal void Add(CssBox box, double x) => Add(new Item(null, box, x, _here));
+    internal void Add(CssBox box, double x) => Add(new Item(null, box, x, Opportunities));
 
     /// <summary>Notes a word on the line: text, an image, or a space that is a word as it is preserved.</summary>
     internal void Add(CssRect word)
@@ -107,7 +93,7 @@ internal sealed class LineJustification
         if (!_afterOpportunity && StartsWithIdeograph(text[start..end]))
             AddOpportunities(1);
 
-        Add(new Item(word, null, word.Left, _here));
+        Add(new Item(word, null, word.Left, Opportunities));
 
         if (EndsWithIdeograph(text[start..end]))
             AddOpportunities(1);
@@ -126,7 +112,6 @@ internal sealed class LineJustification
     private void Add(Item item)
     {
         _items.Add(item);
-        _afterSpace = false;
         _afterOpportunity = false;
     }
 
@@ -135,18 +120,18 @@ internal sealed class LineJustification
         if (count == 0)
             return;
 
-        _here = _here with { Opportunities = _here.Opportunities + count };
+        Opportunities += count;
         _afterOpportunity = true;
     }
 
     /// <summary>What the flow has put on the line, to take it back to (<see cref="Restore"/>).</summary>
-    internal State Save() => new(_items.Count, _here, _afterSpace, _afterOpportunity);
+    internal State Save() => new(_items.Count, Opportunities, _afterOpportunity);
 
     /// <summary>Forgets what the flow has put on the line since <paramref name="state"/>.</summary>
     internal void Restore(State state)
     {
         _items.RemoveRange(state.Items, _items.Count - state.Items);
-        (_, _here, _afterSpace, _afterOpportunity) = state;
+        (_, Opportunities, _afterOpportunity) = state;
     }
 
     /// <summary>
@@ -174,17 +159,11 @@ internal sealed class LineJustification
         or (>= 0x1F900 and <= 0x1F9FF) or (>= 0x1FA70 and <= 0x1FAFF) or (>= 0x20000 and <= 0x2FFFF);
 
     /// <summary>
-    /// A word, or a box placed on the line whole; its left, where the flow put it; and where it stands.
+    /// A word, or a box placed on the line whole; its left, where the flow put it; and how many
+    /// opportunities come before it.
     /// </summary>
-    internal readonly record struct Item(CssRect? Word, CssBox? Box, double X, Place Place);
-
-    /// <summary>Where something stands on the line.</summary>
-    /// <param name="Opportunities">How many justification opportunities come before it.</param>
-    /// <param name="CollapsedSpace">
-    /// How wide the white space is that comes before it and collapses, which the flow has left in.
-    /// </param>
-    internal readonly record struct Place(int Opportunities, double CollapsedSpace);
+    internal readonly record struct Item(CssRect? Word, CssBox? Box, double X, int Opportunities);
 
     /// <summary>What the flow has put on the line (<see cref="Save"/>).</summary>
-    internal readonly record struct State(int Items, Place Here, bool AfterSpace, bool AfterOpportunity);
+    internal readonly record struct State(int Items, int Opportunities, bool AfterOpportunity);
 }

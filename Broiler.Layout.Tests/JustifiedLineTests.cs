@@ -36,8 +36,7 @@ public sealed class JustifiedLineTests
     public void Each_Space_Takes_The_Same_Share(string content, string lefts) => AssertLefts(lefts, content, Justify);
 
     /// <summary>
-    /// White space on both sides of the edge of an element is one space (§4.1.1). The flow leaves both on
-    /// the line, 16px, which are not wider than the other gaps for it.
+    /// White space on both sides of the edge of an element is one space (§4.1.1), and takes one share.
     /// </summary>
     [Fact]
     public void Spaces_That_Collapse_Take_One_Share() =>
@@ -215,8 +214,8 @@ public sealed class JustifiedLineTests
     }
 
     /// <summary>
-    /// With <c>word-spacing: -12px</c> the space after "aa" is -4px wide, and the one after the empty box, which
-    /// is alone in its text and collapses, takes 0px (CssBoxHelper.LoneSpaceWidth): that is what is taken off.
+    /// With <c>word-spacing: -12px</c> the space after "aa" is -4px wide. The one after the empty box collapses
+    /// into it all the same: it takes neither room nor a share.
     /// </summary>
     [Fact]
     public void An_Empty_Box_Keeps_To_Its_Word_Where_Spaces_Are_Narrower_Than_Nothing()

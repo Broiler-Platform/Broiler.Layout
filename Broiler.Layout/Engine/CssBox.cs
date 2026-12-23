@@ -533,8 +533,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 TablesInheritColorFromBodyQuirk.Apply(this);
 
                 // The anonymous blocks the parser leaves out, around text beside a block in an
-                // inline-block or anywhere inside an inline-level box. Before anything is measured,
-                // so every intrinsic width sees the same tree; a no-op once they are there.
+                // inline-block or anywhere inside an inline-level box, and the rows and cells that
+                // tables lack. Before anything is measured, so every intrinsic width sees the same
+                // tree; a no-op once they are there.
                 AnonymousBlockBoxes.Generate(this);
 
                 // Every block with lines looks for the floats before it. In most documents most
