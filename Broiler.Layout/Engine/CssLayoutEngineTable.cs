@@ -1739,7 +1739,8 @@ internal sealed class CssLayoutEngineTable
     /// </para>
     /// <para>
     /// No width is enough beside a column with 100%. A maximum holds nothing then, and a minimum goes without the
-    /// percentages. Chromium makes the table 1,000,000px wide for one.
+    /// percentages. Chromium makes the table 1,000,000px wide for one. It is the same there with <c>table-layout: fixed</c>
+    /// and a percentage for the width of the table, but only where that is positioned, or in a flex row.
     /// </para>
     /// </remarks>
     private (double Min, double Max) GetContentWidths(bool forABoxAround = false)
@@ -1756,6 +1757,12 @@ internal sealed class CssLayoutEngineTable
 
             if (double.IsFinite(withPercentages) || !IsMaxContent(_tableBox.MinWidth))
                 max = withPercentages;
+        }
+
+        if (IsFixedLayout && CssBox.IsPercentageWidth(_tableBox.SpecifiedWidth) && !IsMaxContent(_tableBox.MinWidth)
+            && (IsItemOfAFlexRow || CssBoxHelper.IsOutOfFlowPositioned(_tableBox)))
+        {
+            max = double.PositiveInfinity;
         }
 
         return (around + min, around + max);

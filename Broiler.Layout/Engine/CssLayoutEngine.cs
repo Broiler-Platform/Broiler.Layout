@@ -1370,11 +1370,6 @@ internal static class CssLayoutEngine
             CssLineBox childSaveLine = line;
             var childSaveFlow = line.SaveFlowState();
 
-            // Where a table's borders collapse, it has halves of them once it is measured. That was after the line had made
-            // room for them, and in its first layout the table stood half a border off.
-            if (b.IsTable)
-                CssLayoutEngineTable.EnsureCollapsedBorders(b);
-
             double leftspacing = !isAbsposChild ? b.ActualMarginLeft + b.ActualBorderLeftWidth + b.ActualPaddingLeft : 0;
             double rightspacing = !isAbsposChild ? b.ActualMarginRight + b.ActualBorderRightWidth + b.ActualPaddingRight : 0;
 

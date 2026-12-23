@@ -109,6 +109,29 @@ public sealed class TableWidthLimitsTests
     }
 
     /// <summary>
+    /// A percentage for the width of such a table is as good as any width where it is positioned, or in a flex row, as Chromium has it:
+    /// a maximum by the content does not hold it there, and <c>fit-content</c> is all the room there is. <c>stretch</c> is no percentage.
+    /// </summary>
+    [Theory]
+    [InlineData("width:60%;max-width:max-content", "136(68 68)", "300(150 150)")]
+    [InlineData("width:60%;max-width:fit-content", "136(68 68)", "300(150 150)")]
+    [InlineData("width:calc(50% + 10px);max-width:max-content;min-width:200px", "200(100 100)", "260(130 130)")]
+    [InlineData("width:60%;min-width:fit-content", "300(150 150)", "500(250 250)")]
+    [InlineData("width:60%;max-width:100px", "100(50 50)", "100(50 50)")]
+    [InlineData("width:300px;max-width:max-content", "136(68 68)", "136(68 68)")]
+    [InlineData("width:stretch;max-width:max-content", "136(68 68)", "136(68 68)")]
+    public void A_Percentage_For_The_Width_Of_A_Fixed_Table(string style, string inABlock, string positioned)
+    {
+        Assert.Equal(inABlock, Widths(Lay(Table("table-layout:fixed;" + style)).Boxes[0]));
+
+        var block = Lay($"<div style='position:relative;height:50px'>{Table("position:absolute;table-layout:fixed;" + style)}</div>");
+        Assert.Equal(positioned, Widths(TableIn(block)));
+
+        var row = Lay($"<div style='display:flex'>{Table("table-layout:fixed;" + style)}</div>");
+        Assert.Equal(positioned, Widths(TableIn(row)));
+    }
+
+    /// <summary>
     /// A box as wide as its content is as wide as the table in it. It was measured without the limits: a float around a table
     /// with <c>min-width: 200px</c> was 136px wide, and one around <c>width: 300px; max-width: 100px</c> 300px.
     /// </summary>
@@ -594,6 +617,14 @@ public sealed class TableWidthLimitsTests
 
         Assert.Equal(height, table.Size.Height, 1);
         Assert.True(!style.StartsWith("max-width") || table.Size.Width <= 20, $"{table.Size.Width}px wide");
+    }
+
+    /// <summary>Nor does the limit of its width hold the lines of such a table in a float: they are 136px long, and not 72px.</summary>
+    [Fact]
+    public void The_Lines_Of_Vertical_Text_Are_As_Long_In_A_Float()
+    {
+        var table = TableIn(Lay($"<div style='float:left'>{Table("writing-mode:vertical-lr;max-width:20px")}</div>"));
+        Assert.Equal((16, 136), (Pixels(table.Size.Width), Pixels(table.Size.Height)));
     }
 
     /// <summary>In a grid that is laid out on its side with the table, the limits of its width are for the rows.</summary>
