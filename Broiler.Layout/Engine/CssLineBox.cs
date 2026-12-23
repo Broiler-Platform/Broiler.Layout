@@ -146,6 +146,90 @@ internal sealed class CssLineBox
         return width;
     }
 
+    /// <summary>
+    /// What begins the next line, where this one breaks before content in <paramref name="inner"/>: the first
+    /// inline box (<see cref="Openings"/>) or box out of the flow (<see cref="OutOfFlowBoxes"/>) at the end of
+    /// this line that goes along. All that comes after it does too, as far from it as it is here. Null when
+    /// nothing goes along but the content.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// CSS Text 3 §5: the line breaks at the soft wrap opportunity the white space ending it gives. An inline
+    /// box that opens after that begins the next line, when it holds the content or a box out of the flow. One
+    /// that ends with neither in it stays, and so does a box out of the flow right after the white space. White
+    /// space in an inline box collapses there (§4.1.1), and a box out of the flow after it still stays: the
+    /// inline box is on both lines then.
+    /// </para>
+    /// <para>
+    /// White space that does not fit hangs at the end of the line, and no box out of the flow after it stays.
+    /// But an inline box does that has more white space in it before the content, or an inline box that ends
+    /// with nothing in it.
+    /// </para>
+    /// <para>
+    /// This follows Chromium 159, which does so in all but one of the arrangements of up to five spaces, starts
+    /// and ends of inline boxes, and boxes out of the flow, that it breaks the line in after the first space.
+    /// </para>
+    /// </remarks>
+    /// <returns>
+    /// Where that is on this line, and the first of <see cref="Openings"/> and of <see cref="OutOfFlowBoxes"/>
+    /// to go along.
+    /// </returns>
+    internal (double X, int FirstOpening, int FirstOutOfFlow)? StartOfNextLine(CssBox inner, double lineRight)
+    {
+        int opening = Openings.Count, outOfFlow = OutOfFlowBoxes.Count;
+
+        while (opening > 0 && IsAfterBreak(Openings[opening - 1].ContentBefore, Openings[opening - 1].SpaceBefore))
+            opening--;
+
+        while (outOfFlow > 0 && IsAfterBreak(OutOfFlowBoxes[outOfFlow - 1].ContentBefore, OutOfFlowBoxes[outOfFlow - 1].SpaceBefore))
+            outOfFlow--;
+
+        bool startsOutOfFlow = outOfFlow < OutOfFlowBoxes.Count && OutOfFlowBoxes[outOfFlow].OpeningsBefore == opening;
+
+        if (opening == Openings.Count && !startsOutOfFlow)
+            return null;
+
+        bool spaceFits = TrailingSpace == null
+            || (startsOutOfFlow ? OutOfFlowBoxes[outOfFlow].X : Openings[opening].X) <= lineRight;
+
+        // What comes before a box out of the flow that stays, stays with it.
+        int staying = OutOfFlowBoxes.FindLastIndex(box => !box.FollowsOpening && (box.SpaceBefore == null || box.X <= lineRight));
+
+        if (staying >= outOfFlow)
+        {
+            opening = Math.Max(opening, OutOfFlowBoxes[staying].OpeningsBefore);
+            outOfFlow = staying + 1;
+        }
+
+        // The first box out of the flow to go along, or else the content, takes the inline boxes it is in along.
+        var first = outOfFlow < OutOfFlowBoxes.Count ? OutOfFlowBoxes[outOfFlow] : null;
+        var held = first?.Box ?? inner;
+        int end = first?.OpeningsBefore ?? Openings.Count;
+
+        if (spaceFits)
+        {
+            while (opening < end && !Holds(opening))
+                opening++;
+        }
+        else
+        {
+            int after = Math.Max(opening, first?.OpeningsBeforeBreak ?? OpeningsBeforeBreak);
+
+            for (opening = end; opening > after && Holds(opening - 1);)
+                opening--;
+        }
+
+        return opening < end ? (Openings[opening].X, opening, outOfFlow)
+            : first != null ? (first.X, end, outOfFlow)
+            : null;
+
+        // Since the white space the line breaks at, or since its content where it breaks without any.
+        bool IsAfterBreak(int contentBefore, double? spaceBefore) =>
+            contentBefore == ContentCount && (spaceBefore != null || TrailingSpace == null);
+
+        bool Holds(int i) => Openings[i].Box == held || CssLayoutEngine.IsInside(held, Openings[i].Box);
+    }
+
     /// <summary>What the flow has put on the line so far, for <see cref="RestoreFlowState"/>.</summary>
     internal FlowState SaveFlowState() =>
         new(ContentCount, TrailingSpace, Openings.Count, OpeningsBeforeBreak, Justification?.Save() ?? default);
