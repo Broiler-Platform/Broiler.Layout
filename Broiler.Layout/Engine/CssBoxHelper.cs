@@ -184,7 +184,7 @@ internal static class CssBoxHelper
         // <script>, <title> — were measured, and their source text set the min/max-content width of
         // any shrink-to-fit ancestor. A <div style="display:inline-block"> holding one <li> and a
         // stylesheet measured 861px wide instead of 65px.
-        if (box.Display == CssConstants.None || box.GivesWayToItsContainer)
+        if (box.Display == CssConstants.None)
             return;
 
         if (box.Words.Count > 0)
@@ -320,7 +320,7 @@ internal static class CssBoxHelper
             && (box.Float != CssConstants.None || box.Display is not (CssConstants.Inline or CssConstants.TableCell))
             && box.TryGetWidthForContentMeasurement(out double borderBoxWidth))
         {
-            lines.AddBox(borderBoxWidth, borderBoxWidth, box);
+            lines.AddBox(box.LeastBorderBoxWidth(borderBoxWidth), borderBoxWidth, box);
             return;
         }
 
@@ -361,27 +361,21 @@ internal static class CssBoxHelper
         // a shrink-to-fit box around one came out as wide as its other content and no wider. The
         // canvas of css-sizing/intrinsic-percent-replaced-001 sizes itself correctly from its
         // `height: 100%` and its ratio; it was the float around it that collapsed to nothing.
-        else if (box.Words.Count == 0
-            && box.IntrinsicReplacedSize is { Width: > 0, Height: > 0 } natural)
+        //
+        // Nor is the word of an <img> as wide as what it asks for: it has been measured for a line.
+        else if (box.TryGetReplacedContentWidths(out double replacedMin, out double replacedMax))
         {
-            box.ResolveReplacedContentSize(box.ZoomNaturalSize(natural.Width, natural.Height), box.ContainingBlock?.Size.Width ?? 0,
-                out double replacedContentWidth, out _);
-
-            lines.AddBox(replacedContentWidth, replacedContentWidth, box);
+            if (box.Words is [var picture])
+                lines.AddWord(picture, replacedMin, replacedMax);
+            else
+                lines.AddBox(replacedMin, replacedMax, box);
         }
         else if (box.Words.Count > 0)
         {
             foreach (CssRect word in box.Words)
             {
-                double width = word.Width, least = width;
-
-                if (box is CssBoxImage image)
-                {
-                    width = image.ContributedWidth;
-                    least = image.GivesWayToItsContainer ? 0 : width;
-                }
-
-                lines.AddWord(word, least, width);
+                double width = box is CssBoxImage image ? image.ContributedWidth : word.Width;
+                lines.AddWord(word, width, width);
             }
         }
         else if (box.TryGetFlexRowIntrinsicContentWidths(out double flexMin, out double flexMax))
@@ -459,16 +453,6 @@ internal static class CssBoxHelper
                     var (min, max) = MeasureContribution(childBox);
                     lines.AddFloat(min + marginLeft + marginRight, max + marginLeft + marginRight, childBox.Float, childBox.Clear);
                 }
-                else if (!wraps && (childBox.Display == CssConstants.Inline || IsAtomicInlineLevel(childBox.Display))
-                    && childBox.TryGetWidthWhereItGivesWay(out double leastOfImage))
-                {
-                    // An image that gives way to the box around it makes no line longer that does not wrap: with
-                    // `max-width: 100%`, one of 100px beside 80px of text made a flex item 180px wide at least, where
-                    // browsers go by the text. By itself, it counts as it does where the line wraps.
-                    var (min, max) = MeasureContribution(childBox);
-                    lines.CountAlone(min + marginLeft + marginRight);
-                    lines.AddBox(Math.Min(leastOfImage, min) + marginLeft + marginRight, max + marginLeft + marginRight, box);
-                }
                 else if (IsAtomicInlineLevel(childBox.Display))
                 {
                     var (min, max) = MeasureContribution(childBox);
@@ -500,7 +484,15 @@ internal static class CssBoxHelper
                     double outside = childBox.Display == CssConstants.TableCaption ? edges : 0;
                     double outerStart = lines.StartBlock(marginLeft + marginRight - outside);
 
-                    if (childBox.HasWidthLimits)
+                    if (childBox.Display == CssConstants.TableCaption)
+                    {
+                        // A table is no narrower than its captions can be, and what is in them wraps in that (CSS 2.1 §17.5.2). So
+                        // a caption that could be wider makes neither the table nor the box around it any wider: a float around a
+                        // table 48px wide was as wide as the whole text of its caption, 221px.
+                        double least = MeasureContribution(childBox).Min;
+                        lines.AddBox(least, least, childBox);
+                    }
+                    else if (childBox.HasWidthLimits)
                     {
                         var (min, max) = MeasureContribution(childBox);
                         lines.AddBox(min, max, childBox);

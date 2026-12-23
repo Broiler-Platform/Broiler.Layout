@@ -637,7 +637,10 @@ internal partial class CssBox
         if (!string.IsNullOrEmpty(w) && w.EndsWith('%'))
             item.GetContentMinMaxWidth(out min, out max);
         else if (item.IsSizedByItsGridArea && IsLength(w))
-            min = max = item.ResolveSpecifiedWidthToBorderBox(item.ParseLengthWithLineHeight(w, 0));
+        {
+            max = item.ResolveSpecifiedWidthToBorderBox(item.ParseLengthWithLineHeight(w, 0));
+            min = item.LeastBorderBoxWidth(max);
+        }
         else
             item.GetMinMaxWidth(out min, out max);
 
@@ -650,12 +653,13 @@ internal partial class CssBox
         if (!item.IsSizedByItsGridArea)
             return;
 
-        if (w == "min-content")
+        if (w == "min-content" && !item.HasNaturalWidth)
             max = min;
 
         item.HoldContributions(ref min, ref max);
 
-        if (w == "max-content")
+        // Browsers let an image with `max-content` for its width be no narrower than that, whatever its `max-width` is.
+        if (w == "max-content" || CssLayoutEngine.BlockLevelImageOf(item)?.Width == "max-content")
             min = max;
 
         static bool IsLength(string size) => IsSizeConstraintLength(size) && !IsPercentageWidth(size);
@@ -1245,6 +1249,13 @@ internal partial class CssBox
         bool hasPercentageLimits = item.IsLaidOutInItsGridArea
             && (minWidth.Contains('%') || maxWidth.Contains('%') || minHeight.Contains('%') || maxHeight.Contains('%'));
 
+        // The width it is laid out with is stated within both of its limits, so where one of them goes, the other goes with
+        // it: a minimum of 30px would not win over a maximum of 20px. In a grid with vertical text, that width is its height.
+        bool turned = item.HasTurnedLimits();
+        bool hasPercentageOfTheWidth = turned
+            ? minHeight.Contains('%') || maxHeight.Contains('%')
+            : minWidth.Contains('%') || maxWidth.Contains('%');
+
         if (borderBoxWidth is { } width)
             item.StateBorderBoxWidth(width);
 
@@ -1261,10 +1272,12 @@ internal partial class CssBox
         // Nor do its limits refer to the grid's size. The width, and a height that is given, are held to them.
         if (hasPercentageLimits)
         {
-            if (minWidth.Contains('%')) item.MinWidth = "0";
-            if (maxWidth.Contains('%')) item.MaxWidth = "none";
-            if (minHeight.Contains('%')) item.MinHeight = "0";
-            if (maxHeight.Contains('%')) item.MaxHeight = "none";
+            bool IsOff(string limit, bool isOfTheWidth) => limit.Contains('%') || isOfTheWidth && hasPercentageOfTheWidth;
+
+            if (IsOff(minWidth, !turned)) item.MinWidth = "0";
+            if (IsOff(maxWidth, !turned)) item.MaxWidth = "none";
+            if (IsOff(minHeight, turned)) item.MinHeight = "0";
+            if (IsOff(maxHeight, turned)) item.MaxHeight = "none";
         }
 
         // The pass can have the item where it does not stay, and everything it touches there is

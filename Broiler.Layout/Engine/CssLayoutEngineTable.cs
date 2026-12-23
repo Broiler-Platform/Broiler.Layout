@@ -145,6 +145,29 @@ internal sealed class CssLayoutEngineTable
     }
 
     /// <summary>
+    /// The width of the padding box of <paramref name="box"/> for what is positioned against it.
+    /// </summary>
+    /// <remarks>
+    /// A table gets its size once its cells are laid out, but has its columns before (<see cref="CssBox.WidthOfTable"/>). Text in a
+    /// box that is positioned against it broke after every word, and an image was gone. The rows of a table and the groups of them
+    /// have no box of their own (see <see cref="CssBox.RowBounds"/>), and are as wide as the table is between its spacing.
+    /// </remarks>
+    internal static double GetPaddingBoxWidth(CssBox box)
+    {
+        double width = box.WidthForWhatIsInIt;
+
+        if (box.Display == CssConstants.TableRow || AnonymousTableBoxes.IsRowGroup(box.Display))
+        {
+            CssBox? table = box.ParentBox is { } parent && AnonymousTableBoxes.IsRowGroup(parent.Display) ? parent.ParentBox : box.ParentBox;
+
+            if (table is { Display: CssConstants.Table or CssConstants.InlineTable })
+                return Math.Max(0, GetPaddingBoxWidth(table) - table.ActualPaddingLeft - table.ActualPaddingRight - 2 * GetHorizontalSpacing(table));
+        }
+
+        return width - box.ActualBorderLeftWidth - box.ActualBorderRightWidth;
+    }
+
+    /// <summary>
     /// Resolves the collapsed borders of a table in the collapsing border model that has not been
     /// laid out yet, so that its intrinsic widths count the halves of the borders its cells and it
     /// take (see <see cref="ResolveCollapsedBorders"/>), not their own borders whole.
@@ -225,8 +248,17 @@ internal sealed class CssLayoutEngineTable
         // However wide that makes it, the table is as wide as its captions need.
         WidenToCaptions();
 
-        //Actually layout cells!
-        LayoutCells(g);
+        _tableBox.WidthOfTable = GetWidthSum();
+
+        try
+        {
+            //Actually layout cells!
+            LayoutCells(g);
+        }
+        finally
+        {
+            _tableBox.WidthOfTable = null;
+        }
     }
 
     /// <summary>
@@ -655,12 +687,11 @@ internal sealed class CssLayoutEngineTable
     private double GetAutoWidth(double availCellSpace)
     {
         double[] mins = GetColumnMinWidths(), maxes = _columnMaxWidths;
-        double width = 0, lengths = 0, others = 0, percentages = 0, forPercentages = 0;
+        double width = 0, others = 0, percentages = 0, forPercentages = 0;
 
         for (int i = 0; i < _columnCount; i++)
         {
             width += maxes[i];
-            lengths += Kind(i) == LengthKind ? maxes[i] : mins[i];
 
             if (!HasPercentage(i))
             {
@@ -674,14 +705,15 @@ internal sealed class CssLayoutEngineTable
                 forPercentages = Math.Max(forPercentages, maxes[i] / _columnPercentages[i]);
         }
 
+        // By this, a table is as wide as its columns are at the most, whatever the room. As in browsers, it takes no notice of
+        // their percentages.
+        if (_tableBox.Width == "max-content")
+            return width;
+
         if (others > 0)
             forPercentages = Math.Max(forPercentages, percentages < 1 ? others / (1 - percentages) : double.PositiveInfinity);
 
-        width = Math.Min(Math.Max(width, forPercentages), availCellSpace);
-
-        // An absolutely positioned table has the room of its containing block, but gets that of its parent here. Narrowed to
-        // that, the columns could come out narrower than the lengths they were given, so there those are kept.
-        return width < lengths && CssBoxHelper.IsOutOfFlowPositioned(_tableBox) ? lengths : width;
+        return Math.Min(Math.Max(width, forPercentages), availCellSpace);
     }
 
     private void EnforceMaximumSize()
@@ -1645,9 +1677,6 @@ internal sealed class CssLayoutEngineTable
         return _columnWidths[columnIndex] > GetColumnMinWidths()[columnIndex];
     }
 
-    // A table box is always laid out inside its containing box.
-    private CssBox TableParent => _tableBox.ParentBox ?? throw new InvalidOperationException("Table box has no parent box.");
-
     /// <summary>
     /// What <paramref name="size"/>, the table's <c>width</c> or <c>max-width</c>, comes to, where it is
     /// a length or a percentage above 0, or a function that comes to one.
@@ -1655,6 +1684,10 @@ internal sealed class CssLayoutEngineTable
     /// <remarks>
     /// A function was taken for <c>auto</c>: a table with <c>width: calc(100% - 40px)</c> and a 60px
     /// word was 60px wide in a 400px block, where browsers make it 360px wide.
+    /// <para>
+    /// A percentage of a positioned table is one of what it is positioned against (§10.1). Its columns had one of the box it is
+    /// in: with <c>width: 100%</c>, in a 100px block in one of 300px, the table was 300px wide, and its cell 100px.
+    /// </para>
     /// </remarks>
     private bool TryGetTableWidth(string size, out double width)
     {
@@ -1663,12 +1696,18 @@ internal sealed class CssLayoutEngineTable
         if (!isLength && size?.Contains('(') != true)
             return false;
 
-        width = _tableBox.ParseUsedWidth(size, TableParent.AvailableWidth);
+        width = _tableBox.ParseUsedWidth(size, CssBoxHelper.IsOutOfFlowPositioned(_tableBox)
+            ? _tableBox.PositionedContainingBlockWidth()
+            : _tableBox.ContainingBlockWidth);
         return isLength || width > 0;
     }
 
     private double GetAvailableTableWidth()
     {
+        // By this, a table is as wide as its columns are at the least, whatever the room.
+        if (_tableBox.Width == "min-content")
+            return 0;
+
         if (TryGetTableWidth(_tableBox.Width, out double width))
         {
             _widthSpecified = true;
@@ -1682,9 +1721,15 @@ internal sealed class CssLayoutEngineTable
             // narrowed to it. The algorithm took its container's whole width: beside a 100px float
             // in 1024px, a table with an auto width and a long line of text came out 1024px wide
             // and ran 100px past the edge, where browsers make it 924px wide and wrap the text.
-            return _tableBox.WidthBesideFloats is double space
-                ? Math.Min(TableParent.AvailableWidth, space)
-                : TableParent.AvailableWidth;
+            //
+            // A positioned one has what its insets and margins leave it of its containing block (§10.3.7). It had the width of
+            // the box it is in: in a 100px block in a page of 1024px, its text wrapped at 100px.
+            if (CssBoxHelper.IsOutOfFlowPositioned(_tableBox))
+                return _tableBox.RoomForPositionedBox();
+
+            // Nor did the margins of any other table count, and it stuck out by them (§17.5.2.2).
+            double around = Math.Max(0, _tableBox.ContainingBlockWidth - _tableBox.ActualMarginLeft - _tableBox.ActualMarginRight);
+            return _tableBox.WidthBesideFloats is double space ? Math.Min(around, space) : around;
         }
     }
 
@@ -1704,7 +1749,7 @@ internal sealed class CssLayoutEngineTable
             return double.PositiveInfinity;
 
         double around = GetWidthSum() - _columnWidths.Sum();
-        return _tableBox.WidthByContent(_tableBox.FrameMaxWidth, TableParent.AvailableWidth,
+        return _tableBox.WidthByContent(_tableBox.FrameMaxWidth, _tableBox.ContainingBlockWidth,
             around + GetColumnMinWidths().Sum(), around + GetAutoWidth(double.PositiveInfinity)) ?? double.PositiveInfinity;
     }
 
@@ -1973,5 +2018,6 @@ internal sealed class CssLayoutEngineTable
     // their borders instead (see ResolveCollapsedBorders). It had -1px, which overlapped cells with
     // 1px borders, and each column after the first took a pixel from the table's width.
     private double GetHorizontalSpacing() => _tableBox.BorderCollapse == CssConstants.Collapse ? 0 : _tableBox.ActualBorderSpacingHorizontal;
+    private static double GetHorizontalSpacing(CssBox box) => box.BorderCollapse == CssConstants.Collapse ? 0 : box.ActualBorderSpacingHorizontal;
     private double GetVerticalSpacing() => _tableBox.BorderCollapse == CssConstants.Collapse ? 0 : _tableBox.ActualBorderSpacingVertical;
 }
