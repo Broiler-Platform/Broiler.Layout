@@ -1912,16 +1912,18 @@ internal static class CssLayoutEngine
         // handle box that is only a whitespace, which takes room only where it does not collapse
         if (box.Text.Length > 0 && box.Text.Span.IsWhiteSpace() && !box.IsImage && box.IsInline && box.Boxes.Count == 0 && box.Words.Count == 0)
         {
+            double space = CssBoxHelper.LoneSpaceWidth(box);
+
             if (CollapsesSpaces(box))
             {
-                curx += line.AddCollapsibleSpace(box.ActualWordSpacing);
+                curx += line.AddCollapsibleSpace(space);
             }
             else
             {
                 // Only collapsible white space goes at the end of a line, or with the space before it
                 // (CSS Text 3 §4.1). A space that break-spaces keeps stays before an empty box after
                 // it, and between two spaces that collapse.
-                curx += box.ActualWordSpacing;
+                curx += space;
                 line.ReportContent();
             }
         }
