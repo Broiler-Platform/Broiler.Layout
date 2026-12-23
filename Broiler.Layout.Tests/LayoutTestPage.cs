@@ -29,6 +29,10 @@ internal sealed class LayoutTestPage
     {
         _environment = new TestEnvironment(scalesFont);
 
+        // As a host does for every page it parses. The thread may be in the mode of another test's document still,
+        // and in quirks mode the body fills the view.
+        DocumentModeContext.CurrentQuirksMode = false;
+
         Root = new CssBox(null, new HtmlTag("div", false, null), BaseUrl)
         {
             Display = CssConstants.Block,

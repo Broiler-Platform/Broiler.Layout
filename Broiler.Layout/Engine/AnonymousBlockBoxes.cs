@@ -27,17 +27,25 @@ namespace Broiler.Layout.Engine;
 /// lines of its own (see <see cref="CssLayoutEngine.InlineContentWithBrsOnly"/>). It does nothing
 /// to a tree it has run over already.
 /// </para>
+/// <para>
+/// On its way it gives each table the rows and cells it lacks. A cell made for what is loose in a
+/// table may need such blocks itself, so they are there when the pass gets to them.
+/// </para>
 /// </remarks>
 internal static class AnonymousBlockBoxes
 {
     /// <summary>
     /// Wraps each run of inline-level children of every block container under
-    /// <paramref name="root"/> that also holds a block-level child in an anonymous block.
+    /// <paramref name="root"/> that also holds a block-level child in an anonymous block, and completes
+    /// every table (see <see cref="AnonymousTableBoxes.GenerateMissingChildren"/>).
     /// </summary>
     internal static void Generate(CssBox root)
     {
         if (root == null)
             return;
+
+        if (root.Display is CssConstants.Table or CssConstants.InlineTable)
+            AnonymousTableBoxes.GenerateMissingChildren(root);
 
         if (HoldsBlockAndInlineLevelBoxes(root))
             WrapInlineRuns(root);

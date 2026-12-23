@@ -194,8 +194,8 @@ public sealed class ZoomWidthTests
 
     /// <summary>
     /// A zoomed box as wide as its content is 40px wide around a width of 20px, whatever box has that width and however
-    /// deep it is. It was 20px wide, unless a child of a float, a positioned box or one with <c>width: max-content</c> had
-    /// that width.
+    /// deep it is. It was 20px wide, unless that was the <c>min-width</c> of an inline-block, or the width of a child of a
+    /// float, of a positioned box or of one with <c>width: max-content</c>.
     /// </summary>
     [Theory]
     [MemberData(nameof(BoxesAndTheirContents))]
@@ -225,6 +225,9 @@ public sealed class ZoomWidthTests
             case "an inline-block with a min-width":
                 Add(outer, "inline-block", "min-width:20px");
                 break;
+            case "an inline table with a min-width":
+                Cell(Row(Add(outer, "inline-table", "min-width:20px")));
+                break;
             case "a table":
                 Add(outer, "table", "width:20px");
                 break;
@@ -249,7 +252,7 @@ public sealed class ZoomWidthTests
                 foreach (string content in new[]
                 {
                     "a block", "a calculation", "a block in a block", "a float in a block", "an inline-block",
-                    "an inline-block with a min-width", "a table", "a cell",
+                    "an inline-block with a min-width", "an inline table with a min-width", "a table", "a cell",
                 })
                 {
                     data.Add(box, content);
