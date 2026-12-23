@@ -652,7 +652,7 @@ internal abstract partial class CssBoxProperties
 
     public string Width
     {
-        get => ResolveStretch(SpecifiedWidth, CssConstants.Auto, isWidth: true);
+        get => ResolveWidth(SpecifiedWidth, CssConstants.Auto);
         set
         {
             // Of vertical text, this is the height that layout reads (ResolvePhysicalSize).
@@ -663,12 +663,12 @@ internal abstract partial class CssBoxProperties
     }
     public string MaxWidth
     {
-        get => ResolveWidthLimit(SpecifiedMaxWidth, "none");
+        get => ResolveWidth(SpecifiedMaxWidth, "none");
         set { _maxWidth = value; _actualMaxWidth = double.NaN; }
     }
     public string MinWidth
     {
-        get => ResolveWidthLimit(SpecifiedMinWidth, "0");
+        get => ResolveWidth(SpecifiedMinWidth, "0");
         set { _minWidth = value; _actualMinWidth = double.NaN; }
     }
 
@@ -682,10 +682,10 @@ internal abstract partial class CssBoxProperties
     /// turned sizes to them: a float with vertical text and <c>min-width: 200px</c> was no wider than its lines, and one with
     /// <c>min-height: 200px</c> was 200px wide as well.
     /// </remarks>
-    internal string FrameMinWidth => HasTurnedLimits() ? ResolveWidthLimit(SpecifiedMinHeight, "0") : MinWidth;
+    internal string FrameMinWidth => HasTurnedLimits() ? ResolveWidth(SpecifiedMinHeight, "0") : MinWidth;
 
     /// <inheritdoc cref="FrameMinWidth"/>
-    internal string FrameMaxWidth => HasTurnedLimits() ? ResolveWidthLimit(SpecifiedMaxHeight, "none") : MaxWidth;
+    internal string FrameMaxWidth => HasTurnedLimits() ? ResolveWidth(SpecifiedMaxHeight, "none") : MaxWidth;
 
     /// <inheritdoc cref="FrameMinWidth"/>
     internal string FrameMinHeight => HasTurnedLimits() ? ResolveStretch(SpecifiedMinWidth, "0", isWidth: false) : MinHeight;
@@ -762,20 +762,27 @@ internal abstract partial class CssBoxProperties
         IsStretch(size) ? StretchSize(size, initial, isWidth) : size;
 
     /// <summary>
-    /// The same for <paramref name="limit"/>, a minimum or a maximum of the width that the box is laid out with. One that goes
-    /// by the content, as <c>max-content</c>, is none, or <paramref name="initial"/>, where that has no width here
+    /// The same for <paramref name="size"/>, the width that the box is laid out with, or a minimum or a maximum of that. One that
+    /// goes by the content, as <c>max-content</c>, is worked out as well where layout cannot measure that
     /// (<see cref="HasContentWidth"/>).
     /// </summary>
-    private string ResolveWidthLimit(string limit, string initial)
+    private string ResolveWidth(string size, string initial)
     {
-        limit = ResolveStretch(limit, initial, isWidth: true);
-        return CssBox.IsSizeByContent(limit) && !HasContentWidth() ? initial : limit;
+        size = ResolveStretch(size, initial, isWidth: true);
+        return CssBox.IsSizeByContent(size) && !HasContentWidth() ? WidthOfReplacedContent(size, initial) : size;
     }
 
     /// <summary>
     /// Whether layout can tell how wide the content of this box makes it. Overridden in <see cref="CssBox"/>, which has it.
     /// </summary>
     protected virtual bool HasContentWidth() => true;
+
+    /// <summary>
+    /// <paramref name="size"/>, one that goes by the content, as the length that it comes to for this box, a replaced one whose
+    /// content layout cannot measure. Where that has no width either, a width stays as it is, and a limit is
+    /// <paramref name="initial"/>, none. Overridden in <see cref="CssBox"/>, which has the element.
+    /// </summary>
+    protected virtual string WidthOfReplacedContent(string size, string initial) => size;
 
     /// <summary>
     /// Whether a size is <c>stretch</c> (CSS Sizing 3 §3.2), or <c>-webkit-fill-available</c>, its older

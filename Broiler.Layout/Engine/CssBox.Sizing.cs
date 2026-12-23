@@ -217,8 +217,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private static ContentSize? ContentSizeOf(string? size)
     {
-        // Nearly every limit is one of these, or a length.
-        if (size is null or "" or "none" or "0" || char.IsAsciiDigit(size[0]))
+        // Every width is asked, each time it is read. Nearly all of them are shorter than these, or a length.
+        if (size is null || size.Length < "max-content".Length || char.IsAsciiDigit(size[0]))
             return null;
 
         return size.Trim().ToLowerInvariant() switch
@@ -236,11 +236,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <inheritdoc/>
     /// <remarks>
     /// Not for a frame, a video or another replaced box without a natural size here. The host gives it the 300px by 150px that
-    /// browsers do, as its <c>width</c> and <c>height</c>, and held to an empty box, it was 0px wide. An image has one once it
-    /// is loaded, and its limits are read before that, for the block that the box fix-up puts around it.
+    /// browsers do, as its <c>width</c> and <c>height</c>, and measured as the empty box it is here, it was 0px wide
+    /// (<see cref="WidthOfReplacedContent"/> says how wide it is). An image has a natural size once it is loaded, and its limits
+    /// are read before that, for the block that the box fix-up puts around it.
     /// </remarks>
     protected override bool HasContentWidth() =>
-        !IsReplaced || IsImage || IsFormControl || AppliesSizeContainment || TryGetNaturalReplacedSize(out _);
+        !IsReplaced || IsImage || IsFormControl || AppliesSizeContainment || AppliesInlineSizeContainment
+        || TryGetNaturalReplacedSize(out _);
 
     /// <summary>
     /// The border-box width that <paramref name="size"/>, the <c>width</c>, <c>min-width</c> or <c>max-width</c> of this

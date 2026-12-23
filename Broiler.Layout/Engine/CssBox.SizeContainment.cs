@@ -226,11 +226,15 @@ internal partial class CssBox
     internal bool TryGetContainedPresentationalRatio(out double ratio)
     {
         ratio = 0;
+        return AppliesSizeContainment && TryGetPresentationalRatio(out ratio);
+    }
 
-        if (!AppliesSizeContainment || HtmlTag is null)
-            return false;
+    /// <summary>The same whether or not the size of the box is contained.</summary>
+    private bool TryGetPresentationalRatio(out double ratio)
+    {
+        ratio = 0;
 
-        if (!IsPresentationalRatioElement(HtmlTag.Name))
+        if (HtmlTag is null || !IsPresentationalRatioElement(HtmlTag.Name))
             return false;
 
         if (!TryParsePresentationalDimension(GetAttribute("width"), out double width)
