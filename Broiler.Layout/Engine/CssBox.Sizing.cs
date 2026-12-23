@@ -1375,7 +1375,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         if (AppliesSizeContainment)
         {
-            minContent = maxContent = ContainedIntrinsicContentWidth;
+            (minContent, maxContent) = ContainedContentWidths();
             return true;
         }
 
@@ -1386,7 +1386,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return false;
 
         if (!TryGetGridIntrinsicContentWidths(out minContent, out maxContent))
-            minContent = maxContent = ContainedIntrinsicContentWidth;
+            (minContent, maxContent) = ContainedContentWidths();
 
         return true;
     }

@@ -561,6 +561,36 @@ public sealed class CompressibleImageTests
     }
 
     /// <summary>
+    /// With size containment, <c>contain-intrinsic-width</c> is the natural width (CSS Containment 2 §3.2), and the box around can be
+    /// narrower than that, too.
+    /// </summary>
+    [Theory]
+    [InlineData("width:50%", "50 in 100", "30 in 60")]
+    [InlineData("max-width:50%", "50 in 100", "30 in 60")]
+    [InlineData("max-width:50%;width:80px", "40 in 80", "30 in 60")]
+    [InlineData("max-width:50%;min-width:40px", "50 in 100", "40 in 60")]
+    public void With_Size_Containment_It_Gives_Way_Too(string style, string in300, string in60)
+    {
+        foreach (string box in new[] { "float:left", "display:inline-block", "position:absolute", "display:inline-flex" })
+        {
+            foreach (string element in new[] { "img", "canvas" })
+            {
+                foreach (var (room, expected) in new[] { ("300px", in300), ("60px", in60) })
+                {
+                    var page = new LayoutTestPage(room);
+                    Style(page.Block, "position:relative");
+                    var around = Styled(page.Block, box);
+                    var image = Picture(around, element, "300x200", "contain:size;contain-intrinsic-size:100px 50px;" + style);
+                    Lay(page);
+
+                    Assert.Equal((box, element, room, expected),
+                        (box, element, room, $"{Rounded(Rectangle(image).Width)} in {Rounded(around.Size.Width)}"));
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// An inline-block is as tall as a float in it (CSS2.1 §10.6.7), also where that is an image, which the host puts in an anonymous
     /// block. It was as tall as its padding.
     /// </summary>

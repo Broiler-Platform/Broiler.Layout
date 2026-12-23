@@ -50,6 +50,19 @@ internal partial class CssBox
     }
 
     /// <summary>
+    /// The same for any box whose content does not count (CSS Containment 2 §3.2): both are what <c>contain-intrinsic-width</c>
+    /// says, but for an image. That has the greatest width by a <c>width</c> of its own, and can give way as any other.
+    /// </summary>
+    private (double Least, double Greatest) ContainedContentWidths()
+    {
+        double greatest = this is CssBoxImage { AppliesSizeContainment: true, IsInVerticalText: false } image
+            ? image.ContentWidthWithoutPercentages()
+            : ContainedIntrinsicContentWidth;
+
+        return (IsCompressible ? LeastContentWidth() : greatest, greatest);
+    }
+
+    /// <summary>
     /// The least width this box asks for where its <c>width</c> makes it <paramref name="borderBoxWidth"/> wide.
     /// </summary>
     internal double LeastBorderBoxWidth(double borderBoxWidth) =>
