@@ -321,6 +321,26 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
+    /// The width of <paramref name="item"/>, a flex or grid item, where it is the anonymous block around an image with a
+    /// percentage in its width or in a limit of that (<see cref="WrappedImageOf"/>). The image is the item itself. It has
+    /// the size that its percentages give it in the container, or in its grid area, and the block is as wide as it is with
+    /// its margins.
+    /// </summary>
+    internal static bool TryMeasureImageItem(CssBox item, ILayoutEnvironment g, out double width)
+    {
+        width = 0;
+
+        if (WrappedImageOf(item) is not { HasPercentageWidth: true, HasHandedOverWidth: false } image)
+            return false;
+
+        image.MeasureWordsSize(g);
+        width = Math.Max(0, image.Words[0].Width
+            + image.ActualBorderLeftWidth + image.ActualBorderRightWidth + image.ActualPaddingLeft + image.ActualPaddingRight
+            + image.ActualMarginLeft + image.ActualMarginRight);
+        return true;
+    }
+
+    /// <summary>
     /// The decoded bitmap's dimensions divided by the density its <c>srcset</c> candidate was
     /// selected at — HTML §4.8.4.3's <b>density-corrected natural width and height</b>. The aspect
     /// ratio is a quotient of the two and so is untouched by a uniform scale, which is what keeps
@@ -2158,12 +2178,18 @@ internal static class CssLayoutEngine
 
         if (isReplaced)
         {
+            // In a block that is on these lines itself (see CssBox.ContentWidthToFill), a percentage is one of that.
             b.ResolveReplacedContentSize(b.ZoomNaturalSize(intrinsic!.Value.Width, intrinsic.Value.Height),
-                containerWidth, out ibContentWidth, out replacedContentHeight);
+                b.ContainingBlock == blockbox ? containerWidth : b.PercentageSizeBasisWidth(),
+                out ibContentWidth, out replacedContentHeight);
         }
         else if (b.Width != CssConstants.Auto && !string.IsNullOrEmpty(b.Width))
         {
             ibContentWidth = ContentWidthOf(b.Width);
+        }
+        else if (TryMeasureImageItem(b, g, out double imageWidth))
+        {
+            ibContentWidth = imageWidth;
         }
         else
         {
@@ -2476,6 +2502,12 @@ internal static class CssLayoutEngine
                 childMaxBottom = Math.Max(childMaxBottom, CssBox.LastInFlowChildEdge(lastInFlowChild, collapsesThrough: false));
 
             b.ActualBottom = childMaxBottom + b.ActualPaddingBottom + b.ActualBorderBottomWidth;
+
+            // It contains the floats in its blocks, too, as a floated image in the anonymous block around it. That is
+            // done here only for an image that goes by the width of the box. An item of a flex column with one has its
+            // final width in this layout, where a second one for that width used to contain the float.
+            if (b.HasImageThatGivesWay)
+                b.ContainDescendantFloats();
         }
 
         // --- Compute height ---

@@ -36,6 +36,28 @@ internal sealed class CssBoxImage : CssBox
     /// </summary>
     internal bool IsBlockLevel { get; set; }
 
+    /// <summary>
+    /// The <c>width</c> that this image, if it is block-level, had before the box fix-up wrapped it in an anonymous block.
+    /// That makes the image <c>100%</c> of the block where it hands the block the width, to let its <c>auto</c> side margins
+    /// place it, and where a flex column stretches the image.
+    /// </summary>
+    internal string? DeclaredWidth { get; set; }
+
+    /// <summary>
+    /// Whether a flex column stretches this image, whose width is <c>auto</c>
+    /// (<see cref="FlexGridItemBlockification.IsStretchedColumnFlexItem"/>).
+    /// </summary>
+    internal bool IsStretchedInColumn =>
+        DeclaredWidth is "" or CssConstants.Auto && SpecifiedWidth is not ("" or CssConstants.Auto);
+
+    /// <summary>Whether the box fix-up has handed this image's width to the anonymous block around it.</summary>
+    internal bool HasHandedOverWidth => DeclaredWidth is { } declared && !IsStretchedInColumn && declared != SpecifiedWidth;
+
+    /// <summary>Whether the image has a percentage in its own width, or in a limit of that.</summary>
+    internal bool HasPercentageWidth =>
+        IsPercentageWidth(SpecifiedWidth) && !IsStretchedInColumn && !HasHandedOverWidth
+        || IsPercentageWidth(SpecifiedMaxWidth) || IsPercentageWidth(SpecifiedMinWidth);
+
     internal override void MeasureWordsSize(ILayoutEnvironment g)
     {
         if (!_wordsSizeMeasured)

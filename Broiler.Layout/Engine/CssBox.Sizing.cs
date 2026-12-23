@@ -75,8 +75,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (CssLayoutEngine.WrappedImageOf(this) is { } image)
             return image.OwnZoom;
 
-        return this is CssBoxImage && ParentBox is { } wrapper && CssLayoutEngine.WrappedImageOf(wrapper) == this ? 1.0 : OwnZoom;
+        return AnonymousBlockAroundImage is null ? OwnZoom : 1.0;
     }
+
+    /// <summary>
+    /// The anonymous block that the box fix-up wrapped this block-level image in
+    /// (<see cref="CssLayoutEngine.WrappedImageOf"/>), or null.
+    /// </summary>
+    private CssBox? AnonymousBlockAroundImage =>
+        this is CssBoxImage && ParentBox is { } block && CssLayoutEngine.WrappedImageOf(block) == this ? block : null;
 
     /// <summary>CSS Sizing 3: <c>true</c> for a content-based intrinsic width
     /// keyword (<c>min-content</c>, <c>max-content</c>, <c>fit-content</c> /
@@ -152,7 +159,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// as the box finds it: for a grid item, the width of its area, and <see cref="double.NaN"/> before it has one.</param>
     internal ReplacedBoxSizing.Bounds ResolveInlineSizeBounds(double? percentBasis = null)
     {
-        double cbWidth = percentBasis ?? PercentageSizeBasisWidth();
+        // A percentage refers to what is around an anonymous block, and not to the block (CSS 2.1 §9.2.1.1): that
+        // around an image can have the image's width, held to these limits already. A positioned box goes by another.
+        var sized = Position is CssConstants.Absolute or CssConstants.Fixed ? this : AnonymousBlockAroundImage ?? this;
+        double cbWidth = percentBasis ?? sized.PercentageSizeBasisWidth();
 
         // CSS Sizing 3 §5.1: an inline-axis percentage resolves against a containing block width
         // that is not known yet whenever this box is being measured to *decide* that width — a
@@ -165,13 +175,21 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // the box disappears. That is the MediaWiki thumbnail — the skin caps the photograph at
         // `calc(100% - (2 * 3px) - (2 * 1px))` inside a `float: right` figure, so the image came
         // out zero pixels wide, the figure shrank to its caption, and the article reflowed
-        // around a thumbnail that was not there. A plain `max-width: 100%` reached zero the same
-        // way but clamped to the same zero the box already had, which is why only the calc()
-        // form was visible.
-        bool inlineBasisIsDefinite = percentBasis is { } given ? !double.IsNaN(given) : cbWidth > 0 && !HasCyclicReplacedWidth;
+        // around a thumbnail that was not there.
+        //
+        // An image or a canvas knows whether it is being measured. When it is not, a containing block
+        // 0px wide is just that, as one around an image that has given way to nothing is, and
+        // `max-width: 50%` is 0 in it.
+        bool inlineBasisIsDefinite = percentBasis is { } given ? !double.IsNaN(given)
+            : IsImageOrCanvas || HasLimitsOfItsImage ? !IsInsideContentMeasurement()
+            : cbWidth > 0;
+
+        cbWidth = Math.Max(0, cbWidth);
+
+        bool minIsPercentage = IsPercentageWidth(MinWidth), maxIsPercentage = IsPercentageWidth(MaxWidth);
 
         double min = 0;
-        if (IsSizeConstraintLength(MinWidth) && (inlineBasisIsDefinite || !MinWidth.Contains('%')))
+        if (IsSizeConstraintLength(MinWidth) && (inlineBasisIsDefinite || !minIsPercentage))
         {
             double v = ParseUsedWidth(MinWidth, cbWidth);
             if (v > 0 && !double.IsNaN(v))
@@ -179,12 +197,22 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
 
         double max = double.PositiveInfinity;
-        if (IsSizeConstraintLength(MaxWidth) && (inlineBasisIsDefinite || !MaxWidth.Contains('%')))
+        if (IsSizeConstraintLength(MaxWidth) && (inlineBasisIsDefinite || !maxIsPercentage))
         {
             double v = ParseUsedWidth(MaxWidth, cbWidth);
+
+            // A function of a percentage that comes to less than nothing is nothing, not none.
+            if (maxIsPercentage)
+                v = Math.Max(0, v);
+
             if (v >= 0 && !double.IsNaN(v))
                 max = v;
         }
+
+        // CSS2.1 §10.4: where the minimum is above the maximum, it counts for both. Without a percentage, an image
+        // has the maximum still.
+        if (minIsPercentage || maxIsPercentage)
+            max = Math.Max(min, max);
 
         return new ReplacedBoxSizing.Bounds(min, max);
     }
@@ -289,17 +317,66 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>
     /// The width a percentage <c>width</c>, <c>min-width</c> or <c>max-width</c> of this box refers to
     /// (CSS2.1 §10.1, §10.2): its containing block's content box, or the padding box a positioned box is
-    /// placed in. Not above 0 before the containing block has a width.
+    /// placed in, or the area of a grid item (CSS Grid §6.2) once it has one. Not above 0 before the
+    /// containing block has a width.
     /// </summary>
     /// <remarks>
     /// The limits of an image, and its width, took the border box: in a 400px block with 20px of
     /// padding, a wide image with <c>max-width: 100%</c> came out 440px wide and ran out of the block,
     /// where browsers make it 400px wide.
     /// </remarks>
-    internal double PercentageSizeBasisWidth() =>
-        Position is CssConstants.Absolute or CssConstants.Fixed
-            ? PositionedContainingBlockWidth()
-            : ContainingBlock?.AvailableWidth ?? 0;
+    internal double PercentageSizeBasisWidth()
+    {
+        if (Position is CssConstants.Absolute or CssConstants.Fixed)
+            return PositionedContainingBlockWidth();
+
+        if (ParentBox is { Display: "grid" or "inline-grid" } && GridAreaWidth is { } area)
+            return area;
+
+        return IsItemInAnonymousBlock
+            ? ParentBox!.PercentageSizeBasisWidth()
+            : ContainingBlock?.ContentWidthToFill() ?? 0;
+    }
+
+    /// <summary>
+    /// Whether this is an image with a percentage in its width that is a flex or grid item, in the anonymous block that the
+    /// box fix-up wrapped it in.
+    /// </summary>
+    /// <remarks>
+    /// The block is laid out as the item, and is as wide as the image unless it is stretched. The image's percentages are
+    /// of the container all the same: with <c>align-items: center</c> in a column 300px wide, an image of 60px with
+    /// <c>width: 50%</c> is 150px wide, and not 30px. Where the block has the image's width, the image is 100% of the block.
+    /// </remarks>
+    private bool IsItemInAnonymousBlock =>
+        this is CssBoxImage { HasPercentageWidth: true, HasHandedOverWidth: false }
+        && AnonymousBlockAroundImage is { ParentBox.Display: "flex" or "inline-flex" or "grid" or "inline-grid" };
+
+    /// <summary>
+    /// The width of this block's content box, which a percentage of a box in it refers to.
+    /// </summary>
+    /// <remarks>
+    /// A block in an inline box is laid out by the block that has the lines, where the box fix-up has left it there: in
+    /// an inline-block (see <see cref="CssLayoutEngine"/>'s inline flow). That gives it no width, and an image with
+    /// <c>display: block; width: 100%</c> in a link in an inline-block was 0px wide, in the anonymous block around it. It
+    /// is as wide as it would be in the block with the lines.
+    /// </remarks>
+    private double ContentWidthToFill()
+    {
+        if (Size.Width > 0 || !IsBlock || Float != CssConstants.None
+            || Position is CssConstants.Absolute or CssConstants.Fixed
+            || ParentBox is not { IsInlineNonReplaced: true })
+        {
+            return AvailableWidth;
+        }
+
+        double basis = ContainingBlock.ContentWidthToFill();
+        double borderBoxWidth = IsSizeConstraintLength(Width)
+            ? ResolveSpecifiedWidthToBorderBox(ParseUsedWidth(Width, basis))
+            : basis - ActualMarginLeft - ActualMarginRight;
+
+        return Math.Max(0, HoldToWidthLimits(borderBoxWidth, basis)
+            - ActualBorderLeftWidth - ActualBorderRightWidth - ActualPaddingLeft - ActualPaddingRight);
+    }
 
     /// <summary>
     /// The used content width this box's specified <c>width</c> names, or <see langword="false"/>
@@ -409,56 +486,115 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 ActualBorderTopWidth + ActualBorderBottomWidth + ActualPaddingTop + ActualPaddingBottom));
     }
 
-    /// <summary>
-    /// Whether the width of this replaced box, as that of an image or a canvas, is a function with a percentage
-    /// of the very width that is being measured, from what the box adds to it.
-    /// </summary>
-    /// <remarks>
-    /// A plain percentage does not count as one so far. It refers to the width that the containing block happens
-    /// to have, which leaves an image with <c>width: 100%</c> 0px wide in an inline-block.
-    /// </remarks>
-    private bool HasCyclicReplacedWidth =>
-        IsPercentageWidth(Width) && Width.Contains('(')
-        && (IsImage || IntrinsicReplacedSize is not null)
-        && IsInsideContentMeasurement();
+    /// <summary>Whether this is a replaced box that comes with a size of its own, an image or a canvas.</summary>
+    private bool IsImageOrCanvas => IsImage || IntrinsicReplacedSize is not null;
 
     /// <summary>
-    /// What this replaced box adds to the least and to the greatest width of the content that is being measured, if
-    /// its own width is a function with a percentage of what comes out: a width of its content box.
+    /// Whether the <c>width</c> of this image or canvas is a percentage, or a function of one, of the width that is being
+    /// measured from what the box adds to it.
+    /// </summary>
+    private bool HasCyclicReplacedWidth => IsPercentageWidth(Width) && IsImageOrCanvas && IsInsideContentMeasurement();
+
+    /// <summary>
+    /// Whether this is the anonymous block around a block-level image that has taken over the image's <c>width</c>, side
+    /// margins and limits (see <see cref="CssBoxImage.HasHandedOverWidth"/>), and there is a percentage in a limit. No other
+    /// anonymous block has one.
+    /// </summary>
+    private bool HasLimitsOfItsImage =>
+        (IsPercentageWidth(SpecifiedMaxWidth) || IsPercentageWidth(SpecifiedMinWidth))
+        && CssLayoutEngine.WrappedImageOf(this) is { } image
+        && image.SpecifiedMaxWidth == SpecifiedMaxWidth && image.SpecifiedMinWidth == SpecifiedMinWidth;
+
+    /// <summary>
+    /// What this image or canvas adds to the least and to the greatest width of the content that is being measured, if its
+    /// own <c>width</c> or a limit of it has a percentage of what comes out: a width of its content box. The anonymous
+    /// block that has taken over a width from its image adds the same.
     /// </summary>
     /// <remarks>
-    /// The function counts as <c>auto</c> in the greatest width and as 0 in the least, so that the box gives way
-    /// where there is little room (CSS Sizing 3 §5.2). Its <c>min-width</c> holds in both. The width it was last
-    /// measured with is none to go by: an inline-block has none before its content does, so <c>min(100%, 300px)</c>
-    /// was 0 for an image in it, and both came out 0px wide.
+    /// In the greatest width, a <c>width</c> with a percentage counts as <c>auto</c>, and a limit with one as none. In the
+    /// least, the box counts as 0 if its <c>width</c> or its <c>max-width</c> has one, so that it gives way where there is
+    /// little room (CSS Sizing 3 §5.2). Its <c>min-width</c> holds in both. The width it was last measured with is none to
+    /// go by: an inline-block has none before its content does, so <c>width: 100%</c> was 0 for an image in it, and both
+    /// came out 0px wide.
+    /// <para>
+    /// A <c>stretch</c> size depends on the same width, but browsers let no box give way for one.
+    /// </para>
     /// </remarks>
     internal bool TryGetCyclicReplacedWidths(out double least, out double greatest)
     {
         least = greatest = 0;
 
-        if (!HasCyclicReplacedWidth)
+        // Every box is asked each time its content is measured, and nearly none is one of these.
+        if (!IsImageOrCanvas && CssLayoutEngine.WrappedImageOf(this) is null)
             return false;
 
-        least = ToContentBoxBounds(ResolveInlineSizeBounds(),
-            ActualBorderLeftWidth + ActualBorderRightWidth + ActualPaddingLeft + ActualPaddingRight).Min;
+        bool widthIsPercentage = IsPercentageWidth(Width);
 
-        bool givesWay = false;
+        if (!widthIsPercentage && !IsPercentageWidth(MaxWidth) && !IsPercentageWidth(MinWidth) || !IsInsideContentMeasurement())
+            return false;
 
-        for (var box = ParentBox; box != null; box = box.ParentBox)
-        {
-            givesWay |= box._imagesGiveWay;
-            box.HasImageThatGivesWay |= box._contentMeasurementDepth > 0;
-        }
+        // Where the anonymous block has a percentage for its width, its image is 100% of that, and is asked itself.
+        if (!IsImageOrCanvas && (widthIsPercentage || !HasLimitsOfItsImage))
+            return false;
 
-        if (givesWay)
-            greatest = least;
+        // Layout reads a `stretch` size as a percentage, and an image that a flex column stretches has one for its width.
+        bool givesWay = IsPercentageWidth(SpecifiedMaxWidth)
+            || IsPercentageWidth(SpecifiedWidth) && this is not CssBoxImage { IsStretchedInColumn: true };
+
+        double edges = ActualBorderLeftWidth + ActualBorderRightWidth + ActualPaddingLeft + ActualPaddingRight;
+        var limits = ToContentBoxBounds(ResolveInlineSizeBounds(), edges);
+        NoteInMeasuredBoxes(out bool withoutRoom, out bool inCaption);
+
+        if (withoutRoom)
+            greatest = limits.Min;
+        else if (IsSizeConstraintLength(Width) && TryResolveSpecifiedReplacedContentWidth(availableInlineSize: 0, out double stated))
+            greatest = limits.Clamp(stated);
         else if (Words is [CssRectImage image])
             greatest = CssLayoutEngine.MeasureImageWidth(image);
+        else if (AppliesSizeContainment)
+            greatest = limits.Clamp(ContainedIntrinsicContentWidth);
         else if (IntrinsicReplacedSize is { } natural)
             ResolveReplacedContentSize(ZoomNaturalSize(natural.Width, natural.Height), availableInlineSize: 0, out greatest, out _);
 
+        least = givesWay ? limits.Min : greatest;
+
+        // A caption adds no more than its least width to its table (CSS 2.1 §17.5.2).
+        if (inCaption)
+            greatest = least;
+
         return true;
     }
+
+    /// <summary>
+    /// Notes in each box being measured, from this image outwards, that there is an image that goes by its width
+    /// (<see cref="HasImageThatGivesWay"/>).
+    /// </summary>
+    /// <remarks>
+    /// That ends at a box with <c>width: max-content</c>, which is as wide as its content is by itself in any room. The
+    /// image goes by the width of that box, and by none around it.
+    /// </remarks>
+    /// <param name="withoutRoom">Whether images give way in one of the boxes for the greatest width, too.</param>
+    /// <param name="inCaption">Whether one of the boxes around the image is a table's caption.</param>
+    private void NoteInMeasuredBoxes(out bool withoutRoom, out bool inCaption)
+    {
+        withoutRoom = inCaption = false;
+
+        for (var box = ParentBox; box != null; box = box.ParentBox)
+        {
+            if (box.IsMaxContentWide)
+            {
+                box.HasImageThatGivesWay = true;
+                break;
+            }
+
+            withoutRoom |= box._imagesGiveWay;
+            inCaption |= box.Display == CssConstants.TableCaption;
+            box.HasImageThatGivesWay |= box._contentMeasurementDepth > 0;
+        }
+    }
+
+    /// <summary>Whether this box is as wide as its content is by itself, with <c>width: max-content</c>.</summary>
+    internal bool IsMaxContentWide => string.Equals(Width, "max-content", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// A natural size of this box, zoomed as browsers zoom it: with <c>zoom: 2</c>, a canvas of 20 × 10 is 40 × 20.
@@ -591,7 +727,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// Whether there is an image that can give way (see <see cref="TryGetCyclicReplacedWidths"/>) in the content of
-    /// this box, as last measured.
+    /// this box, as last measured, or one that otherwise goes by the width of the box.
     /// </summary>
     internal bool HasImageThatGivesWay { get; private set; }
 

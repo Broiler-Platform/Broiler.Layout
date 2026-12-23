@@ -354,8 +354,19 @@ internal static class CssBoxHelper
         //
         // CSS2.1 §10.3.5, §10.3.7, §17.5.2: any other box with a width is that wide, whatever it
         // holds. An inline box, which has no width, is as wide as its content, and a table cell is
-        // held to its width by its row (see HoldToCellWidth).
-        if (box != suppressExplicitWidthFor
+        // held to its width by its row (see HoldToCellWidth). An image can give way for a percentage
+        // in its `max-width`, though it has a width.
+        bool isCyclicReplaced = box.TryGetCyclicReplacedWidths(out double least, out double greatest);
+
+        if (!isCyclicReplaced && box != suppressExplicitWidthFor && IsAsWideAsByItself(box))
+        {
+            double byItself = MeasureByItself(box, ref paddingSum, ref marginSum, rowMarginBase);
+            lines.AddBox(byItself);
+            min = Math.Max(min, path + byItself);
+            return;
+        }
+
+        if (!isCyclicReplaced && box != suppressExplicitWidthFor
             && (box.Float != CssConstants.None || box.Display is not (CssConstants.Inline or CssConstants.TableCell))
             && box.TryGetWidthForContentMeasurement(out double borderBoxWidth))
         {
@@ -388,15 +399,15 @@ internal static class CssBoxHelper
         path += edges;
         min = Math.Max(min, path);
 
-        if (box != suppressExplicitWidthFor && box.TryGetContentIndependentWidths(out double ownMin, out double ownMax))
-        {
-            lines.AddBox(ownMax);
-            min = Math.Max(min, path + ownMin);
-        }
-        else if (box.TryGetCyclicReplacedWidths(out double least, out double greatest))
+        if (isCyclicReplaced)
         {
             lines.AddBox(greatest);
             min = Math.Max(min, path + least);
+        }
+        else if (box != suppressExplicitWidthFor && box.TryGetContentIndependentWidths(out double ownMin, out double ownMax))
+        {
+            lines.AddBox(ownMax);
+            min = Math.Max(min, path + ownMin);
         }
         // CSS Sizing 3 §5.2.1: a replaced box's intrinsic inline size is its own — it has no
         // contents to walk for one. An <img> carries a word to be measured, but a <canvas>, a
@@ -577,6 +588,28 @@ internal static class CssBoxHelper
             lines.Add(box.ActualPaddingRight + box.ActualBorderRightWidth);
 
         paddingSum -= edges;
+
+        // The walk has come upon the image in this box for the first time.
+        if (box != suppressExplicitWidthFor && IsAsWideAsByItself(box))
+            min = Math.Max(min, path - edges + MeasureByItself(box, ref paddingSum, ref marginSum, rowMarginBase));
+    }
+
+    /// <summary>
+    /// Whether <paramref name="box"/> has <c>width: max-content</c> and an image in it that goes by its width: to the
+    /// boxes around it, it is as wide at the least as its content is by itself, and no image gives way (see
+    /// <see cref="CssBox.TryGetCyclicReplacedWidths"/>).
+    /// </summary>
+    private static bool IsAsWideAsByItself(CssBox box) => box.HasImageThatGivesWay && box.IsMaxContentWide;
+
+    /// <summary>
+    /// How wide the content of <paramref name="box"/> makes it by itself, from border edge to border edge. It is measured
+    /// on lines of its own for that, and then on none of the lines around it, or one in another would be measured twice as
+    /// often with each box around it.
+    /// </summary>
+    private static double MeasureByItself(CssBox box, ref double paddingSum, ref double marginSum, double rowMarginBase)
+    {
+        double min = 0;
+        return MeasureOnOwnLines(box, ref min, ref paddingSum, ref marginSum, suppressExplicitWidthFor: box, rowMarginBase);
     }
 
     /// <summary>

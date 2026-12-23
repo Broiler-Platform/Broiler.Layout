@@ -75,6 +75,21 @@ public sealed class ReplacedBoxSizingTests
         Assert.Equal((400d, 200d), Constrain(40, 20, ratio: 2, minHeight: 200));
     }
 
+    // `width: 0; min-width: 100px`: the stated axis is clamped, and the auto one follows it.
+    [Fact(Timeout = 600000)]
+    public void A_Stated_Zero_Under_A_Minimum_Pulls_The_Auto_Axis_Up()
+    {
+        Assert.Equal((100d, 50d), Constrain(0, 0, ratio: 2, minWidth: 100, widthIsAuto: false));
+        Assert.Equal((100d, 50d), Constrain(0, 0, ratio: 2, minHeight: 50, heightIsAuto: false));
+    }
+
+    // With no axis stated, the table would divide by the size.
+    [Fact(Timeout = 600000)]
+    public void No_Size_At_All_Is_Clamped_Per_Axis()
+    {
+        Assert.Equal((100d, 0d), Constrain(0, 0, ratio: 2, minWidth: 100));
+    }
+
     // The ratio-preserving growth is still bounded by the other axis's maximum.
     [Fact(Timeout = 600000)]
     public void Growing_To_Min_Width_Stops_At_Max_Height()

@@ -72,7 +72,10 @@ internal static class FlexGridItemBlockification
     private static void MarkBlockLevelImages(CssBox box)
     {
         if (box is CssBoxImage image && image.Display == CssConstants.Block)
+        {
             image.IsBlockLevel = true;
+            image.DeclaredWidth = image.SpecifiedWidth;
+        }
 
         foreach (var child in box.Boxes)
             MarkBlockLevelImages(child);

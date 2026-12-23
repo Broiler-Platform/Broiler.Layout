@@ -648,7 +648,13 @@ internal partial class CssBox
         if (!string.IsNullOrEmpty(w) && w.EndsWith('%'))
             item.GetContentMinMaxWidth(out min, out max);
         else if (item.IsSizedByItsGridArea && IsLength(w))
+        {
             min = max = item.ResolveSpecifiedWidthToBorderBox(item.ParseLengthWithLineHeight(w, 0));
+
+            // An image gives way for a percentage in its `max-width`, also where the anonymous block around it has its width.
+            if (IsPercentageWidth(item.MaxWidth) && item.HasLimitsOfItsImage)
+                min = 0;
+        }
         else
             MeasureItem(item, out min, out max);
 

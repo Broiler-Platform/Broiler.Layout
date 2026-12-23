@@ -65,7 +65,10 @@ internal static class ReplacedBoxSizing
         if (widthBounds.IsUnconstrained && heightBounds.IsUnconstrained)
             return;
 
-        bool hasRatio = ratio > 0 && !double.IsInfinity(ratio) && width > 0 && height > 0;
+        // The table below divides by the size. A stated axis can be 0 all the same: with `width: 0; min-width: 100%`,
+        // an image fills its box without making it wider, and is as tall as its ratio makes it then. It was 0px tall.
+        bool hasRatio = ratio > 0 && !double.IsInfinity(ratio)
+            && (!widthIsAuto || !heightIsAuto || width > 0 && height > 0);
 
         if (!hasRatio)
         {

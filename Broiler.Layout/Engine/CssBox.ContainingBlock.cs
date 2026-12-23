@@ -87,6 +87,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (ParentBox.Display is "grid" or "inline-grid")
             return TryGetGridItemPercentageBasisWidth(out width);
 
+        if (IsItemInAnonymousBlock)
+            return ParentBox.TryGetPercentageBasisWidth(out width);
+
         if (IsInsideContentMeasurement())
             return true;
 

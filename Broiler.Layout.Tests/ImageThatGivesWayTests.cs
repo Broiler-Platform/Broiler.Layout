@@ -5,19 +5,24 @@ using static Broiler.Layout.Tests.LayoutTestPage;
 namespace Broiler.Layout.Tests;
 
 /// <summary>
-/// An image whose width is a function with a percentage, as <c>min(100%, 300px)</c>, in a box that is as wide as its
-/// content. The percentage is one of the very width that is to be found. So the image counts as if its width were
-/// <c>auto</c> in the greatest width of the box, and as 0 in the least: it gives way where there is little room
-/// (CSS Sizing 3 §5.2).
+/// An image with a percentage in its <c>width</c> or its <c>max-width</c>, as <c>100%</c> or <c>min(100%, 300px)</c>, in a
+/// box that is as wide as its content. The percentage is one of the very width that is to be found. So the image counts as
+/// if its width were <c>auto</c>, or its maximum <c>none</c>, in the greatest width of the box, and as 0 in the least: it
+/// gives way where there is little room (CSS Sizing 3 §5.2).
 /// </summary>
 /// <remarks>
-/// The image was measured before the box had a width, and came to 0 there. An inline-block, a float or a table cell
-/// around it was 0px wide, and the image in it, too. The sizes and places are Chromium 159's.
+/// The image was measured before the box had a width, and came to 0 there. An inline-block, a flex item or a table cell
+/// around it was 0px wide, and the image in it, too. A float has the room there is for its width before its content is
+/// measured, and was as wide as the image is in that: half as wide as it is in browsers with <c>width: 50%</c>. The sizes
+/// and places are Chromium 159's.
 /// </remarks>
 public sealed class ImageThatGivesWayTests
 {
     /// <summary>The boxes around an image of 400×200px, and the image, where there are 600px of room and where there are 100px.</summary>
     [Theory]
+    [InlineData("100%", 400, 400, 100, 100)]
+    [InlineData("50%", 400, 200, 100, 50)]
+    [InlineData("12.5%", 400, 50, 100, 12.5)]
     [InlineData("min(100%, 300px)", 400, 300, 100, 100)]
     [InlineData("calc(100% - 20px)", 400, 380, 100, 80)]
     [InlineData("max(50%, 30px)", 400, 200, 100, 50)]
@@ -28,33 +33,86 @@ public sealed class ImageThatGivesWayTests
     [InlineData("120px", 120, 120, 120, 120)]
     [InlineData("auto", 400, 400, 400, 400)]
     public void A_Box_Is_As_Wide_As_The_Image_Is_By_Itself(
-        string width, double box, double image, double boxIn100, double imageIn100)
-    {
-        AssertWidths(room => Styled(room, "display:inline-block"));
-        AssertWidths(room => Styled(room, "float:left"));
-        AssertWidths(room => Styled(room, "position:absolute"));
-        AssertWidths(room => Styled(room, "width:fit-content"));
-        AssertWidths(room => Styled(Styled(room, "display:flex"), ""));
-        AssertWidths(room => Styled(Styled(room, "display:flex;flex-direction:column;align-items:flex-start"), ""));
-        AssertWidths(room => Styled(Styled(Styled(room, "display:table;border-spacing:0"), "display:table-row"), "display:table-cell"));
-        AssertWidths(room => Styled(Styled(room, "float:left"), ""));
+        string width, double box, double image, double boxIn100, double imageIn100) =>
+        AssertInEachBox($"width:{width}", box, image, boxIn100, imageIn100);
 
-        void AssertWidths(Func<CssBox, CssBox> addBox)
+    /// <summary>
+    /// A percentage in <c>max-width</c> makes the image give way as one in <c>width</c> does. One in <c>min-width</c> is 0
+    /// for both widths of the box, and does not. Where the minimum is above the maximum, the image is as wide as that.
+    /// </summary>
+    [Theory]
+    [InlineData("max-width:100%", 400, 400, 100, 100)]
+    [InlineData("max-width:50%", 400, 200, 100, 50)]
+    [InlineData("width:250px;max-width:50%", 250, 125, 100, 50)]
+    [InlineData("height:50px;max-width:100%", 100, 100, 100, 100)]
+    [InlineData("width:50%;max-width:120px", 120, 60, 100, 50)]
+    [InlineData("width:50%;max-width:80%", 400, 200, 100, 50)]
+    [InlineData("width:50%;min-width:80px", 400, 200, 100, 80)]
+    [InlineData("width:50%;min-width:120px", 400, 200, 120, 120)]
+    [InlineData("max-width:10%;min-width:120px", 400, 120, 120, 120)]
+    [InlineData("min-width:90%", 400, 400, 400, 400)]
+    // Layout reads `stretch` as a percentage, but browsers let no image give way for it.
+    [InlineData("width:stretch", 400, 400, 400, 400)]
+    [InlineData("max-width:stretch", 400, 400, 400, 400)]
+    // Without a percentage, as before.
+    [InlineData("width:250px;max-width:120px", 120, 120, 120, 120)]
+    public void So_It_Is_With_A_Percentage_In_A_Limit(
+        string style, double box, double image, double boxIn100, double imageIn100) =>
+        AssertInEachBox(style, box, image, boxIn100, imageIn100);
+
+    /// <summary>
+    /// Lays an image and a canvas of 400×200px with <paramref name="style"/> out in each kind of box that is as wide as its
+    /// content, in 600px and in 100px of room, twice, as a page is laid out again when something in it changes.
+    /// </summary>
+    private static void AssertInEachBox(string style, double box, double image, double boxIn100, double imageIn100)
+    {
+        Func<CssBox, CssBox>[] boxes =
+        [
+            room => Styled(room, "display:inline-block"),
+            room => Styled(room, "float:left"),
+            room => Styled(room, "position:absolute"),
+            room => Styled(room, "width:fit-content"),
+            room => Styled(Styled(room, "display:flex"), ""),
+            room => Styled(Styled(room, "display:flex;flex-direction:column;align-items:flex-start"), ""),
+            room => Styled(Styled(Styled(room, "display:table;border-spacing:0"), "display:table-row"), "display:table-cell"),
+            room => Styled(Styled(room, "float:left"), ""),
+        ];
+
+        foreach (var addBox in boxes)
         {
             foreach (var (room, expectedBox, expectedImage) in new[] { ("600px", box, image), ("100px", boxIn100, imageIn100) })
             {
                 var page = new LayoutTestPage(room);
                 page.Block.Position = "relative";
-                var around = addBox(page.Block);
-                var word = Image(around, 400, 200, $"width:{width}").Words[0];
-                page.Layout();
+                var aroundImage = addBox(page.Block);
+                var word = Image(aroundImage, 400, 200, style).Words[0];
+                var canvasPage = new LayoutTestPage(room);
+                canvasPage.Block.Position = "relative";
+                var aroundCanvas = addBox(canvasPage.Block);
+                var canvas = Canvas(aroundCanvas, 400, 200, style);
 
-                Assert.Equal(expectedBox, around.Size.Width, 1);
-                Assert.Equal(expectedImage, word.Width, 1);
-                Assert.Equal(expectedImage / 2, word.Height, 1);
+                for (int layout = 0; layout < 2; layout++)
+                {
+                    page.Layout();
+                    canvasPage.Layout();
+
+                    Assert.Equal(expectedBox, aroundImage.Size.Width, 1);
+                    Assert.Equal(expectedImage, word.Width, 1);
+                    Assert.Equal(expectedImage / 2, word.Height, 1);
+                    Assert.Equal(expectedBox, aroundCanvas.Size.Width, 1);
+                    Assert.Equal(expectedImage, canvas.Size.Width, 1);
+                    Assert.Equal(expectedImage / 2, canvas.Size.Height, 1);
+                }
             }
         }
     }
+
+    /// <summary>A canvas of the given size, whose <c>display</c> is <c>inline-block</c> here as in Broiler.HTML.</summary>
+    private static CssBox Canvas(CssBox parent, int width, int height, string style) => Box(parent, box =>
+    {
+        Style(box, "display:inline-block;" + style);
+        box.IntrinsicReplacedSize = new SizeF(width, height);
+    });
 
     /// <summary>A canvas has no bitmap to be measured, but a size of its own as well.</summary>
     [Theory]
@@ -67,11 +125,7 @@ public sealed class ImageThatGivesWayTests
         {
             var page = new LayoutTestPage(room);
             var around = Styled(page.Block, "float:left");
-            var inside = Box(around, box =>
-            {
-                Style(box, $"display:inline-block;width:{width}");
-                box.IntrinsicReplacedSize = new SizeF(400, 200);
-            });
+            var inside = Canvas(around, 400, 200, $"width:{width}");
             page.Layout();
 
             Assert.Equal(expectedBox, around.Size.Width, 1);
@@ -85,13 +139,18 @@ public sealed class ImageThatGivesWayTests
     /// the block does not wrap, the second is beside the first.
     /// </summary>
     [Theory]
-    [InlineData("1000px", "", "", 400, 300, 400, 0)]
-    [InlineData("600px", "", "", 400, 300, 0, 150)]
-    [InlineData("300px", "", "", 300, 300, 0, 150)]
-    [InlineData("300px", "white-space:nowrap", "", 300, 300, 300, 0)]
-    [InlineData("300px", "", "padding-left:10px;padding-right:10px;margin-left:5px;margin-right:5px", 290, 270, 0, 135)]
+    [InlineData("width:min(100%, 300px)", "1000px", "", "", 400, 300, 400, 0)]
+    [InlineData("width:min(100%, 300px)", "600px", "", "", 400, 300, 0, 150)]
+    [InlineData("width:min(100%, 300px)", "300px", "", "", 300, 300, 0, 150)]
+    [InlineData("width:min(100%, 300px)", "300px", "white-space:nowrap", "", 300, 300, 300, 0)]
+    [InlineData("width:min(100%, 300px)", "300px", "", "padding:0 10px;margin:0 5px", 290, 270, 0, 135)]
+    [InlineData("width:50%", "1000px", "", "", 400, 200, 400, 0)]
+    [InlineData("width:50%", "600px", "", "", 400, 200, 0, 100)]
+    [InlineData("width:50%", "300px", "white-space:nowrap", "", 300, 150, 300, 0)]
+    [InlineData("width:50%", "300px", "", "padding:0 10px;margin:0 5px", 290, 135, 0, 67.5)]
+    [InlineData("max-width:100%", "300px", "", "", 300, 300, 0, 150)]
     public void Each_Box_On_A_Line_Has_The_Whole_Room(
-        string room, string blockStyle, string boxStyle, double box, double image, double secondLeft, double secondTop)
+        string style, string room, string blockStyle, string boxStyle, double box, double image, double secondLeft, double secondTop)
     {
         var page = new LayoutTestPage(room);
         Style(page.Block, blockStyle);
@@ -99,7 +158,7 @@ public sealed class ImageThatGivesWayTests
         var words = boxes.Select(around =>
         {
             around.VerticalAlign = "top";
-            return Image(around, 400, 200, "width:min(100%, 300px);vertical-align:top").Words[0];
+            return Image(around, 400, 200, style + ";vertical-align:top").Words[0];
         }).ToArray();
         page.Layout();
 
@@ -113,6 +172,9 @@ public sealed class ImageThatGivesWayTests
     /// The <c>zoom</c> of the image is in its natural size and in the lengths of the function, but not in the percentage.
     /// </summary>
     [Theory]
+    [InlineData("zoom:2;width:50%", 600, 300, 100, 50)]
+    [InlineData("zoom:0.5;max-width:50%", 200, 100, 100, 50)]
+    [InlineData("zoom:2;width:50%;max-width:100px", 200, 100, 100, 50)]
     [InlineData("zoom:2;width:min(100%, 100px)", 600, 200, 100, 100)]
     [InlineData("zoom:2;width:calc(50% + 30px)", 600, 360, 100, 110)]
     [InlineData("zoom:0.5;width:min(100%, 100px)", 200, 50, 100, 50)]
@@ -130,11 +192,7 @@ public sealed class ImageThatGivesWayTests
                 var aroundImage = Styled(page.Block, "display:inline-block");
                 var aroundCanvas = Styled(page.Block, "display:inline-block");
                 var word = Image(aroundImage, 400, 200, style).Words[0];
-                var canvas = Box(aroundCanvas, box =>
-                {
-                    Style(box, "display:inline-block;" + style);
-                    box.IntrinsicReplacedSize = new SizeF(400, 200);
-                });
+                var canvas = Canvas(aroundCanvas, 400, 200, style);
                 page.Layout();
 
                 Assert.Equal(expectedBox, aroundImage.Size.Width, 1);
@@ -179,6 +237,9 @@ public sealed class ImageThatGivesWayTests
     /// the padding of that.
     /// </summary>
     [Theory]
+    [InlineData("width:50%", 32)]
+    [InlineData("max-width:100%", 32)]
+    [InlineData("max-width:100%;min-width:50px", 50)]
     [InlineData("width:calc(50% + 40px)", 32)]
     [InlineData("width:min(100%, 300px);min-width:50px", 50)]
     [InlineData("width:min(100%, 300px);min-width:50px;padding-left:4px;padding-right:6px", 60)]
@@ -222,6 +283,12 @@ public sealed class ImageThatGivesWayTests
     [InlineData("minmax(0, max-content) 1fr", "min(100%, 300px)", 200, 200, 200)]
     [InlineData("minmax(100px, auto) 1fr", "calc(50% + 30px)", 600, 230, 400)]
     [InlineData("minmax(100px, auto) 1fr", "calc(50% + 30px)", 200, 130, 200)]
+    [InlineData("auto 1fr", "100%", 600, 400, 400)]
+    [InlineData("auto 1fr", "100%", 200, 200, 200)]
+    [InlineData("auto 1fr", "50%", 600, 200, 400)]
+    [InlineData("auto 50px", "50%", 200, 75, 150)]
+    [InlineData("1fr 1fr", "100%", 200, 100, 100)]
+    [InlineData("min-content 1fr", "50%", 600, 0, 0)]
     [InlineData("auto 1fr", "120px", 600, 120, 120)] // Without a percentage, as before.
     public void A_Column_Of_A_Grid_Grows_For_It(string columns, string width, int room, double image, double second)
     {
@@ -335,6 +402,369 @@ public sealed class ImageThatGivesWayTests
         Assert.Equal(second, beside.Location.X, 1);
         Assert.Equal(0, beside.Location.Y, 1);
         Assert.Equal(height, item.ActualBottom - item.Location.Y, 1);
+    }
+
+    /// <summary>
+    /// The <c>max-width</c> of a grid item holds what its image adds to the column, and the <c>min-width</c> of the image
+    /// what the item is at the least: 80px in a column 50px wide that it is centred in, and 120px in a grid of 100px.
+    /// </summary>
+    [Theory]
+    [InlineData("300px", "grid-template-columns:auto 1fr", "max-width:200px", "max-width:100%", 0, 200, 200)]
+    [InlineData("100px", "grid-template-columns:50px 1fr;justify-items:center", "", "width:100%;min-width:80px", -15, 80, 80)]
+    [InlineData("100px", "", "", "width:100%;min-width:120px", 0, 120, 120)]
+    [InlineData("100px", "grid-template-columns:auto", "", "width:100%;min-width:120px", 0, 120, 120)]
+    public void The_Limits_Of_An_Item_And_Its_Image(
+        string room, string columns, string itemStyle, string style, double left, double width, double image)
+    {
+        var page = new LayoutTestPage(room);
+        var item = Styled(Styled(page.Block, "display:grid;" + columns), itemStyle);
+        var word = Image(item, 400, 200, style).Words[0];
+        page.Layout();
+
+        Assert.Equal((left, width), Place(page.Block, item));
+        Assert.Equal(image, word.Width, 1);
+    }
+
+    /// <summary>
+    /// The padding of the image is on top of its width, or in it under <c>box-sizing: border-box</c>, which the width that
+    /// it adds to a float goes by, too.
+    /// </summary>
+    [Theory]
+    [InlineData("width:50%;padding:0 10px", 420, 210, 100, 50)]
+    [InlineData("width:200px;max-width:100%;padding:0 10px;box-sizing:border-box", 200, 180, 100, 80)]
+    public void With_Padding(string style, double box, double image, double boxIn100, double imageIn100)
+    {
+        foreach (var (room, expectedBox, expectedImage) in new[] { ("600px", box, image), ("100px", boxIn100, imageIn100) })
+        {
+            var page = new LayoutTestPage(room);
+            var around = Styled(page.Block, "float:left");
+            var word = Image(around, 400, 200, style).Words[0];
+            page.Layout();
+
+            Assert.Equal(expectedBox, around.Size.Width, 1);
+            Assert.Equal(expectedImage, word.Width, 1);
+        }
+    }
+
+    /// <summary>
+    /// Under size containment, an image and a canvas have the size that <c>contain-intrinsic-size</c> gives them for their
+    /// own (CSS Containment 2 §3.2), and the float around one is as wide as that.
+    /// </summary>
+    [Theory]
+    [InlineData("contain:size;contain-intrinsic-size:100px 50px", 100, 50)]
+    [InlineData("contain:size", 0, 0)]
+    public void Under_Size_Containment(string containment, double box, double image)
+    {
+        var page = new LayoutTestPage("300px");
+        CssBox[] around = [Styled(page.Block, "float:left"), Styled(page.Block, "float:left")];
+        var word = Image(around[0], 400, 200, "width:50%;" + containment).Words[0];
+        var canvas = Canvas(around[1], 400, 200, "width:50%;" + containment);
+        page.Layout();
+
+        Assert.All(around, floated => Assert.Equal(box, floated.Size.Width, 1));
+        Assert.Equal(image, word.Width, 1);
+        Assert.Equal(image, canvas.Size.Width, 1);
+    }
+
+    /// <summary>
+    /// An image in a grid item goes by the width of its column, also one that does not give way: with a percentage in its
+    /// <c>min-width</c>, or stretched in some way.
+    /// </summary>
+    [Theory]
+    [InlineData("", "", "width:50%", 300)]
+    [InlineData("", "", "min-width:50%", 300)]
+    [InlineData("", "", "width:stretch", 600)]
+    [InlineData("", "display:flex;flex-direction:column", "", 600)]
+    [InlineData("grid-template-columns:1fr 1fr", "", "min-width:50%", 150)]
+    public void It_Goes_By_The_Column_Of_An_Item(string columns, string insideStyle, string style, double expected)
+    {
+        var page = new LayoutTestPage("600px");
+        var item = Styled(Styled(page.Block, "display:grid;" + columns), "");
+        var word = Image(insideStyle == "" ? item : Styled(item, insideStyle), 60, 30, style).Words[0];
+        LayOutAsFixedUp(page);
+
+        Assert.Equal(expected, word.Width, 1);
+    }
+
+    /// <summary>
+    /// A percentage in a limit of an image that is an item is one of its area, 100px wide, also where the anonymous block
+    /// around the image has taken over the width and the limits, for its <c>auto</c> margins.
+    /// </summary>
+    [Theory]
+    [InlineData("width:50px;max-width:20%;margin:0 auto", 20)]
+    [InlineData("width:100%;max-width:50%;margin:0 auto", 50)]
+    [InlineData("width:50px;max-width:20%", 20)]
+    public void Its_Limits_Are_Of_Its_Area(string style, double expected)
+    {
+        var page = new LayoutTestPage("300px");
+        var word = Image(Styled(page.Block, "display:grid;grid-template-columns:100px 1fr"), 400, 200, style).Words[0];
+        LayOutAsFixedUp(page);
+
+        Assert.Equal(expected, word.Width, 1);
+    }
+
+    /// <summary>
+    /// An image that is itself the item of a grid or of a flex column has the percentage of its area, or of the column,
+    /// also where it is not stretched, and so does a canvas. The box fix-up puts the image in an anonymous block, which
+    /// took its place, and its percentages went by that: 30px for 50% of the image's own 60px, or nothing at all.
+    /// </summary>
+    [Theory]
+    [InlineData("display:flex;flex-direction:column;align-items:center", 60, "width:50%", 75, 150)]
+    [InlineData("display:flex;flex-direction:column;align-items:center", 400, "max-width:50%", 75, 150)]
+    [InlineData("display:flex;flex-direction:column;align-items:flex-end", 400, "width:80%", 60, 240)]
+    [InlineData("display:flex;flex-direction:column;align-items:center", 400, "width:50%;padding-left:5%;padding-right:5%", 60, 180)]
+    [InlineData("display:grid;grid-template-columns:100px 1fr;justify-items:center", 60, "width:80%", 10, 80)]
+    [InlineData("display:grid;grid-template-columns:100px 1fr;justify-items:end", 400, "max-width:80%", 20, 80)]
+    [InlineData("display:grid;grid-template-columns:100px 1fr", 400, "max-width:50%", 0, 50)]
+    [InlineData("display:grid;grid-template-columns:100px 1fr", 400, "width:50%;min-width:80px", 0, 80)]
+    [InlineData("display:grid;grid-template-columns:auto 50px", 400, "width:50%", 0, 125, "width:10px")]
+    [InlineData("display:grid;grid-template-columns:auto 1fr", 400, "width:50%", 0, 145, "width:10px")]
+    // With `auto` margins, for which the anonymous block has the width.
+    [InlineData("display:flex;flex-direction:column", 400, "width:50%;margin:0 auto", 75, 150)]
+    [InlineData("display:flex;flex-direction:column", 400, "width:50%;max-width:20%;margin:0 auto", 120, 60)]
+    [InlineData("display:grid;grid-template-columns:auto 50px", 400, "width:400px;max-width:50%;margin:0 auto", 62.5, 125, "width:10px")]
+    [InlineData("display:grid;grid-template-columns:auto 50px", 400, "width:400px;max-width:100%;min-width:280px;margin:0 auto", 0, 280, "width:10px")]
+    [InlineData("display:grid;grid-template-columns:1fr 1fr", 400, "width:80%;max-width:100%;margin-right:auto;padding-left:10px;padding-right:10px", 0, 36, "width:300px")]
+    // Without a percentage, as before.
+    [InlineData("display:flex;flex-direction:column;align-items:center", 60, "width:200px", 50, 200)]
+    [InlineData("display:grid;grid-template-columns:auto 50px", 400, "width:400px;margin:0 auto", 0, 400, "width:10px")]
+    public void It_Is_An_Item_Itself(
+        string containerStyle, int naturalWidth, string style, double left, double width, string? secondItem = null)
+    {
+        var page = new LayoutTestPage("300px");
+        CssBox[] containers = [Styled(page.Block, containerStyle), Styled(page.Block, containerStyle)];
+        var image = Image(containers[0], naturalWidth, naturalWidth / 2, style);
+        var canvas = Canvas(containers[1], naturalWidth, naturalWidth / 2, style);
+
+        foreach (var container in containers)
+        {
+            if (secondItem is not null)
+                Styled(container, secondItem);
+        }
+
+        LayOutAsFixedUp(page);
+
+        var rectangle = Assert.Single(image.Rectangles).Value;
+        Assert.Equal(left, rectangle.X, 1);
+        Assert.Equal(width, rectangle.Width, 1);
+        Assert.Equal((left, width), Place(containers[1], canvas));
+    }
+
+    /// <summary>
+    /// No block gives way for a percentage in its <c>max-width</c>, and no image for one in its <c>min-width</c>. A column is
+    /// 400px wide for either, and the item after it stands there.
+    /// </summary>
+    [Fact]
+    public void Nothing_Else_Gives_Way()
+    {
+        var page = new LayoutTestPage("300px");
+        CssBox[] grids = [.. Enumerable.Range(0, 2).Select(_ => Styled(page.Block, "display:grid;grid-template-columns:auto 50px"))];
+        var block = Styled(grids[0], "width:400px;max-width:50%");
+        Image(grids[1], 400, 200, "width:400px;min-width:50%;margin:0 auto");
+        CssBox[] beside = [.. grids.Select(grid => Styled(grid, "width:10px"))];
+        LayOutAsFixedUp(page);
+
+        Assert.Equal(200, block.Size.Width, 1);
+        Assert.All(beside, item => Assert.Equal(400, item.Location.X, 1));
+    }
+
+    /// <summary>
+    /// A flex column stretches an image without a width. The box fix-up writes that down as <c>width: 100%</c>, but the image
+    /// does not give way for it: the float around the column is 400px wide in 300px of room, where it was 0px wide.
+    /// </summary>
+    [Theory]
+    [InlineData("300px", "", 400, 400)]
+    [InlineData("600px", "", 400, 400)]
+    [InlineData("300px", "max-width:120px", 120, 120)]
+    [InlineData("300px", "max-width:100%", 300, 300)]
+    [InlineData("300px", "width:100%", 300, 300)]
+    public void A_Flex_Column_Stretches_It(string room, string style, double box, double image)
+    {
+        var page = new LayoutTestPage(room);
+        var around = Styled(page.Block, "float:left");
+        var word = Image(Styled(around, "display:flex;flex-direction:column"), 400, 200, style).Words[0];
+        LayOutAsFixedUp(page);
+
+        Assert.Equal(box, around.Size.Width, 1);
+        Assert.Equal(image, word.Width, 1);
+    }
+
+    /// <summary>
+    /// A block-level image is in an anonymous block, which has its width and its limits where <c>auto</c> margins are to
+    /// place it. A percentage in a limit is one of what is around that block, and counts once.
+    /// </summary>
+    [Theory]
+    [InlineData("300px", "float:left", "width:50%", 300, 0, 150)]
+    [InlineData("300px", "float:left", "width:50%;min-width:200px;margin:0 auto", 300, 50, 200)]
+    [InlineData("100px", "float:left", "width:250px;max-width:50%;margin:0 auto", 100, 25, 50)]
+    [InlineData("300px", "", "width:250px;max-width:50%;margin:0 auto", 300, 75, 150)]
+    [InlineData("100px", "float:left", "width:120px;margin:0 auto", 120, 0, 120)] // Without a percentage, as before.
+    public void It_Is_Block_Level(string room, string boxStyle, string style, double box, double left, double image)
+    {
+        var page = new LayoutTestPage(room);
+        var around = Styled(page.Block, boxStyle);
+        var inside = Image(around, 400, 200, "display:block;" + style);
+        LayOutAsFixedUp(page);
+
+        var rectangle = Assert.Single(inside.Rectangles).Value;
+        Assert.Equal(box, around.Size.Width, 1);
+        Assert.Equal(left, rectangle.X, 1);
+        Assert.Equal(image, rectangle.Width, 1);
+    }
+
+    /// <summary>
+    /// An absolutely positioned one goes by the padding box that it is positioned against, 400px wide, and not by the block
+    /// around it, 100px wide.
+    /// </summary>
+    [Theory]
+    [InlineData("max-width:50%")]
+    [InlineData("width:50px;min-width:50%")]
+    public void It_Is_Positioned(string style)
+    {
+        var page = new LayoutTestPage("300px");
+        Style(page.Block, "position:relative;padding-left:50px;padding-right:50px");
+        var word = Image(Styled(page.Block, "width:100px"), 400, 200, "display:block;position:absolute;" + style).Words[0];
+        LayOutAsFixedUp(page);
+
+        Assert.Equal(200, word.Width, 1);
+    }
+
+    /// <summary>
+    /// A block in a link in an inline-block is laid out on the lines of the inline-block, and has no width itself. An image
+    /// in it goes by the width that it would have.
+    /// </summary>
+    [Theory]
+    [InlineData("", "display:block;width:50%", 150)]
+    [InlineData("", "display:block;max-width:50%", 150)]
+    [InlineData("width:50%", "width:50%", 75)]
+    [InlineData("width:50%;padding:0 10px", "max-width:50%", 75)]
+    [InlineData("", "display:block;width:120px", 120)] // Without a percentage, as before.
+    public void In_A_Block_In_A_Link(string blockStyle, string style, double expected)
+    {
+        var page = new LayoutTestPage("300px");
+        CssBox[] links = [.. Enumerable.Range(0, 2).Select(_ => Styled(Styled(page.Block, "display:inline-block"), "display:inline"))];
+        var image = Image(blockStyle == "" ? links[0] : Styled(links[0], blockStyle), 400, 200, style);
+        var canvas = Canvas(Styled(links[1], blockStyle), 400, 200, style.Replace("display:block;", ""));
+        LayOutAsFixedUp(page);
+
+        Assert.Equal(expected, image.Words[0].Width, 1);
+        Assert.Equal(expected, canvas.Size.Width, 1);
+    }
+
+    /// <summary>
+    /// A box with <c>width: max-content</c> is as wide as the image is by itself in any room, and so is the float around it:
+    /// 400px in 200px of room, where the image would have given way for the float.
+    /// </summary>
+    [Theory]
+    [InlineData("width:50%", 400, 200)]
+    [InlineData("max-width:25%", 400, 100)]
+    [InlineData("width:250px;max-width:50%", 250, 125)]
+    public void In_A_Box_As_Wide_As_Its_Content_In_Any_Room(string style, double box, double image)
+    {
+        var page = new LayoutTestPage("200px");
+        var around = Styled(page.Block, "float:left");
+        var inside = Styled(around, "width:max-content");
+        var word = Image(inside, 400, 200, style).Words[0];
+        page.Layout();
+
+        Assert.Equal(box, inside.Size.Width, 1);
+        Assert.Equal(box, around.Size.Width, 1);
+        Assert.Equal(image, word.Width, 1);
+    }
+
+    /// <summary>
+    /// A caption makes its table no wider than it is at the least (CSS 2.1 §17.5.2), and so the float around the table: they
+    /// are as wide as a cell with a word of 32px, and the image is half that. In a box in the caption that is as wide as its
+    /// content in any room, the image does not give way.
+    /// </summary>
+    [Theory]
+    [InlineData("", 32, 16)]
+    [InlineData("width:max-content", 400, 200)]
+    public void In_A_Caption(string style, double box, double image)
+    {
+        var page = new LayoutTestPage("300px");
+        var around = Styled(page.Block, "float:left");
+        var table = Styled(around, "display:table;border-spacing:0");
+        var word = Image(Styled(Styled(table, "display:table-caption"), style), 400, 200, "width:50%").Words[0];
+        Words(Styled(Styled(table, "display:table-row"), "display:table-cell"), "aaaa");
+        page.Layout();
+
+        Assert.Equal(box, around.Size.Width, 1);
+        Assert.Equal(image, word.Width, 1);
+    }
+
+    /// <summary>
+    /// Once it is laid out, a percentage of a box 0px wide is 0, in <c>max-width</c> as in <c>width</c>, and a function that
+    /// comes to less is 0 as well. The image was 400px wide there, as if it had no maximum.
+    /// </summary>
+    [Theory]
+    [InlineData("width:min-content", "max-width:50%", 0)]
+    [InlineData("width:min-content", "width:120px;max-width:100%", 0)]
+    [InlineData("width:20px", "max-width:calc(100% - 40px)", 0)]
+    [InlineData("width:20px", "max-width:calc(100% + 40px)", 60)]
+    [InlineData("width:0px", "", 400)] // Without a percentage, as before.
+    public void In_A_Box_Without_Width(string boxStyle, string style, double expected)
+    {
+        var page = new LayoutTestPage("300px");
+        var word = Image(Styled(page.Block, boxStyle), 400, 200, style).Words[0];
+        page.Layout();
+
+        Assert.Equal(expected, word.Width, 1);
+    }
+
+    /// <summary>
+    /// A <c>min-width</c> gives an image its height, too, where its <c>width</c> comes to 0. With <c>width: 0</c> itself, it
+    /// fills a box without making it wider than a word of 72px does.
+    /// </summary>
+    [Theory]
+    [InlineData("float:left", "aaaaaaaaa", "width:0;min-width:100%", 72, 72)]
+    [InlineData("display:inline-block", "aaaaaaaaa", "width:0;min-width:50%", 72, 36)]
+    [InlineData("width:0px", "", "width:80%;min-width:50px", 0, 50)]
+    public void Its_Minimum_Gives_It_A_Height(string boxStyle, string word, string style, double box, double image)
+    {
+        var page = new LayoutTestPage("300px");
+        CssBox[] around = [Styled(page.Block, boxStyle), Styled(page.Block, boxStyle)];
+
+        foreach (var inside in around)
+            Words(inside, word);
+
+        var picture = Image(around[0], 400, 200, style).Words[0];
+        var canvas = Canvas(around[1], 400, 200, style);
+        page.Layout();
+
+        Assert.All(around, inside => Assert.Equal(box, inside.Size.Width, 1));
+        Assert.Equal(image, picture.Width, 1);
+        Assert.Equal(image / 2, picture.Height, 1);
+        Assert.Equal(image, canvas.Size.Width, 1);
+        Assert.Equal(image / 2, canvas.Size.Height, 1);
+    }
+
+    /// <summary>An item with a floated image is as tall as the image, 75px, though it is laid out only once.</summary>
+    [Theory]
+    [InlineData("display:grid")]
+    [InlineData("display:flex;flex-direction:column")]
+    [InlineData("display:flex")]
+    public void It_Floats_In_An_Item(string containerStyle)
+    {
+        var page = new LayoutTestPage("300px");
+        var item = Styled(Styled(page.Block, containerStyle), "");
+        var word = Image(item, 400, 200, "display:block;float:left;width:50%").Words[0];
+        LayOutAsFixedUp(page);
+
+        Assert.Equal(300, item.Size.Width, 1);
+        Assert.Equal(75, item.ActualBottom - item.Location.Y, 1);
+        Assert.Equal(150, word.Width, 1);
+    }
+
+    /// <summary>
+    /// Lays the page out as Broiler.HTML does, with its block-level images in anonymous blocks: see
+    /// <see cref="BlockLevelImageHorizontalTests.WrapBlockLevelImages"/>.
+    /// </summary>
+    private static void LayOutAsFixedUp(LayoutTestPage page)
+    {
+        FlexGridItemBlockification.Generate(page.Root);
+        BlockLevelImageHorizontalTests.WrapBlockLevelImages(page.Root);
+        page.Layout();
     }
 
     /// <summary>How far the page reaches is a matter of the width that an image has, and not of the least one.</summary>

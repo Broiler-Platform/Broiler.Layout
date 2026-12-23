@@ -479,6 +479,10 @@ internal partial class CssBox
         {
             used = Math.Max(0, filled);
         }
+        else if (CssLayoutEngine.TryMeasureImageItem(item, LayoutEnvironment, out double imageWidth))
+        {
+            used = imageWidth;
+        }
         else if (string.IsNullOrEmpty(width) || width == CssConstants.Auto || IsStretch(width) || IsIntrinsicSizingWidthKeyword(width))
         {
             MeasureItem(item, out double min, out double max);
