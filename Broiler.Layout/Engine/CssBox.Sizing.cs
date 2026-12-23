@@ -1106,11 +1106,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         using var trace = LayoutWorkTrace.Measure(LayoutWorkTrace.Ops.Intrinsic);
         using var measuring = MeasureContent();
 
-        // CSS Containment 2 §3.2: a size-contained box measures as though it were empty. Ahead of
-        // the grid branch below for the same reason it is ahead of the word walk: a contained
-        // grid's tracks are contents too, and are exactly as unobservable as its text.
-        if (TryGetContainedIntrinsicWidth(out minWidth, out maxWidth))
+        // CSS Containment 2 §3.2: a size-contained box measures as though it were empty, unless it
+        // has a width. Ahead of the grid branch below for the same reason it is ahead of the word
+        // walk: a contained grid's tracks are contents too, and are exactly as unobservable as its text.
+        minWidth = maxWidth = 0;
+        if (AppliesSizeContainment && !TryGetWidthForContentMeasurement(out _)
+            && TryGetContainedIntrinsicWidth(out minWidth, out maxWidth))
+        {
             return;
+        }
 
         // A grid with a fixed track template contributes its physical-width track
         // sum (+ gaps + own border/padding) as both min- and max-content, rather
@@ -1230,8 +1234,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// The min- and max-content widths of this box's content box where they do not depend on what is in it:
-    /// under size containment, which measures a box as if it were empty (CSS Containment 2 §3.2), and for a
-    /// grid whose tracks all have a fixed width.
+    /// under size containment, which measures a box as if it were empty (CSS Containment 2 §3.2), or
+    /// <see cref="AppliesInlineSizeContainment"/>, and for a grid whose tracks all have a fixed width.
     /// </summary>
     internal bool TryGetContentIndependentWidths(out double minContent, out double maxContent)
     {
@@ -1241,7 +1245,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return true;
         }
 
-        return TryComputeGridIntrinsicContentWidth(out minContent, out maxContent);
+        if (TryComputeGridIntrinsicContentWidth(out minContent, out maxContent))
+            return true;
+
+        if (!AppliesInlineSizeContainment)
+            return false;
+
+        if (!TryGetGridIntrinsicContentWidths(out minContent, out maxContent))
+            minContent = maxContent = ContainedIntrinsicContentWidth;
+
+        return true;
     }
 
     // ─────────────────────── CSS Sizing 4: aspect-ratio ───────────────────────

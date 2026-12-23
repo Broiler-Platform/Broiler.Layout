@@ -339,7 +339,8 @@ internal static class CssBoxHelper
         if (isField)
             lines = new ContentLines();
 
-        if (box != suppressExplicitWidthFor && box.TryGetContentIndependentWidths(out double ownMin, out double ownMax))
+        if ((box != suppressExplicitWidthFor || box.AppliesInlineSizeContainment)
+            && box.TryGetContentIndependentWidths(out double ownMin, out double ownMax))
         {
             lines.AddBox(ownMin, ownMax, box);
         }

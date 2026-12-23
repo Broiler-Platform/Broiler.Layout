@@ -1668,6 +1668,13 @@ internal abstract partial class CssBoxProperties
     public string Contain { get; set; } = "none";
 
     /// <summary>
+    /// CSS Conditional 5 §2.1: <c>container-type</c>, which says what <c>@container</c> queries can ask of
+    /// the box. Layout reads it for the containment that comes with <c>inline-size</c> and <c>size</c>: see
+    /// <see cref="CssBox.AppliesInlineSizeContainment"/>.
+    /// </summary>
+    public string ContainerType { get; set; } = "normal";
+
+    /// <summary>
     /// CSS Sizing 4 §5: <c>contain-intrinsic-width</c> — the size a size-contained box reports as
     /// its intrinsic inline extent in a horizontal writing mode, standing in for the contents that
     /// containment made unobservable. <c>none</c> (the initial value) leaves that extent at zero.

@@ -1838,8 +1838,12 @@ internal partial class CssBox
         using var measuring = MeasureContent();
         var items = new List<AxisItem>(placements.Count);
 
-        foreach (var placement in placements)
-            items.Add(ColumnContribution(placement));
+        // Under inline-size containment, the columns are as wide as they are with nothing in them.
+        if (!AppliesInlineSizeContainment)
+        {
+            foreach (var placement in placements)
+                items.Add(ColumnContribution(placement));
+        }
 
         double[]? Sizes(bool atLeast) => ResolveTrackSizes(colSpecs, implicitCol, colCount,
             containerSize: 0, definite: false, gap, percentBasis: 0, items,
