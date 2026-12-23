@@ -130,15 +130,17 @@ internal sealed class LayoutTestPage
 
     /// <summary>
     /// How far each box in <paramref name="box"/> is from the top of its content box, and how tall it is, as
-    /// <c>0+10 10+80</c>, with the same of what is in it in brackets after it.
+    /// <c>0+10 10+80</c>, with the same of what is in it in brackets after it. What an anonymous block holds
+    /// stands in its place.
     /// </summary>
     internal static string Heights(CssBox box) =>
-        string.Join(" ", box.Boxes.Where(child => child.HtmlTag is not null).Select(child =>
-        {
-            string content = Heights(child);
-            string height = $"{Rounded(child.Location.Y - box.ClientTop)}+{Rounded(child.Size.Height)}";
-            return content.Length == 0 ? height : $"{height}({content})";
-        }));
+        string.Join(" ", box.Boxes.SelectMany(child => child.HtmlTag is null ? child.Boxes : [child])
+            .Where(child => child.HtmlTag is not null).Select(child =>
+            {
+                string content = Heights(child);
+                string height = $"{Rounded(child.Location.Y - box.ClientTop)}+{Rounded(child.Size.Height)}";
+                return content.Length == 0 ? height : $"{height}({content})";
+            }));
 
     /// <summary><paramref name="value"/> to a tenth of a pixel, and never as <c>-0</c>.</summary>
     internal static string Rounded(double value) =>

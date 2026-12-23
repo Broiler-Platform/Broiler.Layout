@@ -1151,8 +1151,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <c>aspect-ratio</c>, so its used height is definite for percentage-height
     /// descendants. Scoped by <see cref="CanTransferAspectRatioToBlockHeight"/>,
     /// matching <see cref="TryResolveAspectRatioBlockHeight"/>'s applicability.</summary>
-    internal bool HasDefiniteAspectRatioBlockHeight() =>
-        TryGetAspectRatioBlockHeight(out _);
+    /// <remarks>
+    /// Not where a column flexes the box from that height, and percentages in it refer to the one it is flexed to
+    /// (<see cref="HoldsUnresolvedPercentages"/>).
+    /// </remarks>
+    internal bool HasDefiniteAspectRatioBlockHeight() => TryGetDefiniteAspectRatioBlockHeight(out _);
+
+    /// <inheritdoc cref="HasDefiniteAspectRatioBlockHeight"/>
+    private bool TryGetDefiniteAspectRatioBlockHeight(out double borderBoxHeight)
+    {
+        borderBoxHeight = 0;
+        return !HoldsUnresolvedPercentages && TryGetAspectRatioBlockHeight(out borderBoxHeight);
+    }
 
     /// <summary>CSS Sizing 4 §4: the used border-box height this box's auto block
     /// axis takes from its used width and preferred aspect ratio, for the layout
@@ -1334,7 +1344,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // CSS Sizing 4 §4: an auto block axis that the box's aspect ratio makes definite is a
             // definite basis, the same exception HeightPercentageResolvesToAuto makes. Within the
             // box's own min-height and max-height, as above.
-            if (heightIsAuto && cb.TryGetAspectRatioBlockHeight(out basis))
+            if (heightIsAuto && cb.TryGetDefiniteAspectRatioBlockHeight(out basis))
             {
                 basis = cb.ClampToContentHeightBounds(Math.Max(0, basis
                     - cb.ActualPaddingTop - cb.ActualPaddingBottom
