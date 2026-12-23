@@ -56,7 +56,8 @@ public sealed class VerticalInlineBlockTests
 
     /// <summary>
     /// Its lines, here 144px long, or 904px with six times the text, have as much room as the block it is in is high, or the
-    /// view, 768px, where that has no height. They had 40px beside a box 460px wide, and 500px otherwise.
+    /// view, 768px, where that has no height. They had 40px beside a box 460px wide, and 500px otherwise. A line that does not
+    /// wrap takes what it needs, up to the box's own limits. The box ended with the room, and the line ran out of it.
     /// </summary>
     [Theory]
     [InlineData("height:400px", "width:460px", "", 1, "16x144")]
@@ -68,6 +69,9 @@ public sealed class VerticalInlineBlockTests
     [InlineData("height:auto", "width:20px", "", 6, "32x768")]
     [InlineData("max-height:250px", "width:20px", "", 6, "64x250")]
     [InlineData("height:400px;display:grid;grid-template-columns:460px 40px;align-items:start", "width:460px", "", 1, "40x144")]
+    [InlineData("height:100px", "width:20px", "white-space:nowrap", 1, "16x144")]
+    [InlineData("height:100px", "width:20px", "white-space:pre;max-height:60px", 1, "16x60")]
+    [InlineData("height:auto", "width:20px", "white-space:nowrap", 6, "16x904")]
     public void Its_Lines_Have_The_Room_Down_The_Page(string around, string before, string style, int times, string size)
     {
         var page = new LayoutTestPage("500px");

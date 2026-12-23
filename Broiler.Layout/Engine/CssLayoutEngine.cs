@@ -754,8 +754,9 @@ internal static class CssLayoutEngine
         // is its used value. Taken for one, it dropped the strut and -- in a scroll container, which the
         // clamp below holds to its explicit height -- the content too: a popover (overflow: auto;
         // height: fit-content) was as tall as its padding and border.
+        // Nor does the height of a cell say how tall its content is, which its table asks for.
         bool hasExplicitHeight = blockBox.Height != null && blockBox.Height != CssConstants.Auto
-            && !CssBox.IsIntrinsicSizingHeightKeyword(blockBox.Height);
+            && !CssBox.IsIntrinsicSizingHeightKeyword(blockBox.Height) && !blockBox.IsLaidOutByItsTable;
         bool hasInlineContent = false;
         foreach (var lb in blockBox.LineBoxes)
         {
@@ -937,95 +938,6 @@ internal static class CssLayoutEngine
         {
             foreach (var child in box.Boxes)
                 LayoutOutOfFlowInlineDescendantsCore(g, child);
-        }
-    }
-
-    public static void ApplyCellVerticalAlignment(ILayoutEnvironment g, CssBox cell)
-    {
-        ArgumentNullException.ThrowIfNull(g);
-        ArgumentNullException.ThrowIfNull(cell);
-
-        if (cell.VerticalAlign == CssConstants.Top || cell.VerticalAlign == CssConstants.Baseline)
-            return;
-
-        double cellbot = cell.ClientBottom;
-        double bottom = CssBoxHelper.GetMaximumBottom(cell, 0f);
-        double dist = 0f;
-
-        if (cell.VerticalAlign == CssConstants.Bottom)
-        {
-            dist = cellbot - bottom;
-        }
-        else if (cell.VerticalAlign == CssConstants.Middle)
-        {
-            dist = (cellbot - bottom) / 2;
-        }
-
-        // CSS Box Alignment §6.2: When align-content is 'normal' on a
-        // table cell, vertical-align maps to safe alignment.  If the
-        // content overflows the cell (dist < 0), safe alignment clamps
-        // to start (top), preventing negative shifts.
-        if (dist < 0 && (cell.AlignContent == null || cell.AlignContent == "normal"))
-            dist = 0;
-
-        foreach (CssBox b in cell.Boxes)
-        {
-            b.OffsetTop(dist);
-        }
-    }
-
-    /// <summary>
-    /// CSS Box Alignment §6.2: aligns a table cell's in-flow content along the
-    /// block axis from the cell's explicit <c>align-content</c> (overriding the
-    /// vertical-align mapping), falling back to <see cref="ApplyCellVerticalAlignment"/>
-    /// when align-content is absent/<c>normal</c>. Used for cells whose final height
-    /// is only known after the row-height pass — notably rowspan cells whose trailing
-    /// rows are collapsed/empty, where the per-box align-content pass in
-    /// <c>CssBox.PerformLayout</c> ran while the cell was still content-sized
-    /// (zero free space) and therefore did nothing.
-    /// </summary>
-    public static void ApplyCellContentAlignment(ILayoutEnvironment g, CssBox cell)
-    {
-        ArgumentNullException.ThrowIfNull(g);
-        ArgumentNullException.ThrowIfNull(cell);
-
-        string ac = cell.AlignContent?.Trim() ?? string.Empty;
-        if (ac.Length == 0 || ac.Equals(CssConstants.Normal, StringComparison.OrdinalIgnoreCase))
-        {
-            ApplyCellVerticalAlignment(g, cell);
-            return;
-        }
-
-        bool isUnsafe = ac.StartsWith("unsafe ", StringComparison.OrdinalIgnoreCase);
-        bool isSafe = ac.StartsWith("safe ", StringComparison.OrdinalIgnoreCase);
-        string kw = (isUnsafe ? ac[7..] : isSafe ? ac[5..] : ac).Trim().ToLowerInvariant();
-
-        double free = cell.ClientBottom - CssBoxHelper.GetMaximumBottom(cell, 0f);
-        double shift = kw switch
-        {
-            "center" or "space-around" or "space-evenly" => free / 2,
-            "end" or "flex-end" => free,
-            // start / flex-start / baseline / space-between / unknown → start edge.
-            _ => 0,
-        };
-
-        // CSS Box Alignment §5.3: overflow alignment defaults to 'safe' (clamp to
-        // the start edge) unless 'unsafe' is requested.
-        if (!isUnsafe && shift < 0)
-            shift = 0;
-
-        if (Math.Abs(shift) <= 0.5)
-            return;
-
-        foreach (CssBox b in cell.Boxes)
-        {
-            if (b.Position == CssConstants.Absolute || b.Position == CssConstants.Fixed)
-                continue;
-
-            if (b.Display == CssConstants.None)
-                continue;
-
-            b.OffsetTop(shift);
         }
     }
 
@@ -1554,6 +1466,31 @@ internal static class CssLayoutEngine
 
             if (b.Words.Count > 0)
             {
+                // The line height of the box the words are in, or its font's height,
+                // which ILayoutFont gives in CSS pixels, where that is 0.
+                double boxLineHeight = box.ActualLineHeight > 0
+                    ? box.ActualLineHeight
+                    : box.ActualFont.Height;
+
+                // CSS2.1 §10.8.1: every line is at least as tall as the block's line height (the
+                // "strut"), however small that of the text on it is. A line was as tall as the smaller
+                // of the two here, and only spread to the strut's height once the lines were broken
+                // (CreateLineBoxes), so text went on beside a float that its lines were below: in a
+                // block of 24px lines, a span with `line-height: 12px` had six lines beside a float
+                // 72px tall, where browsers have three. The strut of a block with `line-height: 0` has
+                // no height (ZeroLineHeightStrutBottom), and leaves the line to the text on it.
+                double strutLineHeight = blockbox.ActualLineHeight > 0
+                    ? blockbox.ActualLineHeight
+                    : Math.Min(boxLineHeight, blockbox.ActualFont.Height);
+
+                // CSS2.1 §10.8: the line the words land on is as tall as the line height of
+                // the box they are in, and of the box holding them where that is taller: a span
+                // holding its own text, with a taller line height than its parent's. A
+                // replaced box's line height does not apply to it. A float that reaches any of
+                // that height is beside the line (§9.5).
+                double lineHeight = Math.Max(strutLineHeight,
+                    b.IsImage ? boxLineHeight : Math.Max(boxLineHeight, b.ActualLineHeight));
+
                 // The space before the text, which takes room only where it does not collapse.
                 double spaceBefore = 0;
                 if (LayoutBoxUtils.IsBoxHasWhitespace(b))
@@ -1633,8 +1570,6 @@ internal static class CssLayoutEngine
                             ? closingEdges
                             : SoftWrapOpportunities.RunAfterLastWord(g, b, limitRight - startx - width);
                         noWrapRunWidth = width;
-
-                        double lineHeight = box.ActualLineHeight > 0 ? box.ActualLineHeight : box.ActualFont.Height;
                         right = BandRightAt(blockbox, cury, lineHeight, limitRight) - line.FloatShift;
                     }
 
@@ -1662,34 +1597,13 @@ internal static class CssLayoutEngine
                 {
                     var word = b.Words[wordIndex];
 
-                    // CSS2.1 §10.8: Every line box has a minimum height
-                    // from the block container's line-height (the "strut").
-                    // When ActualLineHeight is 0, the minimum comes from the
-                    // font's height, which ILayoutFont gives in CSS pixels.
-                    double boxLineHeight = box.ActualLineHeight > 0
-                        ? box.ActualLineHeight
-                        : box.ActualFont.Height;
-
                     // The word may yet wrap, so the line it would start on is only certain to be
                     // as tall as the block's line height, which every line has; the rest goes to
                     // the line the word lands on, below. All of it here left the line before a
                     // wrapped word that tall too: a link with a taller line height whose first
                     // word went to the next line made the line above it as tall.
-                    double blockLineHeight = blockbox.ActualLineHeight > 0
-                        ? blockbox.ActualLineHeight
-                        : blockbox.ActualFont.Height;
-                    double lineHeightBeforeWrap = Math.Min(boxLineHeight, blockLineHeight);
-
-                    // CSS2.1 §10.8: the line the word lands on is as tall as the line height of
-                    // the box it is in, and of the box holding it where that is taller: a span
-                    // holding its own text, with a taller line height than its parent's. A
-                    // replaced box's line height does not apply to it.
-                    double lineHeightAfterWrap = word.IsImage
-                        ? boxLineHeight
-                        : Math.Max(boxLineHeight, b.ActualLineHeight);
-
-                    if (maxbottom - cury < lineHeightBeforeWrap)
-                        maxbottom += lineHeightBeforeWrap - (maxbottom - cury);
+                    if (maxbottom - cury < strutLineHeight)
+                        maxbottom += strutLineHeight - (maxbottom - cury);
 
                     // CSS2.1 §10.8: The "strut" — each line box has a minimum
                     // height from the block container's font and line-height.
@@ -1736,7 +1650,7 @@ internal static class CssLayoutEngine
                     // inline-block stayed 90px in, where browsers put it on
                     // the next line.
                     bool lineHasContent = LineHoldsContent(line);
-                    double lineRight = BandRightAt(blockbox, cury, boxLineHeight, limitRight) - line.FloatShift;
+                    double lineRight = BandRightAt(blockbox, cury, lineHeight, limitRight) - line.FloatShift;
 
                     // CSS Text 3 §5.1, §5.2: a line breaks only where the text lets it, and the edge
                     // of an element inside a word is no such place (SoftWrapOpportunities). What has
@@ -1795,7 +1709,7 @@ internal static class CssLayoutEngine
                             edges += box.ActualMarginLeft + box.ActualBorderLeftWidth + box.ActualPaddingLeft;
 
                         BreakLine(
-                            g, b, word.IsLineBreak, linespacing, boxLineHeight, startx, limitRight, lineRight, runWidth, edges,
+                            g, b, word.IsLineBreak, linespacing, lineHeight, startx, limitRight, lineRight, runWidth, edges,
                             ref line, ref curx, ref cury, ref maxbottom);
                         lineHasContent = false;
                     }
@@ -1809,10 +1723,10 @@ internal static class CssLayoutEngine
                     // goes after the left edges of the inline boxes and beside the floats that came
                     // along with it.
                     if (!word.IsLineBreak && !word.IsSpaces && !lineHasContent)
-                        DropLine(line, boxLineHeight, startx, limitRight, runWidth, ref curx, ref cury);
+                        DropLine(line, lineHeight, startx, limitRight, runWidth, ref curx, ref cury);
 
-                    if (maxbottom - cury < lineHeightAfterWrap)
-                        maxbottom += lineHeightAfterWrap - (maxbottom - cury);
+                    if (maxbottom - cury < lineHeight)
+                        maxbottom += lineHeight - (maxbottom - cury);
 
                     line.ReportExistanceOf(word);
 
@@ -2251,6 +2165,9 @@ internal static class CssLayoutEngine
             - blockbox.ActualPaddingLeft - blockbox.ActualPaddingRight
             - blockbox.ActualBorderLeftWidth - blockbox.ActualBorderRightWidth;
 
+        // Vertical text goes down the cell that it is in.
+        containerWidth = b.LineLengthInItsCell() ?? containerWidth;
+
         // CSS Images 3 §4 / CSS2.1 §10.4: a replaced atomic inline — a <canvas>, whose natural size
         // is its width/height content attributes — takes an auto axis from its natural size rather
         // than shrinking to fit its (absent) content, and keeps the two axes tied by the natural
@@ -2590,8 +2507,9 @@ internal static class CssLayoutEngine
                 + b.ActualBorderTopWidth + b.ActualBorderBottomWidth
                 + b.ActualPaddingTop + b.ActualPaddingBottom;
         }
-        else if (heightIsPercent && isInFlowGridItem)
+        else if (heightIsPercent && isInFlowGridItem || b.IsTable)
         {
+            // A table is as tall as its rows, which are as tall as its height by now, or more (CSS2.1 §17.5.3).
             ibHeight = Math.Max(0, b.ActualBottom - b.Location.Y);
         }
         else if (TryResolveAtomicInlineSpecifiedHeight(b, containerWidth, out double cssHeight))
@@ -2627,7 +2545,8 @@ internal static class CssLayoutEngine
         // with `height: 1000px; max-height: 60px` stayed 1000px tall while the same declarations on
         // a `display: block` box clamped correctly (WPT issue #1562 problem 30 recorded it as the
         // second of the three gaps behind css-sizing/replaced-max-size-saturation).
-        var blockBounds = isReplaced ? ReplacedBoxSizing.Bounds.Unconstrained : b.ResolveBlockSizeBounds();
+        // Those of a table hold its height (see CssBox.LeastTableHeight), and not the rows, which may need more.
+        var blockBounds = isReplaced || b.IsTable ? ReplacedBoxSizing.Bounds.Unconstrained : b.ResolveBlockSizeBounds();
         if (!blockBounds.IsUnconstrained)
         {
             ibHeight = new ReplacedBoxSizing.Bounds(
@@ -2659,7 +2578,7 @@ internal static class CssLayoutEngine
         double physicalBoxWidth = ibBoxWidth;
 
         // A table sizes itself (CssLayoutEngineTable), whatever width was measured for it above.
-        if (b.Display is CssConstants.Table or CssConstants.InlineTable)
+        if (b.IsTable)
             physicalBoxWidth = b.Size.Width;
 
         if (frame is not null)
