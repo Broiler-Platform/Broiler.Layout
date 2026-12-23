@@ -3460,7 +3460,7 @@ internal static class CssLayoutEngine
     /// the wrapper's, and is left alone.
     /// </para>
     /// </remarks>
-    private static CssBoxImage? BlockLevelImageOf(CssBox blockBox) =>
+    internal static CssBoxImage? BlockLevelImageOf(CssBox blockBox) =>
         WrappedImageOf(blockBox) is { } image
         && image.Float == CssConstants.None
         && image.Position is not (CssConstants.Absolute or CssConstants.Fixed)
