@@ -158,7 +158,7 @@ internal partial class CssBox
         // (or a definite min-height when the height is indefinite), else 0 → one
         // repetition. Gaps enter the repeat-to-fill count, so resolve them here.
         double autoRepeatColGap = ResolveGridGap(ColumnGap, contentWidth, em);
-        double autoRepeatBlock = ComputeAutoRepeatBlockSize(em, out bool autoRepeatBlockFromMin);
+        double autoRepeatBlock = ComputeAutoRepeatBlockSize(out bool autoRepeatBlockFromMin);
         double autoRepeatRowGap = ResolveGridGap(RowGap, autoRepeatBlock, em);
 
         // Parse both axes' explicit track lists into sizing functions. A null list
@@ -492,6 +492,7 @@ internal partial class CssBox
                     stretchRows, explicitStart: explicitRowStart) is { } heldSizes)
             {
                 (rowSizes, rowDefinite, definiteHeight) = (heldSizes, true, held);
+                HeightBeforeItsRowsFlexed = intrinsicRowHeight + edges;
             }
         }
 
@@ -554,6 +555,12 @@ internal partial class CssBox
         _gridTrackLayoutApplied = true;
         return true;
     }
+
+    /// <summary>
+    /// How tall this grid's border box was in its last layout before its rows shared what its <c>min-height</c> or
+    /// <c>max-height</c> holds it to, or null where they share nothing like that.
+    /// </summary>
+    internal double? HeightBeforeItsRowsFlexed { get; set; }
 
     /// <summary>Set once the definite-track pass has positioned this grid's items,
     /// so the flex/grid cross-axis approximation does not re-align them.</summary>
@@ -1210,13 +1217,10 @@ internal partial class CssBox
 
         if (borderBoxHeight is { } height)
         {
-            // A length is zoomed where it is resolved.
-            double zoom = item.EffectiveZoom > 0 ? item.EffectiveZoom : 1;
-
-            item.Height = FormatGridPx((item.UsesBorderBoxSizing
+            item.Height = FormatGridPx(item.StatedHeight(item.UsesBorderBoxSizing
                 ? height
                 : height - item.ActualPaddingTop - item.ActualPaddingBottom
-                  - item.ActualBorderTopWidth - item.ActualBorderBottomWidth) / zoom);
+                  - item.ActualBorderTopWidth - item.ActualBorderBottomWidth));
         }
         else if (item.IsLaidOutInItsGridArea && item.Height.Contains('%'))
         {
@@ -1733,7 +1737,7 @@ internal partial class CssBox
     /// ratio-only or percentage-height image whose height follows the column.
     /// </summary>
     private static bool GridReplacedItemHasDefiniteBlockSize(CssBox item) =>
-        CssLayoutEngine.TryResolveDefiniteImageLength(item.Height, item.GetEmHeight(), out _);
+        CssLayoutEngine.TryResolveDefiniteImageLength(item, item.Height, out _);
 
     /// <summary>
     /// CSS Grid §5.1 / Sizing 3: the grid container's intrinsic (min-content and
@@ -1951,7 +1955,7 @@ internal partial class CssBox
         if (!item.IsImage && !(item.HtmlTag != null && item.HtmlTag.Name.Equals("img", StringComparison.OrdinalIgnoreCase)))
             return 0;
 
-        if (!CssLayoutEngine.TryResolveDefiniteImageLength(item.Height, item.GetEmHeight(), out double h))
+        if (!CssLayoutEngine.TryResolveDefiniteImageLength(item, item.Height, out double h))
             return 0;
 
         if (!item.UsesBorderBoxSizing)
@@ -2344,7 +2348,7 @@ internal partial class CssBox
     /// <c>box-sizing:border-box</c>). Returns 0 when the block size is indefinite,
     /// which resolves auto-fill to a single repetition.
     /// </summary>
-    private double ComputeAutoRepeatBlockSize(double em, out bool fromMinConstraint)
+    private double ComputeAutoRepeatBlockSize(out bool fromMinConstraint)
     {
         // A definite (used) block size fills the repeat with the largest count that
         // does not overflow it (§7.2.3.2 — floor); an *indefinite* block size with a
@@ -2358,7 +2362,7 @@ internal partial class CssBox
             && !MinHeight.Equals(CssConstants.Auto, StringComparison.OrdinalIgnoreCase)
             && !MinHeight.EndsWith('%'))
         {
-            double mh = CssLengthParser.ParseLength(MinHeight, 0, em);
+            double mh = ParseUsedHeight(MinHeight, 0);
             if (!double.IsNaN(mh) && !double.IsInfinity(mh) && mh > 0)
             {
                 if (UsesBorderBoxSizing)

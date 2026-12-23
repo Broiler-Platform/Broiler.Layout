@@ -67,8 +67,9 @@ public sealed class Fragment
     public RectangleF ImageSourceRect { get; init; }
 
     /// <summary>
-    /// Intrinsic size of <see cref="ImageHandle"/> in CSS px, or <see cref="SizeF.Empty"/> when the
-    /// content has none (or there is no content). Paint needs it to resolve <c>object-fit</c>, which
+    /// Intrinsic size of <see cref="ImageHandle"/> in CSS px, with the zoom of its box, or
+    /// <see cref="SizeF.Empty"/> when the content has none (or there is no content). Paint needs it
+    /// to resolve <c>object-fit</c>, which
     /// scales the content against its natural size rather than against the box — see
     /// <see cref="ObjectFitPlacement"/>. It is not the used size: the box is already laid out at
     /// that, and the two differ by exactly the ratio <c>object-fit</c> exists to control.

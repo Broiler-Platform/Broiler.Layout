@@ -79,6 +79,33 @@ internal sealed class LayoutTestPage
         }
     }
 
+    /// <summary>
+    /// Adds a block with the declarations of <paramref name="style"/> to a box, and <paramref name="content"/>
+    /// to that block. The calls are nested as the boxes are.
+    /// </summary>
+    internal static Action<CssBox> Item(string style, params Action<CssBox>[] content) => parent =>
+    {
+        var box = Styled(parent, style);
+        foreach (var add in content)
+            add(box);
+    };
+
+    /// <summary>
+    /// How far each box in <paramref name="box"/> is from the top of its content box, and how tall it is, as
+    /// <c>0+10 10+80</c>, with the same of what is in it in brackets after it.
+    /// </summary>
+    internal static string Heights(CssBox box) =>
+        string.Join(" ", box.Boxes.Where(child => child.HtmlTag is not null).Select(child =>
+        {
+            string content = Heights(child);
+            string height = $"{Rounded(child.Location.Y - box.ClientTop)}+{Rounded(child.Size.Height)}";
+            return content.Length == 0 ? height : $"{height}({content})";
+        }));
+
+    /// <summary><paramref name="value"/> to a tenth of a pixel, and never as <c>-0</c>.</summary>
+    internal static string Rounded(double value) =>
+        (Math.Round(value, 1, MidpointRounding.AwayFromZero) + 0.0).ToString(CultureInfo.InvariantCulture);
+
     /// <summary>A float in <paramref name="parent"/>, after what it holds.</summary>
     internal static CssBox Float(CssBox parent, string side, int width, int height, Action<CssBox>? style = null) =>
         Box(parent, box =>
@@ -140,8 +167,8 @@ internal sealed class LayoutTestPage
         public SizeF ActualSize { get; set; }
         public int MarginTop => 0;
 
-        public ImageIntrinsics GetImageIntrinsics(object imageHandle) => default;
-        public ILayoutImageLoader CreateImageLoader(Action<object?, RectangleF, bool> onComplete) => new NoImageLoader();
+        public ImageIntrinsics GetImageIntrinsics(object imageHandle) => (ImageIntrinsics)imageHandle;
+        public ILayoutImageLoader CreateImageLoader(Action<object?, RectangleF, bool> onComplete) => new ImageLoader(onComplete);
         public bool AvoidAsyncImagesLoading => true;
         public bool AvoidImagesLateLoading => true;
 
@@ -152,12 +179,20 @@ internal sealed class LayoutTestPage
         public void ReportLayoutError(string message, Exception? exception = null) => Errors.Add($"{message} {exception}");
     }
 
-    /// <summary>Finds no image for any source.</summary>
-    private sealed class NoImageLoader : ILayoutImageLoader
+    /// <summary>Finds an image of the size its source names, as <c>20x10</c>, and none for any other source.</summary>
+    private sealed class ImageLoader(Action<object?, RectangleF, bool> onComplete) : ILayoutImageLoader
     {
-        public object? Image => null;
+        public object? Image { get; private set; }
         public RectangleF Rectangle => RectangleF.Empty;
-        public void LoadImage(string src, IReadOnlyDictionary<string, string>? attributes, Uri baseUrl) { }
+
+        public void LoadImage(string src, IReadOnlyDictionary<string, string>? attributes, Uri baseUrl)
+        {
+            if (src?.Split('x') is [var width, var height])
+                Image = new ImageIntrinsics(int.Parse(width), int.Parse(height), HasIntrinsicRatio: true);
+
+            onComplete(Image, Rectangle, false);
+        }
+
         public void Dispose() { }
     }
 

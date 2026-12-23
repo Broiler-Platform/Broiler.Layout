@@ -78,6 +78,41 @@ public sealed class LineBoxReentrantLayoutTests
         }
     }
 
+    // A line the outer pass walks again is justified from where the flow put its words. The inner pass
+    // has moved them all apart, and the outer one put those from "cc" on back: stretched from there, "bb"
+    // would be moved twice.
+    [Fact(Timeout = 600000)]
+    public void A_Justified_Line_Re_Entered_Is_Stretched_Once()
+    {
+        var environment = new ReentrantLayoutEnvironment { ReenterOn = "cc" };
+        var (root, paragraph) = Paragraph(environment, "aa ", "bb ", "cc ", "dd ", "eeeeee ", "ff");
+        paragraph.Width = "151px";
+        paragraph.TextAlign = CssConstants.Justify;
+        environment.Reenter = () => root.PerformLayout(environment);
+
+        root.PerformLayout(environment);
+
+        Assert.True(environment.ReenterFired, "the callback never re-entered, so nothing was tested");
+        Assert.Equal([0, 25.75, 51.5, 77.25, 103], paragraph.LineBoxes[0].Words.Select(word => word.Left));
+    }
+
+    // ...and so is the place of a positioned box beside one of them, here "bb".
+    [Fact(Timeout = 600000)]
+    public void A_Positioned_Box_On_A_Justified_Line_Re_Entered_Is_Moved_Once()
+    {
+        var environment = new ReentrantLayoutEnvironment { ReenterOn = "cc" };
+        var (root, paragraph) = Paragraph(environment, "aa ", "", "bb ", "cc ", "dd ", "eeeeee ", "ff");
+        paragraph.Width = "151px";
+        paragraph.TextAlign = CssConstants.Justify;
+        paragraph.Boxes[1].Position = CssConstants.Absolute;
+        environment.Reenter = () => root.PerformLayout(environment);
+
+        root.PerformLayout(environment);
+
+        Assert.True(environment.ReenterFired, "the callback never re-entered, so nothing was tested");
+        Assert.Equal(25.75, paragraph.Boxes[1].InlineStaticPosition?.X);
+    }
+
     // The guard against fixing it by making the pass tolerant of anything: an ordinary
     // layout, with nothing re-entering, still projects every rectangle exactly once.
     [Fact(Timeout = 600000)]
@@ -147,9 +182,9 @@ public sealed class LineBoxReentrantLayoutTests
     /// <summary>
     /// A block whose children are three inline boxes with words — the shape the reported
     /// stack was flowing (a paragraph of inline links) and the smallest one that has a
-    /// word measured after the flow has begun.
+    /// word measured after the flow has begun — or boxes with the words given.
     /// </summary>
-    private static (CssBox Root, CssBox Paragraph) Paragraph(ILayoutEnvironment environment)
+    private static (CssBox Root, CssBox Paragraph) Paragraph(ILayoutEnvironment environment, params string[] words)
     {
         var root = new CssBox(null, null, BaseUrl)
         {
@@ -168,7 +203,7 @@ public sealed class LineBoxReentrantLayoutTests
             FontSize = "16px",
         };
 
-        foreach (var word in new[] { "alpha", "beta", "gamma" })
+        foreach (var word in words is [] ? ["alpha", "beta", "gamma"] : words)
         {
             var inline = new CssBox(paragraph, null, BaseUrl)
             {
