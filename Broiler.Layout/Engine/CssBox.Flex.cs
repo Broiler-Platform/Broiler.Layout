@@ -412,7 +412,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             - ActualPaddingLeft - ActualPaddingRight);
 
         double columnGap = ResolveFlexGap(ColumnGap, contentWidth);
-        double rowGap = ResolveFlexGap(RowGap, Size.Height);
         bool wrap = FlexWrap is "wrap" or "wrap-reverse";
 
         var lines = new List<FlexLineLayout>();
@@ -422,6 +421,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // Flexbox §4.5 transfers through an aspect ratio to bound its main size, and the container's
         // definite content height is where a stretched item's cross size comes from.
         double? definiteContentHeight = TryGetDefiniteContentHeight();
+        double rowGap = ResolveFlexGap(RowGap, _flexedHeightIsDefinite is false ? 0 : definiteContentHeight ?? Size.Height);
 
         foreach (var child in Boxes)
         {
@@ -849,6 +849,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             crossContentHeight = child.ResolveSpecifiedHeightToBorderBox(specified) - blockEdges;
         }
         else if (containerDefiniteContentHeight is { } lineCross
+                 && FlexWrap is not ("wrap" or "wrap-reverse")
                  && ResolveFlexItemAlignment(child) == "stretch"
                  && !child.IsSpecifiedMarginTopAuto
                  && !child.IsSpecifiedMarginBottomAuto)
