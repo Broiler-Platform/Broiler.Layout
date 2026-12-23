@@ -1239,13 +1239,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// Recursively finds the maximum bottom edge of any float in the
     /// subtree, stopping at nested BFC boundaries.  Used by the BFC
     /// root height calculation so that grandchild (and deeper) floats
-    /// are properly contained.
+    /// are properly contained.  A positioned box is no float, whatever
+    /// its <c>float</c> says (CSS2.1 §9.7).
     /// </summary>
     private static void FindMaxDescendantFloatBottom(CssBox box, ref double maxBottom)
     {
         foreach (var child in box.Boxes)
         {
-            if (child.Float != CssConstants.None && child.Display != CssConstants.None)
+            if (child.Float != CssConstants.None && child.Display != CssConstants.None && !CssBoxHelper.IsOutOfFlowPositioned(child))
             {
                 maxBottom = Math.Max(maxBottom, child.ActualBottom + child.ActualMarginBottom);
             }

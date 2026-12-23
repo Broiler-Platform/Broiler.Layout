@@ -3406,7 +3406,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (!inset.Contains('%'))
             return false;
 
-        var cb = ContainingBlock;
+        var cb = PercentageHeightContainingBlock;
         if (cb?.ParentBox == null || cb.HasDefiniteAspectRatioBlockHeight() || cb.TryGetInsetDerivedContentHeight(out _))
             return false;
 

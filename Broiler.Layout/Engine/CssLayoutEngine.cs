@@ -339,11 +339,7 @@ internal static class CssLayoutEngine
         // the block flows.
         blockBox.LineFloatBands = LineFloatBands.For(blockBox);
 
-        double firstLineHeight = blockBox.ActualLineHeight > 0
-            ? blockBox.ActualLineHeight
-            : blockBox.ActualFont.Height;
-
-        double curx = BandLeftAt(blockBox, starty, firstLineHeight, startx) + blockBox.ActualTextIndent;
+        double curx = BandLeftAt(blockBox, starty, StrutHeight(blockBox), startx) + blockBox.ActualTextIndent;
         double cury = starty;
 
         //Reminds the maximum bottom reached
@@ -1010,6 +1006,10 @@ internal static class CssLayoutEngine
         blockbox.LineFloatBands is { IsEmpty: false } bands
             ? bands.LeftAt(top, lineHeight, contentLeft)
             : contentLeft;
+
+    /// <summary>How tall each line of <paramref name="blockbox"/> is at least, whatever is on it.</summary>
+    private static double StrutHeight(CssBox blockbox) =>
+        blockbox.ActualLineHeight > 0 ? blockbox.ActualLineHeight : blockbox.ActualFont.Height;
 
     /// <summary>
     /// The right edge available to a line of <paramref name="blockbox"/> at <paramref name="top"/>.
@@ -1843,8 +1843,11 @@ internal static class CssLayoutEngine
 
                     if (b.IsBlock && !isAbsposChild)
                     {
+                        // CSS2.1 §9.5: the line after it is beside the floats that reach it, as one that wraps
+                        // is. After a <br> in an inline-block or a flex item, it began at the side of the box,
+                        // under a float on the left of it.
                         cury = maxbottom;
-                        curx = startx;
+                        curx = BandLeftAt(blockbox, cury, StrutHeight(blockbox), startx);
                         line = NextLine(blockbox, line, maxbottom, cury);
                     }
                 }
@@ -2434,12 +2437,9 @@ internal static class CssLayoutEngine
                 if (child.Display == CssConstants.None)
                     continue;
 
-                // A float's margins never collapse, and the box contains the float (§10.6.7).
+                // The box contains the floats, below (§10.6.7).
                 if (child.Float != CssConstants.None)
-                {
-                    childMaxBottom = Math.Max(childMaxBottom, child.ActualBottom + child.ActualMarginBottom);
                     continue;
-                }
 
                 // An inline box has no bottom of its own; see CssBox.MarginBottomCollapse.
                 if (child.Display == CssConstants.Inline)
@@ -2452,6 +2452,11 @@ internal static class CssLayoutEngine
                 childMaxBottom = Math.Max(childMaxBottom, CssBox.LastInFlowChildEdge(lastInFlowChild, collapsesThrough: false));
 
             b.ActualBottom = childMaxBottom + b.ActualPaddingBottom + b.ActualBorderBottomWidth;
+
+            // CSS2.1 §10.6.7: all of them, and not only those that are its children. One in text is in the
+            // anonymous block of that text (AnonymousBlockBoxes), and one in a block in the box ran out of the
+            // box: around a block with "aa" and a 50px float, it was 20px tall.
+            b.ContainDescendantFloats();
         }
 
         // --- Compute height ---

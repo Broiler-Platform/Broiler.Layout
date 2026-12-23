@@ -154,9 +154,9 @@ internal sealed class MaxContentLines
     /// comes next. Its text goes on with a line that a float came to last, and starts a line of its own otherwise.
     /// </summary>
     /// <remarks>
-    /// The box tree has an anonymous block on either side of a float among text, and one around a floated image, where
-    /// the text on both sides is one run (CSS 2.1 §9.2.1.1): "aa", a float and "bb", then a block, are one line and the
-    /// block.
+    /// The text on both sides of a float is one run (CSS 2.1 §9.2.1.1): "aa", a float and "bb", then a block, are one line
+    /// and the block. Broiler.HTML has it in one anonymous block, but up to 0.1.0-preview.36 in one on either side of the
+    /// float, and a floated image in one of its own between them. An application can have an older one than this.
     /// </remarks>
     internal void StartAnonymousBlock() => _endsBeforeContent = _holdsContent && _lastFloat == CssConstants.None;
 

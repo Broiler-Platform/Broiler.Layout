@@ -612,11 +612,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (!Height.Contains('%'))
             return false;
 
+        var containingBlock = PercentageHeightContainingBlock;
+
         // CSS 2.1 §10.5: "A percentage height on the root element is
         // relative to the initial containing block."  The initial
         // containing block always has a definite height (the viewport),
         // so percentage heights on the root element never resolve to auto.
-        if (ContainingBlock?.ParentBox == null)
+        if (containingBlock?.ParentBox == null)
             return false;
 
         // CSS 2.1 §10.5: the "resolves to auto when the containing block's
@@ -633,17 +635,42 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // block size (its transferred aspect-ratio height), so a percentage height
         // resolves against it rather than to auto — matching the reference browser,
         // which sizes a filling child to the aspect-ratio square.
-        if (ContainingBlock.HasDefiniteAspectRatioBlockHeight())
+        if (containingBlock.HasDefiniteAspectRatioBlockHeight())
             return false;
 
         // CSS2.1 §10.6.4: a containing block that is out of flow with an `auto` height but both
         // `top` and `bottom` specified takes its used block size from the constraint equation, so
         // that size is definite even though nothing declared it. The `Height == auto` test below
         // cannot see that and would send every percentage inside such a box to `auto`.
-        if (ContainingBlock.TryGetInsetDerivedContentHeight(out _))
+        if (containingBlock.TryGetInsetDerivedContentHeight(out _))
             return false;
 
-        return ContainingBlock.HasIndefiniteHeight;
+        return containingBlock.HasIndefiniteHeight;
+    }
+
+    /// <summary>
+    /// The containing block that a percentage height of this box in the flow, or of a float, refers to.
+    /// </summary>
+    /// <remarks>
+    /// CSS 2.1 §9.2.1.1: anonymous blocks are ignored when a percentage is resolved that would refer to one. A
+    /// float in text is in the anonymous block of that text where there is a <c>&lt;br&gt;</c> or a block beside
+    /// it (see <see cref="AnonymousBlockBoxes"/>), and half as tall as the element around both with
+    /// <c>height: 50%</c>, as it is without them.
+    /// </remarks>
+    private CssBox PercentageHeightContainingBlock
+    {
+        get
+        {
+            var containingBlock = ContainingBlock;
+
+            while (Float != CssConstants.None
+                && containingBlock is { HtmlTag: null, ParentBox: not null, Display: CssConstants.Block, IsNestedViewportRoot: false })
+            {
+                containingBlock = containingBlock.ContainingBlock;
+            }
+
+            return containingBlock;
+        }
     }
 
     /// <summary>
@@ -927,7 +954,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return cbHeight;
         }
 
-        if (ContainingBlock?.ParentBox == null && LayoutEnvironment != null)
+        var flowCb = PercentageHeightContainingBlock;
+
+        if (flowCb?.ParentBox == null && LayoutEnvironment != null)
             return LayoutEnvironment.ViewportSize.Height;
 
         // A flow containing block with a definite (non-auto, non-percentage)
@@ -940,7 +969,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // Size.Height here would then yield 0 and collapse every percentage-height
         // child. Derive the basis straight from the specification instead, the
         // same way the abspos IMCB fallback does for a definite containing block.
-        var flowCb = ContainingBlock;
         if (flowCb != null && flowCb.Height != CssConstants.Auto && !string.IsNullOrEmpty(flowCb.Height)
             && !flowCb.Height.Contains('%'))
         {
