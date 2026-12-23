@@ -174,7 +174,8 @@ internal static class CssBoxHelper
     /// </remarks>
     internal static double LoneSpaceWidth(CssBox box) => Math.Max(0, box.ActualWordSpacing);
 
-    public static void GetMinimumWidth_LongestWord(CssBox box, ref double maxWidth, ref CssRect? maxWidthWord)
+    /// <param name="asMeasured">See <see cref="CssBox.GetMinimumWidth"/>.</param>
+    public static void GetMinimumWidth_LongestWord(CssBox box, bool asMeasured, ref double maxWidth, ref CssRect? maxWidthWord)
     {
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.IntrinsicVisits);
 
@@ -190,9 +191,11 @@ internal static class CssBoxHelper
         {
             foreach (CssRect cssRect in box.Words)
             {
-                if (cssRect.Width > maxWidth)
+                double width = !asMeasured && box is CssBoxImage image ? image.ContributedWidth : cssRect.Width;
+
+                if (width > maxWidth)
                 {
-                    maxWidth = cssRect.Width;
+                    maxWidth = width;
                     maxWidthWord = cssRect;
                 }
             }
@@ -208,11 +211,12 @@ internal static class CssBoxHelper
                     continue;
 
                 // An item of a row can be narrower than its longest word, or an image in it, by its flex-basis or by a
-                // percentage, and GetMinMaxSumWords measures it so. A table cell would be as wide as those.
-                if (isFlexRow && (childBox.HasLengthForItsFlexBasis() || childBox.CanBeAsNarrowAsItsRow()))
+                // percentage, and GetMinMaxSumWords measures it so. A table cell would be as wide as those. Once laid out,
+                // they reach as far as they do all the same.
+                if (!asMeasured && isFlexRow && (childBox.HasLengthForItsFlexBasis() || childBox.CanBeAsNarrowAsItsRow()))
                     continue;
 
-                GetMinimumWidth_LongestWord(childBox, ref maxWidth, ref maxWidthWord);
+                GetMinimumWidth_LongestWord(childBox, asMeasured, ref maxWidth, ref maxWidthWord);
             }
         }
     }
