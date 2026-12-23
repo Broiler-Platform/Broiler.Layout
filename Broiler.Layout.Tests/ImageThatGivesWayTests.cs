@@ -657,6 +657,65 @@ public sealed class ImageThatGivesWayTests
     }
 
     /// <summary>
+    /// With <c>auto</c> margins, the box fix-up gives a positioned one <c>width: 100%</c>, too. Its height follows from a
+    /// percentage of its own, but not from that 100% if it had a length: in a block as wide as that, it is right as it was.
+    /// </summary>
+    [Theory]
+    [InlineData("width:50%;max-width:50%", 75)]
+    [InlineData("width:120px", 60)] // Without a percentage, as before.
+    public void The_Height_Of_A_Positioned_One_With_Auto_Margins(string style, double height)
+    {
+        var page = new LayoutTestPage("300px");
+        page.Block.Position = "relative";
+        var image = Image(Styled(page.Block, "width:120px"), 400, 200, "display:block;position:absolute;margin:0 auto;" + style);
+        LayOutAsFixedUp(page);
+
+        Assert.Equal(height, image.ActualBottom - image.Location.Y, 1);
+    }
+
+    /// <summary>
+    /// Vertical text is laid out on its side, and measured by its height. The width of an image in it is none of that, and
+    /// neither are its limits, so the image has the size it had before plain percentages counted, also where the box fix-up
+    /// has written <c>width: 100%</c> on it in place of a length. The images are square, 30px wide.
+    /// </summary>
+    [Theory]
+    // Without a percentage.
+    [InlineData("width:200px", "", false, "margin:auto;float:left;box-sizing:border-box;padding-left:10px;padding-right:10px;width:5px;height:20px;max-height:50px", 20, 20)]
+    [InlineData("float:left", "", false, "height:50px;max-width:100%", 50, 50)]
+    [InlineData("display:flex;flex-direction:column", "", true, "width:5px;height:100%;margin:auto 0;padding-left:10px;padding-right:10px", 25, 16)]
+    [InlineData("display:inline-block", "display:inline", true, "width:250px;max-width:50%;margin-left:auto", 250, 250)]
+    public void In_Vertical_Text(string boxStyle, string insideStyle, bool isVertical, string style, double width, double height)
+    {
+        const string vertical = "writing-mode:vertical-rl;";
+        var page = new LayoutTestPage("300px");
+        var box = Styled(page.Block, vertical + boxStyle);
+        var image = Image(insideStyle == "" ? box : Styled(box, vertical + insideStyle), 30, 30,
+            (isVertical ? vertical : "") + "display:block;" + style);
+
+        if (boxStyle.Contains("column"))
+            Style(Words(box, "aa"), vertical);
+
+        LayOutAsFixedUp(page);
+
+        var rectangle = image.Bounds.IsEmpty ? Assert.Single(image.Rectangles).Value : image.Bounds;
+        Assert.Equal(width, rectangle.Width, 1);
+        Assert.Equal(height, rectangle.Height, 1);
+    }
+
+    /// <summary>Nor does a canvas in vertical text give way for a percentage in its height, which is what it is measured by.</summary>
+    [Fact]
+    public void A_Canvas_In_Vertical_Text()
+    {
+        var page = new LayoutTestPage("300px");
+        var box = Styled(page.Block, "writing-mode:vertical-rl;width:200px");
+        var canvas = Canvas(box, 100, 300, "writing-mode:vertical-rl;display:block;width:50%;height:100%");
+        page.Layout();
+
+        Assert.Equal(100, canvas.Size.Width, 1);
+        Assert.Equal(300, canvas.Size.Height, 1);
+    }
+
+    /// <summary>
     /// A block in a link in an inline-block is laid out on the lines of the inline-block, and has no width itself. An image
     /// in it goes by the width that it would have.
     /// </summary>

@@ -53,10 +53,19 @@ internal sealed class CssBoxImage : CssBox
     /// <summary>Whether the box fix-up has handed this image's width to the anonymous block around it.</summary>
     internal bool HasHandedOverWidth => DeclaredWidth is { } declared && !IsStretchedInColumn && declared != SpecifiedWidth;
 
-    /// <summary>Whether the image has a percentage in its own width, or in a limit of that.</summary>
+    /// <summary>
+    /// Whether that width had no percentage, and the <c>100%</c> that the fix-up gave the image instead is the only one.
+    /// </summary>
+    internal bool HasHandedOverLength => HasHandedOverWidth && !IsPercentageWidth(DeclaredWidth!);
+
+    /// <summary>
+    /// Whether the image has a percentage in its own width, or in a limit of that, and is not in vertical text, where its
+    /// width is not the one that layout goes by (<see cref="CssBox.IsInVerticalText"/>).
+    /// </summary>
     internal bool HasPercentageWidth =>
-        IsPercentageWidth(SpecifiedWidth) && !IsStretchedInColumn && !HasHandedOverWidth
-        || IsPercentageWidth(SpecifiedMaxWidth) || IsPercentageWidth(SpecifiedMinWidth);
+        (IsPercentageWidth(SpecifiedWidth) && !IsStretchedInColumn && !HasHandedOverWidth
+            || IsPercentageWidth(SpecifiedMaxWidth) || IsPercentageWidth(SpecifiedMinWidth))
+        && !IsInVerticalText;
 
     internal override void MeasureWordsSize(ILayoutEnvironment g)
     {

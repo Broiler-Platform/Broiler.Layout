@@ -161,8 +161,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         // A percentage refers to what is around an anonymous block, and not to the block (CSS 2.1 §9.2.1.1): that
         // around an image can have the image's width, held to these limits already. A positioned box goes by another.
-        var sized = Position is CssConstants.Absolute or CssConstants.Fixed ? this : AnonymousBlockAroundImage ?? this;
-        double cbWidth = percentBasis ?? sized.PercentageSizeBasisWidth();
+        var block = Position is CssConstants.Absolute or CssConstants.Fixed ? null : AnonymousBlockAroundImage;
+        double cbWidth = percentBasis
+            ?? (block is null || IsInVerticalText ? this : block).PercentageSizeBasisWidth();
 
         // CSS Sizing 3 §5.1: an inline-axis percentage resolves against a containing block width
         // that is not known yet whenever this box is being measured to *decide* that width — a
@@ -179,10 +180,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         //
         // An image or a canvas knows whether it is being measured. When it is not, a containing block
         // 0px wide is just that, as one around an image that has given way to nothing is, and
-        // `max-width: 50%` is 0 in it.
+        // `max-width: 50%` is 0 in it. (In vertical text, only one with a function does: see
+        // HasCyclicReplacedWidth.)
         bool inlineBasisIsDefinite = percentBasis is { } given ? !double.IsNaN(given)
-            : IsImageOrCanvas || HasLimitsOfItsImage ? !IsInsideContentMeasurement()
-            : cbWidth > 0;
+            : (IsImageOrCanvas || HasLimitsOfItsImage) && !IsInVerticalText ? !IsInsideContentMeasurement()
+            : cbWidth > 0 && !HasCyclicReplacedWidth;
 
         cbWidth = Math.Max(0, cbWidth);
 
@@ -364,7 +366,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         if (Size.Width > 0 || !IsBlock || Float != CssConstants.None
             || Position is CssConstants.Absolute or CssConstants.Fixed
-            || ParentBox is not { IsInlineNonReplaced: true })
+            || ParentBox is not { IsInlineNonReplaced: true } || IsInVerticalText)
         {
             return AvailableWidth;
         }
@@ -493,7 +495,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// Whether the <c>width</c> of this image or canvas is a percentage, or a function of one, of the width that is being
     /// measured from what the box adds to it.
     /// </summary>
-    private bool HasCyclicReplacedWidth => IsPercentageWidth(Width) && IsImageOrCanvas && IsInsideContentMeasurement();
+    /// <remarks>
+    /// Vertical text is laid out on its side, and measured by its height. A plain percentage in an image's <c>width</c> is
+    /// none of that, and neither are its limits, but the box fix-up can have mixed the image's two sizes up: it gives an
+    /// image <c>width: 100%</c> and the anonymous block around it the image's width, which is the block's height there. So
+    /// only a function counts, as it did before plain percentages.
+    /// </remarks>
+    private bool HasCyclicReplacedWidth =>
+        IsPercentageWidth(Width) && IsImageOrCanvas && IsInsideContentMeasurement()
+        && (Width.Contains('(') || !IsInVerticalText);
 
     /// <summary>
     /// Whether this is the anonymous block around a block-level image that has taken over the image's <c>width</c>, side
@@ -535,6 +545,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // Where the anonymous block has a percentage for its width, its image is 100% of that, and is asked itself.
         if (!IsImageOrCanvas && (widthIsPercentage || !HasLimitsOfItsImage))
+            return false;
+
+        if (IsInVerticalText && !HasCyclicReplacedWidth)
             return false;
 
         // Layout reads a `stretch` size as a percentage, and an image that a flex column stretches has one for its width.

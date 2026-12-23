@@ -2206,9 +2206,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         //
         // A percentage in its width is one of the same width as there, for a positioned box that of
         // the box it is positioned against. It was one of the box around it here: an <img> with
-        // `position: absolute; width: 100%` was 0px tall in a float with nothing else in it.
+        // `position: absolute; width: 100%` was 0px tall in a float with nothing else in it. The 100%
+        // that the box fix-up gives an image in place of a length is one of the block around it.
         {
             double availableInlineSize = Position is CssConstants.Absolute or CssConstants.Fixed
+                    && this is not CssBoxImage { HasHandedOverLength: true }
                 ? PositionedContainingBlockWidth()
                 : ContainingBlock.AvailableWidth;
 

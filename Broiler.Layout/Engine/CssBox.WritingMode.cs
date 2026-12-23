@@ -71,6 +71,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return length;
     }
 
+    /// <summary>
+    /// Whether this box has vertical text, or is in a box that has, whatever its own writing mode is. All of that is laid
+    /// out on its side, and turned after.
+    /// </summary>
+    internal bool IsInVerticalText => WillBeVerticalTransposed();
+
     /// <summary>Whether the lines of this box's text are turned after they have been laid out.</summary>
     private bool HasVerticalLines() => IsVerticalWritingMode(WritingMode) && WillBeVerticalTransposed();
 
