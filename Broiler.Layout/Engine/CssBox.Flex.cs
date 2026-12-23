@@ -263,8 +263,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             child.GetMinMaxWidth(out double childMin, out double childMax);
             double margins = child.ActualMarginLeft + child.ActualMarginRight;
 
-            childMin = child.HoldContribution(double.IsNaN(childMin) ? 0 : childMin) + (double.IsNaN(margins) ? 0 : margins);
-            childMax = child.HoldContribution(double.IsNaN(childMax) ? 0 : childMax) + (double.IsNaN(margins) ? 0 : margins);
+            (childMin, childMax) = (double.IsNaN(childMin) ? 0 : childMin, double.IsNaN(childMax) ? 0 : childMax);
+            child.HoldContributions(ref childMin, ref childMax);
+            childMin += double.IsNaN(margins) ? 0 : margins;
+            childMax += double.IsNaN(margins) ? 0 : margins;
 
             sumOfMins += childMin;
             sumOfMaxes += childMax;
@@ -624,7 +626,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double borderBoxWidth;
         string? basis = child.UsedFlexBasis(isWidth: true);
 
-        if (!string.IsNullOrEmpty(basis)
+        if (child.IntrinsicBorderBoxWidth(basis, containerContentWidth) is { } ofItsContent)
+        {
+            // Read as a length, it was nothing, and the item as narrow as its automatic minimum lets it be.
+            borderBoxWidth = ofItsContent;
+        }
+        else if (!string.IsNullOrEmpty(basis)
             && !basis.Equals("auto", StringComparison.OrdinalIgnoreCase)
             && !basis.Equals("content", StringComparison.OrdinalIgnoreCase))
         {
@@ -646,6 +653,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             child, definiteCrossContentHeight, authorRatioCounts: true, out double fromRatio))
         {
             borderBoxWidth = fromRatio;
+        }
+        else if (child.IntrinsicBorderBoxWidth(child.WidthOnThePage, containerContentWidth) is { } ofItsWidth)
+        {
+            borderBoxWidth = ofItsWidth;
         }
         else
         {
@@ -818,11 +829,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double leastBorderBoxWidth = LeastFlexItemBorderBoxWidth(child);
 
         // The definite maximum, which caps the automatic minimum below too. An intrinsic keyword
-        // does not count: it is no length, and parsing one as 0 would cap the minimum at nothing.
+        // does not count: it is no length, and parsing one as 0 would cap both at nothing.
         double? definiteMaxBorderBoxWidth = null;
         string childMinWidth = child.MinWidthOnThePage, childMaxWidth = child.MaxWidthOnThePage;
 
-        if (!string.IsNullOrEmpty(childMaxWidth) && !childMaxWidth.Equals("none", StringComparison.OrdinalIgnoreCase))
+        if (child.IntrinsicBorderBoxWidth(childMaxWidth, containerContentWidth) is { } intrinsicMaxWidth)
+        {
+            borderBoxWidth = Math.Min(borderBoxWidth, intrinsicMaxWidth);
+        }
+        else if (IsSizeConstraintLength(childMaxWidth))
         {
             double length = ParseFlexLengthOrZero(child, childMaxWidth, containerContentWidth);
             double maxWidth = child.ResolveSpecifiedWidthToBorderBox(length);
@@ -830,8 +845,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (borderBoxWidth > maxWidth)
                 borderBoxWidth = maxWidth;
 
-            if (!IsIntrinsicSizingWidthKeyword(childMaxWidth))
-                definiteMaxBorderBoxWidth = maxWidth;
+            definiteMaxBorderBoxWidth = maxWidth;
         }
 
         bool useAutomaticMinWidth =
@@ -916,7 +930,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     borderBoxWidth = minBorderBoxWidth;
             }
         }
-        else if (TryResolveIntrinsicMinWidth(child, containerContentWidth, out double intrinsicMinWidth))
+        else if (child.IntrinsicBorderBoxWidth(childMinWidth, containerContentWidth) is { } intrinsicMinWidth)
         {
             if (borderBoxWidth < intrinsicMinWidth)
                 borderBoxWidth = intrinsicMinWidth;
@@ -934,39 +948,32 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
-    /// CSS Sizing 3 §5: resolves a <c>min-width</c> written as an intrinsic keyword —
-    /// <c>min-content</c>, <c>max-content</c> or <c>fit-content</c>, including the
-    /// <c>-webkit-</c>/<c>-moz-</c> spellings a component library still ships — to a used
-    /// border-box length for the flex item's minimum.
+    /// The border-box width that <paramref name="size"/>, a <c>width</c>, <c>min-width</c>, <c>max-width</c> or
+    /// <c>flex-basis</c> of this box written as an intrinsic keyword, comes to in a container
+    /// <paramref name="containerContentWidth"/> wide (CSS Sizing 3 §5): <c>min-content</c>,
+    /// <c>max-content</c> or <c>fit-content</c>, including the <c>-webkit-</c>/<c>-moz-</c> spellings a
+    /// component library still ships. Null for any other size.
     /// </summary>
     /// <remarks>
-    /// Such a value is not a length, so the length parse below it returned 0 and the item was left
+    /// Such a value is not a length, so the length parse returned 0 for it, and a flex item was left
     /// with no minimum at all — the opposite of what the one spelling that exists to stop an item
     /// collapsing under its own content asks for. <c>min-width: fit-content</c> paired with
     /// <c>overflow: hidden</c> is how a chip or pill that must not clip its own label is written,
     /// and duckduckgo.com's search/Ask-AI mode chips are declared exactly that way (a later rule
     /// in their cascade then pins the width to a variable, so this is not what clips them; the
     /// same declaration on its own shrank to nothing and clipped in Broiler where it does not in
-    /// Chromium).
+    /// Chromium). A box with one for its <c>max-width</c> was held to nothing.
     /// </remarks>
-    private static bool TryResolveIntrinsicMinWidth(CssBox child, double containerContentWidth, out double borderBoxWidth)
+    internal double? IntrinsicBorderBoxWidth(string? size, double containerContentWidth)
     {
-        borderBoxWidth = 0;
+        size = size?.Trim().ToLowerInvariant();
 
-        var minWidth = child.MinWidthOnThePage?.Trim();
-        if (string.IsNullOrEmpty(minWidth))
-            return false;
+        bool isMinContent = size is "min-content", isMaxContent = size is "max-content";
+        if (!isMinContent && !isMaxContent && size is not ("fit-content" or "-webkit-fit-content" or "-moz-fit-content"))
+            return null;
 
-        bool isMinContent = minWidth.Equals("min-content", StringComparison.OrdinalIgnoreCase);
-        bool isMaxContent = minWidth.Equals("max-content", StringComparison.OrdinalIgnoreCase);
-        bool isFitContent = minWidth.Equals("fit-content", StringComparison.OrdinalIgnoreCase)
-            || minWidth.Equals("-webkit-fit-content", StringComparison.OrdinalIgnoreCase)
-            || minWidth.Equals("-moz-fit-content", StringComparison.OrdinalIgnoreCase);
-
-        if (!isMinContent && !isMaxContent && !isFitContent)
-            return false;
-
-        child.GetMinMaxWidth(out double minContent, out double maxContent);
+        EnsureDescendantWordsMeasured(LayoutEnvironment);
+        GetContentMinMaxWidth(out double minContent, out double maxContent);
 
         if (double.IsNaN(minContent) || minContent < 0)
             minContent = 0;
@@ -974,16 +981,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             maxContent = minContent;
 
         // fit-content(available) = min(max-content, max(min-content, available)), CSS Sizing 3 §5.1.
-        double used = isMinContent
-            ? minContent
-            : isMaxContent
-                ? maxContent
-                : Math.Min(maxContent, Math.Max(minContent, containerContentWidth));
+        double available = containerContentWidth - ActualMarginLeft - ActualMarginRight;
 
-        // The measurements are border-box widths, and the borders were added to them once more.
-        borderBoxWidth = used;
-        return true;
+        return isMinContent ? minContent : isMaxContent ? maxContent : Math.Min(maxContent, Math.Max(minContent, available));
     }
+
+    /// <inheritdoc/>
+    protected override double? IntrinsicWidthLimit(string? size, double containingWidth) =>
+        IntrinsicBorderBoxWidth(size, containingWidth) is { } width
+            ? width - (UsesBorderBoxSizing ? 0 : ToBorderBoxWidth(0))
+            : null;
 
     /// <summary>
     /// CSS Flexbox §9.7 over one row flex line: grows or shrinks its items from their flex base

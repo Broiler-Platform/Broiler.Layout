@@ -2135,7 +2135,8 @@ internal static class CssLayoutEngine
 
         // The content width that a `width`, `min-width` or `max-width` of the box comes to.
         double ContentWidthOf(string size) =>
-            Math.Max(0, b.ResolveSpecifiedWidthToBorderBox(b.ParseUsedWidth(size, containerWidth))
+            Math.Max(0, (b.IntrinsicBorderBoxWidth(size, containerWidth)
+                    ?? b.ResolveSpecifiedWidthToBorderBox(b.ParseUsedWidth(size, containerWidth)))
                 - b.ActualBorderLeftWidth - b.ActualBorderRightWidth
                 - b.ActualPaddingLeft - b.ActualPaddingRight);
 
@@ -2181,7 +2182,7 @@ internal static class CssLayoutEngine
         if (b.HasTurnedLimits())
         {
             double edges = b.ActualBorderLeftWidth + b.ActualBorderRightWidth + b.ActualPaddingLeft + b.ActualPaddingRight;
-            ibContentWidth = b.ToContentBoxBounds(b.ResolveInlineSizeBounds(), edges).Clamp(ibContentWidth);
+            ibContentWidth = b.HoldToWidthLimits(ibContentWidth + edges, containerWidth) - edges;
         }
 
         // CSS 2.1 §10.4: max-width limits the computed width (including shrink-to-fit for auto-width
@@ -2194,7 +2195,7 @@ internal static class CssLayoutEngine
             double minContentW = b.MinWidth != "0" && !string.IsNullOrEmpty(b.MinWidth)
                 ? ContentWidthOf(b.MinWidth)
                 : 0;
-            double maxContentW = b.MaxWidth != "none" && !string.IsNullOrEmpty(b.MaxWidth)
+            double maxContentW = CssBox.IsSizeConstraintLength(b.MaxWidth) || CssBox.IsIntrinsicWidthKeyword(b.MaxWidth)
                 ? ContentWidthOf(b.MaxWidth)
                 : double.PositiveInfinity;
 

@@ -503,8 +503,7 @@ internal partial class CssBox
                 item.ParseLengthWithLineHeight(item.Width, areaWidth, percentAgainstContainingBlock: true));
         }
 
-        if (!IsIntrinsicSizingWidthKeyword(item.MinWidthOnThePage) && !IsIntrinsicSizingWidthKeyword(item.MaxWidthOnThePage))
-            used = item.HoldToWidthLimits(used, areaWidth);
+        used = item.HoldToWidthLimits(used, areaWidth);
 
         return Math.Max(HoldToStretch(item, used, filled, isWidth: true),
             item.ActualPaddingLeft + item.ActualPaddingRight + item.ActualBorderLeftWidth + item.ActualBorderRightWidth);

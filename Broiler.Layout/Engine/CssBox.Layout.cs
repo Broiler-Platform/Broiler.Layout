@@ -775,7 +775,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// box held to them, whichever it was: under <c>border-box</c>, a float with <c>min-width: 200px</c> and
     /// 10px of padding at its sides was 220px wide, where browsers make it 200px wide.
     /// </remarks>
-    private double HoldToWidthLimits(double borderBoxWidth, double containingWidth)
+    internal double HoldToWidthLimits(double borderBoxWidth, double containingWidth)
     {
         var (least, most) = BorderBoxWidthLimits(containingWidth);
 
@@ -790,8 +790,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <remarks>
     /// Those of vertical text are its <c>min-height</c> and <c>max-height</c>: its lines are laid out across, and go down
     /// the page once they are turned (<see cref="CssBoxProperties.FrameMinWidth"/>). A percentage is one of the height of
-    /// the containing block then, or of the view where that is <c>auto</c> (<see cref="TryGetWidthLimitBasis"/>), and a
-    /// keyword, as <c>max-content</c>, holds nothing, as it is no length.
+    /// the containing block then, or of the view where that is <c>auto</c> (<see cref="TryGetWidthLimitBasis"/>). Without
+    /// either, it holds nothing, and <c>fit-content</c> has all the room it needs.
     /// </remarks>
     private (double Least, double Most) BorderBoxWidthLimits(double containingWidth)
     {
@@ -801,7 +801,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             bool hasBasis = !IsTurnedInItsContainingBlock() && !IsGridItemWithVerticalText()
                 || TryGetWidthLimitBasis(out containingWidth);
-            bool Holds(string limit) => !IsIntrinsicSizingHeightKeyword(limit) && (hasBasis || !limit.Contains('%'));
+            bool Holds(string limit) => hasBasis || !limit.Contains('%');
+
+            if (!hasBasis)
+                containingWidth = double.PositiveInfinity;
 
             min = Holds(min) ? min : "0";
             max = Holds(max) ? max : "none";

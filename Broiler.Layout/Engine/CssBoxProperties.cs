@@ -746,19 +746,29 @@ internal abstract partial class CssBoxProperties
     /// result when it is basis-independent (an absolute length with no
     /// percentage term) so the repeated max-width clamps in width resolution do
     /// not re-tokenize a fixed cap such as <c>"300px"</c>. Percentage caps still
-    /// resolve against the supplied basis every call.
+    /// resolve against the supplied basis every call. So does a keyword that goes by the
+    /// content, and any other is no limit: read as lengths, they held the box to nothing.
     /// </summary>
     protected double ResolveMaxWidthLength(double basis)
-        => ResolveCachedConstraintLength(FrameMaxWidth, basis, ref _actualMaxWidth);
+        => ResolveCachedConstraintLength(FrameMaxWidth, basis, none: double.PositiveInfinity, ref _actualMaxWidth);
 
     /// <summary>Cached <see cref="FrameMinWidth"/> resolution; see <see cref="ResolveMaxWidthLength"/>.</summary>
     protected double ResolveMinWidthLength(double basis)
-        => ResolveCachedConstraintLength(FrameMinWidth, basis, ref _actualMinWidth);
+        => ResolveCachedConstraintLength(FrameMinWidth, basis, none: 0, ref _actualMinWidth);
 
-    private double ResolveCachedConstraintLength(string value, double basis, ref double cache)
+    /// <summary>
+    /// What a <c>min-width</c> or <c>max-width</c> that goes by the content comes to, as a length would state it: for the
+    /// box that <c>box-sizing</c> says. Null for any other. Overridden in <see cref="CssBox"/>, which has the content.
+    /// </summary>
+    protected virtual double? IntrinsicWidthLimit(string? size, double containingWidth) => null;
+
+    private double ResolveCachedConstraintLength(string value, double basis, double none, ref double cache)
     {
         if (!double.IsNaN(cache))
             return cache;
+
+        if (!CssBox.IsSizeConstraintLength(value))
+            return IntrinsicWidthLimit(value, basis) ?? (cache = none);
 
         // min-/max-width resolve against the containing block width (CSS2.1 §10.4), so a percentage
         // carries only the ancestor zoom and needs this box's own zoom to reach the effective factor.

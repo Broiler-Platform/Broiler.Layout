@@ -294,7 +294,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// an unrecognised unit to <c>0px</c>, so handing it <c>max-width: fit-content</c> would clamp
     /// the box to nothing rather than leave it alone.
     /// </remarks>
-    private static bool IsSizeConstraintLength(string value)
+    internal static bool IsSizeConstraintLength(string value)
     {
         if (string.IsNullOrWhiteSpace(value))
             return false;
@@ -580,7 +580,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
-    /// Whether this box has a <c>min-width</c> or a <c>max-width</c> for <see cref="HoldContribution"/> to
+    /// Whether this box has a <c>min-width</c> or a <c>max-width</c> for <see cref="HoldContributions"/> to
     /// hold it to. Those of a table are for the table algorithm, and an inline box takes none.
     /// </summary>
     internal bool HasWidthLimits =>
@@ -588,9 +588,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         && (MaxWidthOnThePage is not (null or "" or "none") || MinWidthOnThePage is not (null or "" or "0" or CssConstants.Auto));
 
     /// <summary>
-    /// <paramref name="borderBoxWidth"/>, a width measured from this box's content or its <c>width</c>, held
-    /// to its <c>max-width</c> and <c>min-width</c>, as what the box adds to the width of the box around it
-    /// is (CSS Sizing 3 §5.2).
+    /// Holds <paramref name="least"/> and <paramref name="greatest"/>, the widths of this box that are measured
+    /// from its content or its <c>width</c>, to its <c>max-width</c> and <c>min-width</c>, as what the box adds
+    /// to the width of the box around it is (CSS Sizing 3 §5.2).
     /// </summary>
     /// <remarks>
     /// A box as wide as its content took no notice of the limits of the blocks in it: a float around a
@@ -606,28 +606,53 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// A box with vertical text in one without is measured by the length of its lines, which is its height, as only its
     /// layout tells how wide they make it. Whatever that comes to, it is within the limits of its width.
     /// </para>
+    /// <para>
+    /// A keyword goes by the content also beside a <c>width</c>. <c>fit-content</c> is as wide as the content is
+    /// at the least in the least width, and as it is at the most in the greatest.
+    /// </para>
     /// </remarks>
-    internal double HoldContribution(double borderBoxWidth)
+    internal void HoldContributions(ref double least, ref double greatest)
     {
         if (!HasWidthLimits || HasVerticalLines() && !HasTurnedLimits())
-            return borderBoxWidth;
+            return;
 
         if (IsLaidOutOnItsSide)
         {
             var bounds = WidthBoundsOnThePage(percentBasis: double.NaN);
-            return new ReplacedBoxSizing.Bounds(
-                ResolveSpecifiedWidthToBorderBox(bounds.Min), ResolveSpecifiedWidthToBorderBox(bounds.Max)).Clamp(borderBoxWidth);
+            var held = new ReplacedBoxSizing.Bounds(ResolveSpecifiedWidthToBorderBox(bounds.Min), ResolveSpecifiedWidthToBorderBox(bounds.Max));
+            (least, greatest) = (held.Clamp(least), held.Clamp(greatest));
+            return;
         }
 
         string max = FrameMaxWidth, min = FrameMinWidth;
+        double minContent = least, maxContent = greatest;
 
-        if (IsSizeConstraintLength(max) && !max.Contains('%'))
-            borderBoxWidth = Math.Min(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(ResolveMaxWidthLength(0)));
+        bool isMaxKeyword = IsIntrinsicWidthKeyword(max), isMinKeyword = IsIntrinsicWidthKeyword(min);
 
-        if (min != "0" && IsSizeConstraintLength(min) && !CssBoxHelper.IsFormControlWithDefaultMinWidth(this))
-            borderBoxWidth = Math.Max(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(ResolveMinWidthLength(0)));
+        if ((isMaxKeyword || isMinKeyword) && TryGetWidthForContentMeasurement(out _))
+            GetContentMinMaxWidth(out minContent, out maxContent);
 
-        return borderBoxWidth;
+        if (isMaxKeyword)
+        {
+            least = Math.Min(least, max == "max-content" ? maxContent : minContent);
+            greatest = Math.Min(greatest, max == "min-content" ? minContent : maxContent);
+        }
+        else if (IsSizeConstraintLength(max) && !max.Contains('%'))
+        {
+            double most = ResolveSpecifiedWidthToBorderBox(ResolveMaxWidthLength(0));
+            (least, greatest) = (Math.Min(least, most), Math.Min(greatest, most));
+        }
+
+        if (isMinKeyword)
+        {
+            least = Math.Max(least, min == "max-content" ? maxContent : minContent);
+            greatest = Math.Max(greatest, min == "min-content" ? minContent : maxContent);
+        }
+        else if (min != "0" && IsSizeConstraintLength(min) && !CssBoxHelper.IsFormControlWithDefaultMinWidth(this))
+        {
+            double minimum = ResolveSpecifiedWidthToBorderBox(ResolveMinWidthLength(0));
+            (least, greatest) = (Math.Max(least, minimum), Math.Max(greatest, minimum));
+        }
     }
 
     // The intrinsic-width measurements of this box's content in progress, and of any box's content
@@ -805,7 +830,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>
     /// How wide the <c>width</c> of this box makes it, from border edge to border edge, to a box around it
     /// that is measured by its content. <see langword="false"/> where the box is as wide as its content on
-    /// one line there: under <c>auto</c>, <c>max-content</c>, <c>fit-content</c> and a percentage.
+    /// one line there, and as narrow as that can be: under <c>auto</c>, <c>fit-content</c> and a percentage.
     /// </summary>
     /// <remarks>
     /// CSS Sizing 3 §5.2.1: a percentage is one of the width being measured, so it is treated as
@@ -823,9 +848,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         borderBoxWidth = 0;
 
-        if (string.Equals(Width, "min-content", StringComparison.OrdinalIgnoreCase))
+        bool isMinContent = string.Equals(Width, "min-content", StringComparison.OrdinalIgnoreCase);
+
+        // An image is as wide by these as by auto.
+        if ((isMinContent || string.Equals(Width, "max-content", StringComparison.OrdinalIgnoreCase))
+            && (this as CssBoxImage ?? CssLayoutEngine.WrappedImageOf(this)) is null)
         {
-            GetContentMinMaxWidth(out borderBoxWidth, out _);
+            GetContentMinMaxWidth(out double least, out double greatest);
+            borderBoxWidth = isMinContent ? least : greatest;
             return true;
         }
 
@@ -1265,7 +1295,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// the intrinsic sizing keywords (<c>min-content</c>, <c>max-content</c>,
     /// <c>fit-content</c>).
     /// </summary>
-    private static bool IsIntrinsicWidthKeyword(string width) =>
+    internal static bool IsIntrinsicWidthKeyword(string width) =>
         string.Equals(width, "min-content", StringComparison.OrdinalIgnoreCase)
         || string.Equals(width, "max-content", StringComparison.OrdinalIgnoreCase)
         || string.Equals(width, "fit-content", StringComparison.OrdinalIgnoreCase);
