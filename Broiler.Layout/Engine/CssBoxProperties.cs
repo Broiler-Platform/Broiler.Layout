@@ -1784,6 +1784,7 @@ internal abstract partial class CssBoxProperties
     // (CssBoxGrid.TryApplyGridTrackLayout). "none"/empty means no explicit grid.
     public string GridTemplateColumns { get; set; } = "none";
     public string GridTemplateRows { get; set; } = "none";
+    public string GridTemplateAreas { get; set; } = "none";
     public string GridAutoFlow { get; set; } = "row";
     public string GridAutoRows { get; set; } = "auto";
     public string GridAutoColumns { get; set; } = "auto";

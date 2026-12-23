@@ -178,6 +178,19 @@ internal sealed class LayoutTestPage
     internal static string Boxes(params CssBox[] boxes) => string.Join(" ", boxes.Select(box => string.Create(
         CultureInfo.InvariantCulture, $"{box.Location.X:0.#},{box.Location.Y:0.#},{box.Size.Width:0.#},{box.Size.Height:0.#}")));
 
+    /// <summary>
+    /// Where the items of a grid with the declarations of <paramref name="style"/> are, alone on a page that is 800px wide:
+    /// one box, 20px tall, with the declarations of each of <paramref name="items"/>.
+    /// </summary>
+    internal static string GridItems(string style, params string[] items)
+    {
+        var page = new LayoutTestPage("800px");
+        var grid = Styled(page.Block, "display:grid;" + style);
+        var boxes = Array.ConvertAll(items, item => Styled(grid, "height:20px;" + item));
+        page.Layout();
+        return Boxes(boxes);
+    }
+
     /// <summary>Lays the page out, and fails if layout reports an error, which it goes on after.</summary>
     internal void Layout()
     {

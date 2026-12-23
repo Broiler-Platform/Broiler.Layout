@@ -503,6 +503,82 @@ internal partial class CssBox
     }
 
     /// <summary>
+    /// Whether this is an item of a grid with a natural size, which only a <c>&lt;canvas&gt;</c> has here
+    /// (<see cref="CssBoxProperties.IntrinsicReplacedSize"/>): there is nothing in it that wraps, so its size follows from
+    /// that and its area's width, and needs no layout.
+    /// </summary>
+    private bool IsCanvasItem(out SizeF natural)
+    {
+        natural = default;
+
+        if (IntrinsicReplacedSize is null || Words.Count > 0
+            || ParentBox is not { Display: "grid" or "inline-grid" } grid || IsVerticalWritingMode(grid.WritingMode))
+            return false;
+
+        return TryGetNaturalReplacedSize(out natural);
+    }
+
+    /// <summary>
+    /// What a <c>&lt;canvas&gt;</c> asks of the columns it is in: its own width, where a percentage for that or for its
+    /// <c>max-width</c>, which is one of theirs, does not let it be as narrow as they are (CSS Sizing 3 §5.2.2).
+    /// </summary>
+    private bool TryMeasureCanvasItem(out double min, out double max)
+    {
+        min = max = 0;
+
+        if (!IsCanvasItem(out var natural))
+            return false;
+
+        string width = SpecifiedWidth;
+        bool isPercentage = IsPercentageWidth(width);
+
+        if (isPercentage)
+            Width = CssConstants.Auto;
+
+        ResolveReplacedContentSize(natural, 0, out double content, out _, limitBasis: double.NaN);
+
+        if (isPercentage)
+            Width = width;
+
+        max = ToBorderBoxWidth(content);
+        min = isPercentage || IsPercentageWidth(MaxWidth) ? Math.Min(max, HoldToWidthLimits(0, 0)) : max;
+        return true;
+    }
+
+    /// <summary>
+    /// Gives a <c>&lt;canvas&gt;</c> the size it has in an area <paramref name="areaWidth"/> wide and
+    /// <paramref name="areaHeight"/> tall, or null for a height that its row does not have yet, of which a percentage is
+    /// <c>auto</c>. One size follows from the other by its ratio, whichever its style or the area gives it.
+    /// </summary>
+    /// <remarks>
+    /// It had the size it was measured with on a line of the grid, where a percentage is one of all the grid's width, and
+    /// was as tall as its row. Where it was wider than its column, the whole grid was laid out as one column.
+    /// </remarks>
+    private bool TrySizeCanvasItem(double areaWidth, double? areaHeight = null)
+    {
+        if (!IsCanvasItem(out var natural))
+            return false;
+
+        string width = SpecifiedWidth, height = SpecifiedHeight;
+
+        if (ParentBox!.ItemFillsAreaWidth(this))
+            StateBorderBoxWidth(areaWidth - ActualMarginLeft - ActualMarginRight);
+
+        if (areaHeight is { } filled && ParentBox.ItemFillsAreaHeight(this))
+            StateBorderBoxHeight(filled - ActualMarginTop - ActualMarginBottom);
+        else if (height?.Contains('%') == true)
+            Height = areaHeight is { } basis ? FormatGridPx(StatedHeight(ParseUsedLength(height, basis))) : CssConstants.Auto;
+
+        ResolveReplacedContentSize(natural, areaWidth, out double contentWidth, out double contentHeight, limitBasis: areaWidth);
+        (Width, Height) = (width, height!);
+
+        Size = new SizeF((float)ToBorderBoxWidth(contentWidth), (float)ToBorderBoxHeight(contentHeight));
+        ActualRight = Location.X + Size.Width;
+        ActualBottom = Location.Y + Size.Height;
+        return true;
+    }
+
+    /// <summary>
     /// The least and the greatest width of <paramref name="item"/>'s border box that its content asks for.
     /// </summary>
     /// <remarks>
@@ -620,7 +696,8 @@ internal partial class CssBox
     /// <remarks>
     /// An item that has a width, by its <c>width</c> or that of its area, and a preferred aspect ratio takes
     /// its height from those instead, unless its own <c>align-self</c> stretches it: <c>normal</c> does not
-    /// (CSS Grid §6.2). A grid without an <c>align-items</c> has <c>stretch</c> here for that <c>normal</c>.
+    /// (CSS Grid §6.2), nor a box with a natural size, as a <c>&lt;canvas&gt;</c>. A grid without an
+    /// <c>align-items</c> has <c>stretch</c> here for that <c>normal</c>.
     /// </remarks>
     private bool ItemFillsAreaHeight(CssBox item)
     {
@@ -629,6 +706,9 @@ internal partial class CssBox
 
         if (!ItemFillsArea(item, item.SpecifiedHeight, item.AlignSelf, AlignItems,
                 item.IsSpecifiedMarginTopAuto || item.IsSpecifiedMarginBottomAuto))
+            return false;
+
+        if (item.IsCanvasItem(out _) && !IsStretch(item.SpecifiedHeight) && IsNormalAlignment(item.AlignSelf, CssConstants.Normal))
             return false;
 
         return !item.HasAreaSizeByRatio
@@ -673,7 +753,7 @@ internal partial class CssBox
         // Of an item that is measured on the grid's lines, a percentage is known there of the whole grid
         // alone, and is taken for the area's size.
         if (!string.IsNullOrEmpty(size) && size.EndsWith('%'))
-            return !item.IsSizedByItsGridArea;
+            return !item.IsSizedByItsGridArea && !item.IsCanvasItem(out _);
 
         if (!string.IsNullOrEmpty(size) && size != CssConstants.Auto
             || hasAutoMargin && item.IsSizedByItsGridArea || !SelfAlignmentStretches(self, items))

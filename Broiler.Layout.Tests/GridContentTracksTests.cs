@@ -670,17 +670,16 @@ public sealed class GridContentTracksTests
     }
 
     /// <summary>
-    /// The engine does not support <c>grid-template-areas</c>, and items placed by the names of areas would each
-    /// go to the next free cell, a header to the column of a sidebar. So a grid with a flex container among them,
-    /// or with text its column makes narrower, keeps them below one another. With names its templates give their
-    /// lines, it has them where they belong.
+    /// Items placed by names that no line has, as those of areas the grid does not declare, are in the implicit column after
+    /// the last, below one another. That is as wide as they ask for, and leaves less for the others. They were each as wide
+    /// as the grid. With names its templates give their lines, it has them where they belong.
     /// </summary>
     [Theory]
-    [InlineData("grid-template-columns:50px 1fr", "0,0,200,16 0,16,200,16 0,32,200,16")]
-    [InlineData("grid-template-columns:120px 1fr", "0,0,200,16 0,16,200,16 0,32,200,16")]
-    [InlineData("grid-template-columns:50px 1fr;grid-template-rows:auto auto", "0,0,200,16 0,16,200,16 0,32,200,16")]
+    [InlineData("grid-template-columns:50px 1fr", "88,0,112,16 88,16,112,16 88,32,112,16")]
+    [InlineData("grid-template-columns:120px 1fr", "120,0,80,32 120,32,80,16 120,48,80,16")]
+    [InlineData("grid-template-columns:50px 1fr;grid-template-rows:auto auto", "88,0,112,16 88,16,112,16 88,32,112,16")]
     [InlineData("grid-template-columns:[header side] 50px [main] 1fr", "0,0,50,48 0,48,50,16 50,48,150,16")]
-    public void Items_Placed_By_Unknown_Names_Stay_Below_One_Another(string tracks, string expected)
+    public void Items_Placed_By_Unknown_Names_Are_After_The_Last_Column(string tracks, string expected)
     {
         var page = new LayoutTestPage("800px");
         var grid = Styled(page.Block, "display:grid;width:200px;" + tracks);
@@ -748,7 +747,7 @@ public sealed class GridContentTracksTests
     }
 
     /// <summary>
-    /// A grid whose tracks the engine does not size, as with <c>auto-fit</c>, with items on a common baseline or
+    /// A grid whose tracks the engine does not size, as with a calculation in one, with items on a common baseline or
     /// with a table in it, has its items in one column, and there they stand by their margins and alignment as
     /// in any other. Those placed there by <c>grid-area: 1 / 1</c>, as here, were at its left, and filled it with
     /// their <c>auto</c> margins.
@@ -761,7 +760,7 @@ public sealed class GridContentTracksTests
     [InlineData("justify-self:end;margin-right:10px", "150,0,40,20")]
     public void An_Item_Is_Aligned_In_A_Column_That_Is_Not_Sized(string style, string expected)
     {
-        foreach (string grid in (string[])["grid-template-columns:repeat(auto-fit,minmax(200px,1fr))", "align-items:baseline", "table"])
+        foreach (string grid in (string[])["grid-template-columns:minmax(min(200px,100%),1fr)", "align-items:baseline", "table"])
         {
             var page = new LayoutTestPage("800px");
             var gridBox = Styled(page.Block, "display:grid;width:200px;" + (grid == "table" ? "" : grid));
@@ -782,7 +781,7 @@ public sealed class GridContentTracksTests
     /// </summary>
     [Theory]
     [InlineData("grid-template-columns:none")]
-    [InlineData("grid-template-columns:repeat(auto-fit,minmax(200px,1fr))")]
+    [InlineData("grid-template-columns:minmax(min(200px,100%),1fr)")]
     public void Legacy_Alignment_Stretches_The_Items(string columns)
     {
         var page = new LayoutTestPage("800px");

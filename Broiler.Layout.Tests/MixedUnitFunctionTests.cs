@@ -160,12 +160,26 @@ public sealed class MixedUnitFunctionTests
     [InlineData("repeat(auto-fill, calc(6rem + 4px))", 100, 100)]
     [InlineData("repeat(auto-fill, calc(25% - 1rem))", 84, 84)]
     [InlineData("repeat(auto-fill, minmax(min(100%, 150px), 1fr))", 200, 200)]
+    [InlineData("repeat(auto-fit, minmax(min(100%, 90px), 1fr))", 200, 200)] // Two of four stay, those with an item.
+    [InlineData("repeat(auto-fit, calc(5rem + 10px))", 90, 90)]
     public void The_Columns_Of_A_Grid(string columns, double first, double second)
     {
         var (_, items) = LayGrid($"grid-template-columns:{columns}", items: 2);
 
         Assert.Equal([first, second], items.Select(item => Math.Round(item.Size.Width, 2)));
         Assert.Equal([0, first], items.Select(item => Math.Round(item.Location.X, 2)));
+    }
+
+    /// <summary>A line after a track in a function has its name, also where no white space is between the two.</summary>
+    [Theory]
+    [InlineData("[x] calc(1rem + 4px) [y] 30px")]
+    [InlineData("[x]calc(1rem + 4px)[y]30px")]
+    [InlineData("repeat(1, [x]calc(1rem + 4px)[y])30px")]
+    public void The_Name_Of_A_Line_After_A_Function(string columns)
+    {
+        var (_, items) = LayGrid($"grid-template-columns:{columns}", items: 1, itemStyle: "grid-column:y");
+
+        Assert.Equal((20, 30), (items[0].Location.X, items[0].Size.Width));
     }
 
     /// <summary>
@@ -198,6 +212,7 @@ public sealed class MixedUnitFunctionTests
     [InlineData("height:300px;grid-template-rows:25% 30px", "height:300px;grid-template-rows:calc(25% + 0px) calc(30px + 0vw)")]
     [InlineData("min-height:300px;grid-template-rows:repeat(auto-fill, 40px)", "min-height:300px;grid-template-rows:repeat(auto-fill, calc(40px + 0vw))")]
     [InlineData("grid-auto-rows:40px;grid-auto-columns:30px", "grid-auto-rows:calc(40px + 0vw);grid-auto-columns:calc(30px + 0vw)")]
+    [InlineData("grid-template-areas:'p q' 'r s';grid-auto-rows:40px;grid-auto-columns:30px", "grid-template-areas:'p q' 'r s';grid-auto-rows:calc(40px + 0vw);grid-auto-columns:calc(30px + 0vw)")]
     [InlineData("display:inline-grid;width:auto;grid-template-columns:40px 30px", "display:inline-grid;width:auto;grid-template-columns:calc(40px + 0vw) max(30px, 1vw)")]
     public void A_Track_In_A_Function_Is_Like_Another(string plain, string function)
     {
@@ -574,11 +589,11 @@ public sealed class MixedUnitFunctionTests
     }
 
     /// <summary>A grid of 400px and its items, which are 5px tall, the first with a <paramref name="text"/>.</summary>
-    private static (CssBox Grid, List<CssBox> Items) LayGrid(string style, int items, string? text = null)
+    private static (CssBox Grid, List<CssBox> Items) LayGrid(string style, int items, string? text = null, string itemStyle = "")
     {
         var page = new LayoutTestPage("600px");
         var grid = Styled(page.Block, $"display:grid;width:400px;{style}");
-        var boxes = Enumerable.Range(0, items).Select(_ => Styled(grid, "height:5px")).ToList();
+        var boxes = Enumerable.Range(0, items).Select(_ => Styled(grid, "height:5px;" + itemStyle)).ToList();
         if (text is not null)
             Words(boxes[0], text);
         page.Layout();

@@ -30,8 +30,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (child.Display == CssConstants.None)
                 continue;
 
-            var cr = child.GridRow;
-            var cc = child.GridColumn;
+            var cr = child.PlacedInGrid.GridRow;
+            var cc = child.PlacedInGrid.GridColumn;
 
             // Items without explicit grid placement use auto.
             if (string.IsNullOrEmpty(cr) || cr == "auto" || string.IsNullOrEmpty(cc) || cc == "auto")
@@ -188,7 +188,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (child.Position is CssConstants.Absolute or CssConstants.Fixed || child.Display == CssConstants.None)
                 continue;
 
-            return child.GridRow;
+            return child.PlacedInGrid.GridRow;
         }
 
         return null;
@@ -293,7 +293,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // cannot size, and the single-column approximation below lays that out.
         if (!TryApplyGridTrackLayout())
         {
-            if (DescribeApproximatedTemplates(GridTemplateColumns, GridTemplateRows) is { } templates)
+            if (DescribeApproximatedTemplates(GridTemplateColumns, GridTemplateRows, GridTemplateAreas) is { } templates)
                 Diagnostics.LayoutDiagnostics.ReportFallback("grid", templates);
 
             _gridItemsShareACell = ApplyGridStacking();
@@ -313,17 +313,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// there is nothing to report: a grid that declares no template is an implicit grid, and for it the
     /// auto-placement below is the layout, not a stand-in for one.
     /// </summary>
-    internal static string? DescribeApproximatedTemplates(string? columns, string? rows)
+    internal static string? DescribeApproximatedTemplates(string? columns, string? rows, string? areas = null)
     {
         static bool Declared(string? template) =>
             !string.IsNullOrWhiteSpace(template)
             && !template.Trim().Equals("none", StringComparison.OrdinalIgnoreCase);
 
-        if (!Declared(columns) && !Declared(rows))
+        if (!Declared(columns) && !Declared(rows) && !Declared(areas))
             return null;
 
         return $"grid-template-columns: {(Declared(columns) ? columns!.Trim() : "none")}; " +
                $"grid-template-rows: {(Declared(rows) ? rows!.Trim() : "none")} " +
+               (Declared(areas) ? $"with grid-template-areas: {areas!.Trim()} " : "") +
                "laid out by the stacking/auto-placement approximation, not by track sizing";
     }
 

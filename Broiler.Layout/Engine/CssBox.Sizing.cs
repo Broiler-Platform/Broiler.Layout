@@ -148,9 +148,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// block's inline size, which is always definite; <c>max-width: none</c> is
     /// <see cref="double.PositiveInfinity"/>.
     /// </summary>
-    internal ReplacedBoxSizing.Bounds ResolveInlineSizeBounds()
+    /// <param name="percentBasis">What a percentage refers to where that is not the containing block's width
+    /// as the box finds it: for a grid item, the width of its area, and <see cref="double.NaN"/> before it has one.</param>
+    internal ReplacedBoxSizing.Bounds ResolveInlineSizeBounds(double? percentBasis = null)
     {
-        double cbWidth = PercentageSizeBasisWidth();
+        double cbWidth = percentBasis ?? PercentageSizeBasisWidth();
 
         // CSS Sizing 3 §5.1: an inline-axis percentage resolves against a containing block width
         // that is not known yet whenever this box is being measured to *decide* that width — a
@@ -166,7 +168,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // around a thumbnail that was not there. A plain `max-width: 100%` reached zero the same
         // way but clamped to the same zero the box already had, which is why only the calc()
         // form was visible.
-        bool inlineBasisIsDefinite = cbWidth > 0 && !HasCyclicReplacedWidth;
+        bool inlineBasisIsDefinite = percentBasis is { } given ? !double.IsNaN(given) : cbWidth > 0 && !HasCyclicReplacedWidth;
 
         double min = 0;
         if (IsSizeConstraintLength(MinWidth) && (inlineBasisIsDefinite || !MinWidth.Contains('%')))
@@ -370,9 +372,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <param name="natural">The natural size with the box's zoom in it (<see cref="ZoomNaturalSize"/>).</param>
     /// <param name="ignoresHeightLimits">Whether to size it without its <c>min-height</c> and
     /// <c>max-height</c>.</param>
+    /// <param name="limitBasis">What a percentage in its <c>min-width</c> or <c>max-width</c> refers to, see
+    /// <see cref="ResolveInlineSizeBounds"/>.</param>
     internal void ResolveReplacedContentSize(
         SizeF natural, double availableInlineSize, out double contentWidth, out double contentHeight,
-        bool ignoresHeightLimits = false)
+        bool ignoresHeightLimits = false, double? limitBasis = null)
     {
         bool widthIsAuto = !TryResolveSpecifiedReplacedContentWidth(availableInlineSize, out contentWidth);
         bool heightIsAuto = !TryResolveSpecifiedReplacedContentHeight(out contentHeight);
@@ -398,7 +402,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         ReplacedBoxSizing.ApplyMinMax(
             ref contentWidth, ref contentHeight, widthIsAuto, heightIsAuto, ratio,
-            ToContentBoxBounds(ResolveInlineSizeBounds(),
+            ToContentBoxBounds(ResolveInlineSizeBounds(limitBasis),
                 ActualBorderLeftWidth + ActualBorderRightWidth + ActualPaddingLeft + ActualPaddingRight),
             ToContentBoxBounds(
                 ignoresHeightLimits ? ReplacedBoxSizing.Bounds.Unconstrained : ResolveBlockSizeBounds(),

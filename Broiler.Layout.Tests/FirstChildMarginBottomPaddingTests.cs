@@ -22,6 +22,7 @@ namespace Broiler.Layout.Tests;
 /// <c>margin-top: 20px</c>; the wrapper sits in a body in a root, as a page's content does.
 /// </para>
 /// </remarks>
+[StandardsMode]
 public sealed class FirstChildMarginBottomPaddingTests
 {
     private static readonly Uri BaseUrl = new("file:///first-child-margin-bottom-padding.html");

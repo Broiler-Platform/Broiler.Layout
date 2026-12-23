@@ -158,10 +158,10 @@ public sealed class GridOutOfFlowChildTests
 
     /// <summary>
     /// The lines of an earlier layout are forgotten: a child is where it is in a new page once the grid has
-    /// columns that it can't place anything between (<c>auto-fit</c>), or the child names no lines.
+    /// columns that it can't place anything between (a calculation), or the child names no lines.
     /// </summary>
     [Theory]
-    [InlineData("repeat(auto-fit,minmax(60px,1fr))", "2")]
+    [InlineData("minmax(min(60px,100%),1fr)", "2")]
     [InlineData("50px 60px", "auto")]
     public void The_Lines_Of_An_Earlier_Layout_Are_Forgotten(string columns, string lines)
     {

@@ -25,6 +25,7 @@ namespace Broiler.Layout.Tests;
 /// word, 8×16px, with 4px of padding all round. The viewport is 1024×768.
 /// </para>
 /// </remarks>
+[StandardsMode]
 public sealed class CentredOutOfFlowBoxTests
 {
     private static readonly Uri BaseUrl = new("file:///centred-out-of-flow-box.html");
