@@ -1223,8 +1223,7 @@ internal partial class CssBox
         if (LayoutEnvironment is not { } environment)
             return;
 
-        string savedWidth = item.SpecifiedWidth;
-        string savedHeight = item.SpecifiedHeight;
+        var stated = item.StatedSizes;
         string minWidth = item.SpecifiedMinWidth, maxWidth = item.SpecifiedMaxWidth;
         string minHeight = item.SpecifiedMinHeight, maxHeight = item.SpecifiedMaxHeight;
         bool hasPercentageLimits = item.IsLaidOutInItsGridArea
@@ -1239,7 +1238,7 @@ internal partial class CssBox
         else if (item.IsLaidOutInItsGridArea && item.Height.Contains('%'))
         {
             // It refers to the area's height, which is not known yet, and not to the grid's.
-            item.Height = CssConstants.Auto;
+            item.StateHeight(CssConstants.Auto);
         }
 
         // Nor do its limits refer to the grid's size. The width, and a height that is given, are held to them.
@@ -1263,8 +1262,7 @@ internal partial class CssBox
         }
         finally
         {
-            item.Width = savedWidth;
-            item.Height = savedHeight;
+            item.StatedSizes = stated;
 
             if (hasPercentageLimits)
             {
@@ -1283,15 +1281,15 @@ internal partial class CssBox
 
     /// <summary>States the <c>width</c> that makes this item's border box <paramref name="borderBoxWidth"/> wide.</summary>
     private void StateBorderBoxWidth(double borderBoxWidth) =>
-        Width = FormatGridPx(StatedWidth(UsesBorderBoxSizing
+        StateWidth(FormatGridPx(StatedWidth(UsesBorderBoxSizing
             ? borderBoxWidth
-            : borderBoxWidth - ActualPaddingLeft - ActualPaddingRight - ActualBorderLeftWidth - ActualBorderRightWidth));
+            : borderBoxWidth - ActualPaddingLeft - ActualPaddingRight - ActualBorderLeftWidth - ActualBorderRightWidth)));
 
     /// <summary>States the <c>height</c> that makes this item's border box <paramref name="borderBoxHeight"/> tall.</summary>
     private void StateBorderBoxHeight(double borderBoxHeight) =>
-        Height = FormatGridPx(StatedHeight(UsesBorderBoxSizing
+        StateHeight(FormatGridPx(StatedHeight(UsesBorderBoxSizing
             ? borderBoxHeight
-            : borderBoxHeight - ActualPaddingTop - ActualPaddingBottom - ActualBorderTopWidth - ActualBorderBottomWidth));
+            : borderBoxHeight - ActualPaddingTop - ActualPaddingBottom - ActualBorderTopWidth - ActualBorderBottomWidth)));
 
     private static string FormatGridPx(double value) =>
         Math.Max(0, value).ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + "px";

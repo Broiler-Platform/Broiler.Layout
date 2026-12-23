@@ -655,8 +655,10 @@ internal abstract partial class CssBoxProperties
         get => ResolveStretch(SpecifiedWidth, CssConstants.Auto, isWidth: true);
         set
         {
+            // Of vertical text, this is the height that layout reads (ResolvePhysicalSize).
             _width = value;
             _actualWidth = double.NaN;
+            _actualHeight = double.NaN;
         }
     }
     public string MaxWidth
@@ -685,15 +687,40 @@ internal abstract partial class CssBoxProperties
 
     /// <summary>
     /// The sizes as the author gave them, <c>stretch</c> among them, which <see cref="Width"/> and the
-    /// others give layout worked out for this box: what a copy of the box, or a child that inherits one,
-    /// takes, and what is put back after layout has stated a size of its own for a pass.
+    /// others give layout worked out for this box: what a child that inherits one takes. While layout has
+    /// stated a width or a height of its own for a pass, that is the one (<see cref="StatedSizes"/>).
     /// </summary>
-    internal string SpecifiedWidth => ResolvePhysicalSize(_width, isWidth: true);
+    internal string SpecifiedWidth => _statedWidth ?? ResolvePhysicalSize(_width, isWidth: true);
     internal string SpecifiedMinWidth => ResolvePhysicalBound(_minWidth, MinInlineSize, MinBlockSize, "0");
     internal string SpecifiedMaxWidth => ResolvePhysicalBound(_maxWidth, MaxInlineSize, MaxBlockSize, "none");
-    internal string SpecifiedHeight => ResolvePhysicalSize(_height, isWidth: false);
+    internal string SpecifiedHeight => _statedHeight ?? ResolvePhysicalSize(_height, isWidth: false);
     internal string SpecifiedMinHeight => ResolvePhysicalBound(_minHeight, MinBlockSize, MinInlineSize, "0");
     internal string SpecifiedMaxHeight => ResolvePhysicalBound(_maxHeight, MaxBlockSize, MaxInlineSize, "none");
+
+    /// <summary>
+    /// The sizes that layout has stated for this box for a pass, which it reads as <see cref="Width"/> and
+    /// <see cref="Height"/> in place of the box's own, each null where it has stated none. What they were
+    /// before the pass is put back after it.
+    /// </summary>
+    /// <remarks>
+    /// They were written over the box's own, which were put back after the pass as they had been read before
+    /// it. But the two sizes of vertical text are swapped where they are read
+    /// (<see cref="ResolvePhysicalSize"/>), and not where they are written: the width stated for an item of a
+    /// vertical grid was read as its height, and after the pass the item's own two were swapped.
+    /// </remarks>
+    internal (string? Width, string? Height) StatedSizes
+    {
+        get => (_statedWidth, _statedHeight);
+        set
+        {
+            (_statedWidth, _statedHeight) = value;
+            _actualWidth = double.NaN;
+            _actualHeight = double.NaN;
+        }
+    }
+
+    private string? _statedWidth;
+    private string? _statedHeight;
 
     /// <summary>
     /// <paramref name="size"/>, one of the box's sizes, as layout reads it: <c>stretch</c> worked out for
@@ -836,6 +863,7 @@ internal abstract partial class CssBoxProperties
         set
         {
             _height = value;
+            _actualWidth = double.NaN;
             _actualHeight = double.NaN;
         }
     }
@@ -3603,7 +3631,7 @@ internal abstract partial class CssBoxProperties
         MaxBlockSize = p.MaxBlockSize;
         MinInlineSize = p.MinInlineSize;
         MaxInlineSize = p.MaxInlineSize;
-        Height = p.SpecifiedHeight;
+        _height = p._height;
         InlineSize = p.InlineSize;
         MarginBottom = p.MarginBottom;
         MarginLeft = p.MarginLeft;
@@ -3626,7 +3654,7 @@ internal abstract partial class CssBoxProperties
         _top = p._top;
         Position = p.Position;
         VerticalAlign = p.VerticalAlign;
-        Width = p.SpecifiedWidth;
+        _width = p._width;
         MaxWidth = p.SpecifiedMaxWidth;
         MinWidth = p.SpecifiedMinWidth;
         IsMinWidthSpecified = p.IsMinWidthSpecified;

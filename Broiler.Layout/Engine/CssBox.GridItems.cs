@@ -529,16 +529,14 @@ internal partial class CssBox
         if (!IsCanvasItem(out var natural))
             return false;
 
-        string width = SpecifiedWidth;
-        bool isPercentage = IsPercentageWidth(width);
+        var stated = StatedSizes;
+        bool isPercentage = IsPercentageWidth(IsLaidOutOnItsSide ? SpecifiedHeight : SpecifiedWidth);
 
         if (isPercentage)
-            Width = CssConstants.Auto;
+            StateWidth(CssConstants.Auto);
 
-        ResolveReplacedContentSize(natural, 0, out double content, out _, limitBasis: double.NaN);
-
-        if (isPercentage)
-            Width = width;
+        ResolveCanvasContentSize(natural, 0, limitBasis: double.NaN, out double content, out _);
+        StatedSizes = stated;
 
         max = ToBorderBoxWidth(content);
         min = isPercentage || IsPercentageWidth(MaxWidth) ? Math.Min(max, HoldToWidthLimits(0, 0)) : max;
@@ -559,7 +557,8 @@ internal partial class CssBox
         if (!IsCanvasItem(out var natural))
             return false;
 
-        string width = SpecifiedWidth, height = SpecifiedHeight;
+        var stated = StatedSizes;
+        string height = IsLaidOutOnItsSide ? SpecifiedWidth : SpecifiedHeight;
 
         if (ParentBox!.ItemFillsAreaWidth(this))
             StateBorderBoxWidth(areaWidth - ActualMarginLeft - ActualMarginRight);
@@ -567,15 +566,28 @@ internal partial class CssBox
         if (areaHeight is { } filled && ParentBox.ItemFillsAreaHeight(this))
             StateBorderBoxHeight(filled - ActualMarginTop - ActualMarginBottom);
         else if (height?.Contains('%') == true)
-            Height = areaHeight is { } basis ? FormatGridPx(StatedHeight(ParseUsedLength(height, basis))) : CssConstants.Auto;
+            StateHeight(areaHeight is { } basis ? FormatGridPx(StatedHeight(ParseUsedLength(height, basis))) : CssConstants.Auto);
 
-        ResolveReplacedContentSize(natural, areaWidth, out double contentWidth, out double contentHeight, limitBasis: areaWidth);
-        (Width, Height) = (width, height!);
+        ResolveCanvasContentSize(natural, areaWidth, limitBasis: areaWidth, out double contentWidth, out double contentHeight);
+        StatedSizes = stated;
 
         Size = new SizeF((float)ToBorderBoxWidth(contentWidth), (float)ToBorderBoxHeight(contentHeight));
         ActualRight = Location.X + Size.Width;
         ActualBottom = Location.Y + Size.Height;
         return true;
+    }
+
+    /// <summary>
+    /// The content size of a <c>&lt;canvas&gt;</c> by the sizes it has now, which its caller puts back. A writing mode
+    /// of its own does not turn what is drawn on it, nor, in a grid without vertical text, its sizes.
+    /// </summary>
+    private void ResolveCanvasContentSize(
+        SizeF natural, double availableWidth, double limitBasis, out double contentWidth, out double contentHeight)
+    {
+        if (IsLaidOutOnItsSide)
+            StatedSizes = (SpecifiedHeight, SpecifiedWidth);
+
+        ResolveReplacedContentSize(natural, availableWidth, out contentWidth, out contentHeight, limitBasis: limitBasis);
     }
 
     /// <summary>

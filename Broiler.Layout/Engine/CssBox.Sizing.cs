@@ -63,6 +63,22 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     internal double StatedHeight(double usedHeight) => usedHeight / EffectiveZoom;
 
+    /// <summary>
+    /// States <paramref name="width"/> as the <c>width</c> that this box's container gives it for a pass, until the
+    /// container puts back what its <see cref="CssBoxProperties.StatedSizes"/> were.
+    /// </summary>
+    /// <remarks>
+    /// It is the width as the container has it. A box with vertical text in one without is turned after its layout, and
+    /// the width that it has for its container is the height of that layout. In a container that is laid out on its side
+    /// as well, the two have the same width.
+    /// </remarks>
+    internal void StateWidth(string width) =>
+        StatedSizes = IsLaidOutOnItsSide ? (StatedSizes.Width, width) : (width, StatedSizes.Height);
+
+    /// <summary>States the <c>height</c> that this box's container gives it for a pass, as <see cref="StateWidth"/>.</summary>
+    internal void StateHeight(string height) =>
+        StatedSizes = IsLaidOutOnItsSide ? (height, StatedSizes.Height) : (StatedSizes.Width, height);
+
     /// <inheritdoc/>
     /// <remarks>
     /// The box fix-up hands the width, its limits and the side margins of a block-level image to the anonymous block it
