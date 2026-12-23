@@ -183,7 +183,7 @@ internal static class CssBoxHelper
         // <script>, <title> — were measured, and their source text set the min/max-content width of
         // any shrink-to-fit ancestor. A <div style="display:inline-block"> holding one <li> and a
         // stylesheet measured 861px wide instead of 65px.
-        if (box.Display == CssConstants.None)
+        if (box.Display == CssConstants.None || box.GivesWayToItsContainer)
             return;
 
         if (box.Words.Count > 0)
@@ -415,8 +415,9 @@ internal static class CssBoxHelper
             // calculate the min and max for all the words in the box
             foreach (CssRect word in box.Words)
             {
-                lines.AddWord(word);
-                min = Math.Max(min, path + word.Width);
+                double width = box is CssBoxImage image ? image.ContributedWidth : word.Width;
+                lines.AddWord(word, width);
+                min = Math.Max(min, box.GivesWayToItsContainer ? path : path + width);
             }
 
             // CSS Text 3 §5.1: the edge of an element inside a word is no place to break a line
