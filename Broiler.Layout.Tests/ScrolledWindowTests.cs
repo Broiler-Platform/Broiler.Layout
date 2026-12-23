@@ -187,7 +187,7 @@ public sealed class ScrolledWindowTests
         CssBox.RunStickyPositioning(page.Root);
 
         Assert.Equal(Expected, Each(Expected, scroll =>
-            FormattableString.Invariant($"{cell.Location.Y + sticky.SticksToWindow!.Value.MoveIn(new PointF(0, scroll), default).Height - scroll}")));
+            FormattableString.Invariant($"{cell.Location.Y + sticky.SticksToWindow!.MoveIn(new PointF(0, scroll), default).Height - scroll}")));
 
         CssBox AddRow(string group, int height) => LayoutTestPage.Styled(
             LayoutTestPage.Styled(LayoutTestPage.Styled(table, "display:" + group), "display:table-row"), $"display:table-cell;padding:0;height:{height}px");
@@ -413,7 +413,7 @@ public sealed class ScrolledWindowTests
 
         Assert.Equal(expected, Each(expected, scroll =>
         {
-            var (corner, moved) = (new PointF(0, scroll), header.SticksToWindow!.Value.MoveIn(new PointF(0, scroll), default));
+            var (corner, moved) = (new PointF(0, scroll), header.SticksToWindow!.MoveIn(new PointF(0, scroll), default));
             menu.Anchored!.ScrollTo(corner, moved);
             return FormattableString.Invariant($"{menu.Location.Y + menu.Anchored.MoveIn(corner, moved).Height - scroll}");
         }));
@@ -476,7 +476,7 @@ public sealed class ScrolledWindowTests
 
     private static PointF PlaceOf(CssBox box, float x, float y)
     {
-        var move = box.SticksToWindow!.Value.MoveIn(new PointF(x, y), default);
+        var move = box.SticksToWindow!.MoveIn(new PointF(x, y), default);
         return new PointF(box.Location.X + move.Width - x, box.Location.Y + move.Height - y);
     }
 

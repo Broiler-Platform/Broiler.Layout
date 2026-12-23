@@ -8,8 +8,14 @@ namespace Broiler.Layout.Engine;
 /// wherever its scroll container is scrolled to, without another layout.
 /// </summary>
 /// <remarks>
+/// <para>
 /// As Chromium has it, measured: the insets keep the box that far inside of what is shown, and it does not leave the block
 /// that it is in for that. Where the insets of both sides want it, the one at the top or at the left wins.
+/// </para>
+/// <para>
+/// It is a class, as few boxes stick, and every box of a page has a place for it in its geometry, which is looked up for all
+/// of them with each move of the pointer.
+/// </para>
 /// </remarks>
 /// <param name="Box">Where the flow has the box, on the page as it was laid out: without what it sticks by itself.</param>
 /// <param name="Room">Where it may go: the content box of the block that it is in, less its own margins.</param>
@@ -18,7 +24,7 @@ namespace Broiler.Layout.Engine;
 /// <param name="Top">The same for the top.</param>
 /// <param name="Right">The same for the right edge.</param>
 /// <param name="Bottom">The same for the bottom.</param>
-internal readonly record struct StickyRange(
+internal sealed record StickyRange(
     RectangleF Box, RectangleF Room, SizeF Shown, double? Left, double? Top, double? Right, double? Bottom)
 {
     /// <summary>How far the layout has moved the box already, for a page that is not scrolled.</summary>
