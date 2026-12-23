@@ -216,12 +216,18 @@ internal partial class CssBox
     /// </remarks>
     private void RecordGridItemExtents()
     {
-        if (_gridLayoutContext.IsInAGridItem || _gridLayoutContext.IsLaidOutAgain)
-            return;
+        if (!_gridLayoutContext.IsInAGridItem && !_gridLayoutContext.IsLaidOutAgain)
+            RecordExtents(Boxes);
+    }
 
+    /// <summary>
+    /// Records how far right and down in the document <paramref name="boxes"/> reach, with what they hold.
+    /// </summary>
+    private void RecordExtents(IReadOnlyList<CssBox> boxes)
+    {
         float right = 0, bottom = 0;
 
-        foreach (var child in Boxes)
+        foreach (var child in boxes)
             Reach(child);
 
         var environment = LayoutEnvironment;
@@ -601,19 +607,22 @@ internal partial class CssBox
     /// <summary>
     /// The width of the widest line in <paramref name="box"/> that <c>white-space: nowrap</c> keeps from
     /// wrapping, with the borders and the padding around it, or 0 where there is none. One in a box with a
-    /// <c>width</c> or a <c>max-width</c> does not make that wider.
+    /// <c>width</c> or a <c>max-width</c> does not make that wider, nor one in an item of a flex row that is held to
+    /// its <c>flex-basis</c>.
     /// </summary>
     /// <remarks>
     /// The minimum of a grid in the box has the lines of its items in it already (<see cref="MeasureItem"/>), as
     /// far as its columns go by them. In a column of 40px, a line of 152px does not make the box wider.
     /// </remarks>
+    /// <param name="countsPre">Whether to count a line that <c>white-space: pre</c> keeps from wrapping, too. The columns
+    /// of a grid go by the longest word there.</param>
     /// <param name="byContentAlone">Whether the <c>width</c> and the <c>max-width</c> of <paramref name="box"/>
     /// itself are passed over.</param>
-    private static double WidestUnwrappedLine(CssBox box, bool byContentAlone = false)
+    private static double WidestUnwrappedLine(CssBox box, bool countsPre = false, bool byContentAlone = false)
     {
         double widest = 0;
 
-        if (box.WhiteSpace == CssConstants.NoWrap && HoldsOnlyText(box))
+        if ((box.WhiteSpace == CssConstants.NoWrap || countsPre && box.WhiteSpace == CssConstants.Pre) && HoldsOnlyText(box))
         {
             if (byContentAlone)
                 box.GetContentMinMaxWidth(out _, out widest);
@@ -630,7 +639,11 @@ internal partial class CssBox
                     || CssBoxHelper.IsOutOfFlowPositioned(child))
                     continue;
 
-                double line = WidestUnwrappedLine(child);
+                double line = WidestUnwrappedLine(child, countsPre);
+
+                if (isRow && line > 0)
+                    line = box.HoldToFlexBasis(child, line, content: (line, line));
+
                 widest = isRow ? widest + line : Math.Max(widest, line);
             }
 

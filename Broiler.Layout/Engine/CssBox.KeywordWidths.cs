@@ -100,8 +100,11 @@ internal partial class CssBox
         else
             GetContentMinMaxWidth(out min, out max);
 
-        // What that finds is the longest word, even in a line that does not wrap.
-        min = Math.Max(double.IsNaN(min) ? 0 : min, WidestUnwrappedLine(this, byContentAlone: true));
+        min = double.IsNaN(min) ? 0 : min;
+
+        // What that finds is the longest word, even in a line that does not wrap. That of a grid is in its columns.
+        if (Display is not ("grid" or "inline-grid"))
+            min = Math.Max(min, WidestUnwrappedLine(this, countsPre: true, byContentAlone: true));
 
         // Nothing in a text field says how wide it is, which browsers know. Its default style has a minimum instead.
         if (CssBoxHelper.IsFormControlWithDefaultMinWidth(this) && IsGiven(FrameMinWidth))
