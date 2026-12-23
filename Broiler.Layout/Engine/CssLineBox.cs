@@ -201,7 +201,8 @@ internal sealed class CssLineBox
 
     /// <summary>
     /// How far the line's top has moved down since the flow put it at <see cref="FlowTop"/>: by as
-    /// much as content raised above the lines before it moved them (CSS2.1 §10.8.1).
+    /// much as content raised above the lines before it moved them (CSS2.1 §10.8.1). It is set before the
+    /// line is aligned, which goes by the floats beside it there.
     /// </summary>
     internal double RestackTop { get; set; }
 
