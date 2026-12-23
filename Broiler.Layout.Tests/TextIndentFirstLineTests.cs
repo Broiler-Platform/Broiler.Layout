@@ -1,0 +1,82 @@
+using Broiler.CSS;
+using Broiler.Layout.Engine;
+using Xunit;
+
+namespace Broiler.Layout.Tests;
+
+/// <summary>
+/// <c>text-indent</c> indents the first line of an element, and not the lines that a <c>&lt;br&gt;</c> or a block in the element
+/// begins (CSS Text 3 §8.1).
+/// </summary>
+/// <remarks>
+/// <para>
+/// The text before and after a <c>&lt;br&gt;</c> is in anonymous blocks, and each of them was indented: the second line of
+/// "aaa", <c>&lt;br&gt;</c>, "bbb" in a block with an indent of 20px started 20px in as well.
+/// </para>
+/// <para>
+/// The numbers are how far each word is from the left of the block's content, as measured in Chromium 159 in a font of the same
+/// metrics: a character is 8px wide.
+/// </para>
+/// </remarks>
+public sealed class TextIndentFirstLineTests
+{
+    [Theory]
+    [InlineData("aaa<br>bbb", "aaa 20, bbb 0")]
+    [InlineData("<br>bbb<br>ccc", "bbb 0, ccc 0")]
+    [InlineData("<i style='float:left;width:10px;height:10px'></i>aaa<br>bbb", "aaa 30, bbb 0")]
+    [InlineData("<i style='position:absolute'></i>aaa<br>bbb", "aaa 20, bbb 0")]
+    [InlineData("aaa<br><b style='display:inline-block;text-indent:0'>bbb</b>", "aaa 20, bbb 0")]
+    [InlineData("aaa<br><b style='display:inline-block;text-indent:0;width:100%'>bbb</b>", "aaa 20, bbb 0")]
+    [InlineData("aaa<br>bbbbbbbbbbbbbb ccccccccccccc", "aaa 20, bbbbbbbbbbbbbb 0, ccccccccccccc 0")]
+    public void A_Line_After_A_Line_Break_Is_Not_Indented(string markup, string expected) => AssertLefts(expected, markup);
+
+    /// <summary>Nor is one after a block, even an empty one. The block's own first line is.</summary>
+    [Theory]
+    [InlineData("<div>aaa</div>bbb", "aaa 20, bbb 0")]
+    [InlineData("<div></div>bbb", "bbb 0")]
+    [InlineData("aaa<div>bbb</div>ccc<div>ddd<br>eee</div>", "aaa 20, bbb 20, ccc 0, ddd 20, eee 0")]
+    public void Nor_Is_A_Line_After_A_Block(string markup, string expected) => AssertLefts(expected, markup);
+
+    /// <summary>Controls, which pass before and after: the first line, and the others of the same block.</summary>
+    [Theory]
+    [InlineData("aaa bbb", "aaa 20, bbb 52")]
+    [InlineData("aaaaaaaaaaaa bbbbbbbbbbbb", "aaaaaaaaaaaa 20, bbbbbbbbbbbb 0")]
+    [InlineData("<div style='display:none'>x</div>aaa", "aaa 20")]
+    [InlineData("<div>aaa</div><div>bbb</div>", "aaa 20, bbb 20")]
+    [InlineData("<div style='display:inline-block'>aaa<br>bbb</div>", "aaa 40, bbb 20")]
+    public void Control_The_First_Line_Is_Indented(string markup, string expected) => AssertLefts(expected, markup);
+
+    /// <summary>
+    /// Controls, which pass before and after: what is loose in a flex or grid container is an item with a first line of its own,
+    /// and generated content is a box like an element's.
+    /// </summary>
+    [Theory]
+    [InlineData("flex")]
+    [InlineData("grid")]
+    public void Control_An_Anonymous_Item_And_Generated_Content_Have_A_First_Line(string container)
+    {
+        AssertLefts("aaa 20, bbb 20, ccc 20", "aaa<div>bbb</div>ccc", $"display:{container};flex-direction:column");
+
+        var page = new LayoutTestPage("600px");
+        var block = MarkupBoxes.Add(page.Block, "<div style='text-indent:20px'><div>aaa</div></div>");
+        var after = CssBoxHelper.CreateBlock(block, new Uri("file:///text-indent.html"));
+        after.Content = "'bbb'";
+        LayoutTestPage.Words(after, "bbb");
+        page.Layout();
+
+        Assert.Equal("aaa 20, bbb 20", Lefts(block));
+    }
+
+    private static void AssertLefts(string expected, string markup, string style = "display:block")
+    {
+        var page = new LayoutTestPage("600px");
+        var block = MarkupBoxes.Add(page.Block, $"<div style='width:160px;text-indent:20px;{style}'>{markup}</div>");
+        page.Layout();
+
+        Assert.Equal(expected, Lefts(block));
+    }
+
+    private static string Lefts(CssBox block) => string.Join(", ", MarkupBoxes.WordsIn(block)
+        .Where(word => word.Text != "x" && !word.IsSpaces && !word.IsLineBreak)
+        .Select(word => $"{word.Text} {LayoutTestPage.Rounded(word.Left - block.ClientLeft)}"));
+}

@@ -343,7 +343,8 @@ internal static class CssLayoutEngine
             ? blockBox.ActualLineHeight
             : blockBox.ActualFont.Height;
 
-        double curx = BandLeftAt(blockBox, starty, firstLineHeight, startx) + blockBox.ActualTextIndent;
+        double curx = BandLeftAt(blockBox, starty, firstLineHeight, startx)
+            + (GoesOnWithItsParent(blockBox) ? 0 : blockBox.ActualTextIndent);
         double cury = starty;
 
         //Reminds the maximum bottom reached
@@ -811,6 +812,22 @@ internal static class CssLayoutEngine
         // its static line position instead of its top/left inset box.
         LayoutOutOfFlowInlineDescendants(g, blockBox);
     }
+
+    /// <summary>
+    /// Whether <paramref name="blockBox"/> is an anonymous block that goes on with the content of the block
+    /// it is in, after a <c>&lt;br&gt;</c> or a block there, and so has no first line to indent.
+    /// </summary>
+    /// <remarks>
+    /// CSS Text 3 §8.1: <c>text-indent</c> indents the first formatted line of an element, and that of an
+    /// anonymous block only where it is the first child of its parent. Each was indented: in a paragraph
+    /// with an indent of 20px, the text after a <c>&lt;br&gt;</c> started 20px in, where browsers start it
+    /// at the paragraph's edge. What is loose in a flex or grid container is an item of its own, and
+    /// generated content a box like an element's.
+    /// </remarks>
+    private static bool GoesOnWithItsParent(CssBox blockBox) =>
+        CssBoxHelper.IsAnonymousBlock(blockBox)
+        && blockBox.ParentBox is { } parent && !InlineFloats.IsFlexOrGridContainer(parent)
+        && LayoutBoxUtils.GetPreviousInFlowSibling(blockBox) != null;
 
     /// <summary>
     /// CSS Text 3 §4.1: a forced line break at the <em>end</em> of a block
