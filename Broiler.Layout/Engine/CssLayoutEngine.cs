@@ -282,13 +282,14 @@ internal static class CssLayoutEngine
         double usedWidth = imageWord.Width;
         double usedHeight = imageWord.Height;
         var box = imageWord.OwnerBox;
+        double naturalWidth = image is not { } bitmap ? usedWidth
+            : imageWord.ImageRectangle == RectangleF.Empty ? bitmap.Width : imageWord.ImageRectangle.Width / density;
+        var edgesInRatio = hasCssAspectRatio ? box.EdgesInDeclaredRatio() : default;
 
         ReplacedBoxSizing.Resolve(
             ref usedWidth, ref usedHeight,
-            widthIsAuto: !hasStatedWidth, heightIsAuto: !hasStatedHeight,
-            usedRatio, hasCssAspectRatio ? box.EdgesInDeclaredRatio() : default,
-            box.ToContentBoxBounds(box.ResolveInlineSizeBounds(),
-                box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderLeftWidth + box.ActualBorderRightWidth),
+            widthIsAuto: !hasStatedWidth, heightIsAuto: !hasStatedHeight, usedRatio, edgesInRatio,
+            box.ResolveReplacedWidthBounds(widthIsAuto: !hasStatedWidth, naturalWidth, usedRatio, edgesInRatio),
             box.ToContentBoxBounds(box.ResolveBlockSizeBounds(),
                 box.ActualPaddingTop + box.ActualPaddingBottom + box.ActualBorderTopWidth + box.ActualBorderBottomWidth));
 
@@ -2211,11 +2212,7 @@ internal static class CssLayoutEngine
         double replacedContentHeight = 0;
         double ibContentWidth;
 
-        // The content width that a `width`, `min-width` or `max-width` of the box comes to.
-        double ContentWidthOf(string size) =>
-            Math.Max(0, b.ResolveSpecifiedWidthToBorderBox(b.ParseUsedWidth(size, containerWidth))
-                - b.ActualBorderLeftWidth - b.ActualBorderRightWidth
-                - b.ActualPaddingLeft - b.ActualPaddingRight);
+        double ibEdges = b.ActualBorderLeftWidth + b.ActualBorderRightWidth + b.ActualPaddingLeft + b.ActualPaddingRight;
 
         if (isReplaced)
         {
@@ -2224,7 +2221,10 @@ internal static class CssLayoutEngine
         }
         else if (b.Width != CssConstants.Auto && !string.IsNullOrEmpty(b.Width))
         {
-            ibContentWidth = ContentWidthOf(b.Width);
+            double room = frame is null ? containerWidth : b.RoomForVerticalLines();
+            ibContentWidth = Math.Max(0, (b.TryGetWidthByContent(b.Width, room, out double byContent)
+                ? byContent
+                : b.ResolveSpecifiedWidthToBorderBox(b.ParseUsedWidth(b.Width, containerWidth))) - ibEdges);
         }
         else
         {
@@ -2238,10 +2238,8 @@ internal static class CssLayoutEngine
             // border).  Convert to content-only widths so the shrink-to-fit
             // calculation matches the content-only `available` value and the
             // padding/border added back at ibBoxWidth below.
-            double ownPaddingBorder = b.ActualBorderLeftWidth + b.ActualBorderRightWidth
-                + b.ActualPaddingLeft + b.ActualPaddingRight;
-            prefMin = Math.Max(0, prefMin - ownPaddingBorder);
-            prefMax = Math.Max(0, prefMax - ownPaddingBorder);
+            prefMin = Math.Max(0, prefMin - ibEdges);
+            prefMax = Math.Max(0, prefMax - ibEdges);
             // curx already includes this box's left margin, border and padding (leftspacing), and
             // rightspacing its right ones, so what is left of the line is a content width already.
             // Taking the border and padding off again left every inline-block that has to fit the
@@ -2250,44 +2248,19 @@ internal static class CssLayoutEngine
             // The lines of vertical text do not go along this one, but down the page.
             double available = frame is null
                 ? Math.Max(0, limitRight - line.FloatShift - curx - rightspacing)
-                : Math.Max(0, b.RoomForVerticalLines() - b.ActualMarginTop - b.ActualMarginBottom - ownPaddingBorder);
+                : Math.Max(0, b.RoomForVerticalLines() - b.ActualMarginTop - b.ActualMarginBottom - ibEdges);
             ibContentWidth = Math.Min(Math.Max(prefMin, available), prefMax);
         }
 
-        // How long the lines of vertical text are, which is the width here, is held to the limits of its height, and a
-        // percentage in those is not one of the width of this line.
-        if (b.HasTurnedLimits())
-        {
-            double edges = b.ActualBorderLeftWidth + b.ActualBorderRightWidth + b.ActualPaddingLeft + b.ActualPaddingRight;
-            ibContentWidth = b.ToContentBoxBounds(b.ResolveInlineSizeBounds(), edges).Clamp(ibContentWidth);
-        }
+        double ibBoxWidth = ibContentWidth + ibEdges;
 
-        // CSS 2.1 §10.4: max-width limits the computed width (including shrink-to-fit for auto-width
-        // inline-blocks) from above, and min-width from below, which wins where it exceeds max-width,
-        // as min-height does below. The maximum came last here, and won: an inline-block, or an item of
-        // a flex column aligned `flex-start`, was 60px wide with `min-width: 120px; max-width: 60px`,
-        // where browsers make it 120px wide.
-        else if (!isReplaced)
-        {
-            double minContentW = b.MinWidth != "0" && !string.IsNullOrEmpty(b.MinWidth)
-                ? ContentWidthOf(b.MinWidth)
-                : 0;
-            double maxContentW = b.MaxWidth != "none" && !string.IsNullOrEmpty(b.MaxWidth)
-                ? ContentWidthOf(b.MaxWidth)
-                : double.PositiveInfinity;
-
-            // Broiler.HTML's default style gives an <input>, a <select> and a <textarea> a minimum that
-            // browsers do not have, and a maximum still wins over that one. Otherwise, a text field with
-            // `max-width: 100px` would be 173px wide.
-            if (CssBoxHelper.IsFormControlWithDefaultMinWidth(b))
-                minContentW = Math.Min(minContentW, maxContentW);
-
-            ibContentWidth = new ReplacedBoxSizing.Bounds(minContentW, maxContentW).Clamp(ibContentWidth);
-        }
-
-        double ibBoxWidth = ibContentWidth
-            + b.ActualBorderLeftWidth + b.ActualBorderRightWidth
-            + b.ActualPaddingLeft + b.ActualPaddingRight;
+        // CSS 2.1 §10.4: max-width limits any of these widths from above, and min-width from below, which wins where it
+        // exceeds max-width, as min-height does below. The maximum came last here, and won: an inline-block, or an item of
+        // a flex column aligned `flex-start`, was 60px wide with `min-width: 120px; max-width: 60px`, where browsers make
+        // it 120px wide. How long the lines of vertical text are, which is the width here, is held to the limits of its
+        // height, and a percentage in those is not one of the width of this line.
+        if (!isReplaced)
+            ibBoxWidth = b.HoldToWidthLimits(ibBoxWidth, containerWidth, isOnALine: true);
 
         // --- Line wrap check ---
         // How wide vertical text is, only its layout tells: it is put on its line once it is turned, below.

@@ -422,19 +422,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             widthFromInsets = true;
         }
 
-        // CSS2.1 §10.4: Apply the max-width and min-width constraints even when
-        // Width is auto — the tentative used width must not exceed
-        // max-width. A replaced box has already had both bounds applied to both axes together
-        // above, and re-clamping here would use a different percentage basis.
+        // CSS2.1 §10.4: max-width and min-width hold the tentative width, also where Width is auto. A replaced box
+        // has already had both bounds applied to both axes together above, and re-clamping here would use a
+        // different percentage basis. A limit that goes by the content holds the box further down, once it has a
+        // width that its content can be measured in.
         bool replacedSizeSettled = TryGetNaturalReplacedSize(out _);
 
-        if (!replacedSizeSettled)
-        {
-            var (least, most) = BorderBoxWidthLimits(basisWidth);
-
-            // min-width wins over max-width.
-            width = Math.Max(Math.Min(width, most), least);
-        }
+        if (!replacedSizeSettled && !HasLimitsByContent)
+            width = HoldToWidthLimits(width, basisWidth);
 
         // CSS Sizing 4 §4: a box with a preferred aspect ratio and a definite block size takes
         // its auto inline size from the ratio instead of the containing block. The transfer
@@ -760,6 +755,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // On a vertical page this is the height, as where a vertical box is in a horizontal one.
             solvesSideMargins &= held != filled && principalLineLength is null;
         }
+        else if (!replacedSizeSettled && HasLimitsByContent)
+        {
+            // A width of its own, or the one its insets leave.
+            Size = new SizeF((float)HoldToWidthLimits(width, basisWidth), Size.Height);
+        }
 
         if (solvesSideMargins)
             SolveSideMargins(containingContentWidth, Size.Width);
@@ -776,9 +776,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// box held to them, whichever it was: under <c>border-box</c>, a float with <c>min-width: 200px</c> and
     /// 10px of padding at its sides was 220px wide, where browsers make it 200px wide.
     /// </remarks>
-    private double HoldToWidthLimits(double borderBoxWidth, double containingWidth)
+    /// <param name="isOnALine">Whether the box is on a line, where its lengths are those of <see cref="CssBoxProperties.ParseUsedWidth"/>.</param>
+    internal double HoldToWidthLimits(double borderBoxWidth, double containingWidth, bool isOnALine = false)
     {
-        var (least, most) = BorderBoxWidthLimits(containingWidth);
+        var (least, most) = BorderBoxWidthLimits(containingWidth, isOnALine);
 
         return Math.Max(Math.Max(Math.Min(borderBoxWidth, most), least),
             ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth);
@@ -791,30 +792,46 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <remarks>
     /// Those of vertical text are its <c>min-height</c> and <c>max-height</c>: its lines are laid out across, and go down
     /// the page once they are turned (<see cref="CssBoxProperties.FrameMinWidth"/>). A percentage is one of the height of
-    /// the containing block then, or of the view where that is <c>auto</c> (<see cref="TryGetWidthLimitBasis"/>), and a
-    /// keyword, as <c>max-content</c>, holds nothing, as it is no length.
+    /// the containing block then, or of the view where that is <c>auto</c> (<see cref="TryGetWidthLimitBasis"/>), and
+    /// <c>fit-content</c> has the room that there is for the lines (<see cref="RoomForVerticalLines"/>).
     /// </remarks>
-    private (double Least, double Most) BorderBoxWidthLimits(double containingWidth)
+    /// <param name="isOnALine">See <see cref="HoldToWidthLimits"/>.</param>
+    private (double Least, double Most) BorderBoxWidthLimits(double containingWidth, bool isOnALine)
     {
         string min = FrameMinWidth, max = FrameMaxWidth;
 
-        if (HasTurnedLimits())
+        if ((IsTurnedInItsContainingBlock() || IsGridItemWithVerticalText()) && !TryGetWidthLimitBasis(out containingWidth))
         {
-            bool hasBasis = !IsTurnedInItsContainingBlock() && !IsGridItemWithVerticalText()
-                || TryGetWidthLimitBasis(out containingWidth);
-            bool Holds(string limit) => !IsIntrinsicSizingHeightKeyword(limit) && (hasBasis || !limit.Contains('%'));
-
-            min = Holds(min) ? min : "0";
-            max = Holds(max) ? max : "none";
+            min = min.Contains('%') ? "0" : min;
+            max = max.Contains('%') ? "none" : max;
+            containingWidth = RoomForVerticalLines();
         }
 
-        double least = min == "0" || string.IsNullOrEmpty(min)
-            ? 0 : ResolveSpecifiedWidthToBorderBox(ResolveMinWidthLength(containingWidth));
-        double most = max == "none" || string.IsNullOrEmpty(max)
-            ? double.PositiveInfinity : ResolveSpecifiedWidthToBorderBox(ResolveMaxWidthLength(containingWidth));
+        double least = 0, most = double.PositiveInfinity;
+
+        if (min != "0" && !string.IsNullOrEmpty(min) && !TryGetWidthByContent(min, containingWidth, out least))
+        {
+            least = ResolveSpecifiedWidthToBorderBox(
+                isOnALine ? ParseUsedWidth(min, containingWidth) : ResolveMinWidthLength(containingWidth));
+        }
+
+        if (max != "none" && !string.IsNullOrEmpty(max) && !TryGetWidthByContent(max, containingWidth, out most))
+        {
+            most = ResolveSpecifiedWidthToBorderBox(
+                isOnALine ? ParseUsedWidth(max, containingWidth) : ResolveMaxWidthLength(containingWidth));
+        }
+
+        // Broiler.HTML's default style gives an <input>, a <select> and a <textarea> a minimum that browsers do not have,
+        // and on a line, a maximum still wins over that one. Otherwise, a text field with `max-width: 100px` would be 173px
+        // wide. One by the content does not: what is in a field does not say how wide that is.
+        if (isOnALine && CssBoxHelper.IsFormControlWithDefaultMinWidth(this) && !IsSizeByContent(max))
+            least = Math.Min(least, most);
 
         return (least, most);
     }
+
+    /// <summary>Whether one of those limits goes by the content, as <c>max-content</c> does.</summary>
+    private bool HasLimitsByContent => IsSizeByContent(FrameMinWidth) || IsSizeByContent(FrameMaxWidth);
 
     /// <summary>
     /// Keeps a right float's <em>right</em> edge where placement put it when laying out its
@@ -1655,7 +1672,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// How narrow floats beside it can make this box, whose width is <c>auto</c> or stretches: down to its
-    /// <c>min-width</c>, and, where it is a form control, as wide as its content, to its longest word.
+    /// <c>min-width</c>, and, where it is a form control, as wide as its content, to its min-content width.
     /// </summary>
     private double NarrowestBesideFloats(double containingWidth)
     {
@@ -1669,10 +1686,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 content = 0;
         }
 
-        // A min-width that stretches is the room there is.
+        // A min-width that stretches is the room there is, and fit-content is that, too, down to min-content.
         return StretchesMinWidth
             ? Math.Max(content, ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth)
-            : HoldToWidthLimits(content, containingWidth);
+            : HoldToWidthLimits(content, ContentSizeOf(FrameMinWidth) == ContentSize.Fit ? 0 : containingWidth);
     }
 
     /// <summary>

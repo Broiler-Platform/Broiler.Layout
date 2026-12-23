@@ -626,7 +626,7 @@ internal partial class CssBox
     /// it contributes its content size (as if <c>auto</c>) rather than the resolved
     /// percentage; a width of its own is the item's border box by its
     /// <c>box-sizing</c>, and any other uses the standard measure. All are held to
-    /// the item's limits, but for a percentage, which counts for nothing.
+    /// the item's limits (<see cref="HoldContributions"/>).
     /// </summary>
     private static void GridItemInlineContribution(CssBox item, out double min, out double max)
     {
@@ -639,11 +639,11 @@ internal partial class CssBox
         else if (item.IsSizedByItsGridArea && IsLength(w))
             min = max = item.ResolveSpecifiedWidthToBorderBox(item.ParseLengthWithLineHeight(w, 0));
         else
-            MeasureItem(item, out min, out max);
+            item.GetMinMaxWidth(out min, out max);
 
         if (item.IsLaidOutOnItsSide)
         {
-            (min, max) = (item.HoldContribution(min), item.HoldContribution(max));
+            item.HoldContributions(ref min, ref max);
             return;
         }
 
@@ -652,16 +652,11 @@ internal partial class CssBox
 
         if (w == "min-content")
             max = min;
-        else if (w == "max-content")
+
+        item.HoldContributions(ref min, ref max);
+
+        if (w == "max-content")
             min = max;
-
-        double most = IsLength(item.FrameMaxWidth)
-            ? item.ResolveSpecifiedWidthToBorderBox(item.ResolveMaxWidthLength(0)) : double.PositiveInfinity;
-        double least = IsLength(item.FrameMinWidth)
-            ? item.ResolveSpecifiedWidthToBorderBox(item.ResolveMinWidthLength(0)) : 0;
-
-        min = Math.Max(least, Math.Min(min, most));
-        max = Math.Max(least, Math.Min(max, most));
 
         static bool IsLength(string size) => IsSizeConstraintLength(size) && !IsPercentageWidth(size);
     }
@@ -691,7 +686,7 @@ internal partial class CssBox
 
         if (!item.IsSizedByItsGridArea && !item.IsCanvasItem(out _)
             || !string.IsNullOrEmpty(item.Width) && item.Width != CssConstants.Auto && !IsPercentageWidth(item.Width)
-            || IsIntrinsicSizingWidthKeyword(minWidth))
+            || IsSizeByContent(minWidth))
             return minContent;
 
         if (item.IsMinWidthOnThePageSpecified && !string.IsNullOrEmpty(minWidth) && minWidth != CssConstants.Auto)
@@ -1838,8 +1833,12 @@ internal partial class CssBox
         using var measuring = MeasureContent();
         var items = new List<AxisItem>(placements.Count);
 
-        foreach (var placement in placements)
-            items.Add(ColumnContribution(placement));
+        // Under inline-size containment, the columns are as wide as they are with nothing in them.
+        if (!AppliesInlineSizeContainment)
+        {
+            foreach (var placement in placements)
+                items.Add(ColumnContribution(placement));
+        }
 
         double[]? Sizes(bool atLeast) => ResolveTrackSizes(colSpecs, implicitCol, colCount,
             containerSize: 0, definite: false, gap, percentBasis: 0, items,
