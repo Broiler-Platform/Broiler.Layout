@@ -109,8 +109,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private bool TryApplyStackingRowTracks(double cellLeft, double cellTop, double columnWidth)
     {
-        double em = GetEmHeight();
-        List<GridTrackSpec>? rowSpecs = ParseTrackList(GridTemplateRows, em);
+        List<GridTrackSpec>? rowSpecs = ParseTrackList(GridTemplateRows);
 
         if (rowSpecs == null || rowSpecs.Count == 0 || rowSpecs.Count > MaxGridLine)
             return false;
@@ -137,10 +136,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
 
         int rowCount = Math.Max(rowSpecs.Count, rowStart + rowSpan);
-        GridTrackSpec implicitRow = ParseSingleImplicitSpec(GridAutoRows, em);
+        GridTrackSpec implicitRow = ParseSingleImplicitSpec(GridAutoRows);
         bool rowDefinite = TryGetDefiniteBlockContentHeight(out double definiteHeight);
         double rowBasis = rowDefinite ? definiteHeight : 0;
-        double rowGap = ResolveGridGap(RowGap, rowBasis, em);
+        double rowGap = ResolveGridGap(RowGap, rowBasis);
 
         var rowItems = new List<AxisItem> { new(rowStart, rowSpan, contentH, contentH, contentH, contentH) };
         double[]? rowSizes = ResolveTrackSizes(rowSpecs, implicitRow, rowCount,
@@ -237,16 +236,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // instead of hugging the content (WPT table-grid-item-dynamic-002).
                 if ((child.Display == CssConstants.Table || child.Display == CssConstants.InlineTable) && child.LayoutEnvironment != null)
                 {
-                    string savedWidth = child.SpecifiedWidth;
+                    var stated = child.StatedSizes;
                     float savedX = child.Location.X, savedY = child.Location.Y;
                     
                     // Make the filled width definite and re-run the box's own
                     // layout (not just the table algorithm) so the §10.7 min-height
                     // clamp still applies — a bare table-engine call would drop the
                     // table's min-height and collapse it to content height.
-                    child.Width = child.StatedWidth(targetWidth).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "px";
+                    child.StateWidth(child.StatedWidth(targetWidth).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "px");
                     child.PerformLayout(child.LayoutEnvironment);
-                    child.Width = savedWidth;
+                    child.StatedSizes = stated;
 
                     // PerformLayout may reposition the box; the caller offsets it
                     // into its cell next, so restore the pre-relayout origin.

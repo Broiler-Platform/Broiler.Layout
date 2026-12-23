@@ -360,10 +360,9 @@ public sealed class ColumnElementWidthTests
     }
 
     /// <summary>
-    /// Controls, which pass before and after: a box as wide as its content has room for the lengths of
-    /// this table's columns together, which are more than the 108px of its widest row, and an
-    /// absolutely positioned table does not depend on the 50px of what it is in. The lengths are not
-    /// narrowed to those.
+    /// Controls, which pass before and after: a box as wide as its content measures this table by its
+    /// widest row, 108px, less than its columns' lengths take together, and an absolutely positioned
+    /// table does not depend on the 50px of what it is in. The lengths are not narrowed to those.
     /// </summary>
     [Theory]
     [InlineData("float")]

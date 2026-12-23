@@ -341,7 +341,7 @@ public sealed class BorderBoxFloorTests
 
     /// <summary>
     /// Control, which passes before and after: laid out on a line, as an inline-block and the item of a grid
-    /// are, it has its sizes turned and not its padding. What is above and below it is no floor for its width.
+    /// are, it has the floors of its axes, too. What is above and below it is no floor for its width.
     /// </summary>
     [Theory(Timeout = 600000)]
     [InlineData("", "display:inline-block")]

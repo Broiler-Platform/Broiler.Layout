@@ -224,6 +224,24 @@ internal sealed class LayoutTestPage
         Assert.Empty(_environment.Errors);
     }
 
+    /// <summary>
+    /// Fails if a box on the page still waits for a layout at the height its flex container has settled on
+    /// (<see cref="CssBox.NeedsLayoutAtItsHeight"/>), or something in it for any at all
+    /// (<see cref="CssBox.HasWaitingContent"/>, <see cref="CssBox.HasUnfinishedContent"/>). After a layout of the page
+    /// none does.
+    /// </summary>
+    internal void AssertNothingWaits(string where = "") => AssertNothingWaits(Root, where);
+
+    private static void AssertNothingWaits(CssBox box, string where)
+    {
+        Assert.False(box.NeedsLayoutAtItsHeight, "a box waits for a layout at its height" + where);
+        Assert.False(box.HasWaitingContent, "what is in a column waits to be laid out" + where);
+        Assert.False(box.HasUnfinishedContent, "something in a box waits to be finished" + where);
+
+        foreach (var child in box.Boxes)
+            AssertNothingWaits(child, where);
+    }
+
     private sealed class TestEnvironment(bool scalesFont) : ILayoutEnvironment
     {
         private static readonly ILayoutFont TheFont = new TestFont(12);

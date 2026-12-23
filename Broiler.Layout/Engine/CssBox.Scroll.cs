@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Globalization;
 using Broiler.CSS;
 
@@ -57,6 +58,32 @@ partial class CssBox
         // of any shift an ancestor already applied to it).
         foreach (var child in box.Boxes)
             ApplyScrollSimulation(child);
+    }
+
+    /// <summary>How far to the left and up this box is by now, scrolled by the boxes that do not scroll <paramref name="other"/>.</summary>
+    private SizeF ScrolledWithout(CssBox other)
+    {
+        var by = SizeF.Empty;
+        for (var scroller = FindScroller(); scroller is not null && !scroller.Scrolls(other); scroller = scroller.FindScroller())
+        {
+            by += new SizeF(
+                (float)ParseScrollOffset(scroller.GetAttribute(ScrollLeftAttr)),
+                (float)ParseScrollOffset(scroller.GetAttribute(ScrollTopAttr)));
+        }
+
+        return by;
+    }
+
+    /// <summary>Whether <paramref name="other"/> moves when this box is scrolled, or the frame whose root this is.</summary>
+    private bool Scrolls(CssBox other)
+    {
+        for (var box = other; box.FindContainer() is { } container; box = container)
+        {
+            if (ReferenceEquals(container, this))
+                return !IsNestedViewportRoot || box.Position != CssConstants.Fixed;
+        }
+
+        return false;
     }
 
     private static double ParseScrollOffset(string? value) =>
