@@ -191,6 +191,20 @@ public sealed class FloatInTextTests
     }
 
     /// <summary>
+    /// A block that clears a float is where the margin box of that ends, however its height comes about. That was worked out again
+    /// from the <c>height</c> alone, with the padding and the border on top.
+    /// </summary>
+    [Theory]
+    [InlineData("height:50px;padding:4px;border:3px solid;box-sizing:border-box", 50)]
+    [InlineData("height:50px;padding:4px;border:3px solid", 64)]
+    [InlineData("height:50px;max-height:30px;margin-bottom:4px", 34)]
+    [InlineData("height:10px;min-height:30px", 30)]
+    public void A_Block_Clears_A_Float_Where_It_Ends(string style, int top)
+    {
+        Assert.Equal($"cc@0,{top}", Words(Lay($"<div><i style='float:left;width:20px;{style}'></i><div style='clear:both'>cc</div></div>")));
+    }
+
+    /// <summary>
     /// An inline-block is a formatting context, and as tall as the floats in it reach, also those that are not its children
     /// (§10.6.7): in the text beside a block, or in a block. It ended at its blocks. A positioned box is no float (§9.7).
     /// </summary>
