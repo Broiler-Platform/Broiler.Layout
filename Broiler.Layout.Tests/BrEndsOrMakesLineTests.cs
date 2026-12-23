@@ -96,6 +96,17 @@ public sealed class BrEndsOrMakesLineTests
         ("<b><canvas style='width:8px;height:8px'></canvas></b><br>bb", 40, "/bb"),
         ("<b>&#160;</b><br>bb", 40, "/bb"),
         ("<b>aa<br>&#160;</b><br>bb", 60, "aa//bb"),
+
+        // An empty inline element makes a line by its padding, a border or a margin at its left or right, or by those of the
+        // element around it, and the <br> ends that line. By what it has above or below, it makes none.
+        ("<a style='padding-left:6px'></a><br>bb", 40, "/bb"),
+        ("aa<br><a style='margin-right:6px'></a> <br>bb", 60, "aa//bb"),
+        ("aa<br><b style='padding-left:6px'><i></i><br>bb</b>", 60, "aa//bb"),
+        ("<a style='padding-left:6px'></a><br><i></i><br>bb", 60, "//bb"),
+        ("aa<br><a style='padding-top:6px'></a><br>bb", 60, "aa//bb"),
+
+        // Without an empty element in it, the one with the padding makes no line, and the <br> does. White space is none.
+        ("aa<br><b style='padding-left:6px'> " + Positioned + "<br>bb</b>", 60, "aa//bb"),
     ];
 
     /// <summary>
@@ -121,6 +132,10 @@ public sealed class BrEndsOrMakesLineTests
         ("\n\n<br>bb", 80, "///bb"),
         ("aa\n<br>\n", 60, "aa//"),
         ("aa<br>\n", 40, "aa/"),
+
+        // Nothing but an empty element with padding is on the line that the line feed ends, or on the one after it.
+        ("<a style='padding-left:6px'></a>\n<br>bb", 60, "//bb"),
+        ("aa\n<a style='padding-left:6px'></a><br>bb", 60, "aa//bb"),
 
         // The space is on the second line, and the <br> ends that.
         ("aa\n <br>bb", 60, "aa//bb"),

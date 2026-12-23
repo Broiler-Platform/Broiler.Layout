@@ -81,7 +81,24 @@ public sealed class TrailingForcedBreakLineTests
     [InlineData("\naa\n", 40)]
     [InlineData("aa<br>\n", 40)]
     [InlineData("<div>aa</div>\n", 40)]
+    [InlineData("<a style='padding-left:6px'></a>\n", 20)]
     public void The_Newline_Is_On_The_Line_It_Ends(string content, double height)
+    {
+        foreach (string display in new[] { "block", "inline-block" })
+            Assert.Equal(height, LayOut($"display:{display}", content).Size.Height, 1);
+    }
+
+    /// <summary>
+    /// An empty inline element after the newline makes the line below with its padding, and that line stays. Without any, there is
+    /// no line below.
+    /// </summary>
+    [Theory]
+    [InlineData("aa\n<a style='padding-left:6px'></a>", 40)]
+    [InlineData("\n<a style='padding-left:6px'></a>", 40)]
+    [InlineData("aa\n\n<a style='padding-left:6px'></a>", 60)]
+    [InlineData("aa\n<a></a>", 20)]
+    [InlineData("\n<a></a>", 20)]
+    public void An_Empty_Element_With_Padding_Keeps_The_Line_After_The_Newline(string content, double height)
     {
         foreach (string display in new[] { "block", "inline-block" })
             Assert.Equal(height, LayOut($"display:{display}", content).Size.Height, 1);
