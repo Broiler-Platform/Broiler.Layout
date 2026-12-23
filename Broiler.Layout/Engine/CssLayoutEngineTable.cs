@@ -420,14 +420,13 @@ internal sealed class CssLayoutEngineTable
         if (string.IsNullOrEmpty(width) || width == CssConstants.Auto)
             return (double.NaN, double.NaN);
 
-        double em = box.GetEmHeight();
-        double length = CssLengthParser.ParseLength(width, 1, em);
+        double length = box.ParseUsedWidth(width, 1);
         if (!(length > 0))
             return (double.NaN, double.NaN);
 
         if (width.Contains('%'))
         {
-            bool mixed = width.Contains('(') && Math.Abs(CssLengthParser.ParseLength(width, 1000, em) - 1000 * length) > 0.01;
+            bool mixed = width.Contains('(') && Math.Abs(box.ParseUsedWidth(width, 1000) - 1000 * length) > 0.01;
             return (double.NaN, mixed ? double.NaN : length);
         }
 
@@ -553,7 +552,7 @@ internal sealed class CssLayoutEngineTable
         if (string.IsNullOrEmpty(box.Width) || box.Width == CssConstants.Auto)
             return 0;
 
-        double width = CssLengthParser.ParseLength(box.Width, availCellSpace, box.GetEmHeight());
+        double width = box.ParseUsedWidth(box.Width, availCellSpace);
         return double.IsNaN(width) ? 0 : width;
     }
 
@@ -998,7 +997,7 @@ internal sealed class CssLayoutEngineTable
         bool pinWidth = string.IsNullOrEmpty(savedWidth) || savedWidth == CssConstants.Auto || caption.StretchesWidth;
 
         if (pinWidth)
-            caption.Width = contentWidth.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "px";
+            caption.Width = caption.StatedWidth(contentWidth).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "px";
 
         double targetX = x + caption.ActualMarginLeft;
         double targetY = y + caption.ActualMarginTop;
@@ -1211,6 +1210,7 @@ internal sealed class CssLayoutEngineTable
 
         string savedHeight = cell.SpecifiedHeight;
         var savedLocation = cell.Location;
+        // With the zoom in it, unlike a width (CssBox.StatedWidth): percentage heights take it as it is stated.
         cell.Height = cssHeight.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "px";
         cell.PerformLayout(g);
         // Keep the finalized cell geometry; only the children needed re-resolution.
@@ -1651,7 +1651,7 @@ internal sealed class CssLayoutEngineTable
         if (!isLength && size?.Contains('(') != true)
             return false;
 
-        width = CssLengthParser.ParseLength(size, TableParent.AvailableWidth, _tableBox.GetEmHeight());
+        width = _tableBox.ParseUsedWidth(size, TableParent.AvailableWidth);
         return isLength || width > 0;
     }
 
