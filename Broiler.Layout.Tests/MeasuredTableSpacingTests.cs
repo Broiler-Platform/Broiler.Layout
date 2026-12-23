@@ -127,9 +127,9 @@ public sealed class MeasuredTableSpacingTests
     }
 
     /// <summary>
-    /// A table can be measured before it has given its cells a row, or its content a cell. What is next to
-    /// each other in a row and in no cell shares one, and there is no spacing in it. The spacing is 10px,
-    /// and there are inline-blocks of 20px in the cells and beside them.
+    /// Cells in no row and content in no cell have the spacing around the anonymous ones they get (see
+    /// <see cref="MissingTableBoxesTests"/>), and content that shares a cell has none in it. The spacing is
+    /// 10px, and there are inline-blocks of 20px in the cells and beside them.
     /// </summary>
     [Theory]
     [InlineData("cell cell cell", 100)]
@@ -163,30 +163,6 @@ public sealed class MeasuredTableSpacingTests
         Layout(root);
 
         Assert.Equal(46, box.Size.Width, 1);
-    }
-
-    /// <summary>
-    /// The layout also gives cells to what is not displayed, and each box in no row one of its own. Browsers
-    /// do neither. The box fits the table that this makes all the same, in the first layout and after it.
-    /// </summary>
-    [Theory]
-    [InlineData("row(cell hidden cell)")]
-    [InlineData("row(cell hidden hidden hidden cell)")]
-    [InlineData("row(hidden cell cell)")]
-    [InlineData("cell hidden cell")]
-    [InlineData("group(cell hidden hidden)")]
-    [InlineData("box box box")]
-    public void The_Box_Fits_The_Table_However_That_Is_Laid_Out(string content)
-    {
-        var root = Root(out var body);
-        var box = Box(body, CssConstants.InlineBlock);
-        var table = CssTable(box, content);
-
-        for (var i = 0; i < 3; i++)
-        {
-            Layout(root);
-            Assert.Equal(table.Size.Width, box.Size.Width, 1);
-        }
     }
 
     /// <summary>A cell spanning rows leaves a box in the rows below. The next layout does not count it as a cell.</summary>
@@ -308,8 +284,8 @@ public sealed class MeasuredTableSpacingTests
 
     /// <summary>
     /// A table with a spacing of 10px and the <paramref name="content"/> as it says, in a <c>row( )</c>, in a
-    /// <c>group( )</c> or in the table itself. There is a 20px inline-block for each <c>box</c>, in each
-    /// <c>cell</c> or <c>caption</c>, and in each cell that is <c>hidden</c>.
+    /// <c>group( )</c> or in the table itself. There is a 20px inline-block for each <c>box</c>, and in each
+    /// <c>cell</c> or <c>caption</c>.
     /// </summary>
     private static CssBox CssTable(CssBox parent, string content)
     {
@@ -324,13 +300,7 @@ public sealed class MeasuredTableSpacingTests
             else if (part.EndsWith('('))
                 at = Box(table, part == "row(" ? CssConstants.TableRow : CssConstants.TableRowGroup);
             else
-                Block(part switch
-                {
-                    "box" => at,
-                    "cell" => Box(at, CssConstants.TableCell),
-                    "caption" => Box(at, CssConstants.TableCaption),
-                    _ => Box(at, CssConstants.None),
-                }, "20px", CssConstants.InlineBlock);
+                Block(part == "box" ? at : Box(at, part == "cell" ? CssConstants.TableCell : CssConstants.TableCaption), "20px", CssConstants.InlineBlock);
         }
 
         return table;
