@@ -20,6 +20,22 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return Math.Max(0, cssWidth);
     }
 
+    /// <summary>
+    /// What to state as this box's <c>width</c> for a layout that is to make it <paramref name="usedWidth"/> wide.
+    /// </summary>
+    /// <remarks>
+    /// A used width has the box's <c>zoom</c> in it, and a stated one is zoomed when it is resolved, so it is stated
+    /// without. The width of an <c>&lt;hr&gt;</c> or a replaced box is resolved without the zoom, and stated as it is.
+    /// </remarks>
+    internal double StatedWidth(double usedWidth)
+    {
+        double zoom = EffectiveZoom;
+
+        return zoom == 1.0 || this is CssBoxHr || IsImage || TryGetNaturalReplacedSize(out _)
+            ? usedWidth
+            : usedWidth / zoom;
+    }
+
     /// <summary>CSS Sizing 3: <c>true</c> for a content-based intrinsic width
     /// keyword (<c>min-content</c>, <c>max-content</c>, <c>fit-content</c> /
     /// <c>fit-content()</c>) that resolves to the box's content size rather than a
@@ -405,6 +421,47 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Whether this box has a <c>min-width</c> or a <c>max-width</c> for <see cref="HoldContribution"/> to
+    /// hold it to. Those of a table are for the table algorithm, and an inline box takes none.
+    /// </summary>
+    internal bool HasWidthLimits =>
+        (IsBlock || Display is CssConstants.ListItem or CssConstants.InlineBlock or "inline-flex" or "inline-grid")
+        && (MaxWidth is not (null or "" or "none") || MinWidth is not (null or "" or "0" or CssConstants.Auto));
+
+    /// <summary>
+    /// <paramref name="borderBoxWidth"/>, a width measured from this box's content or its <c>width</c>, held
+    /// to its <c>max-width</c> and <c>min-width</c>, as what the box adds to the width of the box around it
+    /// is (CSS Sizing 3 §5.2).
+    /// </summary>
+    /// <remarks>
+    /// A box as wide as its content took no notice of the limits of the blocks in it: a float around a
+    /// block with <c>min-width: 400px</c> was as wide as the text in the block, and one around a paragraph
+    /// with <c>max-width: 100px</c> as wide as the paragraph is without, where browsers make them 400 and
+    /// 100px wide.
+    /// <para>
+    /// A percentage refers to the width being measured: a maximum with one holds nothing, and a minimum
+    /// takes it for zero (§5.2.1). A vertical box is laid out turned, and measured by its height. The form
+    /// controls are left out for the minimums they have by default (see
+    /// <see cref="CssBoxHelper.IsFormControlWithDefaultMinWidth"/>).
+    /// </para>
+    /// </remarks>
+    internal double HoldContribution(double borderBoxWidth)
+    {
+        if (!HasWidthLimits || IsVerticalWritingMode(WritingMode))
+            return borderBoxWidth;
+
+        string max = MaxWidth, min = MinWidth;
+
+        if (IsSizeConstraintLength(max) && !max.Contains('%'))
+            borderBoxWidth = Math.Min(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(ResolveMaxWidthLength(0)));
+
+        if (min != "0" && IsSizeConstraintLength(min) && !CssBoxHelper.IsFormControlWithDefaultMinWidth(this))
+            borderBoxWidth = Math.Max(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(ResolveMinWidthLength(0)));
+
+        return borderBoxWidth;
+    }
+
     // The intrinsic-width measurements of this box's content in progress, and of any box's content
     // on this thread: see IsInsideContentMeasurement.
     private int _contentMeasurementDepth;
@@ -647,7 +704,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 childWidth = double.IsNaN(childMax) ? 0 : childMax;
             }
 
-            childWidth += child.ActualMarginLeft + child.ActualMarginRight;
+            childWidth = child.HoldContribution(childWidth) + child.ActualMarginLeft + child.ActualMarginRight;
             if (double.IsNaN(childWidth))
                 continue;
 

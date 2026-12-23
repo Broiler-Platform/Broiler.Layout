@@ -359,8 +359,7 @@ internal static class CssBoxHelper
             && box.Width != CssConstants.Auto
             && !string.IsNullOrEmpty(box.Width))
         {
-            double explicitWidth = CssLengthParser.ParseLength(
-                box.Width, box.ContainingBlock?.Size.Width ?? 0, box.GetEmHeight());
+            double explicitWidth = box.ParseUsedWidth(box.Width, box.ContainingBlock?.Size.Width ?? 0);
             double explicitEdges = box.ActualBorderLeftWidth + box.ActualBorderRightWidth
                                  + box.ActualPaddingRight + box.ActualPaddingLeft;
             maxSum += explicitWidth + explicitEdges;
@@ -381,8 +380,7 @@ internal static class CssBoxHelper
             && box.Width != CssConstants.Auto
             && !string.IsNullOrEmpty(box.Width))
         {
-            double explicitWidth = CssLengthParser.ParseLength(
-                box.Width, box.ContainingBlock?.Size.Width ?? 0, box.GetEmHeight());
+            double explicitWidth = box.ParseUsedWidth(box.Width, box.ContainingBlock?.Size.Width ?? 0);
             if (explicitWidth > 0)
             {
                 double explicitEdges = box.ActualBorderLeftWidth + box.ActualBorderRightWidth
@@ -397,18 +395,17 @@ internal static class CssBoxHelper
             }
         }
 
-        // This box's own border and padding, and a table's spacing between its cells, are on the
-        // path of everything inside it: its line and each word in it are that much wider. They come
-        // off again below, once the box is done, so its siblings do not carry them.
+        // This box's own border and padding, and the border spacing a table and its rows have, are on
+        // the path of everything inside it: its line and each word in it are that much wider. They
+        // come off again below, once the box is done, so its siblings do not carry them.
         //
         // A table in the collapsing border model and its cells take halves of the borders they
         // share, resolved when the table is laid out; one measured before that is resolved here.
         if (box.Display is CssConstants.Table or CssConstants.InlineTable)
             CssLayoutEngineTable.EnsureCollapsedBorders(box);
 
-        double edges = box.ActualBorderLeftWidth + box.ActualBorderRightWidth + box.ActualPaddingRight + box.ActualPaddingLeft;
-        if (box.Display == CssConstants.Table)
-            edges += CssLayoutEngineTable.GetTableSpacing(box);
+        double edges = box.ActualBorderLeftWidth + box.ActualBorderRightWidth + box.ActualPaddingRight + box.ActualPaddingLeft
+            + CssLayoutEngineTable.GetSpacingInside(box);
 
         maxSum += edges;
         paddingSum += edges;
@@ -555,6 +552,12 @@ internal static class CssBoxHelper
 
                 double lineBeforeChild = maxSum;
 
+                // CSS 2.1 §17.4: a caption stands outside the table's border, and is as wide as the table
+                // with it. Measured inside, one wider than its table made the box around them wider by the
+                // border, the padding and the spacing of the table.
+                double outside = childBox.Display == CssConstants.TableCaption ? edges : 0;
+                paddingSum -= outside;
+
                 if (sumsChildMinimums)
                 {
                     // The cell's minimum is measured with this row's path; what the cell adds to it
@@ -575,10 +578,24 @@ internal static class CssBoxHelper
                     min = Math.Max(min, childMin);
                     HoldToCellWidth(childBox, lineBeforeChild, Math.Max(0, childMin - paddingSum), ref maxSum);
                 }
+                else if (childBox.HasWidthLimits)
+                {
+                    // Its limits hold the child itself, so it is measured by itself, from where it starts on
+                    // a line of its own, before it counts on this one (see CssBox.HoldContribution).
+                    double lineStart = marginSum + paddingSum, pathStart = lineStart - childRowMarginBase;
+                    double childMin = 0, childSum = lineStart;
+                    GetMinMaxSumWordsOnLine(childBox, ref childMin, ref childSum, ref paddingSum, ref marginSum, ref lineHoldsContent, null, childRowMarginBase);
+
+                    double childWidth = childBox.HoldContribution(childSum - lineStart);
+                    maxSum = StartsNewMaxContentLine(childBox) ? Math.Max(maxSum, lineStart + childWidth) : maxSum + childWidth;
+                    min = Math.Max(min, pathStart + childBox.HoldContribution(childMin - pathStart));
+                }
                 else
                 {
                     GetMinMaxSumWordsOnLine(childBox, ref min, ref maxSum, ref paddingSum, ref marginSum, ref lineHoldsContent, null, childRowMarginBase);
                 }
+
+                paddingSum += outside;
 
                 if (ownLines)
                     lineHoldsContent = floatsOrCell ? contentBefore : IsAtomicInlineLevel(childBox.Display);
@@ -627,8 +644,7 @@ internal static class CssBoxHelper
             || minWidth == CssConstants.Auto || minWidth.Contains('%') || IsFormControlWithDefaultMinWidth(box))
             return 0;
 
-        double length = CssLengthParser.ParseLength(
-            minWidth, box.ContainingBlock?.Size.Width ?? 0, box.GetEmHeight());
+        double length = box.ParseUsedWidth(minWidth, box.ContainingBlock?.Size.Width ?? 0);
         if (!(length > 0))
             return 0;
 
@@ -644,7 +660,7 @@ internal static class CssBoxHelper
     /// <c>&lt;textarea&gt;</c>, the form controls that the default style gives a placeholder
     /// minimum width (see <see cref="AtomicInlineMinWidth"/>).
     /// </summary>
-    private static bool IsFormControlWithDefaultMinWidth(CssBox box)
+    internal static bool IsFormControlWithDefaultMinWidth(CssBox box)
     {
         string? name = box.HtmlTag?.Name;
         return name != null
@@ -709,7 +725,7 @@ internal static class CssBoxHelper
             return;
         }
 
-        double width = CssLengthParser.ParseLength(cell.Width, 0, cell.GetEmHeight());
+        double width = cell.ParseUsedWidth(cell.Width, 0);
         if (!(width > 0))
             return;
 

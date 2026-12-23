@@ -63,7 +63,13 @@ public sealed class ComputedStyle
     // --- Typography ---
 
     public string FontFamily { get; init; } = string.Empty;
+
+    /// <summary>
+    /// The font size: a length, or <c>medium</c> for the initial 16px. The style of a box has no other keyword, as what
+    /// those stand for depends on the font family, and layout has resolved them.
+    /// </summary>
     public string FontSize { get; init; } = "medium";
+
     public string FontStyle { get; init; } = "normal";
     public string FontVariant { get; init; } = "normal";
     public string FontWeight { get; init; } = "normal";
