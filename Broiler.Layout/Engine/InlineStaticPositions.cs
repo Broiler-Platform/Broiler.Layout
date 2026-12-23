@@ -126,12 +126,28 @@ internal static class InlineStaticPositions
                 break;
 
             double? start = box.SpaceBefore > 0 && box.X > lineRight ? box.X : null;
+            bool holdsSpace = false;
 
             for (int j = box.OpeningsBefore - 1; j >= 0; j--)
             {
                 var opening = line.Openings[j];
 
                 if (opening.ContentBefore != box.ContentBefore || opening.SpaceBefore != box.SpaceBefore)
+                    break;
+
+                // White space after other white space takes no room (CSS Text 3 §4.1.1), but keeps a positioned box
+                // right beside it on the line, and so it does the start of an inline box it is in, where the white
+                // space before that does not fit on the line.
+                if (SoftWrapOpportunities.IsCollapsedSpace(opening.Box))
+                {
+                    if (start == null && opening.Box.ParentBox == box.Box.ParentBox)
+                        break;
+
+                    holdsSpace = true;
+                    continue;
+                }
+
+                if (holdsSpace && opening.X > lineRight)
                     break;
 
                 start = opening.X;
