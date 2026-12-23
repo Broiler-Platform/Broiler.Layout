@@ -818,7 +818,7 @@ internal static class CssLayoutEngine
     /// <summary>
     /// CSS Text 3 §4.1: a forced line break at the <em>end</em> of a block
     /// generates no line box of its own. Removes the trailing line if the flow
-    /// left one holding nothing but preserved newlines.
+    /// left one holding nothing but a preserved newline.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -830,42 +830,42 @@ internal static class CssLayoutEngine
     /// the <c>white-space: pre</c> spelling of it was wrong.
     /// </para>
     /// <para>
-    /// Only the last line, only when something precedes it, and only when that
-    /// something is real content. A break is only "at the end of the block" if
-    /// the block had a line to end — a container whose entire content is one
-    /// preserved newline still occupies a line box, and that line carries its
-    /// inline's line-height (<c>quirks/line-height-preserved-segment-break</c>
-    /// makes a 100px-line-height span holding nothing but a newline fill a
-    /// 100px box). An interior empty line is content too: <c>"a\n\nb"</c> is
-    /// three lines and stays three.
+    /// The newline belongs on the line it ends. Where nothing else is on that
+    /// line, the newline goes there and holds it, with its inline's line-height
+    /// (<c>quirks/line-height-preserved-segment-break</c> makes a
+    /// 100px-line-height span holding nothing but a newline fill a 100px box).
+    /// So a block of nothing but a newline is one line tall. It kept both lines,
+    /// the empty one and the one after it.
     /// </para>
     /// </remarks>
     private static void DropTrailingForcedBreakLine(CssBox blockBox)
     {
-        if (blockBox.LineBoxes.Count < 2)
-            return;
-
-        var last = blockBox.LineBoxes[^1];
-
-        if (last.Words.Count == 0 || last.Rectangles.Count > 0)
-            return;
-
-        foreach (var word in last.Words)
+        if (blockBox.LineBoxes is not [.., var ended, var last]
+            || last.Words.Count == 0
+            || last.Rectangles.Count > 0
+            || last.Words.Exists(static word => !word.IsLineBreak))
         {
-            if (!word.IsLineBreak)
-                return;
+            return;
         }
 
-        bool precededByContent = false;
-        for (int i = 0; i < blockBox.LineBoxes.Count - 1 && !precededByContent; i++)
-            precededByContent = blockBox.LineBoxes[i].Words.Count > 0
-                || blockBox.LineBoxes[i].Rectangles.Count > 0;
+        if (!LineHoldsContent(ended))
+        {
+            foreach (var word in last.Words)
+            {
+                word.Top -= (last.FlowTop - ended.FlowTop) ?? 0;
+                ended.ReportExistanceOf(word);
+            }
+        }
 
-        if (!precededByContent)
-            return;
+        // A box out of the flow keeps its place on that line, by itself, and so does a float.
+        ended.OutOfFlowBoxes.AddRange(last.OutOfFlowBoxes);
 
-        // A box out of the flow keeps its place on that line, by itself.
-        blockBox.LineBoxes[^2].OutOfFlowBoxes.AddRange(last.OutOfFlowBoxes);
+        foreach (var floatBox in InlineFloats.Of(blockBox))
+        {
+            if (floatBox.InlineFloatPlacement is { } placement && placement.Line == last)
+                floatBox.InlineFloatPlacement = placement with { Line = ended };
+        }
+
         blockBox.LineBoxes.RemoveAt(blockBox.LineBoxes.Count - 1);
     }
 
