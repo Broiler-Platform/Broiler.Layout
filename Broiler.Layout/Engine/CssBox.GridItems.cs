@@ -82,6 +82,9 @@ internal partial class CssBox
     // The layout of the page in progress, on its root, and null between two.
     private object? _pageLayout;
 
+    // The same, from any box on the page, also one in a frame, which is laid out by itself (CssBox._layoutRoot).
+    private object? PageLayout => ParentBox is { } parent ? parent.PageLayout : _pageLayout;
+
     // Whether this box is being laid out, and will place the boxes that go by its height again once it has one.
     private bool _awaitsItsHeight;
 
@@ -185,6 +188,11 @@ internal partial class CssBox
 
         while (true)
         {
+            // What has waited in a column is laid out as in the layout of the item that it was left out of, but that
+            // has been stretched by now.
+            var waitedFor = box._hasWaitedFor;
+            box = waitedFor ?? box;
+
             bool isOutOfFlow = box.Position is CssConstants.Absolute or CssConstants.Fixed;
 
             isInAGridItem |= box._gridItemLayout is { IsInProgress: true };
@@ -194,10 +202,10 @@ internal partial class CssBox
 
             setsABaseline = !isOutOfFlow && (setsABaseline || box.IsInline || box.Display == CssConstants.TableCell);
 
-            if (box.ParentBox is not { } container)
-                return new GridLayoutContext(box._pageLayout, provisionalBox, isInAGridItem, isLaidOutAgain);
+            if (box.LaidOutIn is not { } container)
+                return new GridLayoutContext(box.PageLayout, provisionalBox, isInAGridItem, isLaidOutAgain);
 
-            isLaidOutAgain |= container.WillStretchColumnItem(box)
+            isLaidOutAgain |= waitedFor is null && container.WillStretchColumnItem(box)
                 && container.FlexWrap is not ("wrap" or "wrap-reverse")
                 && (string.Equals(container.FlexDirection?.Trim(), "column", StringComparison.OrdinalIgnoreCase)
                     || !IsGiven(box.UsedFlexBasis(isWidth: false))
