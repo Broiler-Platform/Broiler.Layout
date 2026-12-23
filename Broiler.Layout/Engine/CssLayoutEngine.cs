@@ -1300,6 +1300,14 @@ internal static class CssLayoutEngine
             if (b.IsBrElement)
                 b.ResolveBrLineHeight();
 
+            // Text and a <br> have no place of their own: their words and lines say where they are. But they are moved
+            // with what is around them, and kept what all the layouts before had moved them by. Whoever looks for the
+            // end of some content by the boxes in it found it there: a table cell with a <br> got taller with each
+            // layout and its text went up, a clamped block showed the lines after its last one, and columns got longer.
+            // So they are put where the content of the block starts, which is below none of its lines.
+            if (b.IsBrElement || b.Words.Count > 0 && b.IsInlineNonReplaced)
+                b.Location = new PointF((float)blockbox.ClientLeft, (float)blockbox.ClientTop);
+
             double childSaveCurx = curx;
             double childSaveCury = cury;
             double childSaveMaxRight = maxRight;
