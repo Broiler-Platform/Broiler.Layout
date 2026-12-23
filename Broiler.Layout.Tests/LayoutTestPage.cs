@@ -162,15 +162,6 @@ internal sealed class LayoutTestPage
         return box;
     }
 
-    /// <summary>An image with a bitmap of the given size in <paramref name="parent"/>, after what it holds.</summary>
-    internal static CssBox Image(CssBox parent, int width, int height, string style)
-    {
-        var tag = new HtmlTag("img", true, new Dictionary<string, string> { ["src"] = $"{width}x{height}" });
-        var box = new CssBoxImage(parent, tag, BaseUrl) { Display = CssConstants.Inline };
-        Style(box, style);
-        return box;
-    }
-
     /// <summary>
     /// Where <paramref name="boxes"/> are, each as <c>left,top,width,height</c> of its border box from the top
     /// left of the page, to a tenth of a pixel.

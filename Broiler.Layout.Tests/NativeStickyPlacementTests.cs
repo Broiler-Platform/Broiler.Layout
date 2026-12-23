@@ -12,7 +12,7 @@ namespace Broiler.Layout.Tests;
 /// block. The pass reads the box's post-scroll <see cref="CssBox.Bounds"/> (the scroll
 /// post-pass has already shifted the container content by then), so these synthetic trees
 /// place the sticky box at its post-scroll position directly and assert the resulting offset —
-/// exactly the geometry <c>ComputeStickyShift</c> sees at runtime.
+/// exactly the geometry <see cref="IR.StickyPosition"/> is made of at runtime.
 /// </summary>
 public sealed class NativeStickyPlacementTests
 {
@@ -20,7 +20,7 @@ public sealed class NativeStickyPlacementTests
 
     private static CssBox Box(CssBox? parent, PointF location, SizeF size, string display = "block")
     {
-        var b = new CssBox(parent!, null, BaseUrl) { Location = location, Size = size, Display = display };
+        var b = new CssBox(parent!, new HtmlTag("div", false), BaseUrl) { Location = location, Size = size, Display = display };
         if (parent == null)
             b.LayoutEnvironment = new FakeLayoutEnvironment();
         return b;
@@ -184,17 +184,6 @@ public sealed class NativeStickyPlacementTests
         Run(root);
 
         Assert.Equal(-50, sticky.Location.Y, 3);
-    }
-
-    [Theory]
-    [InlineData("10px", 100.0, 10.0)]
-    [InlineData("25%", 200.0, 50.0)]
-    [InlineData("auto", 100.0, 0.0)]
-    [InlineData("", 100.0, 0.0)]
-    [InlineData("1em", 100.0, 0.0)] // non-px/percent → 0 (first-increment px/percent scope)
-    public void ParseStickyInset_PxOrPercentAgainstScrollport(string value, double basis, double expected)
-    {
-        Assert.Equal(expected, CssBox.ParseStickyInset(value, basis), 3);
     }
 
     // Minimal layout environment for the synthetic box trees (resolves a fixed-size font so

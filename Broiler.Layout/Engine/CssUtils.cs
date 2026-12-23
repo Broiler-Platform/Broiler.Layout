@@ -105,6 +105,7 @@ internal static partial class CssUtils
             "position-area" => cssBox.PositionArea,
             "position-try" => cssBox.PositionTry,
             "position-try-fallbacks" => cssBox.PositionTryFallbacks,
+            "position-try-order" => cssBox.PositionTryOrder,
             "position-visibility" => cssBox.PositionVisibility,
             "line-height" => cssBox.LineHeight,
             "vertical-align" => cssBox.VerticalAlign,
@@ -130,6 +131,7 @@ internal static partial class CssUtils
             "overflow-wrap" or "word-wrap" => cssBox.OverflowWrap,
             "line-break" => cssBox.LineBreak,
             "visibility" => cssBox.Visibility,
+            "pointer-events" => cssBox.PointerEvents,
             "image-animation" => cssBox.ImageAnimation,
             "word-spacing" => cssBox.WordSpacing,
             "font-family" => cssBox.FontFamily,
@@ -830,6 +832,9 @@ internal static partial class CssUtils
             case "position-try-fallbacks":
                 cssBox.PositionTryFallbacks = value;
                 break;
+            case "position-try-order":
+                cssBox.PositionTryOrder = value;
+                break;
             case "position-visibility":
                 cssBox.PositionVisibility = value;
                 break;
@@ -909,6 +914,9 @@ internal static partial class CssUtils
                 break;
             case "visibility":
                 cssBox.Visibility = value;
+                break;
+            case "pointer-events":
+                cssBox.PointerEvents = value;
                 break;
             case "image-animation":
                 cssBox.ImageAnimation = value;
@@ -1533,7 +1541,7 @@ internal static partial class CssUtils
     /// whitespace, keeping a functional component such as <c>url(a b.png)</c>, <c>image-set(...)</c>
     /// or <c>rgb(255, 0, 0)</c> in one piece.
     /// </summary>
-    private static List<string> SplitShorthandComponents(string value)
+    internal static List<string> SplitShorthandComponents(string value)
     {
         var components = new List<string>(3);
         int depth = 0, start = -1;

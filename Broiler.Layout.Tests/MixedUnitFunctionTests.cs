@@ -19,7 +19,7 @@ namespace Broiler.Layout.Tests;
 /// <para>
 /// The lengths are Chromium's, in a viewport of 800×600px. <see cref="RootFontSizeTests"/> has the same properties
 /// with more functions and font sizes of the root, all in <c>rem</c>, and <see cref="ReplacedImageSizingTests"/> and
-/// <see cref="ImageThatGivesWayTests"/> have images.
+/// <see cref="CompressibleImageTests"/> have images.
 /// </para>
 /// </remarks>
 public sealed class MixedUnitFunctionTests

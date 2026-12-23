@@ -133,8 +133,7 @@ partial class CssBox
         {
             if (b.ParentBox == null)
                 return b;
-            bool positioned = b.Position is CssConstants.Relative or CssConstants.Absolute or CssConstants.Fixed;
-            if (positioned && !b.IsAnchorInducedCb())
+            if (b.IsPositioned && !b.IsAnchorInducedCb())
                 return b;
         }
         return ContainingBlock;

@@ -117,10 +117,33 @@ internal static class CssLayoutEngine
         return false;
     }
 
+    /// <summary>
+    /// Measures an image as it is laid out. A percentage of its width refers to its containing block's, also where that
+    /// is 0.
+    /// </summary>
     public static void MeasureImageSize(ILayoutEnvironment g, CssRectImage imageWord)
     {
         ArgumentNullException.ThrowIfNull(imageWord);
         ArgumentNullException.ThrowIfNull(imageWord.OwnerBox);
+
+        var box = imageWord.OwnerBox;
+        var (width, height) = ImageContentSize(g, imageWord, box.WidthBasis(), box.LimitBasisWidth());
+
+        imageWord.Width = width;
+        imageWord.Height = height + box.ActualBorderBottomWidth + box.ActualBorderTopWidth + box.ActualPaddingTop + box.ActualPaddingBottom;
+    }
+
+    /// <summary>The size of the content box of an image (CSS 2.1 §10.3.2, §10.4, §10.6.2).</summary>
+    /// <param name="widthBasis">What a percentage in its <c>width</c> refers to, or <see cref="double.NaN"/> while that is
+    /// measured by its content: then the width is <c>auto</c> (CSS Sizing 3 §5.2.1).</param>
+    /// <param name="limitBasis">What one in its <c>min-width</c> or <c>max-width</c> refers to, or
+    /// <see cref="double.NaN"/>, and then they are not there. Null is for <see cref="CssBox.ResolveInlineSizeBounds"/> to
+    /// find out.</param>
+    internal static (double Width, double Height) ImageContentSize(
+        ILayoutEnvironment g, CssRectImage imageWord, double widthBasis, double? limitBasis)
+    {
+        var box = imageWord.OwnerBox;
+        double width, height;
 
         // Phase 2b: replaced-element intrinsics come from the layout environment
         // rather than reading RImage members directly (see roadmap §4).
@@ -134,7 +157,7 @@ internal static class CssLayoutEngine
         // selected against a zero-width slot) gives the zero-sized image the spec asks for.
         //
         // The zoom counts against the density: browsers zoom a natural size as they do a length.
-        double zoom = imageWord.OwnerBox.EffectiveZoom;
+        double zoom = box.EffectiveZoom;
         double density = imageWord.PixelDensity / zoom;
         image = ApplyPixelDensity(image, density);
 
@@ -144,7 +167,7 @@ internal static class CssLayoutEngine
         // has nothing left to derive one axis from the other with. An author's own `width`,
         // `height` or `aspect-ratio` still applies — containment hides the contents, not the box's
         // own declarations.
-        bool sizeContained = imageWord.OwnerBox.AppliesSizeContainment;
+        bool sizeContained = box.AppliesSizeContainment;
 
         if (sizeContained)
             image = null;
@@ -155,15 +178,15 @@ internal static class CssLayoutEngine
         // image's width/height (including the logical block-size/inline-size, e.g.
         // `block-size: 55vw`) size the image instead of silently falling through to
         // its intrinsic size. (WPT css-grid/nested-grid-item-block-size-001.)
-        bool hasImageTagWidth = TryResolveDefiniteImageLength(imageWord.OwnerBox, imageWord.OwnerBox.Width, out double tagWidthPx);
-        bool hasImageTagHeight = TryResolveDefiniteImageLength(imageWord.OwnerBox, imageWord.OwnerBox.Height, out double tagHeightPx);
+        bool hasImageTagWidth = TryResolveDefiniteImageLength(box, box.Width, out double tagWidthPx);
+        bool hasImageTagHeight = TryResolveDefiniteImageLength(box, box.Height, out double tagHeightPx);
 
         // The size measured here is the content box's, and a length is the border box's under
         // `box-sizing: border-box`, as a percentage is (see TryResolveSpecifiedReplacedContentWidth). It was
         // taken for the content box's: with `width: 100px; height: 50px; padding: 10px`, an image was 120px by
         // 70px, where browsers make it 100px by 50px.
-        tagWidthPx = imageWord.OwnerBox.ResolveSpecifiedWidthToContentBox(tagWidthPx);
-        tagHeightPx = imageWord.OwnerBox.ResolveSpecifiedHeightToContentBox(tagHeightPx);
+        tagWidthPx = box.ResolveSpecifiedWidthToContentBox(tagWidthPx);
+        tagHeightPx = box.ResolveSpecifiedHeightToContentBox(tagHeightPx);
 
         // A percentage width is a stated width too — resolved against the containing block rather
         // than read off the declaration, which is the only reason it is not a "tag" width here.
@@ -173,17 +196,16 @@ internal static class CssLayoutEngine
 
         if (hasImageTagWidth)
         {
-            imageWord.Width = tagWidthPx;
+            width = tagWidthPx;
         }
         else
         {
             // A percentage, a function of one, as `calc(100% - 20px)`, or a `stretch` width, which
             // the definite-length resolver above deliberately rejects.
-            if (CssBox.IsPercentageWidth(imageWord.OwnerBox.Width)
-                && imageWord.OwnerBox.TryResolveSpecifiedReplacedContentWidth(
-                    imageWord.OwnerBox.PercentageSizeBasisWidth(), out double percentageWidthPx))
+            if (CssBox.IsPercentageWidth(box.Width)
+                && box.TryResolveSpecifiedReplacedContentWidth(widthBasis, out double percentageWidthPx))
             {
-                imageWord.Width = percentageWidthPx;
+                width = percentageWidthPx;
 
                 // CSS 2.1 §10.4 uses the intrinsic ratio to fill in a dimension that is `auto`, not
                 // to overrule one the author stated — and a percentage width is no different from a
@@ -195,7 +217,7 @@ internal static class CssLayoutEngine
             }
             else if (image != null)
             {
-                imageWord.Width = imageWord.ImageRectangle == RectangleF.Empty
+                width = imageWord.ImageRectangle == RectangleF.Empty
                     ? image.Value.Width
                     : imageWord.ImageRectangle.Width / density;
 
@@ -206,11 +228,11 @@ internal static class CssLayoutEngine
             }
             else if (sizeContained)
             {
-                imageWord.Width = imageWord.OwnerBox.ContainedIntrinsicContentWidth;
+                width = box.ContainedIntrinsicContentWidth;
             }
             else
             {
-                imageWord.Width = hasImageTagHeight ? tagHeightPx / 1.14f : 20 * zoom;
+                width = hasImageTagHeight ? tagHeightPx / 1.14f : 20 * zoom;
             }
         }
 
@@ -225,34 +247,34 @@ internal static class CssLayoutEngine
         double percentHeightPx = 0;
         bool hasPercentageHeight =
             !hasImageTagHeight
-            && imageWord.OwnerBox.Height is { Length: > 0 } blockSize
+            && box.Height is { Length: > 0 } blockSize
             && blockSize.Contains('%')
-            && !PercentageBlockBasisCrossesAGridArea(imageWord.OwnerBox)
-            && imageWord.OwnerBox.TryResolveSpecifiedReplacedContentHeight(out percentHeightPx);
+            && !PercentageBlockBasisCrossesAGridArea(box)
+            && box.TryResolveSpecifiedReplacedContentHeight(out percentHeightPx);
 
         bool hasStatedHeight = hasImageTagHeight || hasPercentageHeight;
 
         if (hasImageTagHeight)
         {
-            imageWord.Height = tagHeightPx;
+            height = tagHeightPx;
         }
         else if (hasPercentageHeight)
         {
-            imageWord.Height = percentHeightPx;
+            height = percentHeightPx;
         }
         else if (image != null)
         {
-            imageWord.Height = imageWord.ImageRectangle == RectangleF.Empty
+            height = imageWord.ImageRectangle == RectangleF.Empty
                 ? image.Value.Height
                 : imageWord.ImageRectangle.Height / density;
         }
         else if (sizeContained)
         {
-            imageWord.Height = imageWord.OwnerBox.ContainedIntrinsicContentHeight;
+            height = box.ContainedIntrinsicContentHeight;
         }
         else
         {
-            imageWord.Height = imageWord.Width > 0 ? imageWord.Width * 1.14f : 22.8f * zoom;
+            height = width > 0 ? width * 1.14f : 22.8f * zoom;
         }
 
         // CSS Sizing 4 §4: an explicit `aspect-ratio` on a replaced element with a
@@ -262,7 +284,7 @@ internal static class CssLayoutEngine
         // ratio when no `aspect-ratio` is declared. (WPT css-grid/
         // nested-grid-item-block-size-001: `aspect-ratio: 2/1` + `block-size: 55vw`.)
         bool hasCssAspectRatio =
-            CssBox.TryParseAspectRatio(imageWord.OwnerBox.AspectRatio, out double cssAspectRatio)
+            CssBox.TryParseAspectRatio(box.AspectRatio, out double cssAspectRatio)
             && cssAspectRatio > 0;
 
         // The ratio the box is sized by: the author's preferred one when declared, otherwise the
@@ -274,7 +296,7 @@ internal static class CssLayoutEngine
         double usedRatio = hasCssAspectRatio
             ? cssAspectRatio
             : image is { HasIntrinsicRatio: true, Height: > 0 } natural ? natural.Width / natural.Height
-            : sizeContained && imageWord.OwnerBox.TryGetContainedPresentationalRatio(out double attributeRatio)
+            : sizeContained && box.TryGetContainedPresentationalRatio(out double attributeRatio)
                 ? attributeRatio
                 : 0;
 
@@ -283,40 +305,18 @@ internal static class CssLayoutEngine
         // The two axes are coupled through the ratio, so this cannot be four independent clamps —
         // see ReplacedBoxSizing for the table §10.4 resolves a double violation with.
         // They are the border box's under `box-sizing: border-box`, and the size is the content box's.
-        double usedWidth = imageWord.Width;
-        double usedHeight = imageWord.Height;
-        var box = imageWord.OwnerBox;
-        double naturalWidth = image is not { } bitmap ? usedWidth
+        double naturalWidth = image is not { } bitmap ? width
             : imageWord.ImageRectangle == RectangleF.Empty ? bitmap.Width : imageWord.ImageRectangle.Width / density;
         var edgesInRatio = hasCssAspectRatio ? box.EdgesInDeclaredRatio() : default;
 
         ReplacedBoxSizing.Resolve(
-            ref usedWidth, ref usedHeight,
+            ref width, ref height,
             widthIsAuto: !hasStatedWidth, heightIsAuto: !hasStatedHeight, usedRatio, edgesInRatio,
-            box.ResolveReplacedWidthBounds(widthIsAuto: !hasStatedWidth, naturalWidth, usedRatio, edgesInRatio),
+            box.ResolveReplacedWidthBounds(widthIsAuto: !hasStatedWidth, naturalWidth, usedRatio, edgesInRatio, limitBasis),
             box.ToContentBoxBounds(box.ResolveBlockSizeBounds(),
                 box.ActualPaddingTop + box.ActualPaddingBottom + box.ActualBorderTopWidth + box.ActualBorderBottomWidth));
 
-        imageWord.Width = usedWidth;
-        imageWord.Height = usedHeight;
-
-        imageWord.Height += imageWord.OwnerBox.ActualBorderBottomWidth + imageWord.OwnerBox.ActualBorderTopWidth + imageWord.OwnerBox.ActualPaddingTop + imageWord.OwnerBox.ActualPaddingBottom;
-    }
-
-    /// <summary>
-    /// The width that <see cref="MeasureImageSize"/> would give <paramref name="imageWord"/> now. The word keeps its own.
-    /// </summary>
-    internal static double MeasureImageWidth(CssRectImage imageWord)
-    {
-        var copy = new CssRectImage(imageWord.OwnerBox)
-        {
-            Image = imageWord.Image,
-            ImageRectangle = imageWord.ImageRectangle,
-            PixelDensity = imageWord.PixelDensity,
-        };
-
-        MeasureImageSize(imageWord.OwnerBox.LayoutEnvironment, copy);
-        return copy.Width;
+        return (width, height);
     }
 
     /// <summary>
@@ -966,7 +966,7 @@ internal static class CssLayoutEngine
         // in them (CSS2.1 §10.1), and has its place only now that its line is aligned. An icon at the
         // top of a link, in a block in an inline-block there, went down to the line's baseline with
         // the inline-block.
-        if (box.Position == CssConstants.Relative)
+        if (box.IsPositioned)
             inPositionedInline = box.Display == CssConstants.Inline;
 
         if (!inPositionedInline && (box.Float != CssConstants.None || box.IsBlock))
@@ -2237,7 +2237,7 @@ internal static class CssLayoutEngine
         if (isReplaced)
         {
             b.ResolveReplacedContentSize(b.ZoomNaturalSize(intrinsic!.Value.Width, intrinsic.Value.Height),
-                containerWidth, out ibContentWidth, out replacedContentHeight);
+                b.WidthBasis(), out ibContentWidth, out replacedContentHeight, limitBasis: b.LimitBasisWidth());
         }
         else if (b.Width != CssConstants.Auto && !string.IsNullOrEmpty(b.Width))
         {
@@ -2245,6 +2245,10 @@ internal static class CssLayoutEngine
             ibContentWidth = Math.Max(0, (b.TryGetWidthByContent(b.Width, room, out double byContent)
                 ? byContent
                 : b.ResolveSpecifiedWidthToBorderBox(b.ParseUsedWidth(b.Width, containerWidth))) - ibEdges);
+        }
+        else if (b.ParentBox.IsColumnFlexContainer() && WrappedImageOf(b) is { FillsItsBlock: false } image)
+        {
+            ibContentWidth = image.MeasureAsItem(g, Math.Max(0, limitRight - curx - rightspacing));
         }
         else
         {
@@ -2260,19 +2264,13 @@ internal static class CssLayoutEngine
             // padding/border added back at ibBoxWidth below.
             prefMin = Math.Max(0, prefMin - ibEdges);
             prefMax = Math.Max(0, prefMax - ibEdges);
-            // curx already includes this box's left margin, border and padding (leftspacing), and
-            // rightspacing its right ones, so what is left of the line is a content width already.
-            // Taking the border and padding off again left every inline-block that has to fit the
-            // space it is given — a flex column's item, which that column sizes to the item — that
-            // much narrower than its content, and its text wrapped.
-            //
-            // Browsers give the box the width of the whole block, and put it on the next line where it
-            // does not fit on this one. An image that gives way needs that: in what another inline-block
-            // left of the line, it was narrower than it is by itself, or 0px wide.
+            // Its room is the whole width of the block, less its own margins, borders and padding, wherever on the line it
+            // comes. It goes to the next line if it does not fit then (FindLineWithRoom). It had what was left of the line,
+            // and its text wrapped in that, or an image that can be narrower was squeezed into it.
             //
             // The lines of vertical text do not go along this one, but down the page.
             double available = frame is null
-                ? Math.Max(0, limitRight - (b.HasImageThatGivesWay ? startx + leftspacing : line.FloatShift + curx) - rightspacing)
+                ? Math.Max(0, limitRight - startx - leftspacing - rightspacing)
                 : Math.Max(0, b.RoomForVerticalLines() - b.ActualMarginTop - b.ActualMarginBottom - ibEdges);
             ibContentWidth = Math.Min(Math.Max(prefMin, available), prefMax);
         }
@@ -2454,6 +2452,10 @@ internal static class CssLayoutEngine
                 childMaxBottom = Math.Max(childMaxBottom, CssBox.LastInFlowChildEdge(lastInFlowChild, collapsesThrough: false));
 
             b.ActualBottom = childMaxBottom + b.ActualPaddingBottom + b.ActualBorderBottomWidth;
+
+            // Nor do those of a float further in, as an image with `float: left; display: block` is, in the anonymous
+            // block the host wraps it in: an inline-block around one had no height.
+            b.ContainDescendantFloats();
         }
 
         // --- Compute height ---
@@ -2787,6 +2789,31 @@ internal static class CssLayoutEngine
         box.Display == CssConstants.InlineBlock
         || box.Display is "inline-flex" or "inline-grid" or CssConstants.InlineTable
         || parent.Display is "flex" or "inline-flex" or "grid" or "inline-grid";
+
+    /// <summary>
+    /// Whether <paramref name="box"/> is a block that <see cref="FlowBox"/> goes through, as it is in an inline box or in another
+    /// such block. What is in it is on the lines of the block around then, and it has no width of its own.
+    /// </summary>
+    internal static bool LinesGoThrough(CssBox box)
+    {
+        if (box.ParentBox is not { } parent || box.Float != CssConstants.None || FlowsAsInlineBlock(box, parent))
+            return false;
+
+        if (!CssBoxHelper.IsOutOfFlowPositioned(box))
+        {
+            if (box.Display == CssConstants.Inline)
+                return false;
+
+            if (parent.Display == CssConstants.Inline)
+                return true;
+        }
+
+        // What is positioned in inline boxes alone is laid out by itself after the lines (LaysOutOutOfFlowBoxAfterLines).
+        while (parent is { Display: CssConstants.Inline, ParentBox: not null } && !CssBoxHelper.IsOutOfFlowPositioned(parent))
+            parent = parent.ParentBox;
+
+        return parent.AvailableWidth <= 0 && LinesGoThrough(parent);
+    }
 
     /// <summary>
     /// Moves each box <see cref="FlowInlineBlock"/> placed on <paramref name="line"/> by its
