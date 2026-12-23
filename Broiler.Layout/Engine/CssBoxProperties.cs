@@ -1289,7 +1289,7 @@ internal abstract partial class CssBoxProperties
             // To a tenth of a point, which makes the .83em that Broiler.HTML gives <small> the 13.3px of `smaller`.
             _ when fontSize.EndsWith("em", StringComparison.Ordinal) && new CssLength(fontSize) is { Unit: CssUnit.Em } ems =>
                 ems.ConvertEmToPoints(parentSize).Number,
-            _ => ResolveFontSizeLengthToPoints(fontSize, parentSize, root?.GetRootEmHeight()),
+            _ => ResolveFontSizeLengthToPoints(fontSize, parentSize, root?.GetEmHeightAsRoot()),
         };
     }
 
@@ -3300,17 +3300,20 @@ internal abstract partial class CssBoxProperties
     /// The font size of the root element in CSS pixels, which <c>rem</c> goes by (CSS Values 4 §6.1.1), without
     /// the <c>zoom</c> of the root: a length in <c>rem</c> gets that of the box it is for, like one in pixels.
     /// </summary>
-    internal double GetRootEmHeight()
-    {
-        var viewport = GetViewportBox();
-        var root = GetRootBox(viewport);
+    internal double GetRootEmHeight() => GetEffectiveRootBoxProperties().GetEmHeightAsRoot();
 
+    /// <summary><see cref="GetRootEmHeight"/> for the boxes in this one, which is the root element of their document.</summary>
+    private double GetEmHeightAsRoot()
+    {
         // The boxes of a document in a frame inherit the font size of the frame. The document itself does not,
-        // and its root has the initial size if it declares none.
-        if (viewport is CssBox { IsNestedBrowsingContextRoot: true } && !root.FontSizeSpecified)
+        // and its root has the initial size if it declares none. Without a root element, the box of the frame is it.
+        bool isInFrame = this is CssBox { IsNestedBrowsingContextRoot: true }
+            || GetViewportBox() is CssBox { IsNestedBrowsingContextRoot: true };
+
+        if (isInFrame && !FontSizeSpecified)
             return CssMetrics.DefaultFontSizePx;
 
-        return root.ComputedFontSizePoints * CssMetrics.PtToPx;
+        return ComputedFontSizePoints * CssMetrics.PtToPx;
     }
 
     /// <summary>

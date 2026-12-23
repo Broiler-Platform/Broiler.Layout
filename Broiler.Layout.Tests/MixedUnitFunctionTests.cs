@@ -377,6 +377,22 @@ public sealed class MixedUnitFunctionTests
     }
 
     /// <summary>
+    /// The root element can be such an inline box itself. What was in it goes by the size of that box, although the page
+    /// has other boxes at its top by then.
+    /// </summary>
+    [Fact]
+    public void A_Block_Is_Moved_Out_Of_The_Root()
+    {
+        var html = Html("calc(8px + 0.25vw)");
+        var body = Child(html, "2rem");
+
+        body.ParentBox = html.ParentBox;
+        Child(html.ParentBox!);
+
+        AssertFontSize(20, body);
+    }
+
+    /// <summary>
     /// A host sets the styles before it knows the size of the viewport, or while that of another page is set. Sizes
     /// that go by one in a function are worked out with the right one all the same, and no box keeps a font of
     /// before. An <c>h1</c> of 2em alone made all the text of such a page 8px, that of the root without its 0.25vw.
