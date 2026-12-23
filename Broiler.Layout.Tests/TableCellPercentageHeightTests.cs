@@ -99,6 +99,16 @@ public sealed class TableCellPercentageHeightTests
                 Table("height:1px", Cell("", Item("height:100%;overflow:auto", Content))), Item("width:10px;height:10px")));
 
     /// <summary>
+    /// Control, which passes before and after: a pane that scrolls keeps the height of its content in a table whose height is
+    /// a percentage of its area in a grid. The grid lays the table out before that has a height, and not again.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void Control_A_Pane_In_The_Area_Of_A_Grid_Has_A_Height() =>
+        AssertPlaces("0,0 800x40(0,0 100x40(0,0 100x40(0,0 100x40(0,0 30x40))))",
+            Item("display:grid;grid-template-columns:100px;grid-template-rows:40px",
+                Table("height:100%;width:100px", Cell("", Item("height:100%;overflow:auto", Content)))));
+
+    /// <summary>
     /// In a table that is in the cell of another, percentages are of the height of its own cells, whether the outer cell is
     /// laid out again for what is in it or, as without a <c>height</c>, is not.
     /// </summary>

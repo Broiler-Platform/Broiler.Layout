@@ -471,9 +471,25 @@ internal static class CssBoxHelper
             bool sumsChildMinimums = box.Display == CssConstants.TableRow;
             double rowMin = path;
 
+            // CSS 2.1 §17.5.2: a table is as wide as its columns together. Each is as wide as the widest cell in it,
+            // whichever row that is in, so a table can be wider than any of its rows. It was measured as wide as the
+            // widest of them: a float around rows of 30px and 10px, and of 10px and 30px, was 40px wide, and the
+            // table ran out of it.
+            if (box.IsTable)
+            {
+                var (columnsMin, columnsMax) = CssLayoutEngineTable.GetContentWidthOfColumns(box);
+                double start = lines.StartBlock(0);
+                lines.AddBox(columnsMax);
+                lines.EndBlock(start);
+                min = Math.Max(min, path + columnsMin);
+            }
+
             // recursively on all the child boxes
             foreach (CssBox childBox in box.Boxes)
             {
+                if (box.IsTable && childBox.Display != CssConstants.TableCaption)
+                    continue;
+
                 // CSS Sizing 3 §5: a box's intrinsic sizes come from its in-flow content, and an
                 // absolutely or fixed positioned child is out of flow: it takes no room on any line
                 // or in any word's path. This walk measured it like any other child, so a dropdown
@@ -778,23 +794,9 @@ internal static class CssBoxHelper
             if (!matchesDirection)
                 return;
 
-            // Compute the float's margin-box bottom ("bottom outer edge"
-            // per CSS2.1 §9.5.2) so that clearance positions the cleared
-            // element below the float's full margin box.
-            // CSS2.1 §10.5: Percentage heights resolve to auto when the
-            // containing block's height is not explicitly specified —
-            // use ActualBottom (layout-computed) in that case.
-            double bottom;
-            bool hasExplicitHeight = box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height);
-
-            if (hasExplicitHeight && !box.HeightPercentageResolvesToAuto())
-                bottom = box.Location.Y + box.ActualHeight
-                    + box.ActualPaddingTop + box.ActualPaddingBottom
-                    + box.ActualBorderTopWidth + box.ActualBorderBottomWidth
-                    + box.ActualMarginBottom;
-            else
-                bottom = box.ActualBottom
-                    + box.ActualMarginBottom;
+            // The float's margin-box bottom ("bottom outer edge" per CSS2.1 §9.5.2), where its layout put it, so that
+            // clearance positions the cleared element below all of the float.
+            double bottom = box.ActualBottom + box.ActualMarginBottom;
 
             // One without a place is not there to clear, though the page's origin, where it stands,
             // is below a box above the page's top.

@@ -78,6 +78,8 @@ public sealed class TableLeastSizeTests
     [Theory(Timeout = 600000)]
     [InlineData("", "", "", false)]
     [InlineData("", "float:left", "float:left", true)]
+    [InlineData("", "float:left", "clear:both", false)]
+    [InlineData("", "float:left", "float:left;clear:left", false)]
     [InlineData("", "display:inline-table;vertical-align:top", "display:inline-block;vertical-align:top", true)]
     [InlineData("display:flex", "", "", true)]
     [InlineData("display:flex;width:20px", "", "", true)]
@@ -161,18 +163,47 @@ public sealed class TableLeastSizeTests
 
     /// <summary>
     /// Each column is as wide as its widest cell. So a table with a 30px cell in each of two columns, in one row and in
-    /// the other, is 60px wide, where neither row is wider than 40px.
+    /// the other, is 60px wide, where neither row is wider than 40px, and so is the box around it. That was 40px wide
+    /// around a table without a <c>width</c>, too.
     /// </summary>
     [Theory(Timeout = 600000)]
-    [InlineData("float:left")]
-    [InlineData("display:inline-flex;vertical-align:top")]
-    public void A_Table_Is_As_Wide_As_Its_Columns_Together(string around)
-    {
-        Action<CssBox> wide = Item("width:30px;height:5px"), narrow = Item("width:10px;height:5px");
+    [InlineData("float:left", "width:5px")]
+    [InlineData("float:left", "")]
+    [InlineData("position:absolute", "")]
+    [InlineData("width:min-content", "")]
+    [InlineData("display:inline-flex;vertical-align:top", "width:5px")]
+    [InlineData("display:inline-flex;vertical-align:top", "")]
+    [InlineData("display:inline-flex;vertical-align:top", "width:50%")]
+    public void A_Table_Is_As_Wide_As_Its_Columns_Together(string around, string table) =>
+        AssertPlaces($"0,0 60x10({Staggered})", Item(around, StaggeredTable(table)));
 
-        AssertPlaces(
-            "0,0 60x10(0,0 60x10(0,0 30x5(0,0 30x5) 30,0 30x5(30,0 10x5) 0,5 30x5(0,5 10x5) 30,5 30x5(30,5 30x5)))",
-            Item(around, Table("width:5px", Row(Cell("", wide), Cell("", narrow)), Row(Cell("", narrow), Cell("", wide)))));
+    /// <summary>
+    /// A container as wide as its items has room for the box beside such a table. It had none, and the table, no narrower
+    /// than its columns, left the box nothing: it was 0px wide.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("")]
+    [InlineData("width:5px")]
+    [InlineData("width:50%")]
+    public void A_Box_Beside_A_Table_Keeps_Its_Width(string table) =>
+        AssertPlaces($"0,0 70x10({Staggered} 60,0 10x5)",
+            Item("display:inline-flex;vertical-align:top", StaggeredTable(table), Item("width:10px;height:5px")));
+
+    /// <summary>
+    /// The <c>width</c> of a cell gives way where there is less room for the table, down to what is in the cell. It did only
+    /// where the room could not depend on the table, and a float kept its 50px in a box of 35px.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData(35, "float:left", 35)]
+    [InlineData(35, "display:inline-table;vertical-align:top", 35)]
+    [InlineData(20, "float:left", 30)]
+    [InlineData(35, "", 35)]
+    public void The_Width_Of_A_Cell_Gives_Way_To_The_Room_There_Is(int room, string way, int width)
+    {
+        var page = new LayoutTestPage("800px");
+        var table = Add(Styled(page.Block, $"width:{room}px"), Table(way, "width:50px"));
+
+        AssertTwice(page, way, $"{width}x40", () => SizeOf(table));
     }
 
     /// <summary>
@@ -191,6 +222,15 @@ public sealed class TableLeastSizeTests
         AssertPlaces($"0,0 800x40(0,0 {width}x40(0,0 {width}x40(0,0 30x40)) {width},0 10x10)",
             Item("display:flex", Table(fixedTable, cell), Item("width:10px;height:10px")));
     }
+
+    /// <summary>
+    /// Nor does what is in its cells keep it from shrinking in a row: 40px less than their 60px come to 33.3px off a table
+    /// of 50px and 6.7px off a box of 10px.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void A_Fixed_Table_Shrinks_Below_What_Is_In_It() =>
+        AssertPlaces("0,0 20x40(0,0 16.7x40(0,0 16.7x40(0,0 30x40)) 16.7,0 3.3x10)",
+            Item("display:flex;width:20px", Table("table-layout:fixed;width:50px", ""), Item("width:10px;height:10px")));
 
     /// <summary>A table is as wide as its caption needs, and as tall as its captions and its rows.</summary>
     [Theory(Timeout = 600000)]
@@ -376,6 +416,17 @@ public sealed class TableLeastSizeTests
                 Table(table, Item("display:table-caption;height:5px"), Row(Cell("vertical-align:top", Content)),
                     Item("display:table-caption;caption-side:bottom;height:7px")),
                 Item("width:10px;height:10px")));
+
+    /// <summary>The places of a <see cref="StaggeredTable"/> and its cells at the top left of the page.</summary>
+    private const string Staggered =
+        "0,0 60x10(0,0 30x5(0,0 30x5) 30,0 30x5(30,0 10x5) 0,5 30x5(0,5 10x5) 30,5 30x5(30,5 30x5))";
+
+    /// <summary>A table with 30px and 10px in the cells of its first row, and 10px and 30px in those of its second.</summary>
+    private static Action<CssBox> StaggeredTable(string style)
+    {
+        Action<CssBox> wide = Item("width:30px;height:5px"), narrow = Item("width:10px;height:5px");
+        return Table(style, Row(Cell("", wide), Cell("", narrow)), Row(Cell("", narrow), Cell("", wide)));
+    }
 
     /// <summary>A block of 30px by 40px.</summary>
     private static Action<CssBox> Content => Item("width:30px;height:40px");

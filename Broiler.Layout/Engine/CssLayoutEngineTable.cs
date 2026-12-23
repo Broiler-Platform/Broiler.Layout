@@ -133,11 +133,7 @@ internal sealed class CssLayoutEngineTable
         var table = new CssLayoutEngineTable(tableBox);
         table.PrepareBoxes(tableBox.BaseUrl);
         table.CalculateCountAndWidth();
-
-        if (table.IsFixedLayout)
-            table.DetermineFixedColumnWidths(0);
-        else
-            table._columnWidths = table.GetColumnMinWidths();
+        table._columnWidths = table.GetLeastColumnWidths();
 
         // One without columns has the spacing on both sides in it all the same, as where its content is measured.
         double least = table._columnCount > 0 ? table.GetWidthSum() : table.GetHorizontalEdges() + GetSpacingInside(tableBox);
@@ -146,6 +142,42 @@ internal sealed class CssLayoutEngineTable
             least = Math.Max(least, GetCaptionMinContribution(caption));
 
         return least;
+    }
+
+    /// <summary>
+    /// How narrow each column can be: as its widest cell needs, or, with <c>table-layout: fixed</c>, as the widths that it
+    /// is given say.
+    /// </summary>
+    private double[] GetLeastColumnWidths()
+    {
+        if (!IsFixedLayout)
+            return GetColumnMinWidths();
+
+        DetermineFixedColumnWidths(0);
+        return _columnWidths;
+    }
+
+    /// <summary>
+    /// How wide the columns of <paramref name="tableBox"/> are together, with the spacing between them, where each is as
+    /// narrow as it can be, and where each has room for what is in its cells on one line.
+    /// </summary>
+    internal static (double Min, double Max) GetContentWidthOfColumns(CssBox tableBox)
+    {
+        var table = new CssLayoutEngineTable(tableBox);
+        table.PrepareBoxes(tableBox.BaseUrl);
+        table.CalculateCountAndWidth();
+
+        double min = 0, max = 0;
+
+        if (table._columnCount > 0)
+        {
+            min = max = (table._columnCount - 1) * table.GetHorizontalSpacing();
+            table.MeasureColumns();
+            max += table._columnMaxWidths.Sum();
+            min += table.GetLeastColumnWidths().Sum();
+        }
+
+        return (min, max);
     }
 
     public static void PerformLayout(ILayoutEnvironment g, CssBox tableBox, Uri baseUrl)
@@ -659,41 +691,9 @@ internal sealed class CssLayoutEngineTable
 
         width = Math.Min(Math.Max(width, forPercentages), availCellSpace);
 
-        // A box as wide as its content measures a table in it by the widest of its rows, not by its
-        // columns, and may leave it less room than their lengths take together. Narrowed to that,
-        // they would come out narrower than browsers make them, so there they are kept.
-        return width < lengths && !IsRoomDefinite() ? lengths : width;
-    }
-
-    /// <summary>
-    /// Whether the room the table has is sure not to depend on the table: it is in blocks in the
-    /// flow only, each as wide as what it is in, up to one with a length for its width or the root.
-    /// </summary>
-    private bool IsRoomDefinite()
-    {
-        // Its room would be that of its containing block, but it is measured as that of its parent.
-        if (CssBoxHelper.IsOutOfFlowPositioned(_tableBox))
-            return false;
-
-        for (CssBox? box = _tableBox.ParentBox; box?.ParentBox is { } parent; box = parent)
-        {
-            // A flex or grid item's width is, while it is laid out, the one found for it, often from
-            // its content.
-            if (parent.Display is "flex" or "inline-flex" or "grid" or "inline-grid")
-                return false;
-
-            if (!string.IsNullOrEmpty(box.Width) && box.Width != CssConstants.Auto && !box.Width.Contains('%'))
-                return !double.IsNaN(GetOwnWidth(box).Length);
-
-            if (box.Display is not (CssConstants.Block or CssConstants.ListItem or "flow-root")
-                || box.Float != CssConstants.None
-                || CssBoxHelper.IsOutOfFlowPositioned(box))
-            {
-                return false;
-            }
-        }
-
-        return true;
+        // The room of a positioned table is that of its containing block, but it is measured as that of its parent, which
+        // may have less. Narrowed to that, its columns would come out narrower than browsers make them.
+        return width < lengths && CssBoxHelper.IsOutOfFlowPositioned(_tableBox) ? lengths : width;
     }
 
     private void EnforceMaximumSize()
@@ -1243,7 +1243,11 @@ internal sealed class CssLayoutEngineTable
 
         var scrolling = new List<(CssBox Box, string Height)>();
 
-        if (_tableBox.DeclaresHeight || cell.ContentHeightFromLength() is not null)
+        // Not so where the height of the table is a percentage of its area in a grid: that is not known yet, and the grid
+        // does not lay the table out again once it is. Nothing would give such a pane a height.
+        bool isOfAnArea = CssBox.IsPercentage(_tableBox.Height) && _tableBox.ParentBox is { Display: "grid" or "inline-grid" };
+
+        if (_tableBox.DeclaresHeight && !isOfAnArea || cell.ContentHeightFromLength() is not null)
         {
             foreach (var child in cell.Boxes)
             {
