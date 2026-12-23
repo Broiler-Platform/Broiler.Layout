@@ -153,6 +153,23 @@ public sealed class FloatAmongTextTests
     }
 
     /// <summary>
+    /// Where no space comes before a link that begins with a float, the line breaks at the one after the float, in the link, and
+    /// the float stays on the line of the text before it. That space was lost, and the float went along to the second line.
+    /// </summary>
+    [Theory]
+    [InlineData("<a>{left 16x40} another line</a>", "0,0", "16,0", "16,16 another line")]
+    [InlineData("<a>{right 16x40} another line</a>", "484,0", "0,0", "0,16 another line")]
+    [InlineData("<a><b>{left 16x40} another</b> line</a>", "0,0", "16,0", "16,16 another line")]
+    [InlineData("<a>{left 16x40}{right 16x40} another line</a>", "0,0 484,0", "16,0", "16,16 another line")]
+    [InlineData("<b></b><a>{left 16x40} another line</a>", "0,0", "16,0", "16,16 another line")]
+    public void A_Float_Stays_Where_The_Line_Breaks_After_It_In_A_Link(string link, string floats, string firstLine, string secondLine)
+    {
+        const string Text = "text that takes up most of the line before it, and after";
+
+        AssertPlaces($"{Text}{link}", floats, $"{firstLine} {Text} | {secondLine}");
+    }
+
+    /// <summary>
     /// A float with a relative offset has its room where it is without the offset (§9.4.3), and keeps the offset where the lines
     /// are laid out again, as after the taller first line of the last, and the float is moved with them.
     /// </summary>
