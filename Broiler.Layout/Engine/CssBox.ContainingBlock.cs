@@ -75,10 +75,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// The root, whose containing block is the initial one it takes its own width from, keeps its
     /// own width. So do the parts of a table, which the table sizes in passes of its own. A grid
     /// item's containing block is the grid area its grid's track sizing gives it, not the grid
-    /// container's content box: see <see cref="TryGetGridItemPercentageBasisWidth"/>.
+    /// container's content box: see <see cref="TryGetGridItemPercentageBasisWidth"/>. An image that
+    /// fills the anonymous block around it (<see cref="FillingImage"/>) has the containing block of
+    /// that: the block is as wide as the image with its padding, and not what the padding is a
+    /// percentage of.
     /// </remarks>
     protected override bool TryGetPercentageBasisWidth(out double width)
     {
+        if (FillsItsWrapper)
+            return ParentBox!.TryGetPercentageBasisWidth(out width);
+
         width = 0;
         if (ParentBox == null
             || Display.StartsWith("table-", StringComparison.Ordinal))
@@ -405,7 +411,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private bool IsScrollContainer =>
         HasOverflow("hidden", "scroll", "auto")
-        && !IsNonAtomicInline && !HoldsCells
+        && !IsNonAtomicInline && Display != CssConstants.TableRow && !AnonymousTableBoxes.IsRowGroup(Display)
         && !IsElement(this, "html")
         && !(IsElement(this, "body") && ParentBox is { } root && IsElement(root, "html") && !root.HasOverflow("hidden", "scroll", "auto", "clip"));
 
@@ -423,10 +429,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         return false;
     }
-
-    /// <summary>Whether this is a row of a table, or a group of rows.</summary>
-    private bool HoldsCells => Display is CssConstants.TableRow
-        or CssConstants.TableRowGroup or CssConstants.TableHeaderGroup or CssConstants.TableFooterGroup;
 
     private static bool IsElement(CssBox box, string name) =>
         string.Equals(box.HtmlTag?.Name, name, StringComparison.OrdinalIgnoreCase);

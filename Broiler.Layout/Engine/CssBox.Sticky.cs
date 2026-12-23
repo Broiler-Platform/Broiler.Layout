@@ -128,7 +128,8 @@ partial class CssBox
     }
 
     /// <summary>
-    /// The block that the box does not leave. One that is only there for what stands next to others, or for a block in an
+    /// The block that the box does not leave: for the parts of a table that is the table with its captions, and not their row
+    /// group. One that is only there for what stands next to others, for rows or cells without a table, or for a block in an
     /// inline element, is none as far as CSS is concerned: a header in an <c>&lt;app-root&gt;</c>, which is inline, sticks in
     /// what that is in.
     /// </summary>
@@ -137,8 +138,12 @@ partial class CssBox
         get
         {
             var block = ContainingBlock;
-            while (block is { ParentBox: not null, Display: CssConstants.Block } && (block.HtmlTag is null || block.IsBlockifiedInlineSplit))
+            while (block.ParentBox is not null && (block.IsBlockifiedInlineSplit
+                || block is { HtmlTag: null, Display: CssConstants.Block or CssConstants.Table or CssConstants.InlineTable }))
+            {
                 block = block.ContainingBlock;
+            }
+
             return block;
         }
     }
@@ -157,7 +162,7 @@ partial class CssBox
 
     /// <summary>
     /// The border box of the element. Layout gives none to an inline box, which has its parts on the lines instead, nor to a
-    /// row of a table or a group of rows, which are where their cells are.
+    /// row of a table or a group of rows, which has <see cref="RowBounds"/>.
     /// </summary>
     internal RectangleF BorderBox
     {
@@ -171,28 +176,13 @@ partial class CssBox
                     foreach (var onLine in part.Rectangles.Values)
                         Add(onLine);
                 }
-                else if (part.HoldsCells)
-                {
-                    AddCellsIn(part);
-                }
                 else
                 {
-                    Add(part.Bounds);
+                    Add(part.RowBounds ?? part.Bounds);
                 }
             }
 
             return around ?? Bounds;
-
-            void AddCellsIn(CssBox box)
-            {
-                foreach (var child in box.Boxes)
-                {
-                    if (child.Display == CssConstants.TableCell)
-                        Add(child.Bounds);
-                    else if (child.HoldsCells)
-                        AddCellsIn(child);
-                }
-            }
 
             void Add(RectangleF one) => around = around is { } others ? RectangleF.Union(others, one) : one;
         }
