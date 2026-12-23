@@ -72,9 +72,12 @@ public sealed class LayoutDiagnosticsTests
         Assert.Null(CssBox.DescribeApproximatedTemplates(null, "none"));
         Assert.Null(CssBox.DescribeApproximatedTemplates("  ", null));
 
-        var described = CssBox.DescribeApproximatedTemplates("repeat(auto-fit, minmax(10rem, 1fr))", "none");
+        var described = CssBox.DescribeApproximatedTemplates("minmax(min(10rem, 100%), 1fr)", "none");
         Assert.NotNull(described);
-        Assert.Contains("repeat(auto-fit, minmax(10rem, 1fr))", described, StringComparison.Ordinal);
+        Assert.Contains("minmax(min(10rem, 100%), 1fr)", described, StringComparison.Ordinal);
+        Assert.DoesNotContain("grid-template-areas", described, StringComparison.Ordinal);
+
+        Assert.Contains("grid-template-areas: \"a b\"", CssBox.DescribeApproximatedTemplates("none", "none", "\"a b\""), StringComparison.Ordinal);
     }
 
     [Fact(Timeout = 600000)]

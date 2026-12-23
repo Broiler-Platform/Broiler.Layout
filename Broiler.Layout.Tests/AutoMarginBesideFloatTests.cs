@@ -22,6 +22,7 @@ namespace Broiler.Layout.Tests;
 /// container in a body in a root. The floats are 50px tall.
 /// </para>
 /// </remarks>
+[StandardsMode]
 public sealed class AutoMarginBesideFloatTests
 {
     private static readonly Uri BaseUrl = new("file:///auto-margin-beside-float.html");

@@ -52,14 +52,15 @@ public sealed class KeywordFontSizeTests
     [InlineData("Courier, monospace", 13)]
     [InlineData("\"monospace\"", 13)]
     public void Only_The_Generic_Monospace_Family_Alone_Has_Sizes_Of_Its_Own(string family, double pixels) =>
-        AssertSize(pixels, Html("small", family));
+        InMode(quirks: false, () => AssertSize(pixels, Html("small", family)));
 
     /// <summary>What a box inherits is the keyword, and not the size it has where it is declared.</summary>
     [Theory(Timeout = 600000)]
     [InlineData("small", 13, 12)]
     [InlineData("large", 18, 16)]
     [InlineData("xxx-large", 48, 39)]
-    public void A_Keyword_Is_Sized_By_The_Family_It_Is_Inherited_Into(string keyword, double pixels, double monospacePixels)
+    public void A_Keyword_Is_Sized_By_The_Family_It_Is_Inherited_Into(
+        string keyword, double pixels, double monospacePixels) => InMode(quirks: false, () =>
     {
         var html = Html(keyword, "serif");
         var code = Box(html, "code", family: "monospace");
@@ -71,7 +72,7 @@ public sealed class KeywordFontSizeTests
         AssertSize(monospacePixels, code);
         AssertSize(pixels, inCode);
         AssertSize(monospacePixels, byKeyword);
-    }
+    });
 
     /// <summary>
     /// What is <c>smaller</c> or <c>larger</c> than a keyword is 13/16 as large where the family changes to monospace, and
@@ -89,7 +90,8 @@ public sealed class KeywordFontSizeTests
     [InlineData("x-large", "smaller", 20, 16.25, 16.6667, 20.5128)]
     [InlineData("xxx-large", "larger", 57.6, 46.8, 46.8, 57.6)]
     public void What_Is_Smaller_Or_Larger_Than_A_Keyword_Scales_With_The_Family(
-        string keyword, string size, double pixels, double monospaceInside, double inCode, double otherInside)
+        string keyword, string size, double pixels, double monospaceInside, double inCode, double otherInside) =>
+        InMode(quirks: false, () =>
     {
         var html = Html(keyword, "serif");
         var element = Box(html, "span", size);
@@ -102,7 +104,7 @@ public sealed class KeywordFontSizeTests
         AssertSize(inCode, element);
         AssertSize(otherInside, Box(element, "span", family: "serif"));
         AssertSize(otherInside, Box(code, "span", size, "serif"));
-    }
+    });
 
     [Fact(Timeout = 600000)]
     public void What_Is_Smaller_Than_A_Keyword_Goes_By_Its_Size_In_Quirks_Mode() => InMode(quirks: true, () =>
@@ -125,7 +127,7 @@ public sealed class KeywordFontSizeTests
     [InlineData("xxx-large", "serif", "36.0pt")]
     [InlineData("20px", "monospace", "20.0px")]
     public void Painting_Has_The_Size_As_A_Length(string size, string family, string expected) =>
-        Assert.Equal(expected, ComputedStyleBuilder.FromBox(Html(size, family)).FontSize);
+        InMode(quirks: false, () => Assert.Equal(expected, ComputedStyleBuilder.FromBox(Html(size, family)).FontSize));
 
     /// <summary>
     /// The font size in px of a page with the keyword on its <c>&lt;html&gt;</c>. A padding of <c>1rem</c> and the text have
@@ -196,6 +198,10 @@ public sealed class KeywordFontSizeTests
         return box;
     }
 
+    /// <summary>
+    /// Runs a test in the mode that its sizes are for, and puts that of the thread back after it. Standards mode has to be
+    /// set as well: a pooled thread may be in the mode of another test's document still.
+    /// </summary>
     private static void InMode(bool quirks, Action test)
     {
         var previous = DocumentModeContext.CurrentQuirksMode;

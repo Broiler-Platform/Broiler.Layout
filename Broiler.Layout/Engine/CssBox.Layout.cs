@@ -179,8 +179,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.BoxesLaidOut);
 
+        HasUnfinishedContent = false;
+        _awaitsItsHeight = PlacesAbsposByItsHeight;
+
         ResetCollapsedMarginState();
-        HeightBeforeItsLimits = null;
+        HeightBeforeItsLimits = HeightBeforeItsRowsFlexed = null;
         WaitsForItsColumn = false;
         LaidOutAtItsHeight = IsFlexContainer() ? !HeightPercentageResolvesToAuto() : !HeightOnThePage.Contains('%');
 
@@ -271,7 +274,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         ResolveUsedBlockHeight();
         ApplyMinMaxHeightConstraints();
         ApplyFloatExplicitHeight();
+        _awaitsItsHeight = false;
         LayOutAbsposAgainstResolvedHeight(g);
+        AlignOutOfFlowGridChildren();
         PositionAbsoluteBox();
         ApplyBlockAlignContent();
         ApplyBlockJustifySelf();
@@ -387,29 +392,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
         else if (Width != CssConstants.Auto && !string.IsNullOrEmpty(Width))
         {
-            double containingWidth = width;
-
-            width = string.Equals(Width, "inherit", StringComparison.OrdinalIgnoreCase) && GetParent() is { } wParent
-                ? wParent.ActualWidth
-                : ParseLengthWithLineHeight(Width, containingWidth, percentAgainstContainingBlock: true);
-
-            // CSS2.1 §10.4: Apply max-width constraint
-            if (MaxWidth != "none" && !string.IsNullOrEmpty(MaxWidth))
-            {
-                double maxW = ResolveMaxWidthLength(containingWidth);
-
-                if (width > maxW)
-                    width = maxW;
-            }
-
-            // CSS2.1 §10.4: Apply min-width constraint (min wins over max per §10.4)
-            if (MinWidth != "0" && !string.IsNullOrEmpty(MinWidth))
-            {
-                double minW = ResolveMinWidthLength(containingWidth);
-                if (width < minW) width = minW;
-            }
-
-            width = ResolveSpecifiedWidthToBorderBox(width);
+            // It is held to its limits below, as one that is auto.
+            width = ResolveSpecifiedWidthToBorderBox(
+                string.Equals(Width, "inherit", StringComparison.OrdinalIgnoreCase) && GetParent() is { } wParent
+                    ? wParent.ActualWidth
+                    : ParseLengthWithLineHeight(Width, width, percentAgainstContainingBlock: true));
         }
         else if ((Position == CssConstants.Absolute || Position == CssConstants.Fixed)
             && Left != null && Left != CssConstants.Auto
@@ -440,29 +427,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             widthFromInsets = true;
         }
 
-        // CSS2.1 §10.4: Apply max-width constraint even when
+        // CSS2.1 §10.4: Apply the max-width and min-width constraints even when
         // Width is auto — the tentative used width must not exceed
         // max-width. A replaced box has already had both bounds applied to both axes together
         // above, and re-clamping here would use a different percentage basis.
         bool replacedSizeSettled = TryGetNaturalReplacedSize(out _);
 
-        if (!replacedSizeSettled && MaxWidth != "none" && !string.IsNullOrEmpty(MaxWidth))
+        if (!replacedSizeSettled)
         {
-            double maxW = ResolveMaxWidthLength(basisWidth);
-            maxW = ResolveSpecifiedWidthToBorderBox(maxW);
-            if (width > maxW) width = maxW;
-        }
+            var (least, most) = BorderBoxWidthLimits(basisWidth);
 
-        // CSS2.1 §10.4: Apply min-width constraint (min wins over
-        // max per §10.4) — also when Width is auto.
-        if (!replacedSizeSettled && MinWidth != "0" && !string.IsNullOrEmpty(MinWidth))
-        {
-            double minW = ResolveMinWidthLength(basisWidth);
-
-            minW = ResolveSpecifiedWidthToBorderBox(minW);
-
-            if (width < minW)
-                width = minW;
+            // min-width wins over max-width.
+            width = Math.Max(Math.Min(width, most), least);
         }
 
         // CSS Sizing 4 §4: a box with a preferred aspect ratio and a definite block size takes
@@ -547,28 +523,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             double stfWidth = Math.Min(Math.Max(Math.Max(0, prefMin - ownPadBorder), available), preferred);
 
-            if (MaxWidth != "none" && !string.IsNullOrEmpty(MaxWidth))
-            {
-                double maxW = ResolveMaxWidthLength(basisWidth);
-
-                if (stfWidth > maxW)
-                    stfWidth = maxW;
-            }
-
-            if (MinWidth != "0" && !string.IsNullOrEmpty(MinWidth))
-            {
-                double minW = ResolveMinWidthLength(basisWidth);
-
-                if (stfWidth < minW)
-                    stfWidth = minW;
-            }
-
             // CSS2.1 §10.3.7: Shrink-to-fit gives the content
             // width; add own borders and padding for the border-box
             // width that Size.Width represents.
-            stfWidth += ownPadBorder;
-
-            Size = new SizeF((float)stfWidth, Size.Height);
+            Size = new SizeF((float)HoldToWidthLimits(stfWidth + ownPadBorder, basisWidth), Size.Height);
         }
         else if (!replacedSizeSettled
             && (Width == CssConstants.Auto || string.IsNullOrEmpty(Width))
@@ -602,13 +560,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 - ActualMarginLeft - ActualMarginRight - ownPadBorder);
             double fitWidth = Math.Min(Math.Max(Math.Max(0, minBorderBox - ownPadBorder), available), maxContent);
 
-            if (MaxWidth != "none" && !string.IsNullOrEmpty(MaxWidth))
-                fitWidth = Math.Min(fitWidth, ResolveMaxWidthLength(cbWidth));
-
-            if (MinWidth != "0" && !string.IsNullOrEmpty(MinWidth))
-                fitWidth = Math.Max(fitWidth, ResolveMinWidthLength(cbWidth));
-
-            Size = new SizeF((float)(fitWidth + ownPadBorder), Size.Height);
+            Size = new SizeF((float)HoldToWidthLimits(fitWidth + ownPadBorder, cbWidth), Size.Height);
         }
         else if (!replacedSizeSettled
             && (Width == CssConstants.Auto || string.IsNullOrEmpty(Width))
@@ -643,25 +595,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             double stfWidth = Math.Min(Math.Max(Math.Max(0, prefMin - ownPadBorder), available), preferred);
 
-            if (MaxWidth != "none" && !string.IsNullOrEmpty(MaxWidth))
-            {
-                double maxW = ResolveMaxWidthLength(basisWidth);
-
-                if (stfWidth > maxW)
-                    stfWidth = maxW;
-            }
-
-            if (MinWidth != "0" && !string.IsNullOrEmpty(MinWidth))
-            {
-                double minW = ResolveMinWidthLength(basisWidth);
-
-                if (stfWidth < minW)
-                    stfWidth = minW;
-            }
-
-            stfWidth += ownPadBorder;
-
-            Size = new SizeF((float)stfWidth, Size.Height);
+            Size = new SizeF((float)HoldToWidthLimits(stfWidth + ownPadBorder, basisWidth), Size.Height);
         }
         else if (!replacedSizeSettled
             && (Width == CssConstants.Auto || string.IsNullOrEmpty(Width))
@@ -749,15 +683,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             double stfWidth = Math.Min(Math.Max(prefMin, available), preferred);
 
             // Border/padding added for the border-box width Size.Width holds
-            // (shrink-to-fit yields a content width). max-width/min-width are
-            // physical-width (block-size) constraints and do not clamp the
-            // inline size resolved here.
+            // (shrink-to-fit yields a content width).
             stfWidth += ActualBorderLeftWidth + ActualBorderRightWidth
                       + ActualPaddingLeft + ActualPaddingRight;
 
-            // This is its height on the page. Its width there comes of its lines, and its side margins are
-            // solved again for that once it is turned (see SolveSideMarginsOnceTurned).
-            Size = new SizeF((float)stfWidth, Size.Height);
+            // This is its height on the page, which min-height and max-height hold. Its width there comes of its
+            // lines, and its side margins are solved again for that once it is turned (see
+            // SolveSideMarginsOnceTurned).
+            Size = new SizeF((float)HoldToWidthLimits(stfWidth, basisWidth), Size.Height);
         }
         else if (IsIntrinsicSizingWidthKeyword(Width))
         {
@@ -804,24 +737,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     ? maxContent
                     : Math.Min(Math.Max(minContent, available), maxContent); // fit-content
 
-            if (MaxWidth != "none" && !string.IsNullOrEmpty(MaxWidth))
-            {
-                double maxW = ResolveMaxWidthLength(basisWidth);
-
-                if (resolved > maxW)
-                    resolved = maxW;
-            }
-
-            if (MinWidth != "0" && !string.IsNullOrEmpty(MinWidth))
-            {
-                double minW = ResolveMinWidthLength(basisWidth);
-
-                if (resolved < minW)
-                    resolved = minW;
-            }
-
-            resolved += ownPadBorder;
-            Size = new SizeF((float)resolved, Size.Height);
+            Size = new SizeF((float)HoldToWidthLimits(resolved + ownPadBorder, basisWidth), Size.Height);
         }
         else if ((Width == CssConstants.Auto || string.IsNullOrEmpty(Width)) && !widthFromInsets && !replacedSizeSettled)
         {
@@ -854,23 +770,49 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// conflict. Its initial 0 holds the content box to nothing at least, and so the box to its padding and
     /// border.
     /// </summary>
+    /// <remarks>
+    /// They are limits of the box that <c>box-sizing</c> names. A box as wide as its content had its content
+    /// box held to them, whichever it was: under <c>border-box</c>, a float with <c>min-width: 200px</c> and
+    /// 10px of padding at its sides was 220px wide, where browsers make it 200px wide.
+    /// </remarks>
     private double HoldToWidthLimits(double borderBoxWidth, double containingWidth)
     {
-        // Vertical text is laid out on its side, and its height is the width here.
-        bool turned = HasVerticalLines();
-        string max = turned ? MaxHeight : MaxWidth, min = turned ? MinHeight : MinWidth;
+        var (least, most) = BorderBoxWidthLimits(containingWidth);
 
-        if (max != "none" && !string.IsNullOrEmpty(max))
-            borderBoxWidth = Math.Min(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(turned
-                ? ParseLengthWithLineHeight(max, containingWidth, percentAgainstContainingBlock: true)
-                : ResolveMaxWidthLength(containingWidth)));
+        return Math.Max(Math.Max(Math.Min(borderBoxWidth, most), least),
+            ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth);
+    }
 
-        if (min != "0" && !string.IsNullOrEmpty(min))
-            borderBoxWidth = Math.Max(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(turned
-                ? ParseLengthWithLineHeight(min, containingWidth, percentAgainstContainingBlock: true)
-                : ResolveMinWidthLength(containingWidth)));
+    /// <summary>
+    /// The least and the greatest width that this box's <c>min-width</c> and <c>max-width</c> let its border box be laid
+    /// out with, percentages of <paramref name="containingWidth"/>.
+    /// </summary>
+    /// <remarks>
+    /// Those of vertical text are its <c>min-height</c> and <c>max-height</c>: its lines are laid out across, and go down
+    /// the page once they are turned (<see cref="CssBoxProperties.FrameMinWidth"/>). A percentage is one of the height of
+    /// the containing block then, or of the view where that is <c>auto</c> (<see cref="TryGetWidthLimitBasis"/>), and a
+    /// keyword, as <c>max-content</c>, holds nothing, as it is no length.
+    /// </remarks>
+    private (double Least, double Most) BorderBoxWidthLimits(double containingWidth)
+    {
+        string min = FrameMinWidth, max = FrameMaxWidth;
 
-        return Math.Max(borderBoxWidth, ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth);
+        if (HasTurnedLimits())
+        {
+            bool hasBasis = !IsTurnedInItsContainingBlock() && !IsGridItemWithVerticalText()
+                || TryGetWidthLimitBasis(out containingWidth);
+            bool Holds(string limit) => !IsIntrinsicSizingHeightKeyword(limit) && (hasBasis || !limit.Contains('%'));
+
+            min = Holds(min) ? min : "0";
+            max = Holds(max) ? max : "none";
+        }
+
+        double least = min == "0" || string.IsNullOrEmpty(min)
+            ? 0 : ResolveSpecifiedWidthToBorderBox(ResolveMinWidthLength(containingWidth));
+        double most = max == "none" || string.IsNullOrEmpty(max)
+            ? double.PositiveInfinity : ResolveSpecifiedWidthToBorderBox(ResolveMaxWidthLength(containingWidth));
+
+        return (least, most);
     }
 
     /// <summary>
@@ -1062,16 +1004,17 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// Whether this float, its border box at <paramref name="top"/>, is beside
-    /// <paramref name="floatBox"/>: whether their margin boxes share a height. One that negative
-    /// margins leave no height is still beside the floats at its top, and one they leave no width
-    /// takes no room from the floats after it.
+    /// <paramref name="floatBox"/>: whether their margin boxes share a height, and this one does not
+    /// only touch the bottom of the other (<see cref="LineFloatBands.LeastOverlap"/>). One that
+    /// negative margins leave no height is still beside the floats at its top, and one they leave no
+    /// width takes no room from the floats after it.
     /// </summary>
     private bool MeetsFloat(CssBox floatBox, double top, double floatHeight)
     {
         double outerTop = top - ActualMarginTop;
         double otherTop = floatBox.Location.Y - floatBox.ActualMarginTop;
 
-        return outerTop < floatBox.ActualBottom + floatBox.ActualMarginBottom
+        return outerTop < floatBox.ActualBottom + floatBox.ActualMarginBottom - LineFloatBands.LeastOverlap
             && (outerTop >= otherTop || top + floatHeight + ActualMarginBottom > otherTop)
             && floatBox.ActualMarginLeft + floatBox.Size.Width + floatBox.ActualMarginRight > 0;
     }
@@ -1179,6 +1122,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                 if (flexContainer.IsRowFlexContainer())
                     top = flexContainer.ClientTop + ActualMarginTop;
+            }
+            else if (GridOfOutOfFlowChild is { } grid)
+            {
+                // Its alignment moves it from there, once it is as tall as what it holds makes it.
+                top = grid.AreaOfOnlyItem(this).Top + ActualMarginTop;
             }
 
             // --- Float positioning ---
@@ -1409,6 +1357,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 }
             }
 
+            // A grid lays an item out where it places it, and not after the item before it.
+            if (_gridItemLayout is { IsInProgress: true, Place: var place })
+                (left, top) = (place.X, place.Y);
+
             Location = new PointF((float)left, (float)top);
             ActualBottom = top;
             AbsposLocationFinalized = false;
@@ -1423,6 +1375,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                 GetAbsoluteContainingBlockPaddingBox(cb, out double cbPadLeft, out double cbPadTop, out double cbPadWidth, out double cbPadHeight);
                 AbsposContainingBlockHeight = cbPadHeight;
+                PlacedBetweenGridLines = AbsposGridLines;
 
                 ResolveOverconstrainedAutoMargins(cbPadWidth, cbPadHeight);
 
@@ -1716,7 +1669,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
 
         // A min-width that stretches is the room there is.
-        return IsStretch(SpecifiedMinWidth)
+        return StretchesMinWidth
             ? Math.Max(content, ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth)
             : HoldToWidthLimits(content, containingWidth);
     }
@@ -2208,15 +2161,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (CanTransferAspectRatioToBlockHeight
             && TryResolveAspectRatioBlockHeight(out double aspectRatioBorderBoxHeight))
         {
-            double contentBottom = ActualBottom;
-            ActualBottom = Location.Y + aspectRatioBorderBoxHeight;
-
             // CSS Sizing 4 §5.1: the automatic minimum size of a box with a preferred aspect ratio
             // is its content-based minimum, so a ratio that would make the box shorter than its own
             // content does not — the ratio gives way. `min-height` says otherwise the moment it is
             // given a value, and a scroll container's content does not push its box out at all.
-            if (AutomaticMinimumSizeApplies && contentBottom > ActualBottom)
-                ActualBottom = contentBottom;
+            double contentHeight = ActualBottom - Location.Y;
+            double height = Math.Max(aspectRatioBorderBoxHeight, LeastHeightBesideItsRatio(contentHeight));
+
+            ActualBottom = Location.Y + height;
+
+            // What is in a block has found the height already (PreResolveDefiniteHeightForDescendants).
+            if (IsFlexContainer() || Display is "grid" or "inline-grid")
+                NoteHeightOfItsRatio(height, contentHeight);
         }
 
         // Quirks-mode "the body element fills the html element" / "the html
@@ -2272,7 +2228,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // the anonymous block a block-inside-inline split leaves around a `display: block` <img>
         // and so treated its `max-height: 100%` as `none` (WPT
         // css-sizing/block-image-percentage-max-height-inside-inline).
-        HeightBeforeItsLimits = ActualBottom - Location.Y;
+        HeightBeforeItsLimits = HeightBeforeItsRowsFlexed ?? ActualBottom - Location.Y;
 
         var bounds = ResolveBlockSizeBounds();
         if (bounds.IsUnconstrained)
@@ -2513,6 +2469,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     OffsetLeft(dx);
             }
 
+            AlignInItsGridAreaHeight();
+
             // The table algorithm has settled a table's width since it was placed, and its auto margins
             // take what that leaves.
             bool isTableBetweenInsets = hasLeft && hasRight && Display is CssConstants.Table or CssConstants.InlineTable;
@@ -2608,6 +2566,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     GetAbsoluteContainingBlockPaddingBox(cb, out cbPadLeft, out cbPadTop, out cbPadWidth, out cbPadHeight);
                 }
 
+                // A box that is larger than what it is aligned in is kept in its containing block. One between
+                // the lines of a grid is kept in the grid's padding box, which can be larger than its area.
+                var (keepLeft, keepTop, keepWidth, keepHeight) = (cbPadLeft, cbPadTop, cbPadWidth, cbPadHeight);
+
+                if (AbsposGridLines is not null)
+                    GetPaddingBoxAsContainingBlock(cb, out keepLeft, out keepTop, out keepWidth, out keepHeight);
+
                 bool hasL = Left != null && Left != CssConstants.Auto;
                 bool hasR = Right != null && Right != CssConstants.Auto;
                 bool hasT = Top != null && Top != CssConstants.Auto;
@@ -2668,7 +2633,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                         bool itemStartIsHigh = StartsAtRight;
 
                         double dx = ResolveAbsposSelfAlignment(
-                            jsPost, imcbLeft, imcbWidth, cbPadLeft, cbPadWidth,
+                            jsPost, imcbLeft, imcbWidth, keepLeft, keepWidth,
                             alignWidth, isRtl: !startIsLow, startIsLow,
                             selfStartIsHigh: itemStartIsHigh);
 
@@ -2785,7 +2750,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                             && Direction == "rtl";
 
                         double dy = ResolveAbsposSelfAlignment(
-                            asPost, imcbTop, imcbHeight, cbPadTop, cbPadHeight,
+                            asPost, imcbTop, imcbHeight, keepTop, keepHeight,
                             alignHeight, isRtl: false, startIsLow: true,
                             selfStartIsHigh: itemStartIsHigh);
 
@@ -2826,7 +2791,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                         newX = (float)(imcbLeft + dx + ActualMarginLeft);
                     }
-                    else if (!cbVertical && !hasT && !hasB && InlineStaticPosition is not { IsAligned: false })
+                    else if (!cbVertical && !hasT && !hasB && InlineStaticPosition is not { IsAligned: false }
+                        && GridOfOutOfFlowChild is null)
                     {
                         // Block insets are auto → the box is at its static
                         // position; align-self aligns it within the
@@ -3062,10 +3028,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         //     the parent's legacy 'text-align:-webkit-{left,right,center}' block
         //     alignment, if any (non-standard but widely supported; WPT
         //     css-align/blocks/justify-self-text-align exercises it).
+        // A grid aligns an item that it lays out itself in the item's area, and not in the whole grid.
         if (Float == CssConstants.None
             && Position != CssConstants.Absolute && Position != CssConstants.Fixed
             && (IsBlock || Display == CssConstants.ListItem)
-            && ParentBox != null)
+            && ParentBox != null
+            && !IsLaidOutInItsGridArea)
         {
             // CSS Box Alignment §5.3 + §6.1: an explicit overflow-alignment
             // keyword (safe/unsafe) on a block-level box. Unlike the legacy

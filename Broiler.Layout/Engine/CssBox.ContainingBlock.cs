@@ -357,20 +357,32 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         out double cbPadWidth,
         out double cbPadHeight)
     {
-        // CSS Grid §9: an absolutely-positioned grid item's containing block is
-        // the grid area the grid container's track-sizing pass resolved for it,
-        // not the container's padding box. All abspos size/offset resolution
-        // routes through here, so returning the area makes width/height/inset
-        // percentages and the static position use it uniformly.
-        if (GridAreaContainingBlock is { } gridArea)
-        {
-            cbPadLeft = gridArea.Left;
-            cbPadTop = gridArea.Top;
-            cbPadWidth = gridArea.Width;
-            cbPadHeight = gridArea.Height;
-            return;
-        }
+        GetPaddingBoxAsContainingBlock(cb, out cbPadLeft, out cbPadTop, out cbPadWidth, out cbPadHeight);
 
+        // CSS Grid §9: the containing block of an absolutely positioned child of a grid is its grid
+        // area, which goes to the grid's padding edge where the child names no line. All abspos
+        // size/offset resolution routes through here, so percentages and the static position use it, too.
+        if (AbsposGridLines is not { } lines || !ReferenceEquals(cb, ParentBox))
+            return;
+
+        double right = lines.Right is { } toRight ? cb.Location.X + toRight : cbPadLeft + cbPadWidth;
+        double bottom = lines.Bottom is { } toBottom ? cb.Location.Y + toBottom : cbPadTop + cbPadHeight;
+
+        if (lines.Left is { } toLeft)
+            cbPadLeft = cb.Location.X + toLeft;
+        if (lines.Top is { } toTop)
+            cbPadTop = cb.Location.Y + toTop;
+
+        cbPadWidth = Math.Max(0, right - cbPadLeft);
+        cbPadHeight = Math.Max(0, bottom - cbPadTop);
+    }
+
+    private void GetPaddingBoxAsContainingBlock(CssBox cb,
+        out double cbPadLeft,
+        out double cbPadTop,
+        out double cbPadWidth,
+        out double cbPadHeight)
+    {
         if (IsInlineContainingBlock(cb))
         {
             var bbox = GetInlineBoundingBox(cb);
@@ -428,11 +440,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             cbPadHeight = cb.Size.Width - cb.ActualBorderTopWidth - cb.ActualBorderBottomWidth;
 
             // Physical width = the logical block extent (ActualBottom − Location.Y). Abspos children
-            // are placed before the CB's block size resolves, so that is usually still 0 here; fall
-            // back to the CB's definite specified physical width — which the prototype's swap stores
-            // in `Height`.
+            // are placed before the CB's block size resolves, so that is usually still 0 here, or in a
+            // grid what is in it so far; fall back to the CB's definite specified physical width — which
+            // the prototype's swap stores in `Height`.
             cbPadWidth = (cb.ActualBottom - cb.Location.Y) - cb.ActualBorderLeftWidth - cb.ActualBorderRightWidth;
-            if (cbPadWidth <= 0
+            if ((cbPadWidth <= 0 || cb._awaitsItsHeight)
                 && cb.Height != CssConstants.Auto && !string.IsNullOrEmpty(cb.Height) && !cb.Height.Contains('%'))
             {
                 // The box's height in this frame, and so the one that its padding across the page goes with.
@@ -759,20 +771,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// The boxes are found by a walk that stops at every positioned box, the containing block of the
     /// absolutely positioned boxes inside it, so a layout walks each box once. Only a box whose
     /// <c>bottom</c> is set, or whose <c>top</c>, <c>height</c>, <c>min-height</c> or <c>max-height</c>
-    /// is a percentage, depends on the height, and only one placed against another height is laid out
-    /// again.
+    /// is a percentage, depends on the height, and only one placed against another height, or one whose
+    /// first layout left a grid in it unfinished, is laid out again. So is a child of a grid that was not
+    /// placed between the grid lines it names, which the grid only has once its tracks are sized.
     /// </para>
     /// </remarks>
     internal void LayOutAbsposAgainstResolvedHeight(ILayoutEnvironment g)
     {
-        // The initial containing block's height is the viewport's, known from the start.
-        if (ParentBox is null)
-            return;
-
-        bool containsAbspos = Position is CssConstants.Relative or CssConstants.Absolute or CssConstants.Fixed
-            || IsNestedViewportRoot
-            || NativeAnchorPlacement.Enabled && EstablishesNonPositionAbsPosContainingBlock();
-        if (!containsAbspos)
+        if (!PlacesAbsposByItsHeight)
             return;
 
         List<CssBox>? stale = null;
@@ -789,6 +795,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
+    /// Whether this box is the containing block of the absolutely positioned boxes in it, and has no height
+    /// before its content is laid out. The initial containing block's is the viewport's, known from the start.
+    /// </summary>
+    private bool PlacesAbsposByItsHeight =>
+        ParentBox is not null
+        && (Position is CssConstants.Relative or CssConstants.Absolute or CssConstants.Fixed
+            || IsNestedViewportRoot
+            || NativeAnchorPlacement.Enabled && EstablishesNonPositionAbsPosContainingBlock());
+
+    /// <summary>
     /// While this absolutely positioned box is laid out again for the height of its containing block, that
     /// block. The boxes between the two have been laid out by then, and are not again after it.
     /// </summary>
@@ -800,12 +816,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             if (child.Position == CssConstants.Absolute)
             {
+                bool isStale = child.HasUnfinishedContent || child.AbsposGridLines != child.PlacedBetweenGridLines;
+
                 if (child.AbsposContainingBlockHeight is { } placedAgainst
-                    && child.DependsOnContainingBlockHeight()
+                    && (isStale || child.DependsOnContainingBlockHeight())
                     && ReferenceEquals(child.FindPositionedContainingBlock(), this))
                 {
                     child.GetAbsoluteContainingBlockPaddingBox(this, out _, out _, out _, out double height);
-                    if (Math.Abs(height - placedAgainst) > 0.01)
+                    if (isStale || Math.Abs(height - placedAgainst) > 0.01)
                         (stale ??= []).Add(child);
                 }
 

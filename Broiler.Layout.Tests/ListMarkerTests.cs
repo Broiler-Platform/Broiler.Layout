@@ -17,6 +17,7 @@ namespace Broiler.Layout.Tests;
 /// its sections as <c>&lt;li&gt;&lt;h2&gt;</c>. Circle was drawn as a letter "o" and square as a spade.
 /// Words are 8px wide and 16px tall.
 /// </remarks>
+[StandardsMode]
 public sealed class ListMarkerTests
 {
     private static readonly Uri BaseUrl = new("file:///list.html");

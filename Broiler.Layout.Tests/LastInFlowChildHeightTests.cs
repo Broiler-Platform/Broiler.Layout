@@ -22,6 +22,7 @@ namespace Broiler.Layout.Tests;
 /// 10px block. Its children are 100px wide.
 /// </para>
 /// </remarks>
+[StandardsMode]
 public sealed class LastInFlowChildHeightTests
 {
     private static readonly Uri BaseUrl = new("file:///last-in-flow-child-height.html");

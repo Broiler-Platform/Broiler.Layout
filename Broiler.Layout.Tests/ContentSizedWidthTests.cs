@@ -27,6 +27,7 @@ namespace Broiler.Layout.Tests;
 /// keeps font sizes in points), so <c>2em</c> is 32px.
 /// </para>
 /// </remarks>
+[StandardsMode]
 public sealed class ContentSizedWidthTests
 {
     private static readonly Uri BaseUrl = new("file:///content-sized-width.html");

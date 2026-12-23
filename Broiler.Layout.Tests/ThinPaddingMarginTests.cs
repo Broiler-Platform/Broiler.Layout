@@ -23,6 +23,7 @@ namespace Broiler.Layout.Tests;
 /// the wrapper sits in a body in a root, as a page's content does.
 /// </para>
 /// </remarks>
+[StandardsMode]
 public sealed class ThinPaddingMarginTests
 {
     private static readonly Uri BaseUrl = new("file:///thin-padding-margin.html");

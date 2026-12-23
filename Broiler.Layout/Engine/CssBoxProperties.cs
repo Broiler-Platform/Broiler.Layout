@@ -671,6 +671,27 @@ internal abstract partial class CssBoxProperties
     }
 
     /// <summary>
+    /// The limits of <see cref="Width"/> and <see cref="Height"/>, whichever sizes of the box on the page those are. A box
+    /// with vertical text is laid out on its side and turned afterwards: its height on the page is its width until then
+    /// (see <see cref="ResolvePhysicalSize"/>), and these are turned with it (<see cref="HasTurnedLimits"/>).
+    /// </summary>
+    /// <remarks>
+    /// <see cref="MinWidth"/> and the others are always the limits of the width and the height on the page. Layout held the
+    /// turned sizes to them: a float with vertical text and <c>min-width: 200px</c> was no wider than its lines, and one with
+    /// <c>min-height: 200px</c> was 200px wide as well.
+    /// </remarks>
+    internal string FrameMinWidth => HasTurnedLimits() ? ResolveStretch(SpecifiedMinHeight, "0", isWidth: true) : MinWidth;
+
+    /// <inheritdoc cref="FrameMinWidth"/>
+    internal string FrameMaxWidth => HasTurnedLimits() ? ResolveStretch(SpecifiedMaxHeight, "none", isWidth: true) : MaxWidth;
+
+    /// <inheritdoc cref="FrameMinWidth"/>
+    internal string FrameMinHeight => HasTurnedLimits() ? ResolveStretch(SpecifiedMinWidth, "0", isWidth: false) : MinHeight;
+
+    /// <inheritdoc cref="FrameMinWidth"/>
+    internal string FrameMaxHeight => HasTurnedLimits() ? ResolveStretch(SpecifiedMaxWidth, "none", isWidth: false) : MaxHeight;
+
+    /// <summary>
     /// Whether the author gave the box a <c>min-width</c>, or the flow-relative minimum that is one in its
     /// writing mode, as <see cref="IsMinHeightSpecified"/> has it for the height.
     /// </summary>
@@ -721,18 +742,18 @@ internal abstract partial class CssBoxProperties
     protected virtual string StretchSize(string size, string initial, bool isWidth) => size;
 
     /// <summary>
-    /// Resolves <see cref="MaxWidth"/> against a percentage basis, caching the
+    /// Resolves <see cref="FrameMaxWidth"/> against a percentage basis, caching the
     /// result when it is basis-independent (an absolute length with no
     /// percentage term) so the repeated max-width clamps in width resolution do
     /// not re-tokenize a fixed cap such as <c>"300px"</c>. Percentage caps still
     /// resolve against the supplied basis every call.
     /// </summary>
     protected double ResolveMaxWidthLength(double basis)
-        => ResolveCachedConstraintLength(MaxWidth, basis, ref _actualMaxWidth);
+        => ResolveCachedConstraintLength(FrameMaxWidth, basis, ref _actualMaxWidth);
 
-    /// <summary>Cached <see cref="MinWidth"/> resolution; see <see cref="ResolveMaxWidthLength"/>.</summary>
+    /// <summary>Cached <see cref="FrameMinWidth"/> resolution; see <see cref="ResolveMaxWidthLength"/>.</summary>
     protected double ResolveMinWidthLength(double basis)
-        => ResolveCachedConstraintLength(MinWidth, basis, ref _actualMinWidth);
+        => ResolveCachedConstraintLength(FrameMinWidth, basis, ref _actualMinWidth);
 
     private double ResolveCachedConstraintLength(string value, double basis, ref double cache)
     {
@@ -796,14 +817,15 @@ internal abstract partial class CssBoxProperties
     internal double? InlineFloatTopFloor { get; set; }
 
     /// <summary>
-    /// When this box is an absolutely-positioned grid item, the grid container's
-    /// track-sizing pass records the item's resolved grid area here in absolute
-    /// coordinates (X/Y = area origin, Width/Height = area size). CSS Grid §9
-    /// makes that area — not the grid container's padding box — the box's
-    /// containing block, so <see cref="CssBox.GetAbsoluteContainingBlockPaddingBox"/>
-    /// returns it when set. Null for every other box.
+    /// The lines this absolutely positioned child of a grid is placed between (CSS Grid §9), where it names
+    /// any: the grid's track-sizing pass finds them, and
+    /// <see cref="CssBox.GetAbsoluteContainingBlockPaddingBox"/> has the area between them as the containing
+    /// block. Null for every other box.
     /// </summary>
-    internal RectangleF? GridAreaContainingBlock { get; set; }
+    internal GridAreaLines? AbsposGridLines { get; set; }
+
+    /// <summary><see cref="AbsposGridLines"/> as they were when this box was last placed.</summary>
+    internal GridAreaLines? PlacedBetweenGridLines { get; set; }
 
     /// <summary>
     /// When this box is an in-flow grid item, the width of the grid area the grid container's
@@ -842,13 +864,13 @@ internal abstract partial class CssBoxProperties
     public string MaxHeight
     {
         get => ResolveStretch(SpecifiedMaxHeight, "none", isWidth: false);
-        set => _maxHeight = value;
+        set { _maxHeight = value; _actualMaxWidth = double.NaN; }
     }
 
     public string MinHeight
     {
         get => ResolveStretch(SpecifiedMinHeight, "0", isWidth: false);
-        set => _minHeight = value;
+        set { _minHeight = value; _actualMinWidth = double.NaN; }
     }
 
     private string _maxHeight = "none";
@@ -1761,6 +1783,8 @@ internal abstract partial class CssBoxProperties
             _writingMode = value;
             _actualWidth = double.NaN;
             _actualHeight = double.NaN;
+            _actualMaxWidth = double.NaN;
+            _actualMinWidth = double.NaN;
         }
     }
     public string ColumnCount { get; set; } = "auto";
@@ -1776,6 +1800,7 @@ internal abstract partial class CssBoxProperties
     // (CssBoxGrid.TryApplyGridTrackLayout). "none"/empty means no explicit grid.
     public string GridTemplateColumns { get; set; } = "none";
     public string GridTemplateRows { get; set; } = "none";
+    public string GridTemplateAreas { get; set; } = "none";
     public string GridAutoFlow { get; set; } = "row";
     public string GridAutoRows { get; set; } = "auto";
     public string GridAutoColumns { get; set; } = "auto";
@@ -1973,6 +1998,17 @@ internal abstract partial class CssBoxProperties
     public string FontWeight { get; set; } = "normal";
     public string ListStyle { get; set; } = string.Empty;
     public string Overflow { get; set; } = "visible";
+
+    /// <summary>
+    /// <c>overflow-x</c>, where it is given by itself, as <see cref="OverflowY"/> is. All that reads them so far is how
+    /// tall an aspect ratio makes a box (<see cref="CssBox.LeastHeightBesideItsRatio"/>); the rest of layout goes by
+    /// <see cref="Overflow"/> alone.
+    /// </summary>
+    internal string OverflowX { get; set; } = "visible";
+
+    /// <summary><c>overflow-y</c>, where it is given by itself (see <see cref="OverflowX"/>).</summary>
+    internal string OverflowY { get; set; } = "visible";
+
     public string ListStylePosition { get; set; } = "outside";
     public string ListStyleImage { get; set; } = string.Empty;
     public string ListStyleType { get; set; } = "disc";
@@ -2591,6 +2627,12 @@ internal abstract partial class CssBoxProperties
     /// </summary>
     protected virtual bool WillBeVerticalTransposed() => false;
 
+    /// <summary>
+    /// Whether the limits of this box's width and height are turned for its layout, as the two are. Overridden in
+    /// <see cref="CssBox"/>, as <see cref="WillBeVerticalTransposed"/> is.
+    /// </summary>
+    internal virtual bool HasTurnedLimits() => false;
+
     private static bool HasExplicitSize(string? value) =>
         !string.IsNullOrWhiteSpace(value) &&
         !value.Equals("auto", StringComparison.OrdinalIgnoreCase);
@@ -2632,6 +2674,25 @@ internal abstract partial class CssBoxProperties
     internal static bool InVerticalFrameLayout => _verticalFrameLayoutDepth > 0;
     internal static void PushVerticalFrameLayout() => _verticalFrameLayoutDepth++;
     internal static void PopVerticalFrameLayout() => _verticalFrameLayoutDepth--;
+
+    /// <summary>
+    /// A frame layout from <see cref="PushVerticalFrameLayout"/> to <see cref="PopVerticalFrameLayout"/> for a method that
+    /// ends it before it returns. With <c>using</c>, it ends where the method fails, too, and only once.
+    /// </summary>
+    internal sealed class VerticalFrameLayout : IDisposable
+    {
+        private bool _ended;
+
+        public VerticalFrameLayout() => PushVerticalFrameLayout();
+
+        public void Dispose()
+        {
+            if (!_ended)
+                PopVerticalFrameLayout();
+
+            _ended = true;
+        }
+    }
 
     /// <summary>
     /// PROTOTYPE (BROILER_VERTICAL_FLOW): whether this box's physical border and
@@ -3600,6 +3661,8 @@ internal abstract partial class CssBoxProperties
         _left = p._left;
         _lineHeight = p._lineHeight;
         Overflow = p.Overflow;
+        OverflowX = p.OverflowX;
+        OverflowY = p.OverflowY;
         _paddingLeft = p._paddingLeft;
         _paddingBottom = p._paddingBottom;
         _paddingRight = p._paddingRight;

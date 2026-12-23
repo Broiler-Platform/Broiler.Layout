@@ -34,19 +34,12 @@ public sealed class ZoomTracksAndGapsTests
     [InlineData("0.5in 1fr", "0+96 96+104")]
     [InlineData("[a] 20px [b] 30px [c]", "0+40 40+60")]
     [InlineData("repeat(2,30px)", "0+60 60+60")]
-    [InlineData("minmax(50px,50px) 1fr", "0+100 100+100")]
+    [InlineData("minmax(50px,1fr) 3fr", "0+100 100+100")]
+    [InlineData("minmax(20px,40px) 1fr", "0+80 80+120")]
     [InlineData("3em 1fr", "0+96 96+104")]
     [InlineData("25% 1fr", "0+50 50+150")]
     public void A_Column_Has_Its_Width_Zoomed(string columns, string expected) =>
         AssertItems($"{Grid}grid-template-columns:{columns}", Items(2, "height:10px"), across: expected);
-
-    /// <summary>
-    /// A column that shares the room left has its least width zoomed. Only that is compared: where it is held to it, layout gives
-    /// the other column more than is left, with zoom or without.
-    /// </summary>
-    [Fact]
-    public void The_Least_Width_Of_A_Flexible_Column_Is_Zoomed() =>
-        AssertItems($"{Grid}grid-template-columns:minmax(50px,1fr) 3fr", Items(1, "height:10px"), across: "0+100");
 
     /// <summary>
     /// <c>fit-content()</c> holds a column to its limit, which is zoomed, between the least and the greatest width of what is in
@@ -63,7 +56,7 @@ public sealed class ZoomTracksAndGapsTests
     [InlineData("3em", "0+96 96+104")]
     [InlineData("25%", "0+50 50+150")]
     public void The_Limit_Of_Fit_Content_Is_Zoomed(string limit, string expected) =>
-        AssertItems($"{Grid}grid-template-columns:fit-content({limit}) 1fr;grid-template-rows:30px", [ThreeBoxes, Item("")], across: expected);
+        AssertItems($"{Grid}grid-template-columns:fit-content({limit}) 1fr", [ThreeBoxes, Item("")], across: expected);
 
     /// <summary>A row is zoomed, in the template or not, and so is the least height of one that shares the room left.</summary>
     [Theory]
@@ -75,13 +68,19 @@ public sealed class ZoomTracksAndGapsTests
     public void A_Row_Has_Its_Height_Zoomed(string rows, string expected) =>
         AssertItems($"{Grid}{rows}", Items(2, ""), down: expected);
 
-    /// <summary>As many columns are repeated as fit in the grid with the zoom, and with their zoomed gaps.</summary>
+    /// <summary>
+    /// As many columns are repeated as fit in the grid with the zoom, and with their zoomed gaps. <c>auto-fit</c> takes those out
+    /// again that nothing is in, two of five here.
+    /// </summary>
     [Theory]
     [InlineData("repeat(auto-fill,40px)", "0+80 80+80 0+80", "0+20 0+20 20+20")]
     [InlineData("repeat(auto-fill,40px);column-gap:10px", "0+80 100+80 0+80", "0+20 0+20 20+20")]
     [InlineData("repeat(auto-fill,30px)", "0+60 60+60 120+60", "0+20 0+20 0+20")]
     [InlineData("repeat(auto-fill,30px);column-gap:10px", "0+60 80+60 0+60", "0+20 0+20 20+20")]
     [InlineData("40px repeat(auto-fill,25px)", "0+80 80+50 130+50", "0+20 0+20 0+20")]
+    [InlineData("repeat(auto-fit,40px)", "0+80 80+80 0+80", "0+20 0+20 20+20")]
+    [InlineData("repeat(auto-fit,40px);column-gap:10px", "0+80 100+80 0+80", "0+20 0+20 20+20")]
+    [InlineData("repeat(auto-fit,15px);column-gap:5px;justify-content:end", "90+30 130+30 170+30", "0+20 0+20 0+20")]
     public void As_Many_Columns_Are_Repeated_As_Fit_Zoomed(string columns, string across, string down) =>
         AssertItems($"{Grid}grid-template-columns:{columns}", Items(3, "height:10px"), across, down);
 
@@ -209,8 +208,21 @@ public sealed class ZoomTracksAndGapsTests
     {
         ["columns in a template"] = ("grid-template-columns:30px 20px 30px;column-gap:5px;", "height:10px", "0+60 70+40 120+60"),
         ["columns without one"] = ("grid-auto-flow:column;grid-auto-columns:25px;column-gap:7.5px;", "height:10px", "0+50 65+50 130+50"),
+        ["columns as wide as what is in them"] = ("grid-template-columns:auto auto auto;column-gap:15px;", "width:20px;height:10px", "0+40 70+40 140+40"),
+        ["as many columns as its limit has room for"] = ("max-width:90px;grid-template-columns:repeat(auto-fill,25px);column-gap:7.5px;", "height:10px", "0+50 65+50 130+50"),
+        ["columns of named areas"] = ("grid-template-areas:'a b c';grid-auto-columns:25px;column-gap:7.5px;", "height:10px", "0+50 65+50 130+50"),
         ["a flex row"] = ("column-gap:15px;", "width:20px;height:10px", "0+40 70+40 140+40"),
     };
+
+    /// <summary>
+    /// A grid that flows down its columns is as wide as the columns it takes, and the zoomed gaps between its rows count in how many
+    /// that are: 190px hold three rows of 40px with 20px between them, where they would hold four with 10px.
+    /// </summary>
+    [Fact]
+    public void The_Gaps_Between_The_Rows_Count_In_The_Width_Of_A_Grid_That_Flows_Down() =>
+        AssertItems(
+            "display:grid;float:left;height:95px;grid-auto-flow:column;grid-template-rows:repeat(auto-fill,20px);gap:10px 5px",
+            Items(4, "width:20px"), across: "0+40 0+40 0+40 50+40", down: "0+40 60+40 120+40 0+40", width: 90);
 
     /// <summary>The same of a grid that is an item of a flex row, inline or of a grid.</summary>
     [Theory]
@@ -246,18 +258,14 @@ public sealed class ZoomTracksAndGapsTests
     }
 
     /// <summary>
-    /// Items that are all in one cell are laid out by themselves where one of them is a flex container, in rows that are zoomed,
-    /// too, as are the gaps between these.
+    /// Items that are all in one cell and aligned by their baselines are laid out by themselves, in rows that are zoomed, too, as
+    /// are the gaps between these.
     /// </summary>
     [Theory]
-    [InlineData("grid-template-rows:20px 30px;row-gap:5px", 110, "50+60 50+60")]
-    [InlineData("grid-template-rows:20px;grid-auto-rows:30px", 100, "40+60 40+60")]
-    public void Items_In_One_Cell_Are_In_Its_Zoomed_Row(string rows, double height, string expected)
-    {
-        const string InTheSecondRow = "grid-row:2;grid-column:1;";
-
-        AssertItems($"{Grid}{rows}", [Item(InTheSecondRow), Item($"{InTheSecondRow}display:flex")], down: expected, height: height);
-    }
+    [InlineData("grid-template-rows:20px 30px;row-gap:5px", 110, "50+20 50+20")]
+    [InlineData("grid-template-rows:20px;grid-auto-rows:30px", 100, "40+20 40+20")]
+    public void Items_In_One_Cell_Are_In_Its_Zoomed_Row(string rows, double height, string expected) =>
+        AssertItems($"{Grid}align-items:baseline;{rows}", Items(2, "grid-row:2;grid-column:1;height:10px"), down: expected, height: height);
 
     /// <summary>
     /// A subgrid takes the tracks and gaps of the grid it is in as they are, with the zoom of that. Its own zoom has no part in them.

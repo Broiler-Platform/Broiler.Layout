@@ -32,6 +32,7 @@ namespace Broiler.Layout.Tests;
 /// top-left corner.
 /// </para>
 /// </remarks>
+[StandardsMode]
 public sealed class EmptyInlineBoxRectangleTests
 {
     private static readonly Uri BaseUrl = new("file:///empty-inline-box.html");

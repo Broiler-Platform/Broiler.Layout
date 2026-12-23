@@ -26,6 +26,7 @@ namespace Broiler.Layout.Tests;
 /// measured on the same arrangement.
 /// </para>
 /// </remarks>
+[StandardsMode]
 public sealed class AbsposContentHeightContainingBlockTests
 {
     private static readonly Uri BaseUrl = new("file:///abspos-content-height.html");

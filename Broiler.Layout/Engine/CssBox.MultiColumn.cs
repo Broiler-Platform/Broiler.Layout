@@ -93,13 +93,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // Determine column height: balanced columns for auto/max-height,
         // or explicit height.
-        bool hasMaxHeight = MaxHeight != "none" && !string.IsNullOrEmpty(MaxHeight);
+        string maxHeight = FrameMaxHeight;
+        bool hasMaxHeight = maxHeight != "none" && !string.IsNullOrEmpty(maxHeight);
         bool hasExplicitHeight = Height != CssConstants.Auto && !string.IsNullOrEmpty(Height);
         double maxAllowedHeight = double.MaxValue;
 
         if (hasMaxHeight)
         {
-            double maxH = ParseUsedLength(MaxHeight, ContainingBlock?.Size.Height ?? Size.Height);
+            double maxH = ParseUsedLength(maxHeight, ContainingBlock?.Size.Height ?? Size.Height);
             maxAllowedHeight = maxH - ActualPaddingTop - ActualPaddingBottom - ActualBorderTopWidth - ActualBorderBottomWidth;
         }
 

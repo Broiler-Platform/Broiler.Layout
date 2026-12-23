@@ -21,6 +21,7 @@ namespace Broiler.Layout.Tests;
 /// can come out a hair short of the sum of what it was sized around: the last word broke onto a line
 /// of its own, so "Submit now" in a 13.33px button was two lines.
 /// </remarks>
+[StandardsMode]
 public sealed class WrappedLineStartTests
 {
     private static readonly Uri BaseUrl = new("file:///wrapped-lines.html");
