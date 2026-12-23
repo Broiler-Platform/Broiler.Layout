@@ -156,6 +156,38 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return pos - imcbStart;
     }
 
+    /// <summary>
+    /// Where this row of a table, or group of rows, lies once the table is laid out, and null for any other
+    /// box. A row is as wide as all the columns, whatever cells it has, and ends where its own height does,
+    /// though a cell of it may go on in the rows below.
+    /// </summary>
+    /// <remarks>
+    /// Its <see cref="CssBoxProperties.Location"/> and <see cref="CssBoxProperties.Size"/> do not say so. They
+    /// stay empty, at the origin, wherever the table goes. Broiler.HtmlBridge knows by that to ask the cells
+    /// where a row is, and Broiler.HTML paints no background for a row that has none.
+    /// </remarks>
+    internal RectangleF? RowBounds { get; private set; }
+
+    /// <summary>
+    /// Sets <see cref="RowBounds"/> to <paramref name="bounds"/>, or to null for what is not laid out, and
+    /// empties the box itself, which may have been moved with those around it before.
+    /// </summary>
+    internal void PlaceRows(RectangleF? bounds)
+    {
+        RowBounds = bounds;
+        Location = PointF.Empty;
+        Size = SizeF.Empty;
+    }
+
+    /// <summary>Moves this box, and nothing of what is in it. For a row or a row group that is its <see cref="RowBounds"/>.</summary>
+    internal void OffsetAlone(double left, double top)
+    {
+        if (RowBounds is { } rows)
+            RowBounds = rows with { X = (float)(rows.X + left), Y = (float)(rows.Y + top) };
+        else
+            Location = new PointF((float)(Location.X + left), (float)(Location.Y + top));
+    }
+
     internal void OffsetTop(double amount) => OffsetTop(amount, movedInFlow: null);
 
     /// <summary>
@@ -208,7 +240,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 line.Baseline = baseline + amount;
         }
 
-        Location = new PointF(Location.X, (float)(Location.Y + amount));
+        OffsetAlone(0, amount);
     }
 
     internal void OffsetLeft(double amount) => OffsetLeft(amount, movedInFlow: null);
@@ -244,7 +276,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         _listItemBox?.OffsetLeft(amount, movedInFlow);
 
-        Location = new PointF((float)(Location.X + amount), Location.Y);
+        OffsetAlone(amount, 0);
     }
 
     internal void OffsetRectangle(CssLineBox lineBox, double gap)

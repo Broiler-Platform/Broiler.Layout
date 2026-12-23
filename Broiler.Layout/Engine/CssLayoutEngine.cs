@@ -5333,7 +5333,7 @@ internal static class CssLayoutEngine
 
         foreach (var child in parent.Boxes)
         {
-            child.Location = new PointF((float)(child.Location.X + dx), child.Location.Y);
+            child.OffsetAlone(dx, 0);
 
             // Shift rectangles already assigned to this child.
             ShiftAssignedRectangles(child, dx);

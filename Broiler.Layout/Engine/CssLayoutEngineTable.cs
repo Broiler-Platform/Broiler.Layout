@@ -796,7 +796,7 @@ internal sealed class CssLayoutEngineTable
 
         // CSS2.1 §17.5.3: record each laid-out row's natural top/bottom so a
         // specified table height greater than the content height can be
-        // distributed across the rows afterwards.
+        // distributed across the rows afterwards, and for PlaceRows.
         var rowBounds = new List<(CssBox Row, double Top, double Bottom)>();
 
         // Rowspan cells are normally sized/aligned at their last spanned row via a
@@ -964,6 +964,37 @@ internal sealed class CssLayoutEngineTable
         _tableBox.Size = new SizeF(
             (float)(_tableBox.ActualRight - _tableBox.Location.X),
             (float)(_tableBox.ActualBottom - _tableBox.Location.Y));
+
+        PlaceRows(rowBounds, startx, _tableBox.ClientRight - horizontalSpacing);
+    }
+
+    /// <summary>
+    /// Records where the rows and the row groups are (see <see cref="CssBox.RowBounds"/>), once that does not
+    /// change any more: all of them from <paramref name="left"/> to <paramref name="right"/>, and a group
+    /// from its first row to its last.
+    /// </summary>
+    private void PlaceRows(List<(CssBox Row, double Top, double Bottom)> rowBounds, double left, double right)
+    {
+        foreach (var row in _allRows)
+            row.PlaceRows(null);
+
+        foreach (var (row, top, bottom) in rowBounds)
+            row.PlaceRows(RectangleF.FromLTRB((float)left, (float)top, (float)right, (float)bottom));
+
+        foreach (var group in _tableBox.Boxes)
+        {
+            if (!AnonymousTableBoxes.IsRowGroup(group.Display))
+                continue;
+
+            RectangleF? around = null;
+            foreach (var row in group.Boxes)
+            {
+                if (row.RowBounds is { } bounds)
+                    around = around is { } others ? RectangleF.Union(others, bounds) : bounds;
+            }
+
+            group.PlaceRows(around);
+        }
     }
 
     /// <summary>
@@ -1085,7 +1116,8 @@ internal sealed class CssLayoutEngineTable
     /// table purely from content, so an explicit table height was ignored
     /// (every CSS2 tables reftest sets <c>height:2in</c>). Distribute the
     /// surplus equally over the in-flow rows: shift each row down by the surplus
-    /// already added above it and grow its (non-row-spanning) cells. Returns the
+    /// already added above it and grow its (non-row-spanning) cells, and update
+    /// <paramref name="rowBounds"/> to match. Returns the
     /// updated <paramref name="naturalBottom"/>. No-op when the height is auto
     /// or the rows already exceed it, so auto-height tables are unchanged.
     /// </summary>
@@ -1150,8 +1182,10 @@ internal sealed class CssLayoutEngineTable
         double perRow = surplus / rowBounds.Count;
         double shift = 0;
 
-        foreach (var (row, top, bottom) in rowBounds)
+        for (int i = 0; i < rowBounds.Count; i++)
         {
+            var (row, top, bottom) = rowBounds[i];
+
             foreach (var cell in row.Boxes)
             {
                 if (!TakesColumns(cell))
@@ -1175,6 +1209,7 @@ internal sealed class CssLayoutEngineTable
                 CssLayoutEngine.ApplyCellVerticalAlignment(g, cell);
             }
 
+            rowBounds[i] = (row, top + shift, bottom + shift + perRow);
             shift += perRow;
         }
 
