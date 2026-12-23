@@ -2124,6 +2124,13 @@ internal static class CssLayoutEngine
         // below are skipped for it and the height branch reads the result back.
         double replacedContentHeight = 0;
         double ibContentWidth;
+
+        // The content width that a `width`, `min-width` or `max-width` of the box comes to.
+        double ContentWidthOf(string size) =>
+            Math.Max(0, b.ResolveSpecifiedWidthToBorderBox(b.ParseUsedWidth(size, containerWidth))
+                - b.ActualBorderLeftWidth - b.ActualBorderRightWidth
+                - b.ActualPaddingLeft - b.ActualPaddingRight);
+
         if (isReplaced)
         {
             b.ResolveReplacedContentSize(b.ZoomNaturalSize(intrinsic!.Value.Width, intrinsic.Value.Height),
@@ -2131,14 +2138,7 @@ internal static class CssLayoutEngine
         }
         else if (b.Width != CssConstants.Auto && !string.IsNullOrEmpty(b.Width))
         {
-            ibContentWidth = b.ParseUsedWidth(b.Width, containerWidth);
-            if (b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase))
-            {
-                ibContentWidth -= b.ActualBorderLeftWidth + b.ActualBorderRightWidth
-                    + b.ActualPaddingLeft + b.ActualPaddingRight;
-                if (ibContentWidth < 0)
-                    ibContentWidth = 0;
-            }
+            ibContentWidth = ContentWidthOf(b.Width);
         }
         else
         {
@@ -2170,11 +2170,7 @@ internal static class CssLayoutEngine
         // shrink-to-fit for auto-width inline-blocks).
         if (!isReplaced && b.MinWidth != "0" && !string.IsNullOrEmpty(b.MinWidth))
         {
-            double minW = b.ParseUsedWidth(b.MinWidth, containerWidth);
-            double minContentW = b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase)
-                ? minW - b.ActualBorderLeftWidth - b.ActualBorderRightWidth
-                    - b.ActualPaddingLeft - b.ActualPaddingRight
-                : minW;
+            double minContentW = ContentWidthOf(b.MinWidth);
 
             if (minContentW > ibContentWidth)
                 ibContentWidth = minContentW;
@@ -2186,11 +2182,7 @@ internal static class CssLayoutEngine
         // exceeds max-width (CSS2.1 §10.4).
         if (!isReplaced && b.MaxWidth != "none" && !string.IsNullOrEmpty(b.MaxWidth))
         {
-            double maxW = b.ParseUsedWidth(b.MaxWidth, containerWidth);
-            double maxContentW = b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase)
-                ? maxW - b.ActualBorderLeftWidth - b.ActualBorderRightWidth
-                    - b.ActualPaddingLeft - b.ActualPaddingRight
-                : maxW;
+            double maxContentW = ContentWidthOf(b.MaxWidth);
             if (maxContentW < ibContentWidth)
                 ibContentWidth = maxContentW;
         }
@@ -2476,11 +2468,7 @@ internal static class CssLayoutEngine
         }
         else if (TryResolveAtomicInlineSpecifiedHeight(b, containerWidth, out double cssHeight))
         {
-            ibHeight = b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase)
-                ? cssHeight
-                : cssHeight
-                    + b.ActualBorderTopWidth + b.ActualBorderBottomWidth
-                    + b.ActualPaddingTop + b.ActualPaddingBottom;
+            ibHeight = b.ResolveSpecifiedHeightToBorderBox(cssHeight);
         }
         // CSS Sizing 4 §4: an auto block axis takes its used size from the used
         // inline size through the box's preferred aspect ratio. An atomic
@@ -2515,7 +2503,7 @@ internal static class CssLayoutEngine
         b.HeightBeforeItsLimits = ibHeight;
 
         // CSS 2.1 §10.7: clamp the block axis to min-height / max-height. ibHeight is a border-box
-        // height, so a content-box bound has the box's own border and padding added to it.
+        // height, so the bounds are taken to the border box as a height is.
         // max-height had no arm here at all until now, which is why a `display: inline-block` box
         // with `height: 1000px; max-height: 60px` stayed 1000px tall while the same declarations on
         // a `display: block` box clamped correctly (WPT issue #1562 problem 30 recorded it as the
@@ -2523,14 +2511,9 @@ internal static class CssLayoutEngine
         var blockBounds = isReplaced ? ReplacedBoxSizing.Bounds.Unconstrained : b.ResolveBlockSizeBounds();
         if (!blockBounds.IsUnconstrained)
         {
-            double borderAndPadding = b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase)
-                ? 0
-                : b.ActualBorderTopWidth + b.ActualBorderBottomWidth
-                  + b.ActualPaddingTop + b.ActualPaddingBottom;
-
             ibHeight = new ReplacedBoxSizing.Bounds(
-                    blockBounds.Min > 0 ? blockBounds.Min + borderAndPadding : 0,
-                    double.IsPositiveInfinity(blockBounds.Max) ? blockBounds.Max : blockBounds.Max + borderAndPadding)
+                    b.ResolveSpecifiedHeightToBorderBox(blockBounds.Min),
+                    b.ResolveSpecifiedHeightToBorderBox(blockBounds.Max))
                 .Clamp(ibHeight);
         }
 
@@ -2799,13 +2782,7 @@ internal static class CssLayoutEngine
             return;
         }
 
-        double height = b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase)
-            ? cssHeight
-            : cssHeight
-                + b.ActualBorderTopWidth + b.ActualBorderBottomWidth
-                + b.ActualPaddingTop + b.ActualPaddingBottom;
-
-        b.Size = new SizeF(b.Size.Width, (float)height);
+        b.Size = new SizeF(b.Size.Width, (float)b.ResolveSpecifiedHeightToBorderBox(cssHeight));
     }
 
     /// <summary>

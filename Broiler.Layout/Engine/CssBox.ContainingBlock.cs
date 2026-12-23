@@ -435,8 +435,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (cbPadWidth <= 0
                 && cb.Height != CssConstants.Auto && !string.IsNullOrEmpty(cb.Height) && !cb.Height.Contains('%'))
             {
+                // The box's height in this frame, and so the one that its padding across the page goes with.
                 double cssPhysicalWidth = cb.ParseUsedHeight(cb.Height, 0);
-                double candidate = cb.ResolveSpecifiedWidthToBorderBox(cssPhysicalWidth)
+                double candidate = cb.ResolveSpecifiedHeightToBorderBox(cssPhysicalWidth)
                     - cb.ActualBorderLeftWidth - cb.ActualBorderRightWidth;
                 if (candidate > cbPadWidth)
                     cbPadWidth = candidate;

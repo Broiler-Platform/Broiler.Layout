@@ -1849,11 +1849,7 @@ internal partial class CssBox
         if (!CssLayoutEngine.TryResolveDefiniteImageLength(item, item.Height, out double h))
             return 0;
 
-        if (!item.UsesBorderBoxSizing)
-            h += item.ActualPaddingTop + item.ActualPaddingBottom
-                + item.ActualBorderTopWidth + item.ActualBorderBottomWidth;
-
-        return h > 0 ? h : 0;
+        return item.ResolveSpecifiedHeightToBorderBox(h);
     }
 
     /// <summary>

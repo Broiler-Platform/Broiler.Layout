@@ -610,6 +610,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// CSS Flexbox §9.2 step 3: an item's flex base size, as a border-box width, before its min and
     /// max widths clamp it into its hypothetical main size.
     /// </summary>
+    /// <remarks>
+    /// It is the item's border and padding at the least, as in a column
+    /// (<see cref="ResolveFlexItemBaseOuterHeight"/>). The specification has only the hypothetical size
+    /// floored like that, and not this one: under <c>box-sizing: border-box</c>, two <c>flex: 1</c> items in a
+    /// 300px row, the first with 50px of padding on each side, would both grow from nothing, to 150px. No
+    /// browser does that. In Chromium, Firefox and WebKit the first grows from its 100px of padding, and they
+    /// are 200 and 100px wide.
+    /// </remarks>
     private static double ResolveFlexItemFlexBaseBorderBoxWidth(
         CssBox child, double containerContentWidth, double? definiteCrossContentHeight)
     {
@@ -653,8 +661,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             borderBoxWidth = preferred;
         }
 
-        return Math.Max(0, borderBoxWidth);
+        return Math.Max(LeastFlexItemBorderBoxWidth(child), borderBoxWidth);
     }
+
+    /// <summary>
+    /// The least border-box width of an item of a row: that of its border and padding, around a content box
+    /// of no width.
+    /// </summary>
+    /// <remarks>
+    /// Not so a table: one given no width at all keeps the width of its cells, which its own layout gives
+    /// it.
+    /// </remarks>
+    private static double LeastFlexItemBorderBoxWidth(CssBox child) =>
+        child.Display == CssConstants.Table ? 0 : child.ToBorderBoxWidth(0);
 
     /// <summary>
     /// CSS Flexbox §4.5 <em>specified size suggestion</em>: the item's own <c>width</c> as a
@@ -800,10 +819,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double? definiteCrossContentHeight)
     {
         // §9.2 step 3 and §9.7 step 4 floor the content box at zero, too, so the item is as wide as its
-        // border and padding at the least. Its width can be less where `box-sizing: border-box` has
-        // them in it, or where its minimum is zero. Not so a table: one given no width at all keeps
-        // the width of its cells, which its own layout gives it.
-        double leastBorderBoxWidth = child.Display == CssConstants.Table ? 0 : child.ToBorderBoxWidth(0);
+        // border and padding at the least. It would shrink to less where its minimum is zero.
+        double leastBorderBoxWidth = LeastFlexItemBorderBoxWidth(child);
 
         // The definite maximum, which caps the automatic minimum below too. An intrinsic keyword
         // does not count: it is no length, and parsing one as 0 would cap the minimum at nothing.
