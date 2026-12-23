@@ -565,6 +565,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // Every block with lines looks for the floats before it. In most documents most
                 // subtrees have none, and marking those once saves walking them for each block.
                 CssBoxHelper.MarkFloatFreeSubtrees(this);
+
+                // So are the flex items with percentages of their heights in them, which are laid out once more.
+                NotePercentagesOfItemHeights();
             }
 
             // PROTOTYPE (BROILER_VERTICAL_FLOW): a vertical-writing-mode rotation
