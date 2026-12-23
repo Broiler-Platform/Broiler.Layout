@@ -71,7 +71,8 @@ internal sealed class CssLayoutEngineTable
     /// <c>width</c>, such a table goes from the lengths that column elements and the cells in the first row give its columns up
     /// to all the room there is, or its <c>max-width</c>, whatever is in it. Pages cut lines off in these tables, with
     /// <c>white-space: nowrap</c>, <c>overflow: hidden</c> and an ellipsis in the cells: with the lines counted, one in an item of a
-    /// flex row pushed the next item out of the row.
+    /// flex row pushed the next item out of the row. One with a length for its width goes down to the same as an item of a flex
+    /// row itself, where there is no room for that width.
     /// </para>
     /// <para>
     /// Chromium measures a table without cells with the spacing on both sides as well.
@@ -93,16 +94,20 @@ internal sealed class CssLayoutEngineTable
             root = parent;
 
         bool canFillRoom = root.Size.Width < 90999;
+        bool isPercentage = CssBox.IsPercentageWidth(tableBox.Width);
 
-        if (canFillRoom && CssBox.IsPercentageWidth(tableBox.Width)
-            && string.Equals(tableBox.TableLayout, "fixed", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(tableBox.TableLayout, "fixed", StringComparison.OrdinalIgnoreCase)
+            && (isPercentage ? canFillRoom : table.TryGetTableWidth(tableBox.Width, out _)))
         {
             table.GiveFixedColumnWidths(availCellSpace: double.NaN);
             least = table._columnWidths.Where(static width => !double.IsNaN(width)).Sum();
 
-            greatest = CssBox.IsSizeConstraintLength(tableBox.FrameMaxWidth) && !CssBox.IsPercentageWidth(tableBox.FrameMaxWidth)
-                ? table.GetCellSpace(tableBox.ParseUsedWidth(tableBox.FrameMaxWidth, 0))
-                : Most;
+            if (!isPercentage)
+                greatest = table._columnMaxWidths.Sum();
+            else if (CssBox.IsSizeConstraintLength(tableBox.FrameMaxWidth) && !CssBox.IsPercentageWidth(tableBox.FrameMaxWidth))
+                greatest = table.GetCellSpace(tableBox.ParseUsedWidth(tableBox.FrameMaxWidth, 0));
+            else
+                greatest = Most;
         }
         else
         {

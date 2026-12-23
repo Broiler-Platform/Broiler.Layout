@@ -1,5 +1,4 @@
 using System.Drawing;
-using System.Globalization;
 using System.Text;
 using Broiler.Layout.Engine;
 using static Broiler.Layout.Tests.LayoutTestPage;
@@ -186,6 +185,27 @@ public sealed class MeasuredTableWidthTests
     }
 
     /// <summary>
+    /// With a length for its width, such a table can be an item of a flex row itself, and shrinks where there is too little room
+    /// for that: below the lines in its cells, down to the lengths of its columns. Here it is beside an item of 280px in 300px.
+    /// </summary>
+    [Theory]
+    [InlineData("table-layout:fixed;width:200px", "aaaa bbbb cc dd ee", "175+125")]
+    [InlineData("table-layout:fixed;width:80px", "aaaa bbbb cc", "233.3+66.7")]
+    [InlineData("table-layout:fixed;width:calc(100px + 100px)", "aaaa bbbb cc dd ee", "175+125")]
+    [InlineData("table-layout:fixed;width:200px", "{width:40px}aaaa bbbb cc|dd eee", "175+125")]
+    [InlineData("table-layout:fixed;width:200px", "{width:150px}aaaa bbbb cc|dd eee", "150+150")]
+    [InlineData("table-layout:fixed;width:200px;border-spacing:4px", "{width:150px}aaaa bbbb cc|dd eee", "138+162")]
+    // Controls: without `table-layout` or without a width, the lines count.
+    [InlineData("width:200px", "aaaa bbbb cc dd ee", "156+144")]
+    [InlineData("table-layout:fixed", "aaaa bbbb cc dd ee", "156+144")]
+    public void A_Fixed_Table_Of_A_Length_Shrinks_In_A_Flex_Row(string table, string rows, string place)
+    {
+        var block = Page("300px", "<section style='display:flex'><div style='width:280px'></div>{0}</section>", Table(rows, table, NoWrap));
+
+        Assert.Equal(place, Place(block, MarkupBoxes.Find(block, "u")));
+    }
+
+    /// <summary>
     /// In a page without a width, which is laid out in 99,999px first, there is no end to the room, and a table goes by
     /// its content: one around a fixed one would be as wide as the page.
     /// </summary>
@@ -239,9 +259,10 @@ public sealed class MeasuredTableWidthTests
     {
         var block = Page(room, around, table);
 
-        return string.Join(" ", InOrder(block, "div").Skip(1).Select(box =>
-            string.Create(CultureInfo.InvariantCulture, $"{Rounded(box.Location.X - block.ClientLeft)}+{Rounded(box.Size.Width)}")));
+        return string.Join(" ", InOrder(block, "div").Skip(1).Select(box => Place(block, box)));
     }
+
+    private static string Place(CssBox block, CssBox box) => $"{Rounded(box.Location.X - block.ClientLeft)}+{Rounded(box.Size.Width)}";
 
     private static CssBox Page(string room, string around, string table)
     {
