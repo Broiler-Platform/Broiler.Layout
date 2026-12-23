@@ -394,6 +394,7 @@ internal static class FragmentTreeBuilder
             StackLevel = GetStackLevel(box),
             TopLayerOrder = GetTopLayerOrder(box),
             Sticky = box.StickyPosition,
+            Anchored = box.Anchored,
             HasTransformAncestor = hasTransformAncestor,
             BackgroundImageHandle = bgImage,
             ImageHandle = imgHandle,

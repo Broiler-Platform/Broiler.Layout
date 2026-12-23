@@ -1328,6 +1328,7 @@ internal abstract partial class CssBoxProperties
     public string PositionArea { get; set; } = "none";
     public string PositionTry { get; set; } = "normal";
     public string PositionTryFallbacks { get; set; } = "none";
+    public string PositionTryOrder { get; set; } = "normal";
     // Default "normal" is a sentinel for UNSET (the cascade only emits position-visibility
     // when authored, since it is not in CssComputedDefaults). It lets the visibility pass
     // distinguish an unset target — which, when it has position-area + position-anchor, takes

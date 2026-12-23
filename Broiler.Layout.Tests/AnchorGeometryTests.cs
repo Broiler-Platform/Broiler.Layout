@@ -20,11 +20,19 @@ public sealed class AnchorGeometryTests
     [InlineData(AnchorSide.Top, T)]
     [InlineData(AnchorSide.Right, R)]
     [InlineData(AnchorSide.Bottom, B)]
-    [InlineData(AnchorSide.Center, (T + B) / 2)] // 70 — always the vertical centre
+    [InlineData(AnchorSide.Center, (T + B) / 2)] // 70 — the vertical centre, unless it is for a side
     public void ResolveEdge_RawEdges(AnchorSide side, double expected)
     {
         Assert.Equal(expected, AnchorGeometry.ResolveEdge(
             L, T, R, B, side, 0, 0, AnchorInsetProperty.Other, 1000, 1000));
+    }
+
+    [Fact(Timeout = 600000)]
+    public void ResolveEdge_Center_IsThatOfTheAxisOfTheInset()
+    {
+        Assert.Equal((L + R) / 2 - 5, AnchorGeometry.ResolveEdge(L, T, R, B, AnchorSide.Center, 5, 7, AnchorInsetProperty.Left, 200, 300));
+        Assert.Equal(200 - (L + R) / 2, AnchorGeometry.ResolveEdge(L, T, R, B, AnchorSide.Center, 0, 0, AnchorInsetProperty.Right, 200, 300));
+        Assert.Equal((T + B) / 2 - 7, AnchorGeometry.ResolveEdge(L, T, R, B, AnchorSide.Center, 5, 7, AnchorInsetProperty.Top, 200, 300));
     }
 
     [Fact(Timeout = 600000)]

@@ -68,14 +68,17 @@ partial class CssBox
 
     /// <summary>
     /// Has every box say what a host that scrolls the page has to know of it: how it sticks to the window
-    /// (<see cref="StickyPosition"/>). That is the last thing a layout does, when all is in its place.
+    /// (<see cref="StickyPosition"/>), and whether it goes with an anchor (<see cref="Anchored"/>). That is the last thing a
+    /// layout does, when all is in its place.
     /// </summary>
-    /// <param name="placed">Whether this layout put boxes where they stick.</param>
+    /// <param name="placed">Whether this layout put boxes where they stick and at their anchors.</param>
     internal static void RecordScrolledPositions(CssBox box, bool placed)
     {
         box.StickyPosition = box.IsSticky && box.LayoutEnvironment is not null
             ? box.HowItSticksToWindow(placed ? box._stuckBy : SizeF.Empty)
             : null;
+        if (!placed)
+            (box.Anchored, box.DefaultAnchor) = (null, null);
 
         foreach (var child in box.Boxes)
             RecordScrolledPositions(child, placed);
