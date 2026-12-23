@@ -503,6 +503,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     internal LineFloatBands? LineFloatBands { get; set; }
 
+    /// <summary>
+    /// How tall this block's lines came out before, where it has laid them out again beside the floats
+    /// among them (<see cref="LayOutFloatedChildren"/>). Null in its first layout of them.
+    /// </summary>
+    internal SettledLineHeights? SettledLineHeights { get; set; }
+
     internal Uri BaseUrl { get; set; }
 
     private static long _layoutPasses;
