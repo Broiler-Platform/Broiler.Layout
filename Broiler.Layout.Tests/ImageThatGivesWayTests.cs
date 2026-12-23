@@ -630,6 +630,33 @@ public sealed class ImageThatGivesWayTests
     }
 
     /// <summary>
+    /// The height of a positioned one follows from that width, too, in a float that is 0px wide as in a block of 100px. The
+    /// room it is positioned against is 300px wide.
+    /// </summary>
+    [Theory]
+    [InlineData("float:left", "width:100%", 300)]
+    [InlineData("width:100px", "width:50%", 150)]
+    [InlineData("width:100px", "width:calc(50% + 10px)", 160)]
+    [InlineData("float:left", "width:120px", 120)] // Without a percentage, as before.
+    public void A_Positioned_One_Keeps_Its_Ratio(string boxStyle, string style, double expected)
+    {
+        var page = new LayoutTestPage("300px");
+        page.Block.Position = "relative";
+        CssBox[] boxes =
+        [
+            Image(Styled(page.Block, boxStyle), 400, 200, "position:absolute;" + style),
+            Canvas(Styled(page.Block, boxStyle), 400, 200, "position:absolute;" + style),
+        ];
+        page.Layout();
+
+        Assert.All(boxes, box =>
+        {
+            Assert.Equal(expected, box.Size.Width, 1);
+            Assert.Equal(expected / 2, box.ActualBottom - box.Location.Y, 1);
+        });
+    }
+
+    /// <summary>
     /// A block in a link in an inline-block is laid out on the lines of the inline-block, and has no width itself. An image
     /// in it goes by the width that it would have.
     /// </summary>

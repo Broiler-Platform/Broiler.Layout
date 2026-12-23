@@ -2203,10 +2203,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // Size.Width is final. Without it a `display: block` <canvas> measured its content height as
         // zero and vanished, and an absolutely positioned <img> with four insets stretched to fill
         // them.
+        //
+        // A percentage in its width is one of the same width as there, for a positioned box that of
+        // the box it is positioned against. It was one of the box around it here: an <img> with
+        // `position: absolute; width: 100%` was 0px tall in a float with nothing else in it.
         {
-            double availableInlineSize = ContainingBlock.Size.Width
-                - ContainingBlock.ActualPaddingLeft - ContainingBlock.ActualPaddingRight
-                - ContainingBlock.ActualBorderLeftWidth - ContainingBlock.ActualBorderRightWidth;
+            double availableInlineSize = Position is CssConstants.Absolute or CssConstants.Fixed
+                ? PositionedContainingBlockWidth()
+                : ContainingBlock.AvailableWidth;
 
             if (TryResolveReplacedBorderBoxSize(availableInlineSize, out _, out double replacedHeight))
                 ActualBottom = Location.Y + replacedHeight;
