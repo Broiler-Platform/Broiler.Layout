@@ -111,7 +111,7 @@ internal static class InlineStaticPositions
             || (VerticalFlowPrototype.Enabled && CssBoxProperties.IsVerticalWritingMode(block.WritingMode)))
         {
             SetPlace(box, new InlineStaticPosition(
-                block, x - block.Location.X, lineTop - block.Location.Y, Height: 0, IsRightToLeft: false, IsAligned: true));
+                block, x + line.FloatShift - block.Location.X, lineTop - block.Location.Y, Height: 0, IsRightToLeft: false, IsAligned: true));
             return;
         }
 
@@ -119,27 +119,21 @@ internal static class InlineStaticPositions
     }
 
     /// <summary>
-    /// The flow has just gone on with <paramref name="content"/> from <paramref name="line"/>, whose right
-    /// edge is <paramref name="lineRight"/>, to <paramref name="next"/>, which starts at
-    /// <paramref name="nextLeft"/>: takes along the boxes it came to after the point where the line broke.
+    /// The flow has just gone on from <paramref name="line"/> to <paramref name="next"/>: takes along the boxes it
+    /// came to after the point where the line broke, those from <paramref name="first"/> on, which are
+    /// <paramref name="shift"/> along there.
     /// </summary>
     /// <remarks>
     /// A box right after the white space the line breaks at stays, but an inline box that opens there begins
     /// the next line (<see cref="CssLineBox.StartOfNextLine"/>), and what comes after goes along: the tooltip in
     /// a link that wraps is at the start of the link.
     /// </remarks>
-    internal static void Carry(CssBox content, CssLineBox line, CssLineBox next, double lineRight, double nextLeft)
+    internal static void Carry(CssLineBox line, CssLineBox next, int first, double shift)
     {
-        if (line.OutOfFlowBoxes.Count == 0 || CssLayoutEngine.IsInAbsposSubtree(content, line.OwnerBox)
-            || line.StartOfNextLine(content, lineRight) is not { } start)
-        {
-            return;
-        }
+        foreach (var box in line.OutOfFlowBoxes.Skip(first))
+            next.OutOfFlowBoxes.Add(new OutOfFlowBox(box.Box, next, box.X + shift, next.FlowTop ?? box.LineTop));
 
-        foreach (var box in line.OutOfFlowBoxes.Skip(start.FirstOutOfFlow))
-            next.OutOfFlowBoxes.Add(new OutOfFlowBox(box.Box, next, nextLeft + box.X - start.X, next.FlowTop ?? box.LineTop));
-
-        line.OutOfFlowBoxes.RemoveRange(start.FirstOutOfFlow, line.OutOfFlowBoxes.Count - start.FirstOutOfFlow);
+        line.OutOfFlowBoxes.RemoveRange(first, line.OutOfFlowBoxes.Count - first);
     }
 
     /// <summary>

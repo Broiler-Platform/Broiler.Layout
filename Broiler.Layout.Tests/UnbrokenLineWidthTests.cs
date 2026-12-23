@@ -58,12 +58,13 @@ public sealed class UnbrokenLineWidthTests
     /// <summary>
     /// Vertical text is as high as its line then. The sizes are those of a box in a block that is 200px wide, and as high as it
     /// says, and of the box in it. A flex column stretches its items to its own length, whatever is in them, and the line runs
-    /// out of them.
+    /// out of them. What wraps in a box that does not goes by the height there is.
     /// </summary>
     [Theory]
     [InlineData("height:100px", "float:left;white-space:nowrap", Text, "16x144")]
     [InlineData("height:100px", "display:inline-block;white-space:nowrap", Text, "16x144")]
     [InlineData("height:100px;position:relative", "position:absolute;white-space:nowrap", Text, "16x144")]
+    [InlineData("height:100px", "display:inline-block;white-space:nowrap", $"{Wraps}{Text}</b>", "32x100")]
     [InlineData(Vertical + "height:100px;display:flex", "white-space:nowrap", Text, "200x144")]
     [InlineData(Vertical + "height:100px;display:grid", "white-space:nowrap", Text, "200x144")]
     [InlineData(Vertical + "height:400px", "height:min-content;white-space:nowrap", Text, "16x144")]

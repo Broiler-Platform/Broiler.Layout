@@ -220,10 +220,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <inheritdoc/>
     /// <remarks>
     /// Not for a frame, a video or another replaced box without a natural size here. The host gives it the 300px by 150px that
-    /// browsers do, as its <c>width</c> and <c>height</c>, and held to an empty box, it was 0px wide.
+    /// browsers do, as its <c>width</c> and <c>height</c>, and held to an empty box, it was 0px wide. An image has one once it
+    /// is loaded, and its limits are read before that, for the block that the box fix-up puts around it.
     /// </remarks>
     protected override bool HasContentWidth() =>
-        !IsReplaced || IsFormControl || AppliesSizeContainment || TryGetNaturalReplacedSize(out _);
+        !IsReplaced || IsImage || IsFormControl || AppliesSizeContainment || TryGetNaturalReplacedSize(out _);
 
     /// <summary>
     /// The border-box width that <paramref name="size"/>, the <c>width</c>, <c>min-width</c> or <c>max-width</c> of this
@@ -461,12 +462,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// How long the lines of this box with vertical text can be in a containing block without: as high as that is, or as
-    /// <see cref="TryGetLineLengthInAnAutoHeight"/> has it. Lines that do not wrap are as long as they are. A grid holds its
-    /// items to their areas once it knows those.
+    /// <see cref="TryGetLineLengthInAnAutoHeight"/> has it. Those that do not wrap are longer where they need more, as they
+    /// count whole in the least width. A grid holds its items to their areas once it knows those.
     /// </summary>
     internal double RoomForVerticalLines() =>
-        WhiteSpace is not (CssConstants.NoWrap or CssConstants.Pre)
-        && (TryGetPercentageBlockSizeBasis(out double height) || TryGetLineLengthInAnAutoHeight(out height))
+        TryGetPercentageBlockSizeBasis(out double height) || TryGetLineLengthInAnAutoHeight(out height)
             ? height : double.PositiveInfinity;
 
     /// <summary>
@@ -660,6 +660,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if (widthIsAuto)
             return IsSizeByContent(MinWidth) ? ReplacedBoxSizing.Bounds.Unconstrained : bounds;
+
+        // An image that fills the block around it still has the limits that hold that block. They do not hold it once more:
+        // with `min-width: 50%; max-width: max-content`, the block is as wide as the minimum, and the image, too.
+        if (FillsItsWrapper)
+            return bounds;
 
         if (IsSizeByContent(MinWidth))
             bounds = bounds with { Min = ReplacedWidthByContent(naturalWidth, ratio, edgesInRatio) };

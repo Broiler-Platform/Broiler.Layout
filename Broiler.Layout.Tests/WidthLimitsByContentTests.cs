@@ -307,6 +307,19 @@ public sealed class WidthLimitsByContentTests
     }
 
     /// <summary>
+    /// The width of an item with vertical text in a flex row without is not held to the length of its lines, 144px here, as in
+    /// browsers. They stand side by side in it.
+    /// </summary>
+    [Theory]
+    [InlineData("width:50px;min-width:max-content")]
+    [InlineData("width:50px;min-width:fit-content")]
+    public void They_Do_Not_Hold_Its_Width_In_A_Flex_Row(string style)
+    {
+        foreach (string row in (string[])["display:flex", "display:inline-flex", "display:flex;float:left"])
+            Assert.Equal((row, "50x400"), (row, SizeOf(Lay($"height:400px;{row}", $"padding:0;writing-mode:vertical-rl;{style}"))));
+    }
+
+    /// <summary>
     /// On a line, too, <c>fit-content</c> has the height of the block for its room then, and not its width of 500px.
     /// </summary>
     [Theory]
@@ -377,6 +390,8 @@ public sealed class WidthLimitsByContentTests
     [InlineData("height:50px;width:300px;max-width:max-content;padding:10px;box-sizing:border-box;aspect-ratio:2", "100x50")]
     [InlineData("width:300px;max-height:24px;max-width:max-content;padding:10px;box-sizing:border-box;aspect-ratio:2", "48x24")]
     [InlineData("max-width:10px;min-width:min-content", "40x20")]
+    [InlineData("width:300px;min-width:90px;max-width:max-content", "90x45")]
+    [InlineData("width:100%;min-width:50%;max-width:max-content", "250x125")]
     [InlineData("max-width:10px;min-width:90px", "90x45")]
     [InlineData("max-height:5px;min-height:40px", "80x40")]
     public void An_Image_Is_Held_To_The_Width_It_Has_By_Itself(string style, string size)
