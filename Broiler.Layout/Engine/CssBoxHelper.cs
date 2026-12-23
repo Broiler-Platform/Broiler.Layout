@@ -273,19 +273,24 @@ internal static class CssBoxHelper
     {
         double paddingSum = 0, marginSum = 0;
         min = 0;
-        max = MeasureOnOwnLines(box, ref min, ref paddingSum, ref marginSum, suppressExplicitWidthFor, rowMarginBase: 0);
+        max = MeasureOnOwnLines(
+            box, ref min, ref paddingSum, ref marginSum, suppressExplicitWidthFor, rowMarginBase: 0, box.FrameMinWidth);
     }
 
     /// <summary>
     /// Measures <paramref name="box"/>, which lays out lines of its own, as <see cref="MeasureOnLines"/>
     /// does, and returns how wide the widest of them makes it, from border edge to border edge.
     /// </summary>
+    /// <param name="minWidth">The minimum of the width that is measured (<see cref="AtomicInlineMinWidth"/>), where that is
+    /// not the one the box has in the box around it.</param>
     private static double MeasureOnOwnLines(
-        CssBox box, ref double min, ref double paddingSum, ref double marginSum, CssBox? suppressExplicitWidthFor, double rowMarginBase)
+        CssBox box, ref double min, ref double paddingSum, ref double marginSum, CssBox? suppressExplicitWidthFor,
+        double rowMarginBase, string? minWidth = null)
     {
         var lines = new MaxContentLines();
         MeasureOnLines(box, lines, ref min, ref paddingSum, ref marginSum, suppressExplicitWidthFor, rowMarginBase);
-        return HoldToMinWidth(AtomicInlineMinWidth(box), lines.End(), paddingSum + marginSum - rowMarginBase, ref min);
+        return HoldToMinWidth(AtomicInlineMinWidth(box, minWidth ?? box.MinWidthOnThePage), lines.End(),
+            paddingSum + marginSum - rowMarginBase, ref min);
     }
 
     /// <summary>
@@ -591,7 +596,7 @@ internal static class CssBoxHelper
         box.HtmlTag == null && box.Boxes is [{ IsImage: true, Float: CssConstants.None }];
 
     /// <summary>
-    /// The width from border edge to border edge that the <c>min-width</c> of
+    /// The width from border edge to border edge that <paramref name="minWidth"/>, the <c>min-width</c> of
     /// <paramref name="box"/>, an atomic inline-level box, holds it to, or 0 where it holds nothing:
     /// for any other box, and for a percentage.
     /// </summary>
@@ -611,9 +616,8 @@ internal static class CssBoxHelper
     /// <c>&lt;select&gt;</c> came out 50-150px wider than browsers make them.
     /// </para>
     /// </remarks>
-    private static double AtomicInlineMinWidth(CssBox box)
+    private static double AtomicInlineMinWidth(CssBox box, string minWidth)
     {
-        string minWidth = box.MinWidth;
         if (!IsAtomicInlineLevel(box.Display) || string.IsNullOrEmpty(minWidth) || minWidth == "0"
             || minWidth == CssConstants.Auto || minWidth.Contains('%') || IsFormControlWithDefaultMinWidth(box))
             return 0;

@@ -197,6 +197,33 @@ public sealed class GridAutoFitTests
         }
     }
 
+    /// <summary>
+    /// The columns of vertical text run down the page, so it is its <c>min-height</c> that they reach, with the padding above
+    /// and below them. A <c>min-width</c> makes no more of them.
+    /// </summary>
+    [Theory]
+    [InlineData("min-height:250px", 320, 220)]
+    [InlineData("min-height:330px", 430, 330)]
+    [InlineData("box-sizing:border-box;padding:10px 0;min-height:230px", 230, 110)]
+    [InlineData("box-sizing:border-box;padding:10px 0;min-height:250px", 340, 220)]
+    [InlineData("min-height:250px;max-height:450px", 430, 330)]
+    [InlineData("min-width:250px", 100, 0)]
+    public void Columns_Of_Vertical_Text_Reach_Its_Minimum_Height(string limits, double expected, double last)
+    {
+        foreach (string box in (string[])["display:grid", "display:grid;float:left", "display:grid;position:absolute",
+            "display:grid;height:fit-content", "display:inline-grid"])
+        {
+            var page = new LayoutTestPage("500px");
+            var grid = Styled(page.Block, "writing-mode:vertical-rl;"
+                + $"{box};column-gap:10px;grid-template-columns:repeat(auto-fill,100px);{limits}");
+            var item = Styled(grid, "writing-mode:vertical-rl;width:10px;grid-column:-2");
+            page.Layout();
+
+            Assert.Equal((box, expected, last), (box, Math.Round(grid.ActualBottom - grid.Location.Y, 1),
+                Math.Round(item.Location.Y - grid.ClientTop, 1)));
+        }
+    }
+
     /// <summary>The text of a card wraps in its column, and all cards of a row are as tall as the tallest.</summary>
     [Fact]
     public void Cards_Are_Laid_Out_In_Their_Columns()
