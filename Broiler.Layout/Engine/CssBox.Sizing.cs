@@ -612,6 +612,46 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
+    /// Has a percentage in the <c>min-width</c> of this image or canvas taken of nothing until disposed, for what it adds
+    /// to the width of a box around it whose content is being measured.
+    /// </summary>
+    /// <remarks>
+    /// The percentage is one of that very width (CSS Sizing 3 §5.2.1), and <see cref="HoldContribution"/> has it so for
+    /// other boxes: <c>calc(50% + 30px)</c> is 30px. A float, or a positioned box, takes the width it has room for before it
+    /// measures its content, and the percentage was taken of that: in a 400px block, a float around an image of 100 × 50
+    /// with <c>min-width: 100%</c> was 400px wide, and the image 400 × 200, where browsers make them 100px and 100 × 50.
+    /// </remarks>
+    internal MinimumOfNothing TakeMinimumOfNothing() => new(this);
+
+    internal readonly struct MinimumOfNothing : IDisposable
+    {
+        private readonly CssBox? _box;
+        private readonly string? _minimum;
+
+        public MinimumOfNothing(CssBox box)
+        {
+            // An image that fills the block around it has the limits of that (see ResolveInlineSizeBounds).
+            if (box.FillsItsWrapper)
+                box = box.ParentBox!;
+
+            if (!IsPercentageWidth(box.SpecifiedMinWidth))
+                return;
+
+            _box = box;
+            _minimum = box.SpecifiedMinWidth;
+
+            // Nothing is stated as 0px, and not as the initial 0, for which a logical minimum would stand in.
+            box.MinWidth = FormatCssPx(box.StatedWidth(Math.Max(0, box.ParseUsedWidth(_minimum, 0))));
+        }
+
+        public void Dispose()
+        {
+            if (_box is { } box)
+                box.MinWidth = _minimum!;
+        }
+    }
+
+    /// <summary>
     /// The natural (intrinsic) size of a replaced box, with its zoom, from whichever source it has one: the
     /// <c>width</c>/<c>height</c> content attributes a <c>&lt;canvas&gt;</c> records in
     /// <see cref="CssBoxProperties.IntrinsicReplacedSize"/>, or the decoded bitmap behind an

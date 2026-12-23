@@ -380,8 +380,13 @@ internal static class CssBoxHelper
         else if (box.Words.Count == 0
             && box.IntrinsicReplacedSize is { Width: > 0, Height: > 0 } natural)
         {
-            box.ResolveReplacedContentSize(box.ZoomNaturalSize(natural.Width, natural.Height), box.ContainingBlock?.Size.Width ?? 0,
-                out double replacedContentWidth, out _);
+            double replacedContentWidth;
+
+            using (box.TakeMinimumOfNothing())
+            {
+                box.ResolveReplacedContentSize(box.ZoomNaturalSize(natural.Width, natural.Height), box.ContainingBlock?.Size.Width ?? 0,
+                    out replacedContentWidth, out _);
+            }
 
             lines.AddBox(replacedContentWidth);
             min = Math.Max(min, path + replacedContentWidth);
