@@ -116,8 +116,8 @@ internal partial class CssBox
     /// <remarks>
     /// The rest are measured on the lines still. A box with nothing in it has nothing to lay out there, unless
     /// its height follows from its width. A table, a replaced box and a form control have sizes of their own, a
-    /// subgrid is laid out into the tracks of the grid around it, and a box with vertical text is laid out
-    /// turned by a right angle.
+    /// subgrid is laid out into the tracks of the grid around it, and a box with vertical text in a grid without
+    /// is laid out turned by a right angle.
     /// </remarks>
     internal bool IsLaidOutInItsGridArea =>
         (Boxes.Count > 0 || TryParseAspectRatio(AspectRatio, out _)) && Words.Count == 0
@@ -126,7 +126,8 @@ internal partial class CssBox
 
     /// <summary>
     /// Whether this is a grid item whose width and height follow from its declarations and its grid area
-    /// alone: a block-level box in the flow that is not a table, replaced, a form control or vertical.
+    /// alone: a block-level box in the flow that is not a table, replaced or a form control, and has vertical
+    /// text only if the grid has. Both are laid out on their sides then, as they would be with horizontal text.
     /// </summary>
     private bool IsSizedByItsGridArea =>
         ParentBox is { Display: "grid" or "inline-grid" } grid
@@ -134,7 +135,7 @@ internal partial class CssBox
         && Float == CssConstants.None
         && Position is not (CssConstants.Absolute or CssConstants.Fixed)
         && !IsReplaced && !IsFormControl
-        && !IsVerticalWritingMode(WritingMode) && !IsVerticalWritingMode(grid.WritingMode);
+        && IsVerticalWritingMode(WritingMode) == IsVerticalWritingMode(grid.WritingMode);
 
     /// <summary>
     /// Starts a layout of this grid's items: none has been laid out in it yet, and the words in them are
@@ -703,7 +704,7 @@ internal partial class CssBox
     /// </summary>
     private bool ItemFillsAreaWidth(CssBox item) =>
         StartsWithSubgrid(item.GridTemplateColumns)
-        || ItemFillsArea(item, item.SpecifiedWidth, item.JustifySelf, JustifyItems,
+        || ItemFillsArea(item, item.SpecifiedWidthOnThePage, item.JustifySelf, JustifyItems,
             item.IsSpecifiedMarginLeftAuto || item.IsSpecifiedMarginRightAuto);
 
     /// <summary>
@@ -721,7 +722,7 @@ internal partial class CssBox
         if (StartsWithSubgrid(item.GridTemplateRows))
             return true;
 
-        if (!ItemFillsArea(item, item.SpecifiedHeight, item.AlignSelf, AlignItems,
+        if (!ItemFillsArea(item, item.SpecifiedHeightOnThePage, item.AlignSelf, AlignItems,
                 item.IsSpecifiedMarginTopAuto || item.IsSpecifiedMarginBottomAuto))
             return false;
 

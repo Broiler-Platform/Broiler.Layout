@@ -120,7 +120,9 @@ public sealed class VerticalTextLimitsTests
     /// </summary>
     [Theory]
     [InlineData("1fr 1fr", "min-width:300px", "300x400")]
+    [InlineData("1fr 1fr", "min-width:300px;height:50px", "300x50")]
     [InlineData("1fr 2fr", "min-width:100px", "333.3x400")]
+    [InlineData("1fr min-content", "max-width:30px", "16x400")]
     [InlineData("1fr min-content", "min-width:120px", "120x400")]
     public void The_Columns_Of_A_Grid_Go_By_Them(string columns, string item, string size) =>
         Assert.Equal(size, SizeOf(Lay($"display:grid;height:400px;grid-template-columns:{columns}", "grid-column:2;" + item)));
@@ -138,6 +140,7 @@ public sealed class VerticalTextLimitsTests
     [InlineData("align-items:start;justify-items:start", "min-width:25%;min-height:90%", "50x180")]
     [InlineData("writing-mode:vertical-rl;grid-template-rows:100px 200px", "max-width:60px;max-height:120px", "60x120")]
     [InlineData("writing-mode:vertical-rl;grid-template-rows:100px 200px", "max-width:40%;max-height:25%", "40x50")]
+    [InlineData("writing-mode:vertical-rl;grid-template-rows:100px 200px;align-items:start", "max-height:25%", "64x50")]
     public void A_Grid_Item_Is_Held_In_Its_Area(string grid, string item, string size)
     {
         const string areas = "display:grid;width:300px;height:400px;grid-template-columns:200px 100px;grid-template-rows:200px 200px;";
