@@ -1661,7 +1661,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// How narrow floats beside it can make this box, whose width is <c>auto</c> or stretches: down to its
-    /// <c>min-width</c>, and, where it is a form control, as wide as its content, to its longest word.
+    /// <c>min-width</c>, and, where it is a form control, as wide as its content, to its min-content width.
     /// </summary>
     private double NarrowestBesideFloats(double containingWidth)
     {

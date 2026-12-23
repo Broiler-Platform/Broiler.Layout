@@ -712,8 +712,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if (hasLength && (maxSize ?? minSize) is not null)
             MeasureContentWidths(out minContent, out maxContent);
-        else if (string.Equals(Width, "min-content", StringComparison.OrdinalIgnoreCase))
-            maxContent = Math.Max(max, _maxContentWidth);
+        else if (HasMinOrMaxContentWidth(out _) && _contentWidths is { } measured)
+            (minContent, maxContent) = measured;
 
         // In a flex row, `min-width: fit-content` beside a length for the width is `min-content` in both, as browsers
         // have it.
@@ -740,6 +740,33 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             _ => null,
         };
     }
+
+    /// <summary>
+    /// Holds <paramref name="borderBoxWidth"/>, the least or the greatest width that this table cell asks of its columns, to its
+    /// <c>max-width</c> and <c>min-width</c>, where those are lengths. Browsers pass over a percentage there, and a keyword.
+    /// </summary>
+    /// <remarks>
+    /// CSS 2.1 §10.4 leaves open what they do for a cell, and a cell took no notice of them. But pages cut a line off in a cell
+    /// with <c>max-width: 0</c>, next to <c>white-space: nowrap</c>, <c>overflow: hidden</c> and an ellipsis: browsers let its
+    /// column be as narrow as the other columns leave it.
+    /// </remarks>
+    internal double HoldCellWidth(double borderBoxWidth)
+    {
+        double width = CapCellWidth(borderBoxWidth);
+
+        return IsLimitOfACell(MinWidth)
+            ? Math.Max(width, ResolveSpecifiedWidthToBorderBox(ResolveMinWidthLength(0)))
+            : width;
+    }
+
+    /// <summary>The same for the <c>max-width</c> alone, to which a cell's own <c>width</c> is held as well.</summary>
+    internal double CapCellWidth(double borderBoxWidth) =>
+        IsLimitOfACell(MaxWidth)
+            ? Math.Min(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(ResolveMaxWidthLength(0)))
+            : borderBoxWidth;
+
+    private bool IsLimitOfACell(string limit) =>
+        IsSizeConstraintLength(limit) && !limit.Contains('%') && !IsVerticalWritingMode(WritingMode);
 
     // The intrinsic-width measurements of this box's content in progress, and of any box's content
     // on this thread: see IsInsideContentMeasurement.
@@ -843,10 +870,20 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // The walk counts border and padding where they lie, on each line and each word's path.
         CssBoxHelper.GetMinMaxSumWords(this, out double min, out maxWidth, suppressExplicitWidthFor: this);
-        minWidth = min < 90999 ? min : 0;
+        minWidth = LeastWidth(min);
         if (maxWidth < minWidth)
             maxWidth = minWidth;
     }
+
+    /// <summary>
+    /// <paramref name="min"/>, or none where it comes of space without an end: a page whose width is not known is laid out in
+    /// 99999px first, and an image with a <c>width</c> of 100% is that wide there.
+    /// </summary>
+    /// <remarks>
+    /// It was none in any page, so a line of 12,000 characters that <c>white-space: pre</c> keeps on one would count for nothing
+    /// in a flex item.
+    /// </remarks>
+    private double LeastWidth(double min) => min < 90999 || ContainingBlock is { Size.Width: < 90999 } ? min : 0;
 
     internal void GetMinMaxWidth(out double minWidth, out double maxWidth)
     {
@@ -875,7 +912,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // The walk counts border and padding where they lie, on each line and each word's path.
         CssBoxHelper.GetMinMaxSumWords(this, out double min, out maxWidth);
-        minWidth = min < 90999 ? min : 0;
+        minWidth = LeastWidth(min);
 
         // It leaves out the white space at the edges of each line (CSS Text 3 §4.1.3), so a table
         // cell whose text has white space around it, as <td> Cell </td>, is as wide as one whose
@@ -913,20 +950,35 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return Math.Max(0, maxWidth - ActualBorderLeftWidth - ActualBorderRightWidth - ActualPaddingLeft - ActualPaddingRight);
     }
 
-    // The max-content width that was found with the last `width: min-content`, for HoldContributions, which follows.
-    private double _maxContentWidth;
+    // The min- and max-content widths that were measured last for a `width` of one of them, for HoldContributions, which follows.
+    private (double Min, double Max)? _contentWidths;
+
+    /// <summary>
+    /// Whether the <c>width</c> of this box is <c>min-content</c> or <c>max-content</c>, and which:
+    /// <paramref name="isMax"/> for the second.
+    /// </summary>
+    private bool HasMinOrMaxContentWidth(out bool isMax)
+    {
+        isMax = string.Equals(Width, "max-content", StringComparison.OrdinalIgnoreCase);
+        return isMax || string.Equals(Width, "min-content", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>
     /// How wide the <c>width</c> of this box makes it, from border edge to border edge, to a box around it
-    /// that is measured by its content. <see langword="false"/> where the box is as wide as its content on
-    /// one line there: under <c>auto</c>, <c>max-content</c>, <c>fit-content</c> and a percentage.
+    /// that is measured by its content. <see langword="false"/> where that is measured, too, and goes from its widest
+    /// piece to its widest line: under <c>auto</c>, <c>fit-content</c> and a percentage.
     /// </summary>
     /// <remarks>
+    /// A box with <c>width: max-content</c> does not get any narrower (CSS Sizing 3 §5.2). It was taken for one with
+    /// <c>auto</c>, which is as wide at most: in 100px, a float around one that holds "some words of text" was 100px wide,
+    /// where browsers make both 144px wide.
+    /// <para>
     /// CSS Sizing 3 §5.2.1: a percentage is one of the width being measured, so it is treated as
     /// <c>auto</c>. Without this a <c>width: 100%</c> child resolves against the containing block and
     /// reports the full available width, ballooning a float/inline-block/abspos shrink-to-fit to the
     /// container (e.g. a float wrapping a <c>width: 100%</c> block, or an auto-fill grid item sized
     /// 100%, pinned to the viewport not its content).
+    /// </para>
     /// <para>
     /// The length is resolved as it is when the box is laid out, so that the box has the room it will
     /// take. The layout of an atomic inline-level box and of a table does not know the root's font size
@@ -937,9 +989,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         borderBoxWidth = 0;
 
-        if (string.Equals(Width, "min-content", StringComparison.OrdinalIgnoreCase))
+        if (HasMinOrMaxContentWidth(out bool isMax))
         {
-            GetContentMinMaxWidth(out borderBoxWidth, out _maxContentWidth);
+            GetContentMinMaxWidth(out double min, out double max);
+            _contentWidths = (min, max);
+            borderBoxWidth = isMax ? max : min;
             return true;
         }
 

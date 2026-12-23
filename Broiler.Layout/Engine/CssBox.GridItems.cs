@@ -481,7 +481,7 @@ internal partial class CssBox
         }
         else if (string.IsNullOrEmpty(width) || width == CssConstants.Auto || IsStretch(width) || IsIntrinsicSizingWidthKeyword(width))
         {
-            MeasureItem(item, out double min, out double max);
+            item.GetMinMaxWidth(out double min, out double max);
             used = width switch
             {
                 "min-content" => min,
@@ -575,63 +575,6 @@ internal partial class CssBox
         ActualRight = Location.X + Size.Width;
         ActualBottom = Location.Y + Size.Height;
         return true;
-    }
-
-    /// <summary>
-    /// The least and the greatest width of <paramref name="item"/>'s border box that its content asks for.
-    /// </summary>
-    /// <remarks>
-    /// The least one <see cref="GetMinMaxWidth"/> finds is that of the longest word, even in a line that does
-    /// not wrap. In a column no wider than that the line would run into the next one.
-    /// </remarks>
-    private static void MeasureItem(CssBox item, out double min, out double max)
-    {
-        item.GetMinMaxWidth(out min, out max);
-        min = Math.Max(min, WidestUnwrappedLine(item));
-    }
-
-    /// <summary>
-    /// The width of the widest line in <paramref name="box"/> that <c>white-space: nowrap</c> keeps from
-    /// wrapping, with the borders and the padding around it, or 0 where there is none. One in a box with a
-    /// <c>width</c> or a <c>max-width</c> does not make that wider.
-    /// </summary>
-    /// <remarks>
-    /// The minimum of a grid in the box has the lines of its items in it already (<see cref="MeasureItem"/>), as
-    /// far as its columns go by them. In a column of 40px, a line of 152px does not make the box wider.
-    /// </remarks>
-    private static double WidestUnwrappedLine(CssBox box)
-    {
-        double widest = 0;
-
-        if (box.WhiteSpace == CssConstants.NoWrap && HoldsOnlyText(box))
-        {
-            box.GetMinMaxWidth(out _, out widest);
-        }
-        else
-        {
-            bool isRow = box.IsRowFlexContainer() && box.FlexWrap is not ("wrap" or "wrap-reverse");
-
-            foreach (var child in box.Boxes)
-            {
-                if (child.Display is CssConstants.None or "grid" or "inline-grid" || IsGiven(child.SpecifiedWidth)
-                    || CssBoxHelper.IsOutOfFlowPositioned(child))
-                    continue;
-
-                double line = WidestUnwrappedLine(child);
-                widest = isRow ? widest + line : Math.Max(widest, line);
-            }
-
-            if (widest > 0)
-                widest += box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderLeftWidth + box.ActualBorderRightWidth;
-        }
-
-        return IsGiven(box.SpecifiedMaxWidth)
-            ? Math.Min(widest, box.ResolveSpecifiedWidthToBorderBox(box.ResolveMaxWidthLength(0)))
-            : widest;
-
-        static bool HoldsOnlyText(CssBox box) =>
-            box.Display is not ("flex" or "inline-flex" or "grid" or "inline-grid")
-            && box.Boxes.TrueForAll(child => child.Display is CssConstants.None or CssConstants.Inline && HoldsOnlyText(child));
     }
 
     /// <summary>

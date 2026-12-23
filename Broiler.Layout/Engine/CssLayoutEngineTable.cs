@@ -434,7 +434,7 @@ internal sealed class CssLayoutEngineTable
         // width is its content box's, as any box's is, unless its box-sizing says
         // otherwise. It was taken for the border box: a cell 50px wide with 5px of
         // padding made a 50px column, where browsers make it 60px.
-        return (box.Display == CssConstants.TableCell ? box.ResolveSpecifiedWidthToBorderBox(length) : length, double.NaN);
+        return (box.Display == CssConstants.TableCell ? box.CapCellWidth(box.ResolveSpecifiedWidthToBorderBox(length)) : length, double.NaN);
     }
 
     /// <summary>
@@ -1827,7 +1827,8 @@ internal sealed class CssLayoutEngineTable
     }
 
     /// <summary>
-    /// A cell's minimum content width, and its maximum, at least as wide.
+    /// A cell's minimum content width, and its maximum, at least as wide, both within its <c>min-width</c> and
+    /// <c>max-width</c> (see <see cref="CssBox.HoldCellWidth"/>).
     /// </summary>
     /// <remarks>
     /// The minimum is the min-content width, which <see cref="CssBox.GetMinMaxWidth"/> measures with
@@ -1841,6 +1842,9 @@ internal sealed class CssLayoutEngineTable
         cell.GetMinMaxWidth(out double minContentWidth, out double maxContentWidth);
         min = Math.Max(cell.GetMinimumWidth(), double.IsNaN(minContentWidth) ? 0 : minContentWidth);
         max = Math.Max(min, double.IsNaN(maxContentWidth) ? 0 : maxContentWidth);
+
+        min = cell.HoldCellWidth(min);
+        max = cell.HoldCellWidth(max);
     }
 
     /// <summary>

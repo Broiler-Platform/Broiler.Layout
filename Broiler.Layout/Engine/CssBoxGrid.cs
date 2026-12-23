@@ -640,7 +640,7 @@ internal partial class CssBox
         else if (item.IsSizedByItsGridArea && IsLength(w))
             min = max = item.ResolveSpecifiedWidthToBorderBox(item.ParseLengthWithLineHeight(w, 0));
         else
-            MeasureItem(item, out min, out max);
+            item.GetMinMaxWidth(out min, out max);
 
         if (!item.IsSizedByItsGridArea)
             return;

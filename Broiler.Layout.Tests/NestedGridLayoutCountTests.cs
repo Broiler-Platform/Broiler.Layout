@@ -153,6 +153,11 @@ public sealed class NestedGridLayoutCountTests
     [InlineData("display:flex;width:min-content;min-width:max-content")]
     [InlineData("display:flex;flex-direction:column;max-width:max-content")]
     [InlineData("display:grid;width:min-content;min-width:max-content")]
+    [InlineData("width:max-content")]
+    [InlineData("float:left;width:max-content;max-width:min-content")]
+    [InlineData("display:flex;width:max-content")]
+    [InlineData("display:grid;width:max-content;max-width:fit-content")]
+    [InlineData("float:left;white-space:nowrap", "display:inline-block;width:max-content")]
     public void Nor_Do_Limits_That_Go_By_The_Content(params string[] level)
     {
         var twelve = Count(12, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
