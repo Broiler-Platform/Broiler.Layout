@@ -274,18 +274,8 @@ internal static class CssLayoutEngine
                 ? attributeRatio
                 : 0;
 
-        bool widthDriven = hasStatedWidth && !hasStatedHeight;
-
-        if (usedRatio > 0)
-        {
-            // If only the width was stated, the ratio fills in the height, and vice versa.
-            if (widthDriven)
-                imageWord.Height = imageWord.Width / usedRatio;
-            else if (hasStatedHeight && !hasStatedWidth)
-                imageWord.Width = imageWord.Height * usedRatio;
-        }
-
-        // CSS2.1 §10.4/§10.7: apply the min/max constraints to the tentative size settled above.
+        // If only the width was stated, the ratio fills in the height, and vice versa. Then, CSS2.1
+        // §10.4/§10.7: apply the min/max constraints to the tentative size settled above.
         // The two axes are coupled through the ratio, so this cannot be four independent clamps —
         // see ReplacedBoxSizing for the table §10.4 resolves a double violation with.
         // They are the border box's under `box-sizing: border-box`, and the size is the content box's.
@@ -293,9 +283,10 @@ internal static class CssLayoutEngine
         double usedHeight = imageWord.Height;
         var box = imageWord.OwnerBox;
 
-        ReplacedBoxSizing.ApplyMinMax(
+        ReplacedBoxSizing.Resolve(
             ref usedWidth, ref usedHeight,
-            widthIsAuto: !hasStatedWidth, heightIsAuto: !hasStatedHeight, usedRatio,
+            widthIsAuto: !hasStatedWidth, heightIsAuto: !hasStatedHeight,
+            usedRatio, hasCssAspectRatio ? box.EdgesInDeclaredRatio() : default,
             box.ToContentBoxBounds(box.ResolveInlineSizeBounds(),
                 box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderLeftWidth + box.ActualBorderRightWidth),
             box.ToContentBoxBounds(box.ResolveBlockSizeBounds(),
@@ -364,6 +355,11 @@ internal static class CssLayoutEngine
         //Reminds the maximum bottom reached
         double maxRight = startx;
         double maxBottom = starty;
+
+        // Words that a positioned box holds itself, as an image does, are on none of its lines, nor on
+        // those of the block around it (FlowBox).
+        if (CssBoxHelper.IsOutOfFlowPositioned(blockBox))
+            PlaceOwnWords(blockBox);
 
         //First line box
         CssLineBox line = new(blockBox) { FlowTop = cury, FlowLeft = firstLineLeft };
@@ -1305,8 +1301,8 @@ internal static class CssLayoutEngine
         // The floats in the inline boxes that go along to the next line go with them. A float at the
         // start of a link that wrapped stayed on the line before, and took room from it, where browsers
         // put it at the start of the next line, beside the link.
-        int opening = isForced ? -1 : FirstCarriedOpening(content, previous, lineRight);
-        var floats = InlineFloats.TakeBack(previous, opening);
+        var start = isForced || IsInAbsposSubtree(content, blockbox) ? null : previous.StartOfNextLine(content, lineRight);
+        var floats = start is { } first ? InlineFloats.TakeBack(previous, first.FirstOpening, first.FirstOutOfFlow) : [];
 
         EndLine(g, previous, content, ref maxbottom);
         cury = maxbottom + linespacing;
@@ -1315,25 +1311,25 @@ internal static class CssLayoutEngine
         // pushed below them when what has to go on it does not fit even in the
         // empty band. Both edges move, so the left one is read after the drop. A float that begins the
         // line is placed where the line would begin, and the line then goes below it if it has to.
-        if (floats.Count == 0 || floats[0].X - previous.Openings[opening].X > 0.01)
+        if (floats.Count == 0 || floats[0].X - start!.Value.X > 0.01)
             cury = DropLineBelowNarrowBands(blockbox, cury, lineHeight, startx, limitRight, needed);
 
         double left = BandLeftAt(blockbox, cury, lineHeight, startx);
         line = new CssLineBox(blockbox) { FlowTop = cury, FlowLeft = left };
 
-        double? carried = opening < 0
-            ? null
-            : CarryOpenedInlineBoxes(previous, line, opening, holdFloats: floats.Count > 0, curx, left, cury);
-        curx = carried ?? left + edges;
+        if (start is not { } along)
+        {
+            curx = left + edges;
+            return;
+        }
 
-        if (!isForced)
-            InlineStaticPositions.Carry(content, previous, line, lineRight, left);
+        double shift = left - along.X;
+        curx += shift;
+        CarryOpenedInlineBoxes(previous, line, along.FirstOpening, shift, cury);
+        InlineStaticPositions.Carry(previous, line, along.FirstOutOfFlow, shift);
 
         foreach (var floatOnLine in floats)
-        {
-            double x = left + floatOnLine.X - previous.Openings[opening].X;
-            InlineFloats.Place(g, floatOnLine.Box, line, x, maxbottom, isLaidOut: true);
-        }
+            InlineFloats.Place(g, floatOnLine.Box, line, floatOnLine.X + shift, maxbottom, isLaidOut: true);
     }
 
     /// <summary>
@@ -1388,7 +1384,7 @@ internal static class CssLayoutEngine
         foreach (var opening in line.Openings)
         {
             if (opening.Box.FirstHostingLineBox == line && InlineBoxHasInFlowContent(opening.Box))
-                opening.Box.Location = new PointF((float)(opening.Box.Location.X + dx), opening.Box.Location.Y);
+                opening.Box.MoveAlone(dx, 0);
         }
 
         for (int i = 0; i < line.EmptyInlineBoxes.Count; i++)
@@ -1402,78 +1398,26 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
-    /// The line breaks after <paramref name="line"/>, before <paramref name="content"/>: which
-    /// of the inline boxes opened on the line (<see cref="CssLineBox.Openings"/>) is the first that goes
-    /// along to the next line, with the ones opened after it and what they hold. That is the outermost of
-    /// the boxes around the content that opened after the line's last content, or -1 where none did.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// CSS Text 3 §5: the line breaks at the soft wrap opportunity the white space ending it gives,
-    /// and an inline box opening after that begins the next line with the content it holds.
-    /// </para>
-    /// <para>
-    /// White space inside such a box before the content follows the white space before the box and
-    /// collapses (§4.1.1), or begins the next line and is removed (§4.1.3); a box that opened with no
-    /// white space before it and white space after it has the line break inside it, and stays where
-    /// it is. Browsers also leave the boxes where they are when the line's content and the white
-    /// space after it already fill the line, beside the floats on it, those in the boxes too.
-    /// </para>
-    /// </remarks>
-    private static int FirstCarriedOpening(CssBox content, CssLineBox line, double lineRight)
-    {
-        if (IsInAbsposSubtree(content, line.OwnerBox))
-            return -1;
-
-        int outer = -1;
-
-        for (int i = line.Openings.Count - 1; i >= 0 && line.Openings[i].ContentBefore == line.ContentCount; i--)
-        {
-            var opening = line.Openings[i];
-
-            if (!IsInside(content, opening.Box))
-                continue;
-
-            if (opening.SpaceBefore == null && line.TrailingSpace != null)
-                break;
-
-            outer = i;
-        }
-
-        return outer >= 0 && line.Openings[outer].X <= lineRight ? outer : -1;
-    }
-
-    /// <summary>
-    /// The flow has just begun <paramref name="next"/> with content in the inline boxes that opened at
-    /// the end of <paramref name="line"/> from <paramref name="outer"/> on
-    /// (<see cref="FirstCarriedOpening"/>): moves them there, with the empty inline boxes in them, and
-    /// returns where on <paramref name="next"/> the content goes after them. Null, and nothing moves, when
-    /// they hold no empty inline box, nor a box out of the flow, whose place is moved by
-    /// <see cref="InlineStaticPositions.Carry"/>, nor a float, which is placed on <paramref name="next"/>
-    /// again.
+    /// The flow has just begun <paramref name="next"/> after <paramref name="line"/>: moves the inline boxes that
+    /// go along to it (<see cref="CssLineBox.StartOfNextLine"/>) there, those opened from <paramref name="first"/> on,
+    /// <paramref name="shift"/> along, with the empty ones among them. The boxes out of the flow are moved by
+    /// <see cref="InlineStaticPositions.Carry"/>, and the floats placed again (<see cref="BreakLine"/>).
     /// </summary>
     /// <remarks>
     /// The flow opened them at the end of the line before, which was harmless while they held nothing there,
-    /// but an empty inline box one starts with stayed there, and the box took that in: a link holding
+    /// but an empty inline box that one starts with stayed there, and the box took that in: a link holding
     /// an empty span and "link", wrapped after "aaaa bbbb", reached back to the end of the first
     /// line, where a padded link painted a sliver of its padding and border, script found it across
     /// both lines and clicks on the first line's words landed on it, and a right-aligned first line
-    /// was aligned with the span as its end. Browsers put the link on the next line whole.
+    /// was aligned with the span as its end. Browsers put the link on the next line whole. The padding of one
+    /// with its text in another element, as <c>&lt;a&gt;&lt;b&gt;link&lt;/b&gt;&lt;/a&gt;</c>, was not on
+    /// either line, and "link" at the very start of the second.
     /// </remarks>
-    private static double? CarryOpenedInlineBoxes(
-        CssLineBox line, CssLineBox next, int outer, bool holdFloats, double curx, double nextLeft, double nextTop)
+    private static void CarryOpenedInlineBoxes(CssLineBox line, CssLineBox next, int first, double shift, double nextTop)
     {
-        var first = line.Openings[outer];
+        int firstEmpty = first < line.Openings.Count ? line.Openings[first].EmptyBefore : line.EmptyInlineBoxes.Count;
 
-        bool holdsBox = holdFloats || line.EmptyInlineBoxes.Count > first.EmptyBefore
-            || line.OutOfFlowBoxes.Exists(box => box.OpeningsBefore > outer);
-
-        if (!holdsBox)
-            return null;
-
-        double shift = nextLeft - first.X;
-
-        for (int i = first.EmptyBefore; i < line.EmptyInlineBoxes.Count; i++)
+        for (int i = firstEmpty; i < line.EmptyInlineBoxes.Count; i++)
         {
             var empty = line.EmptyInlineBoxes[i];
             double x = empty.Box.Location.X + shift;
@@ -1481,9 +1425,9 @@ internal static class CssLayoutEngine
             next.EmptyInlineBoxes.Add(new EmptyInlineBox(empty.Box, SpaceBefore: null, ContentBefore: 0, x));
         }
 
-        line.EmptyInlineBoxes.RemoveRange(first.EmptyBefore, line.EmptyInlineBoxes.Count - first.EmptyBefore);
+        line.EmptyInlineBoxes.RemoveRange(firstEmpty, line.EmptyInlineBoxes.Count - firstEmpty);
 
-        for (int i = outer; i < line.Openings.Count; i++)
+        for (int i = first; i < line.Openings.Count; i++)
         {
             var box = line.Openings[i].Box;
 
@@ -1493,8 +1437,6 @@ internal static class CssLayoutEngine
             if (box.LastHostingLineBox == line)
                 box.LastHostingLineBox = next;
         }
-
-        return curx + shift;
     }
 
     private static void FlowBox(ILayoutEnvironment g, CssBox blockbox, CssBox box, double limitRight, double linespacing, double startx, ref CssLineBox line, ref double curx, ref double cury, ref double maxRight, ref double maxbottom)
@@ -1568,10 +1510,21 @@ internal static class CssLayoutEngine
             // the box put them: in a paragraph of 16px/20px text, a span with `position: absolute;
             // top: 30px` holding "X" moved the paragraph's text 33px down and made it 51px tall, and
             // text in it longer than the line broke onto lines of the paragraph that stayed there.
-            // A box holding words itself, as an image does, lays out no lines of its own to put them
-            // on, and has them placed here still, from its static position (AdjustAbsolutePosition).
             if (isAbsposChild && b.Words.Count == 0 && LaysOutOutOfFlowBoxAfterLines(box, blockbox))
                 continue;
+
+            // A positioned box that holds words itself, as an image does, needs no more either. The words
+            // go where the box goes (InlineStaticPositions.SetPlace). They were put on the line, where
+            // they counted for its baseline and its alignment, made the inline box around them content of
+            // it, and began another line where they did not fit: in a 36.5px block of 8px characters and
+            // 16px lines, "aaaa " and a link holding a positioned image, 8x5px, and "bbbb" were 55.8px
+            // tall, "bbbb" 39.8px down, where browsers make two lines of them, 32px tall.
+            if (isAbsposChild && b.Words.Count > 0)
+            {
+                b.RectanglesReset();
+                b.MeasureWordsSize(g);
+                continue;
+            }
 
             // The parser gives a <br> an empty line's height wherever it takes it to follow a block,
             // a line holding an inline element among them, and a block drops or corrects it when it
@@ -1909,12 +1862,6 @@ internal static class CssLayoutEngine
                         maxbottom = Math.Max(maxbottom,
                             word.Bottom + imageMarginBottom + StrutDescent(blockbox));
                     }
-
-                    if (b.Position == CssConstants.Absolute)
-                    {
-                        word.Left += box.ActualMarginLeft;
-                        word.Top += box.ActualMarginTop;
-                    }
                 }
             }
             else
@@ -2132,6 +2079,52 @@ internal static class CssLayoutEngine
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Puts <paramref name="box"/>, a positioned one that holds words itself, as an image does, at its
+    /// static position (CSS2.1 §10.3.7, §10.6.4), as large as they are.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="LayoutOutOfFlowInlineDescendants"/> lays the box out from there, with its insets, but
+    /// not in a block that is on the lines itself, as one in an inline box of an inline-block. There the
+    /// box stays at this place.
+    /// </remarks>
+    internal static void PlaceAtStaticPosition(CssBox box, InlineStaticPosition place)
+    {
+        double width = box.ActualBorderLeftWidth + box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderRightWidth;
+        double height = 0;
+
+        foreach (var word in box.Words)
+        {
+            width += word == box.Words[^1] ? word.Width : word.FullWidth;
+            height = Math.Max(height, word.Height);
+        }
+
+        double left = place.IsRightToLeft ? place.X - RightMargin(box) - width : place.X + LeftMargin(box);
+
+        box.Location = new PointF((float)left, (float)(place.Y + box.ActualMarginTop));
+        box.Size = new SizeF((float)width, (float)height);
+        PlaceOwnWords(box);
+    }
+
+    /// <summary>
+    /// Puts the words that <paramref name="box"/>, a positioned one, holds itself in a row at the start of
+    /// its content. The height of an image's word has the padding and border above and below it in it
+    /// (<see cref="MeasureImageSize"/>), so that one starts where the box does.
+    /// </summary>
+    private static void PlaceOwnWords(CssBox box)
+    {
+        double left = box.Location.X + box.ActualBorderLeftWidth + box.ActualPaddingLeft;
+        double top = box.Location.Y
+            + (box.IsImage ? 0 : box.ActualBorderTopWidth + box.ActualPaddingTop + HalfLeading(box));
+
+        foreach (var word in box.Words)
+        {
+            word.Left = left;
+            word.Top = top;
+            left += word.FullWidth;
+        }
     }
 
     /// <summary>
@@ -2541,7 +2534,7 @@ internal static class CssLayoutEngine
                 // A float's margins never collapse, and the box contains the float (§10.6.7).
                 if (child.Float != CssConstants.None)
                 {
-                    childMaxBottom = Math.Max(childMaxBottom, child.ActualBottom + child.ActualMarginBottom);
+                    childMaxBottom = Math.Max(childMaxBottom, child.OuterBottom);
                     continue;
                 }
 
@@ -2875,10 +2868,7 @@ internal static class CssLayoutEngine
             if (dx == 0 && dy == 0)
                 continue;
 
-            if (dx != 0)
-                box.OffsetLeft(dx);
-            if (dy != 0)
-                box.OffsetTop(dy);
+            box.MoveByRelativeOffset(dx, dy);
 
             var rect = line.Rectangles[box];
             line.Rectangles[box] = new RectangleF((float)(rect.X + dx), (float)(rect.Y + dy), rect.Width, rect.Height);
@@ -5487,7 +5477,7 @@ internal static class CssLayoutEngine
 
         foreach (var child in parent.Boxes)
         {
-            child.Location = new PointF((float)(child.Location.X + dx), child.Location.Y);
+            child.MoveAlone(dx, 0);
 
             // Shift rectangles already assigned to this child.
             ShiftAssignedRectangles(child, dx);

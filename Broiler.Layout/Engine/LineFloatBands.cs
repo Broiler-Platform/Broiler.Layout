@@ -152,7 +152,7 @@ internal sealed class LineFloatBands
         foreach (var floatBox in _floats)
         {
             if (floatBox.Float == CssConstants.Left && Overlaps(floatBox, top, height))
-                edge = Math.Max(edge, floatBox.ActualRight + floatBox.ActualMarginRight);
+                edge = Math.Max(edge, floatBox.OuterRight);
         }
 
         return edge;
@@ -169,7 +169,7 @@ internal sealed class LineFloatBands
         foreach (var floatBox in _floats)
         {
             if (floatBox.Float == CssConstants.Right && Overlaps(floatBox, top, height))
-                edge = Math.Min(edge, floatBox.Location.X - floatBox.ActualMarginLeft);
+                edge = Math.Min(edge, floatBox.OuterLeft);
         }
 
         return edge;
@@ -190,7 +190,7 @@ internal sealed class LineFloatBands
             if (!Overlaps(floatBox, top, height))
                 continue;
 
-            double bottom = floatBox.ActualBottom + floatBox.ActualMarginBottom;
+            double bottom = floatBox.OuterBottom;
 
             if (bottom > top && (double.IsNaN(next) || bottom < next))
                 next = bottom;
@@ -207,8 +207,8 @@ internal sealed class LineFloatBands
     /// </summary>
     private static bool Overlaps(CssBox floatBox, double top, double height)
     {
-        double floatTop = floatBox.Location.Y - floatBox.ActualMarginTop;
-        double floatBottom = floatBox.ActualBottom + floatBox.ActualMarginBottom;
+        double floatTop = floatBox.OuterTop;
+        double floatBottom = floatBox.OuterBottom;
 
         return floatTop < top + Math.Max(height - LeastOverlap, LeastOverlap) && floatBottom > top + LeastOverlap;
     }

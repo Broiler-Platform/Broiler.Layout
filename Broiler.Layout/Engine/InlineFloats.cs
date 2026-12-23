@@ -27,13 +27,32 @@ internal readonly record struct InlineFloatPlacement(CssLineBox Line, double Lin
 /// <param name="IsBelowLine">Whether the float goes below its line, which it does not fit beside.</param>
 internal readonly record struct InlineFloatFloor(double Top, bool IsBelowLine);
 
-/// <summary>A float the flow came to on a line (<see cref="CssLineBox.Floats"/>).</summary>
-/// <param name="Box">The float.</param>
-/// <param name="X">Where the flow was.</param>
-/// <param name="OpeningsBefore">How many inline boxes the flow had opened on the line (<see cref="CssLineBox.Openings"/>).</param>
-/// <param name="ShiftBefore">The line's <see cref="CssLineBox.FloatShift"/> without the float.</param>
-/// <param name="IsBelowLine">Whether the float goes below the line, and waits for it to end.</param>
-internal readonly record struct FloatOnLine(CssBox Box, double X, int OpeningsBefore, double ShiftBefore, bool IsBelowLine);
+/// <summary>A float the flow came to on a line (<see cref="CssLineBox.Floats"/>), at <paramref name="x"/>.</summary>
+internal sealed class FloatOnLine(CssBox box, CssLineBox line, double x)
+{
+    internal CssBox Box { get; } = box;
+
+    /// <summary>Where the flow was along the line.</summary>
+    internal double X { get; } = x;
+
+    /// <summary>Whether the float goes below the line, and waits for it to end.</summary>
+    internal bool IsBelowLine { get; set; }
+
+    /// <summary>The line's <see cref="CssLineBox.FloatShift"/> without the float.</summary>
+    internal double ShiftBefore { get; } = line.FloatShift;
+
+    /// <summary>How many words and boxes placed whole were on the line (<see cref="CssLineBox.ContentCount"/>).</summary>
+    internal int ContentBefore { get; } = line.ContentCount;
+
+    /// <summary>The line's <see cref="CssLineBox.TrailingSpace"/> when the flow came to the float.</summary>
+    internal double? SpaceBefore { get; } = line.TrailingSpace;
+
+    /// <summary>How many inline boxes the flow had opened on the line (<see cref="CssLineBox.Openings"/>).</summary>
+    internal int OpeningsBefore { get; } = line.Openings.Count;
+
+    /// <summary>How many positioned boxes it had come to there (<see cref="CssLineBox.OutOfFlowBoxes"/>).</summary>
+    internal int OutOfFlowBefore { get; } = line.OutOfFlowBoxes.Count;
+}
 
 /// <summary>
 /// The floats among a block's inline content, and the line each is placed on (CSS 2.1 §9.5.1).
@@ -143,10 +162,10 @@ internal static class InlineFloats
             line.Floats.Exists(earlier => earlier.IsBelowLine) ? double.PositiveInfinity : WidthBeside(floatBox, line, x));
         LayOut(g, floatBox, block, isLaidOut);
 
-        bool isBelowLine = floatBox.InlineFloatFloor is { IsBelowLine: true };
-        line.Floats.Add(new FloatOnLine(floatBox, x, line.Openings.Count, line.FloatShift, isBelowLine));
+        var floatOnLine = new FloatOnLine(floatBox, line, x) { IsBelowLine = floatBox.InlineFloatFloor is { IsBelowLine: true } };
+        line.Floats.Add(floatOnLine);
 
-        if (isBelowLine)
+        if (floatOnLine.IsBelowLine)
             return;
 
         double left = LeftOf(line);
@@ -185,15 +204,15 @@ internal static class InlineFloats
     }
 
     /// <summary>
-    /// Takes back the floats on <paramref name="line"/> that are in the inline boxes it opened from
-    /// <paramref name="opening"/> on, which go along to the next line with what they hold, and returns
-    /// them to be placed there.
+    /// Takes back the floats on <paramref name="line"/> that come after what begins the next line, the inline
+    /// box <paramref name="opening"/> or the positioned box <paramref name="outOfFlow"/>
+    /// (<see cref="CssLineBox.StartOfNextLine"/>), and returns them to be placed there.
     /// </summary>
-    internal static IReadOnlyList<FloatOnLine> TakeBack(CssLineBox line, int opening)
+    internal static IReadOnlyList<FloatOnLine> TakeBack(CssLineBox line, int opening, int outOfFlow)
     {
         int first = line.Floats.Count;
 
-        while (opening >= 0 && first > 0 && line.Floats[first - 1].OpeningsBefore > opening)
+        while (first > 0 && (line.Floats[first - 1].OpeningsBefore > opening || line.Floats[first - 1].OutOfFlowBefore > outOfFlow))
             first--;
 
         if (first == line.Floats.Count)

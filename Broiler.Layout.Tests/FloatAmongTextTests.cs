@@ -136,6 +136,39 @@ public sealed class FloatAmongTextTests
     }
 
     /// <summary>
+    /// It does so where the first thing after the space that the line breaks at is still on the line: the float at the end of
+    /// the text before it in the second of these, and the link in the third. Where the padding at the end of that text has
+    /// taken the link past the edge that the floats leave the line, its padding stays there, and the text goes on without it.
+    /// </summary>
+    [Theory]
+    [InlineData("<b style='padding-right:48px'>text </b><a style='padding-left:8px'>{left 200x40}another line</a>", "0,16", "200,16")]
+    [InlineData("<b style='padding-right:56px'>text {right 3x10}</b><a style='padding-left:8px'>{left 200x40}another line</a>", "497,16 0,16", "208,16")]
+    [InlineData("<b style='padding-right:40px'>text </b><a style='padding-left:8px'>{right 2x10}another line</a>", "498,16", "8,16")]
+    [InlineData("<b style='padding-right:48px'>text </b><a style='padding-left:1px'>{right 2x10}another line</a>", "498,0", "0,16")]
+    public void A_Link_Past_The_Edge_Of_The_Line_Leaves_Its_Padding_There(string content, string floats, string secondLine)
+    {
+        const string Text = "text that takes up most of the line before it, and after";
+
+        AssertPlaces(content.Replace(">text ", $">{Text} "), floats, $"0,0 {Text} | {secondLine} another line");
+    }
+
+    /// <summary>
+    /// A float with a relative offset has its room where it is without the offset (§9.4.3), and keeps the offset where the lines
+    /// are laid out again, as after the taller first line of the last, and the float is moved with them.
+    /// </summary>
+    [Theory]
+    [InlineData("{right 400x20;position:relative;top:5px}aaaaa bbbbb ccccccc ddddddd{left 80x40;position:relative;top:-6px} eee",
+        "100,5 0,26", "0,0 aaaaa bbbbb | 0,16 ccccccc | 80,32 ddddddd eee")]
+    [InlineData("text that takes up most of the line before it, and after <a>{left 16x40;position:relative;left:5px} another line</a>",
+        "5,16", "0,0 text that takes up most of the line before it, and after | 16,16 another line")]
+    [InlineData("one <a style='vertical-align:-10px'>low</a> word, and more text that goes on to the second line, where {left 80x30;position:relative;top:7px} "
+        + "the float is, and on beside it, and at last below it, as far as this text goes, to its end, on the line right below the float",
+        "0,33", "0,0 one | 32,10 low | 64,0 word, and more text that goes on to the second line, | 80,26 where the float is, and on beside it, and at last | "
+        + "80,42 below it, as far as this text goes, to its end, on | 0,58 the line right below the float")]
+    public void A_Float_With_An_Offset_Has_Its_Room_Where_It_Was_Placed(string content, string floats, string lines) =>
+        AssertPlaces(content, floats, lines);
+
+    /// <summary>
     /// The margins, borders and padding of the inline boxes that begin on the line, or end with the float, have to fit beside
     /// the float, and so does the <c>text-indent</c> of a first line with text before the float. The words alone counted, and
     /// the floats were beside them that are below them now.

@@ -11,10 +11,11 @@ namespace Broiler.Layout.Tests;
 /// </summary>
 /// <remarks>
 /// They are what Broiler.HTML makes of it (its LayoutTreeBuilder), as far as these tests need: a <c>div</c> is a block and
-/// any other element an inline box, but for its <c>style</c>, in longhands; a <c>br</c> is a block, too; white space beside
-/// a block or a float is dropped; and a run of inline-level boxes beside a block is in an anonymous block, though not in an
-/// inline-block. It does not take apart an inline box that holds a block or a <c>br</c>. The markup is XML, but a
-/// <c>&lt;br&gt;</c> and a <c>&lt;wbr&gt;</c> need no end.
+/// any other element an inline box, but for its <c>style</c>, in longhands; an <c>img</c> is an image if it has a
+/// <c>src</c>, which is not loaded; a <c>br</c> is a block, too; white space beside a block or a float is dropped; and a run
+/// of inline-level boxes beside a block is in an anonymous block, though not in an inline-block. It does not take apart an
+/// inline box that holds a block or a <c>br</c>. The markup is XML, but a <c>&lt;br&gt;</c> and a <c>&lt;wbr&gt;</c> need no
+/// end.
 /// </remarks>
 internal static class MarkupBoxes
 {
@@ -51,8 +52,10 @@ internal static class MarkupBoxes
             }
             else if (node is XElement child)
             {
-                var box = CssBoxHelper.CreateBox(parent, BaseUrl, new HtmlTag(child.Name.LocalName, false, null));
-                box.Display = child.Name.LocalName is "div" or "br" ? CssConstants.Block : CssConstants.Inline;
+                var tag = new HtmlTag(child.Name.LocalName, false, null);
+                var box = child.Attribute("src") == null ? new CssBox(parent, tag, BaseUrl) : new CssBoxImage(parent, tag, BaseUrl);
+                box.InheritStyle();
+                box.Display = tag.Name is "div" or "br" ? CssConstants.Block : CssConstants.Inline;
                 box.WordSpacing = parent.WordSpacing;
                 LayoutTestPage.Style(box, child.Attribute("style")?.Value ?? "");
 

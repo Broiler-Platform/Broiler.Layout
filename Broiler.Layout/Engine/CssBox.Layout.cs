@@ -994,7 +994,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         foreach (var floatBox in precedingFloats)
         {
             if (MeetsFloat(floatBox, top, floatHeight))
-                nextOuterBottom = Math.Min(nextOuterBottom, floatBox.ActualBottom + floatBox.ActualMarginBottom);
+                nextOuterBottom = Math.Min(nextOuterBottom, floatBox.OuterBottom);
         }
 
         // No overlap: report the unchanged border-box top so the caller's `<= top` guard
@@ -1012,9 +1012,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     private bool MeetsFloat(CssBox floatBox, double top, double floatHeight)
     {
         double outerTop = top - ActualMarginTop;
-        double otherTop = floatBox.Location.Y - floatBox.ActualMarginTop;
+        double otherTop = floatBox.OuterTop;
 
-        return outerTop < floatBox.ActualBottom + floatBox.ActualMarginBottom - LineFloatBands.LeastOverlap
+        return outerTop < floatBox.OuterBottom - LineFloatBands.LeastOverlap
             && (outerTop >= otherTop || top + floatHeight + ActualMarginBottom > otherTop)
             && floatBox.ActualMarginLeft + floatBox.Size.Width + floatBox.ActualMarginRight > 0;
     }
@@ -1068,10 +1068,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // CSS2.1 §9.4.3: Relative positioning is visual-only.
             // Use the flow-position bottom (before relative offset)
             // when computing the next sibling's position.
-            double flowPrevBottom = flowPrev?.ActualBottom ?? 0;
-
-            if (flowPrev is CssBox flowPrevBox && flowPrevBox.Position == CssConstants.Relative)
-                flowPrevBottom -= CssBoxHelper.GetRelativeOffsetY(flowPrevBox);
+            double flowPrevBottom = flowPrev?.PlacedBottom ?? 0;
 
             // The static top is the parent's content top plus the in-flow advance
             // past any preceding sibling. A block preceding sibling records an
@@ -1134,7 +1131,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             {
                 // Align Y with previous float sibling if consecutive
                 if (prevSibling != null && prevSibling.Float != CssConstants.None)
-                    top = prevSibling.Location.Y - prevSibling.ActualMarginTop + ActualMarginTop;
+                    top = prevSibling.OuterTop + ActualMarginTop;
 
                 double containerLeft = ContainingBlock.Location.X + ContainingBlock.ActualPaddingLeft + ContainingBlock.ActualBorderLeftWidth;
                 double containerRight = ContainingBlock.ClientLeft + ContainingBlock.AvailableWidth;
@@ -1196,7 +1193,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                             if (floatBox.Float == CssConstants.Left)
                             {
                                 if (MeetsFloat(floatBox, top, floatHeight))
-                                    left = Math.Max(left, floatBox.Location.X + floatBox.Size.Width + floatBox.ActualMarginRight + ActualMarginLeft);
+                                    left = Math.Max(left, floatBox.OuterRight + ActualMarginLeft);
                             }
                         }
 
@@ -1208,7 +1205,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                             if (floatBox.Float == CssConstants.Right)
                             {
                                 if (MeetsFloat(floatBox, top, floatHeight))
-                                    effectiveRight = Math.Min(effectiveRight, floatBox.Location.X - floatBox.ActualMarginLeft);
+                                    effectiveRight = Math.Min(effectiveRight, floatBox.OuterLeft);
                             }
                         }
 
@@ -1237,7 +1234,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                             if (floatBox.Float == CssConstants.Right)
                             {
                                 if (MeetsFloat(floatBox, top, floatHeight))
-                                    left = Math.Min(left, floatBox.Location.X - floatBox.ActualMarginLeft - Size.Width - ActualMarginRight);
+                                    left = Math.Min(left, floatBox.OuterLeft - Size.Width - ActualMarginRight);
                             }
                         }
 
@@ -1249,7 +1246,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                             if (floatBox.Float == CssConstants.Left)
                             {
                                 if (MeetsFloat(floatBox, top, floatHeight))
-                                    leftFloatEdge = Math.Max(leftFloatEdge, floatBox.Location.X + floatBox.Size.Width + floatBox.ActualMarginRight);
+                                    leftFloatEdge = Math.Max(leftFloatEdge, floatBox.OuterRight);
                             }
                         }
 
@@ -1590,17 +1587,17 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             foreach (var fb in precedingFloats)
             {
-                double fbBottom = fb.ActualBottom + fb.ActualMarginBottom;
+                double fbBottom = fb.OuterBottom;
 
-                if (top >= fbBottom || top + boxHeight <= fb.Location.Y - fb.ActualMarginTop)
+                if (top >= fbBottom || top + boxHeight <= fb.OuterTop)
                     continue;
 
                 nextTop = Math.Min(nextTop, fbBottom);
 
                 if (fb.Float == CssConstants.Left)
-                    spaceLeft = Math.Max(spaceLeft, fb.Location.X + fb.Size.Width + fb.ActualMarginRight);
+                    spaceLeft = Math.Max(spaceLeft, fb.OuterRight);
                 else if (fb.Float == CssConstants.Right)
-                    spaceRight = Math.Min(spaceRight, fb.Location.X - fb.ActualMarginLeft);
+                    spaceRight = Math.Min(spaceRight, fb.OuterLeft);
             }
 
             bool floatAtLeft = spaceLeft > containerLeft, floatAtRight = spaceRight < containerRight;
@@ -1774,18 +1771,26 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </remarks>
     internal void PlaceFloatAgain(ILayoutEnvironment g)
     {
-        var (location, size) = (Location, Size);
+        var (placed, location, size) = (PlacedAt, Location, Size);
 
         ComputeStaticAndFloatPosition();
-        double left = Location.X, top = Location.Y;
-        (Location, Size) = (location, size);
+        double dx = Location.X - placed.X, dy = Location.Y - placed.Y;
 
-        MoveItemTo(this, left, top);
+        // Back to where it was, by its relative offset from where it had been placed, and on from there.
+        Location = placed;
+        MoveAlone(location.X - placed.X, location.Y - placed.Y, keepsPlace: true);
+        Size = size;
 
-        if (Location == location)
+        if (dx == 0 && dy == 0)
             return;
 
-        if (IsAcrossPages(location.Y, size.Height) || IsAcrossPages(top, size.Height))
+        if (dx != 0)
+            OffsetLeftInFlow(dx);
+
+        if (dy != 0)
+            OffsetTopInFlow(dy);
+
+        if (IsAcrossPages(placed.Y, size.Height) || IsAcrossPages(PlacedAt.Y, size.Height))
             PerformLayout(g);
         else
             RecordExtents([this]);
@@ -2957,8 +2962,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 if (child.Display == CssConstants.None)
                     continue;
 
-                double childTop = child.Location.Y - child.ActualMarginTop;
-                double childBottom = child.ActualBottom + child.ActualMarginBottom;
+                double childTop = child.OuterTop;
+                double childBottom = child.OuterBottom;
 
                 if (childTop < contentTop)
                     contentTop = childTop;
@@ -3295,12 +3300,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         // Apply position:relative offset after layout (visual only, does not affect flow)
         var (dx, dy) = RelativePositionOffset();
-
-        if (dx != 0)
-            OffsetLeft(dx);
-
-        if (dy != 0)
-            OffsetTop(dy);
+        MoveByRelativeOffset(dx, dy);
     }
 
     /// <summary>

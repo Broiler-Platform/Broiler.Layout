@@ -622,7 +622,7 @@ internal abstract partial class CssBoxProperties
             _left = value;
 
             if (Position == CssConstants.Fixed)
-                _location = GetActualLocation(Left, Top);
+                Location = GetActualLocation(Left, Top);
         }
     }
 
@@ -634,7 +634,7 @@ internal abstract partial class CssBoxProperties
             _top = value;
 
             if (Position == CssConstants.Fixed)
-                _location = GetActualLocation(Left, Top);
+                Location = GetActualLocation(Left, Top);
         }
     }
 
@@ -2032,14 +2032,52 @@ internal abstract partial class CssBoxProperties
         get
         {
             if (_location.IsEmpty && Position == CssConstants.Fixed)
-                _location = GetActualLocation(Left, Top);
+                Location = GetActualLocation(Left, Top);
 
             return _location;
         }
         set
         {
             _location = value;
+            _placedAt = value;
         }
+    }
+
+    private PointF _placedAt;
+
+    /// <summary>
+    /// Where layout placed this box: its <see cref="Location"/> without the relative offsets that have moved it
+    /// since, its own and those of the boxes it is in.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// CSS2.1 §9.4.3: a relative offset moves a box, and has no effect on the boxes after it. A box has its
+    /// offset as soon as it is laid out, and that of a box it is in as soon as that one is, before the lines and
+    /// boxes after it are laid out, so what goes by the room it takes goes by this. The lines, floats and blocks
+    /// beside a float went by its <see cref="Location"/>: after a left float of 60 × 20px with <c>top: 5px</c>,
+    /// the second line of 20px began beside it, 60px in, where browsers begin it at the left edge.
+    /// </para>
+    /// <para>
+    /// It is kept, and not worked out from the offsets, so that everything around the box is laid out exactly as
+    /// it is without them. An offset that is added and taken off again leaves a rounding error, and a line that
+    /// starts a millionth of a pixel above the end of a float is beside that float.
+    /// </para>
+    /// <para>
+    /// Setting <see cref="Location"/> places a box. What moves one that may have an offset already has to use
+    /// <see cref="MoveAlone"/>, or the box takes its room where the offset has it from then on.
+    /// </para>
+    /// </remarks>
+    internal PointF PlacedAt => _placedAt;
+
+    /// <summary>
+    /// Moves this box, and nothing that is in it, and with it the place where it takes its room
+    /// (<see cref="PlacedAt"/>), unless it <paramref name="keepsPlace"/>, as it does for a relative offset.
+    /// </summary>
+    internal virtual void MoveAlone(double dx, double dy, bool keepsPlace = false)
+    {
+        PointF placedAt = _placedAt;
+        Location = new PointF((float)(Location.X + dx), (float)(Location.Y + dy));
+        _placedAt = keepsPlace ? placedAt : new PointF((float)(placedAt.X + dx), (float)(placedAt.Y + dy));
     }
 
     public SizeF Size
@@ -2063,6 +2101,21 @@ internal abstract partial class CssBoxProperties
         get { return Location.Y + Size.Height; }
         set { Size = new SizeF(Size.Width, (float)(value - Location.Y)); }
     }
+
+    /// <summary>The bottom edge of this box where layout placed it (<see cref="PlacedAt"/>).</summary>
+    internal double PlacedBottom => PlacedAt.Y + Size.Height;
+
+    /// <summary>The left edge of the room this box takes, that of its margin box where layout placed it (<see cref="PlacedAt"/>).</summary>
+    internal double OuterLeft => PlacedAt.X - ActualMarginLeft;
+
+    /// <summary>The top edge of the room this box takes; see <see cref="OuterLeft"/>.</summary>
+    internal double OuterTop => PlacedAt.Y - ActualMarginTop;
+
+    /// <summary>The right edge of the room this box takes; see <see cref="OuterLeft"/>.</summary>
+    internal double OuterRight => PlacedAt.X + Size.Width + ActualMarginRight;
+
+    /// <summary>The bottom edge of the room this box takes; see <see cref="OuterLeft"/>.</summary>
+    internal double OuterBottom => PlacedBottom + ActualMarginBottom;
 
     public double ClientLeft => Location.X + ActualBorderLeftWidth + ActualPaddingLeft;
     public double ClientTop => Location.Y + ActualBorderTopWidth + ActualPaddingTop;
@@ -2136,6 +2189,11 @@ internal abstract partial class CssBoxProperties
 
     private static bool IsPercentageDependent(string? length) =>
         length != null && length.Contains('%');
+
+    /// <summary>Whether any of the box's padding is a percentage.</summary>
+    private protected bool HasPercentagePadding =>
+        IsPercentageDependent(PaddingLeft) || IsPercentageDependent(PaddingRight)
+        || IsPercentageDependent(PaddingTop) || IsPercentageDependent(PaddingBottom);
 
     /// <summary>
     /// The used value of a margin or padding. A percentage refers to the width of the box's

@@ -290,7 +290,7 @@ internal partial class CssBox
 
         double origin = environment.MarginTop;
 
-        double top = child.Location.Y - origin;
+        double top = child.PlacedAt.Y - origin;
         double height = child.ActualBottom - child.Location.Y;
 
         if (top < 0 || height <= 0 || height > pageHeight)
@@ -455,7 +455,7 @@ internal partial class CssBox
         }
 
         double origin = environment.MarginTop;
-        double offsetInFlow = child.Location.Y - origin;
+        double offsetInFlow = child.PlacedAt.Y - origin;
         if (offsetInFlow < 0)
             return 0;
 
