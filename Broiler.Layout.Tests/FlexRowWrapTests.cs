@@ -121,6 +121,49 @@ public sealed class FlexRowWrapTests
         }
     }
 
+    /// <summary>
+    /// A percentage gap between the lines is one of the row's height, and nothing where that comes from the lines (CSS Box
+    /// Alignment 3 §8.3). It was nothing with a height, either.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("height:200px", "0 30")]
+    [InlineData("", "0 10")]
+    [InlineData("min-height:200px", "0 10")]
+    public void A_Percentage_Gap_Between_The_Lines_Is_One_Of_The_Height(string height, string tops)
+    {
+        var page = new LayoutTestPage("800px");
+        var row = LayoutTestPage.Styled(page.Block,
+            "display:flex;flex-wrap:wrap;align-content:flex-start;row-gap:10%;width:200px;" + height);
+        Item(row, 150, 10);
+        Item(row, 150, 10);
+
+        page.Layout();
+
+        Assert.Equal(tops, Tops(row));
+    }
+
+    /// <summary>
+    /// An item with an <c>aspect-ratio</c> that is stretched across a line gets its width from the height of that where it
+    /// is known, as that of a row that does not wrap is: 60px. In one that wraps, a line is as tall as its items make it,
+    /// and the item as wide as what is in it. It was 60px by 60px there, too, and the next line 60px down.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("nowrap", "0,0,60,60", null)]
+    [InlineData("wrap", "0,0,30,60", null)]
+    [InlineData("wrap", "0,0,30,40", "0,40,190,10")]
+    public void An_Item_With_A_Ratio_Goes_By_The_Height_Of_Its_Line(string wrap, string item, string? next)
+    {
+        var page = new LayoutTestPage("800px");
+        var row = LayoutTestPage.Styled(page.Block, $"display:flex;flex-wrap:{wrap};width:200px;height:60px");
+        LayoutTestPage.Styled(LayoutTestPage.Styled(row, "aspect-ratio:1"), "width:30px;height:20px");
+        if (next is not null)
+            Item(row, 190, 10);
+
+        page.Layout();
+
+        Assert.Equal(next is null ? item : $"{item} {next}", LayoutTestPage.Boxes([.. row.Boxes]));
+    }
+
     /// <summary>Items 60, 60, 60 and 40px wide and 10, 20, 10 and 10px tall, 10px apart and the lines 4px.</summary>
     private static (LayoutTestPage Page, CssBox Row) Row(string direction, string flexDirection, string wrap)
     {

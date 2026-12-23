@@ -634,6 +634,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (Position == CssConstants.Absolute || Position == CssConstants.Fixed)
             return false;
 
+        // A containing block whose own percentage resolves has that height, and none from an aspect ratio. Whether it
+        // does goes up the page, and is asked once for all that follows. Asked again for each of that, it took twice as
+        // long with every box: 38ms for 13 blocks with `height: 100%` and an aspect ratio in each other.
+        bool? containingPercentageIsAuto = ContainingBlock.Height.Contains('%') && !ContainingBlock.HasAutoHeight
+            ? ContainingBlock.HeightPercentageResolvesToAuto()
+            : null;
+
+        if (containingPercentageIsAuto is false)
+            return false;
+
         // CSS Sizing 4 §4: a containing block whose height is auto but that has a
         // preferred aspect-ratio and a definite used width has a definite used
         // block size (its transferred aspect-ratio height), so a percentage height
@@ -649,7 +659,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (ContainingBlock.TryGetInsetDerivedContentHeight(out _))
             return false;
 
-        return ContainingBlock.HasIndefiniteHeight && !TryGetOwnHeightOfCell(ContainingBlock, out _);
+        return (containingPercentageIsAuto ?? ContainingBlock.HasIndefiniteHeight) && !TryGetOwnHeightOfCell(ContainingBlock, out _);
     }
 
     /// <summary>
@@ -711,13 +721,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         contentHeight = 0;
 
-        if (Position is not (CssConstants.Absolute or CssConstants.Fixed))
-            return false;
-
-        if (!string.IsNullOrEmpty(Height) && Height != CssConstants.Auto)
-            return false;
-
-        if (Top is null or CssConstants.Auto || Bottom is null or CssConstants.Auto)
+        if (!GetsItsHeightBetweenInsets)
             return false;
 
         double cbHeight;
@@ -756,6 +760,45 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         contentHeight = resolved;
         return contentHeight > 0;
     }
+
+    /// <summary>
+    /// Whether this is an out-of-flow box that has its height from its <c>top</c> and <c>bottom</c> (CSS2.1 §10.6.4).
+    /// </summary>
+    /// <remarks>
+    /// An aspect ratio gives it another where it has a width without its height, one of its own or that between its
+    /// <c>left</c> and <c>right</c>, or is aligned in the space between <c>top</c> and <c>bottom</c>. Not where
+    /// <c>align-self: stretch</c> has it fill that space.
+    /// </remarks>
+    private bool GetsItsHeightBetweenInsets
+    {
+        get
+        {
+            if (Position is not (CssConstants.Absolute or CssConstants.Fixed)
+                || !string.IsNullOrEmpty(Height) && Height != CssConstants.Auto
+                || Top is null or CssConstants.Auto || Bottom is null or CssConstants.Auto)
+            {
+                return false;
+            }
+
+            if (!TryParseAspectRatio(AspectRatio, out double ratio) || !(ratio > 0) || HasStretchKeyword(AlignSelf)
+                || HasItsHeightBeforeItsWidth)
+            {
+                return true;
+            }
+
+            bool hasWidth = string.IsNullOrEmpty(Width) || Width == CssConstants.Auto
+                ? IsBetweenInlineInsets && !AlignsBetweenInlineInsets()
+                : !IsIntrinsicSizingWidthKeyword(Width);
+
+            return !hasWidth && !AlignsBetweenBlockInsets();
+        }
+    }
+
+    private bool IsBetweenInlineInsets =>
+        Left is not (null or CssConstants.Auto) && Right is not (null or CssConstants.Auto);
+
+    private static bool HasStretchKeyword(string? alignment) =>
+        string.Equals(alignment?.Trim(), "stretch", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Lays out again, once this box's height is known, the absolutely positioned boxes it is the
@@ -886,9 +929,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <c>auto</c> but resolvable from its used width and preferred
     /// <c>aspect-ratio</c>, so its used height is definite for percentage-height
     /// descendants. Scoped by <see cref="CanTransferAspectRatioToBlockHeight"/>,
-    /// matching <see cref="TryResolveAspectRatioBlockHeight"/>'s applicability.</summary>
+    /// matching <see cref="TryResolveAspectRatioBlockHeight"/>'s applicability, but for an item
+    /// that is measured without it first (<see cref="IsMeasuredWithoutItsRatio"/>).</summary>
     internal bool HasDefiniteAspectRatioBlockHeight() =>
-        TryGetAspectRatioBlockHeight(out _);
+        !IsMeasuredWithoutItsRatio && TryGetAspectRatioBlockHeight(out _);
 
     /// <summary>CSS Sizing 4 §4: the used border-box height this box's auto block
     /// axis takes from its used width and preferred aspect ratio, for the layout
@@ -903,7 +947,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // Whether there is a ratio comes first. A percentage height is asked what it comes to after that,
         // which goes up the chain of its containing blocks, and asked here, too, in a box without one, it
         // went up it twice from each: 3 seconds for nine rows and columns with `height: 100%` in each other.
+        //
+        // Nor is there a height while the width is still looked for, in the content of the box or of one around it.
+        // An image with `height: 100%` in a float with a ratio of 2 was half as wide as the space there is for the
+        // float, the width that has until then, and made the float as wide. In browsers it has its own width.
         return TryGetPreferredRatioForBlockTransfer(out _)
+            && _contentMeasurementDepth == 0 && !IsInsideContentMeasurement()
             && CanTransferAspectRatioToBlockHeight
             && TryResolveAspectRatioBlockHeight(out borderBoxHeight);
     }
@@ -979,6 +1028,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // bottom-up reason the definite-declaration branch above exists.
         if (flowCb != null && flowCb.TryGetInsetDerivedContentHeight(out double insetHeight))
             return insetHeight;
+
+        // CSS Sizing 4 §4: or its aspect ratio gives it one, which its min-height and max-height hold.
+        if (flowCb != null && flowCb.TryGetContentHeightOfItsRatio(out double ratioHeight))
+            return flowCb.ClampToContentHeightBounds(ratioHeight);
 
         return flowCb?.ContentHeightForPercentages() ?? 0;
     }
@@ -1069,7 +1122,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // CSS Sizing 4 §4: an auto block axis that the box's aspect ratio makes definite is a
             // definite basis, the same exception HeightPercentageResolvesToAuto makes. Within the
             // box's own min-height and max-height, as above.
-            if (heightIsAuto && cb.TryGetAspectRatioBlockHeight(out basis))
+            if (heightIsAuto && !cb.IsMeasuredWithoutItsRatio && cb.TryGetAspectRatioBlockHeight(out basis))
             {
                 basis = cb.ClampToContentHeightBounds(Math.Max(0, basis
                     - cb.ActualPaddingTop - cb.ActualPaddingBottom

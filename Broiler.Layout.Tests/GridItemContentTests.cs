@@ -121,6 +121,21 @@ public sealed class GridItemContentTests
     }
 
     /// <summary>
+    /// So it does where a limit that is a percentage of its row, 60px tall, gives the item another height than its own:
+    /// 30px. A child with <c>height: 100%</c> was as tall as the item was to be without it.
+    /// </summary>
+    [Theory]
+    [InlineData("height:14px;min-height:50%")]
+    [InlineData("height:44px;max-height:50%")]
+    public void A_Percentage_Height_Refers_To_The_Height_That_A_Limit_Gives_The_Item(string style)
+    {
+        var (item, children) = Lay("height:60px", style, ["width:10px;height:100%"]);
+
+        Assert.Equal(30, item.Size.Height, 1);
+        Assert.Equal("0,0,10,30", Boxes(children));
+    }
+
+    /// <summary>
     /// A column container flexes its items into the height its row or its own <c>min-height</c> gives it, 60px:
     /// one with <c>flex: 1</c> takes the 50px the other leaves. It had no height.
     /// </summary>

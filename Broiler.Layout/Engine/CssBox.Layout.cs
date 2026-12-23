@@ -2155,11 +2155,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 ActualBottom = Location.Y + ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
             }
         }
-        else if ((Position == CssConstants.Absolute || Position == CssConstants.Fixed)
-            && Top != null && Top != CssConstants.Auto
-            && Bottom != null && Bottom != CssConstants.Auto
-            && (Height == CssConstants.Auto || string.IsNullOrEmpty(Height))
-            && !AlignsBetweenBlockInsets())
+        else if (GetsItsHeightBetweenInsets && !AlignsBetweenBlockInsets())
         {
             // CSS2.1 §10.6.4: For absolutely positioned, non-replaced
             // elements when height is auto and both top and bottom are
@@ -2231,9 +2227,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             ActualBottom = Location.Y + height;
 
-            // What is in a block has found the height already (PreResolveDefiniteHeightForDescendants).
-            if (IsFlexContainer() || Display is "grid" or "inline-grid")
+            // What is in a block stands at its top however tall that is, unless it is a percentage of it.
+            if (IsItemOfAFlexColumn
+                && (IsFlexContainer() || Display is "grid" or "inline-grid" || HoldsPercentagesOfItsHeight()))
+            {
                 NoteHeightOfItsRatio(height, contentHeight);
+            }
         }
 
         // Quirks-mode "the body element fills the html element" / "the html

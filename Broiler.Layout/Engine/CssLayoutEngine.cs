@@ -102,8 +102,8 @@ internal static class CssLayoutEngine
             bool heightIsAuto = cb.HasAutoHeight;
 
             // A stated, non-percentage height is the basis the walk would stop at, so nothing
-            // beyond it matters.
-            if (!heightIsAuto && !cb.Height.Contains('%'))
+            // beyond it matters. So is one that an aspect ratio gives the box.
+            if (!heightIsAuto && !cb.Height.Contains('%') || cb.HasDefiniteAspectRatioBlockHeight())
                 return false;
 
             if (cb.ParentBox.Display is "grid" or "inline-grid")
@@ -2350,7 +2350,7 @@ internal static class CssLayoutEngine
                     if (child.IsLaidOutInItsGridArea)
                         continue;
 
-                    child.PerformLayout(g);
+                    child.LayOutBeforeItsGridArea(g);
                     childMaxBottom = Math.Max(childMaxBottom, child.ActualBottom);
                 }
 
