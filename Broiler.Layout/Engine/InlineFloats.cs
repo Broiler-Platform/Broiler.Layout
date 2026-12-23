@@ -102,9 +102,7 @@ internal static class InlineFloats
         if (placement.ContentWidth <= 0)
             return lineTop;
 
-        double lineBottom = Math.Max(lineTop, placement.Line.FlowBottom is double flowBottom
-            ? flowBottom + placement.Line.RestackBottom
-            : lineTop);
+        double lineBottom = Math.Max(lineTop, placement.Line.SettledBottom ?? lineTop);
         double height = lineBottom - lineTop;
         var bands = LineFloatBands.Of(precedingFloats);
         double room = bands.RightAt(lineTop, height, contentRight) - bands.LeftAt(lineTop, height, contentLeft);

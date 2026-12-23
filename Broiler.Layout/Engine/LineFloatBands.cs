@@ -27,6 +27,21 @@ namespace Broiler.Layout.Engine;
 /// </remarks>
 internal sealed class LineFloatBands
 {
+    /// <summary>
+    /// The least height that a line and a float beside it share, or two floats beside each other, in
+    /// pixels. Those that share less only touch, and leave each other the whole width.
+    /// </summary>
+    /// <remarks>
+    /// A box keeps its place and its size in single precision, so a float put right below a line can
+    /// come out a millionth of a pixel above the line's bottom, and one as tall as a line can reach
+    /// as far below it. Taken for beside a line it only touches, a float shortened the line: after
+    /// 224px of text in a 500px block with lines of 18.4px, a 450px by 40px float had that text wrap
+    /// in the 50px beside it and went where the text then ended, 73.6px down, where browsers put it
+    /// 18.4px down. Browsers place boxes in steps of 1/64 or 1/60 of a pixel, and what overlaps there
+    /// overlaps by more than this.
+    /// </remarks>
+    internal const double LeastOverlap = 0.01;
+
     private static readonly LineFloatBands EmptyBands = new([]);
 
     private readonly List<CssBox> _floats;
@@ -107,7 +122,7 @@ internal sealed class LineFloatBands
         foreach (var floatBox in _floats)
         {
             if (floatBox.Float == CssConstants.Left && Overlaps(floatBox, top, height))
-                edge = Math.Max(edge, floatBox.ActualRight + floatBox.ActualMarginRight);
+                edge = Math.Max(edge, floatBox.OuterRight);
         }
 
         return edge;
@@ -124,7 +139,7 @@ internal sealed class LineFloatBands
         foreach (var floatBox in _floats)
         {
             if (floatBox.Float == CssConstants.Right && Overlaps(floatBox, top, height))
-                edge = Math.Min(edge, floatBox.Location.X - floatBox.ActualMarginLeft);
+                edge = Math.Min(edge, floatBox.OuterLeft);
         }
 
         return edge;
@@ -145,7 +160,7 @@ internal sealed class LineFloatBands
             if (!Overlaps(floatBox, top, height))
                 continue;
 
-            double bottom = floatBox.ActualBottom + floatBox.ActualMarginBottom;
+            double bottom = floatBox.OuterBottom;
 
             if (bottom > top && (double.IsNaN(next) || bottom < next))
                 next = bottom;
@@ -155,15 +170,16 @@ internal sealed class LineFloatBands
     }
 
     /// <summary>
-    /// Whether a float's margin box shares any of the vertical slice <c>[top, top + height)</c>.
-    /// A zero-height line still occupies its own y, so an empty slice is treated as a hairline —
-    /// otherwise a line whose height is not known yet would see no float at all.
+    /// Whether a float's margin box shares any of the vertical slice <c>[top, top + height)</c>, and
+    /// does not only touch it (<see cref="LeastOverlap"/>). A zero-height line still occupies its own
+    /// y, so an empty slice is treated as a hairline — otherwise a line whose height is not known yet
+    /// would see no float at all.
     /// </summary>
     private static bool Overlaps(CssBox floatBox, double top, double height)
     {
-        double floatTop = floatBox.Location.Y - floatBox.ActualMarginTop;
-        double floatBottom = floatBox.ActualBottom + floatBox.ActualMarginBottom;
+        double floatTop = floatBox.OuterTop;
+        double floatBottom = floatBox.OuterBottom;
 
-        return floatTop < top + Math.Max(height, 0.01) && floatBottom > top;
+        return floatTop < top + Math.Max(height - LeastOverlap, LeastOverlap) && floatBottom > top + LeastOverlap;
     }
 }

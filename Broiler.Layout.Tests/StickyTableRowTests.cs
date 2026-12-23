@@ -269,6 +269,15 @@ public sealed class StickyTableRowTests
         Assert.All(rows, row => Assert.NotNull(row.RowBounds));
     }
 
+    /// <summary>
+    /// So the box of a positioned row does not say how far a relative offset around the table has moved its text. The cell
+    /// around them is aligned as without an offset, and the text is not taken for as much lower.
+    /// </summary>
+    [Fact]
+    public void In_An_Aligned_Cell() => AssertPlaces(
+        "<table><tr><td style='height:200px;vertical-align:middle'><div style='position:relative;top:30px'><table><tr style='position:relative'><td id='c' style='height:20px'>text</td></tr></table></div></td></tr></table>",
+        "0", "220", Top);
+
     /// <summary>A page that is laid out again, as in a window of another size, has its header where it was.</summary>
     [Fact]
     public void Laid_Out_Again()
@@ -330,8 +339,14 @@ public sealed class StickyTableRowTests
 
     private static void Add(CssBox parent, XElement markup)
     {
-        foreach (var element in markup.Elements())
+        foreach (var node in markup.Nodes())
         {
+            if (node is not XElement element)
+            {
+                LayoutTestPage.Words(parent, ((XText)node).Value);
+                continue;
+            }
+
             var tag = new HtmlTag(element.Name.LocalName, false, element.Attributes().ToDictionary(a => a.Name.LocalName, a => a.Value));
             var box = CssBoxHelper.CreateBox(parent, BaseUrl, tag);
             box.Display = tag.Name switch

@@ -240,14 +240,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// collapsible white space) contribute nothing, as they take no room in layout.
     /// </para>
     /// </remarks>
-    /// <returns><see langword="false"/> for anything but a row flex container in a horizontal
-    /// writing mode, whose width is then its main size.</returns>
+    /// <returns><see langword="false"/> for anything but a row flex container, whose width is its main size. With
+    /// vertical text, that is the width it is laid out with, on its side.</returns>
     internal bool TryGetFlexRowIntrinsicContentWidths(out double minContent, out double maxContent)
     {
         minContent = 0;
         maxContent = 0;
 
-        if (!IsRowFlexContainer() || IsVerticalWritingMode(WritingMode))
+        if (!IsRowFlexContainer())
             return false;
 
         bool multiLine = FlexWrap is "wrap" or "wrap-reverse";
@@ -631,11 +631,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             borderBoxWidth = child.ResolveSpecifiedWidthToBorderBox(
                 ParseFlexLengthOrZero(child, basis, containerContentWidth));
         }
-        else if (child.Width != CssConstants.Auto && !string.IsNullOrEmpty(child.Width)
-            && !IsIntrinsicWidthKeyword(child.Width))
+        else if (!IsAutoSize(child.WidthOnThePage) && !IsIntrinsicWidthKeyword(child.WidthOnThePage))
         {
             borderBoxWidth = child.ResolveSpecifiedWidthToBorderBox(
-                ParseFlexLengthOrZero(child, child.Width, containerContentWidth));
+                ParseFlexLengthOrZero(child, child.WidthOnThePage, containerContentWidth));
         }
         // §9.2 step 3.B: an item with an intrinsic aspect ratio, a flex base size that would come
         // from its content, and a *definite* cross size takes its flex base size from that cross
@@ -686,15 +685,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         borderBoxWidth = 0;
 
-        if (child.Width == CssConstants.Auto
-            || string.IsNullOrEmpty(child.Width)
-            || IsIntrinsicWidthKeyword(child.Width))
-        {
+        if (IsAutoSize(child.WidthOnThePage) || IsIntrinsicWidthKeyword(child.WidthOnThePage))
             return false;
-        }
 
         borderBoxWidth = child.ResolveSpecifiedWidthToBorderBox(
-            ParseFlexLengthOrZero(child, child.Width, containerContentWidth));
+            ParseFlexLengthOrZero(child, child.WidthOnThePage, containerContentWidth));
         return true;
     }
 
@@ -720,10 +715,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         double? crossContentHeight = null;
 
-        if (!string.IsNullOrEmpty(child.Height) && child.Height != CssConstants.Auto)
+        if (!IsAutoSize(child.HeightOnThePage))
         {
             double specified = ParseFlexLengthOrZero(
-                child, child.Height, containerDefiniteContentHeight ?? 0);
+                child, child.HeightOnThePage, containerDefiniteContentHeight ?? 0);
             crossContentHeight = child.ResolveSpecifiedHeightToBorderBox(specified) - blockEdges;
         }
         else if (containerDefiniteContentHeight is { } lineCross
@@ -746,7 +741,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (crossContentHeight is not { } cross)
             return null;
 
-        cross = child.ToContentBoxBounds(child.ResolveBlockSizeBounds(), blockEdges).Clamp(cross);
+        cross = child.ToContentBoxBounds(child.HeightBoundsOnThePage(), blockEdges).Clamp(cross);
         return cross > 0 ? cross : null;
     }
 
@@ -825,20 +820,22 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // The definite maximum, which caps the automatic minimum below too. An intrinsic keyword
         // does not count: it is no length, and parsing one as 0 would cap the minimum at nothing.
         double? definiteMaxBorderBoxWidth = null;
+        string childMinWidth = child.MinWidthOnThePage, childMaxWidth = child.MaxWidthOnThePage;
 
-        if (!string.IsNullOrEmpty(child.MaxWidth) && !child.MaxWidth.Equals("none", StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrEmpty(childMaxWidth) && !childMaxWidth.Equals("none", StringComparison.OrdinalIgnoreCase))
         {
-            double length = ParseFlexLengthOrZero(child, child.MaxWidth, containerContentWidth);
+            double length = ParseFlexLengthOrZero(child, childMaxWidth, containerContentWidth);
             double maxWidth = child.ResolveSpecifiedWidthToBorderBox(length);
 
             if (borderBoxWidth > maxWidth)
                 borderBoxWidth = maxWidth;
 
-            if (!IsIntrinsicSizingWidthKeyword(child.MaxWidth))
+            if (!IsIntrinsicSizingWidthKeyword(childMaxWidth))
                 definiteMaxBorderBoxWidth = maxWidth;
         }
 
-        bool useAutomaticMinWidth = !child.IsMinWidthSpecified || child.MinWidth.Equals("auto", StringComparison.OrdinalIgnoreCase);
+        bool useAutomaticMinWidth =
+            !child.IsMinWidthOnThePageSpecified || childMinWidth.Equals("auto", StringComparison.OrdinalIgnoreCase);
 
         if (useAutomaticMinWidth)
         {
@@ -924,9 +921,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (borderBoxWidth < intrinsicMinWidth)
                 borderBoxWidth = intrinsicMinWidth;
         }
-        else if (!string.IsNullOrEmpty(child.MinWidth) && !child.MinWidth.Equals("0", StringComparison.OrdinalIgnoreCase))
+        else if (!string.IsNullOrEmpty(childMinWidth) && !childMinWidth.Equals("0", StringComparison.OrdinalIgnoreCase))
         {
-            double length = ParseFlexLengthOrZero(child, child.MinWidth, containerContentWidth);
+            double length = ParseFlexLengthOrZero(child, childMinWidth, containerContentWidth);
             double minWidth = child.ResolveSpecifiedWidthToBorderBox(length);
 
             if (borderBoxWidth < minWidth)
@@ -956,7 +953,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         borderBoxWidth = 0;
 
-        var minWidth = child.MinWidth?.Trim();
+        var minWidth = child.MinWidthOnThePage?.Trim();
         if (string.IsNullOrEmpty(minWidth))
             return false;
 
@@ -1866,7 +1863,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </para>
     /// </remarks>
     /// <param name="percentageBase">The container's height, or null where it has none of its own: a
-    /// <c>min-height</c> or <c>max-height</c> in percent is no limit then (CSS2.1 §10.7).</param>
+    /// <c>min-height</c> or <c>max-height</c> in percent is no limit then (CSS2.1 §10.7), but for the lines of vertical
+    /// text (<see cref="TryGetLineLengthInAnAutoHeight"/>).</param>
     private static double ClampFlexColumnItemBorderBoxHeight(
         ILayoutEnvironment g, CssBox child, double borderBoxHeight, double? percentageBase,
         ref double? contentHeight)
@@ -1875,18 +1873,23 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         double ContentHeight() => measured ??= MeasureFlexColumnItemContentBorderBoxHeight(g, child);
 
+        double? limitBase = percentageBase;
+
+        if (limitBase is null && child.IsTurnedInItsContainingBlock() && child.TryGetLineLengthInAnAutoHeight(out double length))
+            limitBase = length;
+
         // The maximum, which caps the automatic minimum below too.
         double? maxBorderBoxHeight = null;
 
         if (!string.IsNullOrEmpty(child.MaxHeight) && !child.MaxHeight.Equals("none", StringComparison.OrdinalIgnoreCase)
-            && !IsPercentageOfNothing(child.MaxHeight, percentageBase))
+            && !IsPercentageOfNothing(child.MaxHeight, limitBase))
         {
             // An intrinsic `max-height` is a content measurement, not a length: parsing it as one
             // yields 0 and caps the item at nothing.
             double maxHeight = IsIntrinsicSizingHeightKeyword(child.MaxHeight)
                 ? ContentHeight()
                 : child.ResolveSpecifiedHeightToBorderBox(
-                    ParseFlexLengthOrZero(child, child.MaxHeight, percentageBase ?? 0));
+                    ParseFlexLengthOrZero(child, child.MaxHeight, limitBase ?? 0));
 
             if (borderBoxHeight > maxHeight)
                 borderBoxHeight = maxHeight;
@@ -1952,12 +1955,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
         else if (!string.IsNullOrEmpty(child.MinHeight)
             && !child.MinHeight.Equals("0", StringComparison.OrdinalIgnoreCase)
-            && !IsPercentageOfNothing(child.MinHeight, percentageBase))
+            && !IsPercentageOfNothing(child.MinHeight, limitBase))
         {
             double minHeight = IsIntrinsicSizingHeightKeyword(child.MinHeight)
                 ? ContentHeight()
                 : child.ResolveSpecifiedHeightToBorderBox(
-                    ParseFlexLengthOrZero(child, child.MinHeight, percentageBase ?? 0));
+                    ParseFlexLengthOrZero(child, child.MinHeight, limitBase ?? 0));
 
             if (borderBoxHeight < minHeight)
                 borderBoxHeight = minHeight;
@@ -1995,7 +1998,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return false;
 
         crossContentWidth = child
-            .ToContentBoxBounds(child.ResolveInlineSizeBounds(), inlineEdges)
+            .ToContentBoxBounds(child.WidthBoundsOnThePage(), inlineEdges)
             .Clamp(crossContentWidth);
 
         if (crossContentWidth <= 0)
@@ -2090,13 +2093,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         string savedWidth = child.SpecifiedWidth;
         double borderBoxWidth = child.Size.Width;
-        double cssWidth = child.UsesBorderBoxSizing
-            ? borderBoxWidth
-            : borderBoxWidth
-              - child.ActualPaddingLeft - child.ActualPaddingRight
-              - child.ActualBorderLeftWidth - child.ActualBorderRightWidth;
 
-        child.Width = FormatCssPx(child.StatedWidth(Math.Max(0, cssWidth)));
+        child.Width = FormatCssPx(child.StatedWidthOfBorderBox(borderBoxWidth));
         child.Height = CssConstants.Auto;
         child._columnItemLayout = ColumnItemLayout.Measure;
         child._isMeasuredForItsColumn = !IsIntrinsicSizingHeightKeyword(savedHeight);
@@ -2150,7 +2148,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         bool isWithinLimits = HeightBeforeItsLimits is null || StretchesItsRows();
 
-        _contentHeight = isWithinLimits && !ResolveBlockSizeBounds().IsUnconstrained
+        _contentHeight = isWithinLimits && !HeightBoundsOnThePage().IsUnconstrained
             ? null
             : new(LayoutPass, width, ParentBox!.Size.Width, LaidOutContentHeight(), isWithinLimits);
     }
@@ -2173,7 +2171,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             && kept.LayoutPass == LayoutPass
             && Math.Abs(kept.Width - Size.Width) < 0.01
             && Math.Abs(kept.ColumnWidth - ParentBox!.Size.Width) < 0.01
-            && (!kept.IsWithinLimits || ResolveBlockSizeBounds().IsUnconstrained);
+            && (!kept.IsWithinLimits || HeightBoundsOnThePage().IsUnconstrained);
     }
 
     private sealed class FlexColumnLine
@@ -2493,17 +2491,91 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// after (<see cref="ApplyVerticalWritingModeFlow"/>), and gives its height as its width and its width
     /// as its height for that.
     /// </summary>
-    private bool IsLaidOutOnItsSide =>
+    internal bool IsLaidOutOnItsSide =>
         IsVerticalWritingMode(WritingMode) && VerticalFlowPrototype.Enabled
         && ParentBox is { } parent && !IsVerticalWritingMode(parent.WritingMode);
 
     /// <summary>
-    /// The width and the height this box declares, as they are on the page (<see cref="IsLaidOutOnItsSide"/>).
+    /// The width and the height this box declares, as they are on the page (<see cref="IsLaidOutOnItsSide"/>). In a container
+    /// with vertical text, which is laid out on its side with this box, they are those the two are laid out with.
     /// </summary>
-    private string WidthOnThePage => IsLaidOutOnItsSide ? Height : Width;
+    /// <remarks>
+    /// To state another one for a layout, and to put back what the author gave (<see cref="SpecifiedWidthOnThePage"/>), it is
+    /// set here. <see cref="CssBoxProperties.Width"/> always sets the width, but gives the height of vertical text: the height
+    /// that a row with vertical text flexed an item to became its width.
+    /// </remarks>
+    private string WidthOnThePage
+    {
+        get => IsLaidOutOnItsSide ? Height : Width;
+        set
+        {
+            if (HasVerticalLines() && !IsLaidOutOnItsSide)
+                Height = value;
+            else
+                Width = value;
+        }
+    }
 
     /// <inheritdoc cref="WidthOnThePage"/>
-    private string HeightOnThePage => IsLaidOutOnItsSide ? Width : Height;
+    private string HeightOnThePage
+    {
+        get => IsLaidOutOnItsSide ? Width : Height;
+        set
+        {
+            if (HasVerticalLines() && !IsLaidOutOnItsSide)
+                Width = value;
+            else
+                Height = value;
+        }
+    }
+
+    /// <summary><see cref="WidthOnThePage"/> and <see cref="HeightOnThePage"/> as the author gave them.</summary>
+    private string SpecifiedWidthOnThePage => IsLaidOutOnItsSide ? SpecifiedHeight : SpecifiedWidth;
+
+    /// <inheritdoc cref="SpecifiedWidthOnThePage"/>
+    private string SpecifiedHeightOnThePage => IsLaidOutOnItsSide ? SpecifiedWidth : SpecifiedHeight;
+
+    /// <summary>
+    /// The limits of <see cref="WidthOnThePage"/>, those of the height where that is given for it
+    /// (<see cref="CssBoxProperties.FrameMinWidth"/>).
+    /// </summary>
+    internal string MinWidthOnThePage => IsLaidOutOnItsSide ? MinWidth : FrameMinWidth;
+
+    /// <inheritdoc cref="MinWidthOnThePage"/>
+    internal string MaxWidthOnThePage => IsLaidOutOnItsSide ? MaxWidth : FrameMaxWidth;
+
+    /// <summary>The limits of <see cref="HeightOnThePage"/>, as <see cref="MinWidthOnThePage"/> has those of the width.</summary>
+    private string MinHeightOnThePage => IsLaidOutOnItsSide ? MinHeight : FrameMinHeight;
+
+    /// <inheritdoc cref="MinHeightOnThePage"/>
+    private string MaxHeightOnThePage => IsLaidOutOnItsSide ? MaxHeight : FrameMaxHeight;
+
+    /// <summary>
+    /// Whether those are the limits of the other side: whether the container is laid out on its side with this box.
+    /// </summary>
+    private bool HasLimitsTurnedWithItsContainer => HasTurnedLimits() && !IsLaidOutOnItsSide;
+
+    /// <summary>
+    /// Whether the author gave the box the minimum that <see cref="MinWidthOnThePage"/> or <see cref="MinHeightOnThePage"/> is.
+    /// </summary>
+    private bool IsMinWidthOnThePageSpecified =>
+        HasLimitsTurnedWithItsContainer ? IsMinHeightSpecified : IsMinWidthSpecified;
+
+    /// <inheritdoc cref="IsMinWidthOnThePageSpecified"/>
+    private bool IsMinHeightOnThePageSpecified =>
+        HasLimitsTurnedWithItsContainer ? IsMinWidthSpecified : IsMinHeightSpecified;
+
+    /// <summary>
+    /// What the limits of <see cref="WidthOnThePage"/> and of <see cref="HeightOnThePage"/> come to, as
+    /// <see cref="ResolveInlineSizeBounds"/> and <see cref="ResolveBlockSizeBounds"/> have them for the sizes the box is laid
+    /// out with.
+    /// </summary>
+    private ReplacedBoxSizing.Bounds WidthBoundsOnThePage(double? percentBasis = null) =>
+        IsLaidOutOnItsSide && HasTurnedLimits() ? ResolveBlockSizeBounds(percentBasis) : ResolveInlineSizeBounds(percentBasis);
+
+    /// <inheritdoc cref="WidthBoundsOnThePage"/>
+    private ReplacedBoxSizing.Bounds HeightBoundsOnThePage(double? percentBasis = null) =>
+        IsLaidOutOnItsSide && HasTurnedLimits() ? ResolveInlineSizeBounds(percentBasis) : ResolveBlockSizeBounds(percentBasis);
 
     /// <summary>
     /// How tall this item of a column has to be for its longest word, and for its longest line without a
@@ -2596,7 +2668,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             height = LineLengthInTheView(lengths);
 
         double edges = ToBorderBoxHeight(0);
-        return edges + ToContentBoxBounds(ResolveBlockSizeBounds(), edges).Clamp(height - edges);
+        return edges + ToContentBoxBounds(HeightBoundsOnThePage(), edges).Clamp(height - edges);
     }
 
     /// <summary>The longest of its lines, no taller than the view (CSS Writing Modes 4 §7.3).</summary>
@@ -2674,23 +2746,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 ? child.Size.Width
                 : GetsItsWidthFromItsRatio(child) ? WidthFromItsRatio(child, borderBoxHeight ?? 0) : null;
 
-        // Such a box gives the width it declares as its height, and its height as its width.
-        bool onItsSide = child.IsLaidOutOnItsSide;
-        string savedWidth = onItsSide ? child.SpecifiedHeight : child.SpecifiedWidth;
-        string savedHeight = onItsSide ? child.SpecifiedWidth : child.SpecifiedHeight;
+        string savedWidth = child.SpecifiedWidthOnThePage;
+        string savedHeight = child.SpecifiedHeightOnThePage;
 
         if (borderBoxWidth is { } width)
-        {
-            child.Width = FormatCssPx(child.StatedWidth(Math.Max(0, child.UsesBorderBoxSizing
-                ? width
-                : width
-                  - child.ActualPaddingLeft - child.ActualPaddingRight
-                  - child.ActualBorderLeftWidth - child.ActualBorderRightWidth)));
-        }
+            child.WidthOnThePage = FormatCssPx(child.StatedWidthOfBorderBox(width));
 
         if (borderBoxHeight is { } height)
         {
-            child.Height = FormatCssPx(child.StatedHeight(Math.Max(0, child.UsesBorderBoxSizing
+            child.HeightOnThePage = FormatCssPx(child.StatedHeight(Math.Max(0, child.UsesBorderBoxSizing
                 ? height
                 : height
                   - child.ActualPaddingTop - child.ActualPaddingBottom
@@ -2706,11 +2770,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         child._flexedHeightIsDefinite = null;
 
         if (borderBoxWidth is not null)
-            child.Width = savedWidth;
+            child.WidthOnThePage = savedWidth;
 
         if (borderBoxHeight is not null)
         {
-            child.Height = savedHeight;
+            child.HeightOnThePage = savedHeight;
             child.HeightBeforeItsLimits = heightBeforeItsLimits;
         }
     }
@@ -3682,7 +3746,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double blockEdges = child.ActualBorderTopWidth + child.ActualBorderBottomWidth
                           + child.ActualPaddingTop + child.ActualPaddingBottom;
         target = blockEdges + child
-            .ToContentBoxBounds(child.ResolveBlockSizeBounds(), blockEdges)
+            .ToContentBoxBounds(child.HeightBoundsOnThePage(), blockEdges)
             .Clamp(target - blockEdges);
 
         // A table is as tall as its rows at least (CSS2.1 §17.5.3), and so as it has been laid out.

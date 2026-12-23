@@ -39,8 +39,11 @@ internal sealed class MaxContentLines
     /// <summary>Whether there is nothing on the line yet but floats beside it.</summary>
     internal bool HoldsOnlyFloats => !_holdsContent && _lastFloat != CssConstants.None;
 
-    /// <summary>Puts <paramref name="word"/> on the line, with the white space before and after it, or ends the line.</summary>
-    internal void AddWord(CssRect word)
+    /// <summary>
+    /// Puts <paramref name="word"/> on the line, <paramref name="width"/> wide, with the white space before and after it, or
+    /// ends the line.
+    /// </summary>
+    internal void AddWord(CssRect word, double width)
     {
         if (word.IsLineBreak)
         {
@@ -51,7 +54,7 @@ internal sealed class MaxContentLines
         if (word.HasSpaceBefore)
             AddSpace(word.OwnerBox, word.OwnerBox.ActualWordSpacing);
 
-        AddBox(word.Width);
+        AddBox(width);
 
         if (word.HasSpaceAfter)
             AddSpace(word.OwnerBox, word.OwnerBox.ActualWordSpacing);
