@@ -32,6 +32,8 @@ public sealed class CollapsibleSpaceTests
     private const string NoWrap = "<span style='white-space:nowrap'>";
     private const string InlineBlock = "<s style='display:inline-block;width:10px;height:10px'></s>";
     private const string Positioned = "<i style='position:absolute;width:6px;height:6px'></i>";
+    private const string PositionedBlock = "<div style='position:absolute;width:6px;height:6px'></div>";
+    private const string Float = "<i style='float:right;width:6px;height:6px'></i>";
 
     [Theory]
     [InlineData("left", "a <b> b</b>", "a@0 b@16")]
@@ -71,6 +73,30 @@ public sealed class CollapsibleSpaceTests
     [InlineData("a " + InlineBlock + " b", "a@0 b@34")]
     public void It_Takes_None_Whatever_Is_Between_The_Two(string markup, string expected) =>
         Assert.Equal(expected, Words(Layout("width:200px", markup)));
+
+    /// <summary>
+    /// A box out of the flow is nothing before the space after it, also where it begins an inline box: the space follows the
+    /// text before that, and stays. It was dropped, as at the start of a line, and "a" and "b" ran together, though a box
+    /// around them was as wide as with the space.
+    /// </summary>
+    [Theory]
+    [InlineData("a<b>" + Float + " b</b>", "a@0 b@16", 30)]
+    [InlineData("a<b>" + Float + Float + " b</b>", "a@0 b@16", 36)]
+    [InlineData("a<u><b>" + Float + " b</b></u>", "a@0 b@16", 30)]
+    [InlineData("a<u>" + Float + "<b> b</b></u>", "a@0 b@16", 30)]
+    [InlineData("a<b>" + PositionedBlock + " b</b>", "a@0 b@16", 24)]
+    [InlineData("a<b>" + PositionedBlock + Float + " b</b>", "a@0 b@16", 30)]
+    [InlineData("a<b><i style='display:none'></i>" + Float + " b</b>", "a@0 b@16", 30)]
+    [InlineData("a<b>" + Positioned + " b</b>", "a@0 b@16", 24)] // Right before, too, as are the next four.
+    [InlineData("a" + Float + "<b> b</b>", "a@0 b@16", 30)]
+    [InlineData("a <b>" + Float + " b</b>", "a@0 b@16", 30)]
+    [InlineData("a<b>" + Float + "b</b>", "a@0 b@8", 22)]
+    [InlineData("<b>" + Float + " a</b> b", "a@0 b@16", 30)]
+    public void It_Stays_After_A_Box_Out_Of_The_Flow(string markup, string expected, float width)
+    {
+        Assert.Equal(expected, Words(Layout("width:200px", markup)));
+        Assert.Equal(width, Layout("display:inline-block", markup).Size.Width);
+    }
 
     /// <summary>
     /// A space that <c>white-space</c> keeps does not collapse with one before it, and one after it

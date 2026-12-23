@@ -3274,6 +3274,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return fallback;
     }
 
+    /// <summary>
+    /// The gap between the items or the lines of this flex container. A length has its zoom, and a percentage none of
+    /// its own, as <paramref name="percentBase"/>, the size of this container, has it.
+    /// </summary>
     private double ResolveFlexGap(string value, double percentBase)
     {
         if (string.IsNullOrEmpty(value) || value.Equals("normal", StringComparison.OrdinalIgnoreCase))
@@ -3282,7 +3286,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         try
         {
             // A calculation that comes out below 0 counts as 0 (CSS Values 4 §10.12).
-            return Math.Max(0, ParseLength(value, percentBase));
+            return Math.Max(0, ParseUsedLength(value, percentBase, percentAgainstContainingBlock: false));
         }
         catch
         {

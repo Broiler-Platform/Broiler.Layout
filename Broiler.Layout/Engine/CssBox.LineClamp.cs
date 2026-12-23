@@ -2,6 +2,7 @@ using Broiler.CSS;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 
 namespace Broiler.Layout.Engine;
 
@@ -398,30 +399,45 @@ internal partial class CssBox
     /// container and expects the ellipsis in teal bold italic. It must also fit:
     /// §4 places it after the last break opportunity on the line that still
     /// leaves room, so trailing words are given back to the discarded content
-    /// until it does (block-ellipsis-001).
+    /// until it does (block-ellipsis-001). The room is the line's own, beside the
+    /// floats it was laid out beside, and a line that runs from right to left has
+    /// its last words and the ellipsis at its left. Both were measured at the right
+    /// edge of the block: beside a float at the right the ellipsis was drawn over
+    /// the float, and a right-to-left line gave back all of its words but the first
+    /// and had the ellipsis past that edge.
     /// </remarks>
     private void PlaceBlockEllipsis(ILayoutEnvironment g, CssBox lineOwner, CssLineBox line, string ellipsis)
     {
         double ellipsisWidth = g.MeasureText(ActualFont, ellipsis).Width;
-        double lineRight = lineOwner.ActualRight - lineOwner.ActualPaddingRight - lineOwner.ActualBorderRightWidth;
+        double lineLeft = lineOwner.ClientLeft + line.FloatsAtLeft;
+        double lineRight = lineOwner.ClientRight - line.FloatsAtRight;
+        bool endsAtLeft = line.IsRightToLeft;
+
+        // After the last word, or where the line starts if it has none.
+        double EllipsisLeft() => endsAtLeft
+            ? (LineContentLeft(line) ?? lineRight) - ellipsisWidth
+            : LineContentRight(line) ?? lineLeft;
+
+        bool Fits() => endsAtLeft
+            ? EllipsisLeft() >= lineLeft - CssLayoutEngine.FitTolerance
+            : EllipsisLeft() + ellipsisWidth <= lineRight + CssLayoutEngine.FitTolerance;
 
         // Trailing collapsible spaces do not hold the ellipsis off the line; drop
         // them first so it lands against the last glyph rather than after a gap.
-        while (line.Words.Count > 0 && line.Words[^1].IsSpaces)
+        // The line break on an empty line stays: it is where the line is aligned.
+        while (line.Words.Count > 1 && line.Words[^1].IsSpaces)
             line.Words.RemoveAt(line.Words.Count - 1);
 
         // Give words back until the ellipsis fits. The last word is always kept:
         // a line with room for nothing but the ellipsis still shows the ellipsis
         // (and dropping everything would leave an empty line box behind).
-        while (line.Words.Count > 1 && LineContentRight(line) + ellipsisWidth > lineRight)
+        while (line.Words.Count > 1 && !Fits())
         {
             line.Words.RemoveAt(line.Words.Count - 1);
 
             while (line.Words.Count > 1 && line.Words[^1].IsSpaces)
                 line.Words.RemoveAt(line.Words.Count - 1);
         }
-
-        double left = LineContentRight(line);
 
         // The ellipsis is an inline box of the container's, and stands on the line's baseline in
         // the container's font. It stood at the top of the line's last word, which is the same
@@ -433,7 +449,7 @@ internal partial class CssBox
 
         var word = new CssRectWord(this, ellipsis, hasSpaceBefore: false, hasSpaceAfter: false)
         {
-            Left = left,
+            Left = EllipsisLeft(),
             Top = top,
             Width = ellipsisWidth,
             Height = ActualFont.Height,
@@ -503,14 +519,9 @@ internal partial class CssBox
         return bottom;
     }
 
-    /// <summary>The right edge of the words currently on <paramref name="line"/>.</summary>
-    private static double LineContentRight(CssLineBox line)
-    {
-        double right = 0;
+    /// <summary>The left edge of the words currently on <paramref name="line"/>, null if there are none.</summary>
+    private static double? LineContentLeft(CssLineBox line) => line.Words.Count > 0 ? line.Words.Min(word => word.Left) : null;
 
-        foreach (var word in line.Words)
-            right = Math.Max(right, word.Right);
-
-        return right;
-    }
+    /// <summary>The right edge of the words currently on <paramref name="line"/>, null if there are none.</summary>
+    private static double? LineContentRight(CssLineBox line) => line.Words.Count > 0 ? line.Words.Max(word => word.Right) : null;
 }
