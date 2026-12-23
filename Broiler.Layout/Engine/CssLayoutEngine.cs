@@ -2181,7 +2181,11 @@ internal static class CssLayoutEngine
             // Taking the border and padding off again left every inline-block that has to fit the
             // space it is given — a flex column's item, which that column sizes to the item — that
             // much narrower than its content, and its text wrapped.
-            double available = Math.Max(0, limitRight - curx - rightspacing);
+            //
+            // Browsers give the box the width of the whole block, and put it on the next line where it
+            // does not fit on this one. An image that gives way needs that: in what another inline-block
+            // left of the line, it was narrower than it is by itself, or 0px wide.
+            double available = Math.Max(0, limitRight - (b.HasImageThatGivesWay ? startx + leftspacing : curx) - rightspacing);
             ibContentWidth = Math.Min(Math.Max(prefMin, available), prefMax);
         }
 

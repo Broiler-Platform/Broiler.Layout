@@ -80,6 +80,76 @@ public sealed class ImageThatGivesWayTests
     }
 
     /// <summary>
+    /// Each inline-block on a line is as wide as it is by itself in the block, and goes to the next line where it does not
+    /// fit on this one. In what the first one left of the line, the image in the second was narrower, or 0px wide. Where
+    /// the block does not wrap, the second is beside the first.
+    /// </summary>
+    [Theory]
+    [InlineData("1000px", "", "", 400, 300, 400, 0)]
+    [InlineData("600px", "", "", 400, 300, 0, 150)]
+    [InlineData("300px", "", "", 300, 300, 0, 150)]
+    [InlineData("300px", "white-space:nowrap", "", 300, 300, 300, 0)]
+    [InlineData("300px", "", "padding-left:10px;padding-right:10px;margin-left:5px;margin-right:5px", 290, 270, 0, 135)]
+    public void Each_Box_On_A_Line_Has_The_Whole_Room(
+        string room, string blockStyle, string boxStyle, double box, double image, double secondLeft, double secondTop)
+    {
+        var page = new LayoutTestPage(room);
+        Style(page.Block, blockStyle);
+        CssBox[] boxes = [Styled(page.Block, "display:inline-block;" + boxStyle), Styled(page.Block, "display:inline-block;" + boxStyle)];
+        var words = boxes.Select(around =>
+        {
+            around.VerticalAlign = "top";
+            return Image(around, 400, 200, "width:min(100%, 300px);vertical-align:top").Words[0];
+        }).ToArray();
+        page.Layout();
+
+        Assert.All(boxes, around => Assert.Equal(box, around.Size.Width, 1));
+        Assert.All(words, word => Assert.Equal(image, word.Width, 1));
+        Assert.Equal(secondLeft, boxes[1].Location.X - boxes[0].Location.X, 1);
+        Assert.Equal(secondTop, boxes[1].Location.Y - boxes[0].Location.Y, 1);
+    }
+
+    /// <summary>
+    /// The <c>zoom</c> of the image is in its natural size and in the lengths of the function, but not in the percentage.
+    /// </summary>
+    [Theory]
+    [InlineData("zoom:2;width:min(100%, 100px)", 600, 200, 100, 100)]
+    [InlineData("zoom:2;width:calc(50% + 30px)", 600, 360, 100, 110)]
+    [InlineData("zoom:0.5;width:min(100%, 100px)", 200, 50, 100, 50)]
+    [InlineData("zoom:0.5;width:calc(50% + 30px)", 200, 115, 100, 65)]
+    public void It_Is_Zoomed(string style, double box, double image, double boxIn100, double imageIn100)
+    {
+        bool zoomed = NativeZoom.Enabled;
+        NativeZoom.Enabled = true;
+
+        try
+        {
+            foreach (var (room, expectedBox, expectedImage) in new[] { ("600px", box, image), ("100px", boxIn100, imageIn100) })
+            {
+                var page = new LayoutTestPage(room);
+                var aroundImage = Styled(page.Block, "display:inline-block");
+                var aroundCanvas = Styled(page.Block, "display:inline-block");
+                var word = Image(aroundImage, 400, 200, style).Words[0];
+                var canvas = Box(aroundCanvas, box =>
+                {
+                    Style(box, "display:inline-block;" + style);
+                    box.IntrinsicReplacedSize = new SizeF(400, 200);
+                });
+                page.Layout();
+
+                Assert.Equal(expectedBox, aroundImage.Size.Width, 1);
+                Assert.Equal(expectedImage, word.Width, 1);
+                Assert.Equal(expectedBox, aroundCanvas.Size.Width, 1);
+                Assert.Equal(expectedImage, canvas.Size.Width, 1);
+            }
+        }
+        finally
+        {
+            NativeZoom.Enabled = zoomed;
+        }
+    }
+
+    /// <summary>
     /// What limits the image, or gives it a height, holds for both widths, but no percentage does in a limit. The room is
     /// 600px and 10px wide.
     /// </summary>
