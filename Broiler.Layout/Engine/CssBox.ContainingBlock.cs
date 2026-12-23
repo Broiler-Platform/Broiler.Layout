@@ -362,7 +362,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // CSS Grid §9: the containing block of an absolutely positioned child of a grid is its grid
         // area, which goes to the grid's padding edge where the child names no line. All abspos
         // size/offset resolution routes through here, so percentages and the static position use it, too.
-        if (AbsposGridLines is not { } lines || !ReferenceEquals(cb, ParentBox))
+        if (GridLinesOnThePage is not { } lines || !ReferenceEquals(cb, ParentBox))
             return;
 
         double right = lines.Right is { } toRight ? cb.Location.X + toRight : cbPadLeft + cbPadWidth;
@@ -375,6 +375,30 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         cbPadWidth = Math.Max(0, right - cbPadLeft);
         cbPadHeight = Math.Max(0, bottom - cbPadTop);
+    }
+
+    /// <summary>
+    /// The lines this absolutely positioned child of a grid is placed between (<see cref="CssBoxProperties.AbsposGridLines"/>),
+    /// as they are on the page. A grid with vertical text finds them while it is laid out on its side: its columns run
+    /// down the page and its rows across it, as <see cref="TransformVerticalSubtree"/> turns them.
+    /// </summary>
+    private GridAreaLines? GridLinesOnThePage
+    {
+        get
+        {
+            if (AbsposGridLines is not { } lines || ParentBox is not { IsOnItsSideForNow: true } grid)
+                return AbsposGridLines;
+
+            double width = grid.ActualBottom - grid.Location.Y, height = grid.Size.Width;
+            var (left, right) = grid.IsMirroredVerticalWritingMode()
+                ? (width - lines.Bottom, width - lines.Top)
+                : (lines.Top, lines.Bottom);
+            var (top, bottom) = string.Equals(grid.WritingMode?.Trim(), "sideways-lr", StringComparison.OrdinalIgnoreCase)
+                ? (height - lines.Right, height - lines.Left)
+                : (lines.Left, lines.Right);
+
+            return new GridAreaLines(left, top, right, bottom);
+        }
     }
 
     private void GetPaddingBoxAsContainingBlock(CssBox cb,
@@ -425,7 +449,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // physical only in a later post-pass (see CssBox.WritingMode ApplyVerticalWritingModeFlow). The
         // guard is the frame-layout flag, not just WillBeVerticalTransposed(): a vertical box whose
         // physical Size is already set (e.g. the native anchor-placement pass) must NOT be un-swapped.
-        if (InVerticalFrameLayout && cb.WillBeVerticalTransposed())
+        if (cb.IsOnItsSideForNow)
         {
             // In the logical frame cb.Size.Width is the logical inline extent (physically its height),
             // and — because the prototype reuses the horizontal layout code by swapping the box's
@@ -775,6 +799,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// first layout left a grid in it unfinished, is laid out again. So is a child of a grid that was not
     /// placed between the grid lines it names, which the grid only has once its tracks are sized.
     /// </para>
+    /// <para>
+    /// A box with vertical text is laid out on its side, and the height it has there is its width on the page,
+    /// which is what the boxes in it are placed against. So those with a <c>right</c>, or with a percentage for
+    /// their <c>left</c> or their width, are laid out again for that.
+    /// </para>
     /// </remarks>
     internal void LayOutAbsposAgainstResolvedHeight(ILayoutEnvironment g)
     {
@@ -816,14 +845,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             if (child.Position == CssConstants.Absolute)
             {
-                bool isStale = child.HasUnfinishedContent || child.AbsposGridLines != child.PlacedBetweenGridLines;
+                bool isStale = child.HasUnfinishedContent || child.GridLinesOnThePage != child.PlacedBetweenGridLines;
 
                 if (child.AbsposContainingBlockHeight is { } placedAgainst
                     && (isStale || child.DependsOnContainingBlockHeight())
                     && ReferenceEquals(child.FindPositionedContainingBlock(), this))
                 {
-                    child.GetAbsoluteContainingBlockPaddingBox(this, out _, out _, out _, out double height);
-                    if (isStale || Math.Abs(height - placedAgainst) > 0.01)
+                    child.GetAbsoluteContainingBlockPaddingBox(this, out _, out _, out double width, out double height);
+                    if (isStale || Math.Abs((IsOnItsSideForNow ? width : height) - placedAgainst) > 0.01)
                         (stale ??= []).Add(child);
                 }
 
@@ -840,14 +869,29 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>
     /// Whether this absolutely positioned box's height or place depends on its containing block's
     /// height: its <c>bottom</c> is set, or its <c>top</c>, <c>height</c>, <c>min-height</c> or
-    /// <c>max-height</c> is a percentage.
+    /// <c>max-height</c> is a percentage. Or the same of its width, where that containing block is laid out
+    /// on its side.
     /// </summary>
-    private bool DependsOnContainingBlockHeight() =>
-        Bottom is not (null or CssConstants.Auto)
-        || Top is not null && Top.Contains('%')
-        || Height is not null && Height.Contains('%')
-        || MinHeight is not null && MinHeight.Contains('%')
-        || MaxHeight is not null && MaxHeight.Contains('%');
+    private bool DependsOnContainingBlockHeight()
+    {
+        if (InVerticalFrameLayout && FindPositionedContainingBlock().IsOnItsSideForNow)
+        {
+            return Right is not (null or CssConstants.Auto)
+                || IsPercentage(Left) || IsPercentage(WidthOnThePage) || IsPercentage(MinWidth) || IsPercentage(MaxWidth);
+        }
+
+        return Bottom is not (null or CssConstants.Auto)
+            || Top is not null && Top.Contains('%')
+            || Height is not null && Height.Contains('%')
+            || MinHeight is not null && MinHeight.Contains('%')
+            || MaxHeight is not null && MaxHeight.Contains('%');
+    }
+
+    /// <summary>
+    /// Whether this box is laid out on its side in the layout in progress, and not turned yet: its height there
+    /// is the width it will have on the page.
+    /// </summary>
+    private bool IsOnItsSideForNow => InVerticalFrameLayout && WillBeVerticalTransposed();
 
     /// <summary>
     /// CSS2.1 §10.7 over the §10.6.4 result: <c>min-height</c> and <c>max-height</c> clamp the

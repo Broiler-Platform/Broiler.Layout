@@ -793,7 +793,7 @@ internal abstract partial class CssBoxProperties
     /// The height of its containing block's padding box this absolutely positioned box was last
     /// placed against, or null before it was. A containing block whose height comes from its content
     /// has none yet while the box is laid out, and lays the box out again once it has
-    /// (<c>CssBox.LayOutAbsposAgainstResolvedHeight</c>).
+    /// (<c>CssBox.LayOutAbsposAgainstResolvedHeight</c>). Of one with vertical text, the width.
     /// </summary>
     internal double? AbsposContainingBlockHeight { get; set; }
 
@@ -830,7 +830,9 @@ internal abstract partial class CssBoxProperties
     /// </summary>
     internal GridAreaLines? AbsposGridLines { get; set; }
 
-    /// <summary><see cref="AbsposGridLines"/> as they were when this box was last placed.</summary>
+    /// <summary>
+    /// <see cref="AbsposGridLines"/> as they were on the page when this box was last placed.
+    /// </summary>
     internal GridAreaLines? PlacedBetweenGridLines { get; set; }
 
     /// <summary>

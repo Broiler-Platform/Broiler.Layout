@@ -1659,9 +1659,9 @@ internal partial class CssBox
     /// <summary>
     /// CSS Grid §5.1 / Sizing 3: the grid container's intrinsic (min-content and
     /// max-content) **content-box** widths —
-    /// the sum of its column track sizes plus gaps, for a horizontal writing mode
-    /// (a vertical grid's physical-width axis is the rows, applied through the
-    /// rotation — declined below). The column axis is the one the real pass would
+    /// the sum of its column track sizes plus gaps. The columns of vertical text
+    /// run down the page, and make up the width of the grid while it is laid out on
+    /// its side. The column axis is the one the real pass would
     /// resolve: the <c>grid-template-columns</c> tracks, plus every *implicit*
     /// column that auto-placement or a definite <c>grid-column</c> generates (§7.5),
     /// each sized from <c>grid-auto-columns</c>. Bounded to tracks that are all
@@ -1685,12 +1685,6 @@ internal partial class CssBox
         minContent = maxContent = 0;
 
         if (Display is not ("grid" or "inline-grid"))
-            return false;
-
-        // Vertical writing modes lay the grid out in a logical frame and rotate it,
-        // so the physical-width axis (rows) must be applied through the rotation —
-        // out of scope here; a vertical grid keeps its existing sizing.
-        if (IsVerticalWritingMode(WritingMode))
             return false;
 
         // The areas can make more columns than the template has, which their items size.
@@ -1779,7 +1773,7 @@ internal partial class CssBox
     {
         minContent = maxContent = 0;
 
-        if (Display is not ("grid" or "inline-grid") || IsVerticalWritingMode(WritingMode))
+        if (Display is not ("grid" or "inline-grid"))
             return false;
 
         double em = GetEmHeight();
@@ -1836,14 +1830,20 @@ internal partial class CssBox
 
     /// <summary>
     /// The width that an <c>auto-fill</c> or <c>auto-fit</c> of this grid's columns fills while the grid is as wide as its
-    /// content: that of its <c>max-width</c> if it has a length for one (CSS Grid §7.2.3.1), or 0 for one repetition.
+    /// content: that of its <c>max-width</c> if it has a length for one (CSS Grid §7.2.3.1), or 0 for one repetition. The
+    /// columns of vertical text run down the page, and fill its <c>max-height</c>.
     /// </summary>
     private double AutoRepeatInlineLimit()
     {
-        if (!IsSizeConstraintLength(MaxWidth) || MaxWidth.Contains('%'))
+        bool turned = HasVerticalLines();
+        string max = turned ? MaxHeight : MaxWidth;
+
+        if (!IsSizeConstraintLength(max) || max.Contains('%'))
             return 0;
 
-        return Math.Max(0, ResolveSpecifiedWidthToBorderBox(ResolveMaxWidthLength(0))
+        return Math.Max(0, ResolveSpecifiedWidthToBorderBox(turned
+                ? ParseLengthWithLineHeight(max, 0, percentAgainstContainingBlock: true)
+                : ResolveMaxWidthLength(0))
             - ActualPaddingLeft - ActualPaddingRight - ActualBorderLeftWidth - ActualBorderRightWidth);
     }
 

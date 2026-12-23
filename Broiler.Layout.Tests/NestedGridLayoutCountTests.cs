@@ -47,6 +47,9 @@ public sealed class NestedGridLayoutCountTests
     [InlineData("display:grid;grid-template-columns:repeat(auto-fit,minmax(50px,1fr))")]
     [InlineData("display:grid;grid-template-columns:repeat(auto-fit,minmax(50px,1fr))", "display:flex;flex-direction:column")]
     [InlineData("display:grid;grid-template-areas:\"a b\" \"c b\"", "grid-area:b")]
+    [InlineData("writing-mode:vertical-lr;display:grid")]
+    [InlineData("writing-mode:vertical-lr;display:grid", "writing-mode:vertical-lr")]
+    [InlineData("writing-mode:vertical-lr;display:grid", "writing-mode:vertical-lr;display:flex")]
     public void A_Box_Is_Laid_Out_Twice_At_Most(params string[] level)
     {
         foreach (int depth in (int[])[12, 24])
@@ -75,8 +78,8 @@ public sealed class NestedGridLayoutCountTests
 
     /// <summary>
     /// Boxes that are laid out twice themselves, before and after they have their width or the height they go
-    /// by, do not double what is in them either: the items of a column that wraps or has a height, and a box
-    /// positioned by the bottom of the box around it. Were each of the two layouts to finish the grids in the
+    /// by, do not double what is in them either: the items of a column that wraps, has a height or has vertical
+    /// text, and a box positioned by the bottom of the box around it. Were each of the two layouts to finish the grids in the
     /// box, twelve levels would take over 30,000 layouts. The heights that the first of them finds are for widths
     /// that depend on how deep in the nest it starts, so these nests take a few times as many as they have boxes
     /// for each level.
@@ -89,6 +92,7 @@ public sealed class NestedGridLayoutCountTests
     [InlineData("position:relative;display:grid;grid-template-columns:1fr 1fr", "position:absolute;grid-column:1 / 3;width:90%;display:grid")]
     [InlineData("display:grid", "display:flex;flex-direction:column;flex-wrap:wrap;height:{0}px", "flex:1")]
     [InlineData("display:grid", "display:flex;flex-direction:column-reverse", "height:7px")]
+    [InlineData("writing-mode:vertical-lr;display:grid", "writing-mode:vertical-lr;display:flex;flex-direction:column")]
     public void Boxes_Laid_Out_Twice_Do_Not_Double_The_Grids_In_Them(params string[] level)
     {
         foreach (int depth in (int[])[12, 24])

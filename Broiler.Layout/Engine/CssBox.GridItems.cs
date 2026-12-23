@@ -116,8 +116,8 @@ internal partial class CssBox
     /// <remarks>
     /// The rest are measured on the lines still. A box with nothing in it has nothing to lay out there, unless
     /// its height follows from its width. A table, a replaced box and a form control have sizes of their own, a
-    /// subgrid is laid out into the tracks of the grid around it, and a box with vertical text is laid out
-    /// turned by a right angle.
+    /// subgrid is laid out into the tracks of the grid around it, and a box with vertical text in a grid without,
+    /// or the other way round, is laid out turned by a right angle to it.
     /// </remarks>
     internal bool IsLaidOutInItsGridArea =>
         (Boxes.Count > 0 || TryParseAspectRatio(AspectRatio, out _)) && Words.Count == 0
@@ -126,15 +126,28 @@ internal partial class CssBox
 
     /// <summary>
     /// Whether this is a grid item whose width and height follow from its declarations and its grid area
-    /// alone: a block-level box in the flow that is not a table, replaced, a form control or vertical.
+    /// alone: a block-level box in the flow that is not a table, replaced or a form control, and whose text runs
+    /// as its grid's does, across the page or down it.
     /// </summary>
+    /// <remarks>
+    /// A grid with vertical text is laid out on its side, with what is in it, and the width and the height of an
+    /// item are those it has there (<see cref="CssBoxProperties.ResolvePhysicalSize"/>). The limits of the two,
+    /// and an <c>aspect-ratio</c>, are read as they are on the page, though. An item with one of those is measured
+    /// on the lines, or a <c>max-width</c> would hold its height.
+    /// </remarks>
     private bool IsSizedByItsGridArea =>
         ParentBox is { Display: "grid" or "inline-grid" } grid
         && (IsBlock || Display == CssConstants.ListItem)
         && Float == CssConstants.None
         && Position is not (CssConstants.Absolute or CssConstants.Fixed)
         && !IsReplaced && !IsFormControl
-        && !IsVerticalWritingMode(WritingMode) && !IsVerticalWritingMode(grid.WritingMode);
+        && IsVerticalWritingMode(WritingMode) == IsVerticalWritingMode(grid.WritingMode)
+        && !(IsVerticalWritingMode(WritingMode) && (HasSizeLimits || TryParseAspectRatio(AspectRatio, out _)));
+
+    /// <summary>Whether this box has a minimum or a maximum for its width or its height.</summary>
+    private bool HasSizeLimits =>
+        SpecifiedMinWidth is not (null or "" or "0" or CssConstants.Auto) || SpecifiedMaxWidth is not (null or "" or "none")
+        || SpecifiedMinHeight is not (null or "" or "0" or CssConstants.Auto) || SpecifiedMaxHeight is not (null or "" or "none");
 
     /// <summary>
     /// Starts a layout of this grid's items: none has been laid out in it yet, and the words in them are
@@ -173,7 +186,8 @@ internal partial class CssBox
     /// A column flex container stacks its items by the heights they have after it stretched them, and does not
     /// need those before. One that wraps breaks its lines at them, though, and one that is reversed flexes the
     /// items from them into its height, where it has one, and keeps an item from being less tall than that by
-    /// its <c>flex-basis</c>.
+    /// its <c>flex-basis</c>. One with vertical text does not stack them again
+    /// (<see cref="ApplyFlexColumnMainAxisSizing"/>).
     /// </para>
     /// </remarks>
     private GridLayoutContext FindGridLayoutContext()
@@ -198,6 +212,7 @@ internal partial class CssBox
 
             isLaidOutAgain |= container.WillStretchColumnItem(box)
                 && container.FlexWrap is not ("wrap" or "wrap-reverse")
+                && !IsVerticalWritingMode(container.WritingMode)
                 && (string.Equals(container.FlexDirection?.Trim(), "column", StringComparison.OrdinalIgnoreCase)
                     || !IsGiven(box.UsedFlexBasis(isWidth: false))
                         && container.TryGetDefiniteMainAxisContentHeight() is null);
