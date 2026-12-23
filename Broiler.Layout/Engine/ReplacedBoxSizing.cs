@@ -117,8 +117,12 @@ internal static class ReplacedBoxSizing
         Bounds widthBounds, Bounds heightBounds)
     {
         double w = width, h = height;
-        double minW = widthBounds.Min, maxW = widthBounds.Max;
-        double minH = heightBounds.Min, maxH = heightBounds.Max;
+
+        // §10.4 has the table read with "max(min, max)" for each maximum, "so that min ≤ max holds true". Its
+        // rows take that for granted: they gave a 100×50 canvas with `min-width: 120px; max-width: 60px` the
+        // maximum, 60×30, where browsers make it 120×60.
+        double minW = widthBounds.Min, maxW = Math.Max(minW, widthBounds.Max);
+        double minH = heightBounds.Min, maxH = Math.Max(minH, heightBounds.Max);
 
         bool overW = w > maxW, underW = w < minW;
         bool overH = h > maxH, underH = h < minH;
