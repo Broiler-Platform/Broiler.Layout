@@ -103,7 +103,7 @@ internal static class CssLayoutEngine
     {
         for (var cb = box.ContainingBlock; cb?.ParentBox != null; cb = cb.ContainingBlock)
         {
-            bool heightIsAuto = cb.Height == CssConstants.Auto || string.IsNullOrEmpty(cb.Height);
+            bool heightIsAuto = cb.HasAutoHeight;
 
             // A stated, non-percentage height is the basis the walk would stop at, so nothing
             // beyond it matters.
@@ -1186,11 +1186,12 @@ internal static class CssLayoutEngine
 
     /// <summary>
     /// How wide the words of <paramref name="box"/>, a box that does not wrap, are up to the first
-    /// line break it keeps, and whether it keeps one.
+    /// line break it keeps, without the space after the last of them, and whether it keeps one.
     /// </summary>
     private static double WidthToLineBreak(CssBox box, out bool lineBreak)
     {
         double width = 0;
+        double space = 0;
 
         foreach (var word in box.Words)
         {
@@ -1200,7 +1201,8 @@ internal static class CssLayoutEngine
                 return width;
             }
 
-            width += word.FullWidth;
+            width += space + word.Width;
+            space = word.ActualWordSpacing;
         }
 
         lineBreak = false;
@@ -1211,7 +1213,7 @@ internal static class CssLayoutEngine
     /// Whether the spaces in <paramref name="box"/>'s text collapse (CSS Text 3 §4.1.1): unless its
     /// <c>white-space</c> preserves them.
     /// </summary>
-    private static bool CollapsesSpaces(CssBox box) =>
+    internal static bool CollapsesSpaces(CssBox box) =>
         box.WhiteSpace != CssConstants.Pre && box.WhiteSpace != CssConstants.PreWrap
         && box.WhiteSpace != "break-spaces";
 
@@ -1219,6 +1221,11 @@ internal static class CssLayoutEngine
     /// How much of <paramref name="line"/>'s width what is on it takes, up to <paramref name="curx"/>:
     /// from its first word, or the margin edge of its first box placed whole, to there.
     /// </summary>
+    /// <remarks>
+    /// CSS Text 3 §4.1.3: without the collapsible space that ends it, which the end of the line
+    /// removes. Browsers put a float beside "foo bar " where it fits beside "foo bar", whatever comes
+    /// after the float.
+    /// </remarks>
     private static double LineContentWidth(CssLineBox line, double curx)
     {
         double left = double.MaxValue;
@@ -1229,7 +1236,7 @@ internal static class CssLayoutEngine
         foreach (var (box, rect) in line.Rectangles)
             left = Math.Min(left, rect.X - box.ActualMarginLeft);
 
-        return left == double.MaxValue ? 0 : Math.Max(0, curx - left);
+        return left == double.MaxValue ? 0 : Math.Max(0, curx - (line.TrailingSpace ?? 0) - left);
     }
 
     /// <summary>
@@ -1286,7 +1293,7 @@ internal static class CssLayoutEngine
             if (opening.Box != inner && !IsInside(inner, opening.Box))
                 continue;
 
-            if (opening.SpaceBefore == 0 && line.TrailingSpace > 0)
+            if (opening.SpaceBefore == null && line.TrailingSpace != null)
                 break;
 
             outer = i;
@@ -1308,9 +1315,8 @@ internal static class CssLayoutEngine
         for (int i = first.EmptyBefore; i < line.EmptyInlineBoxes.Count; i++)
         {
             var empty = line.EmptyInlineBoxes[i];
-            double x = empty.Box.Location.X + shift - (empty.SpaceBefore - first.SpaceBefore);
-            empty.Box.Location = new PointF((float)x, (float)nextTop);
-            next.EmptyInlineBoxes.Add(new EmptyInlineBox(empty.Box, 0, 0));
+            empty.Box.Location = new PointF((float)(empty.Box.Location.X + shift), (float)nextTop);
+            next.EmptyInlineBoxes.Add(new EmptyInlineBox(empty.Box, SpaceBefore: null, ContentBefore: 0));
         }
 
         line.EmptyInlineBoxes.RemoveRange(first.EmptyBefore, line.EmptyInlineBoxes.Count - first.EmptyBefore);
@@ -1326,9 +1332,7 @@ internal static class CssLayoutEngine
                 box.LastHostingLineBox = next;
         }
 
-        double carried = curx + shift - (line.TrailingSpace - first.SpaceBefore);
-        line.TrailingSpace = first.SpaceBefore;
-        return carried;
+        return curx + shift;
     }
 
     private static void FlowBox(ILayoutEnvironment g, CssBox blockbox, CssBox box, double limitRight, double linespacing, double startx, ref CssLineBox line, ref double curx, ref double cury, ref double maxRight, ref double maxbottom)
@@ -1419,8 +1423,9 @@ internal static class CssLayoutEngine
             double childSaveMaxBottom = maxbottom;
             CssLineBox childSaveLine = line;
             int childSaveContent = line.ContentCount;
-            double childSaveSpace = line.TrailingSpace;
+            double? childSaveSpace = line.TrailingSpace;
             int childSaveOpenings = line.Openings.Count;
+            int childSaveOpeningsBeforeBreak = line.OpeningsBeforeBreak;
 
             double leftspacing = !isAbsposChild ? b.ActualMarginLeft + b.ActualBorderLeftWidth + b.ActualPaddingLeft : 0;
             double rightspacing = !isAbsposChild ? b.ActualMarginRight + b.ActualBorderRightWidth + b.ActualPaddingRight : 0;
@@ -1434,6 +1439,11 @@ internal static class CssLayoutEngine
 
             if (b.Words.Count > 0)
             {
+                // The space before the text, which takes room only where it does not collapse.
+                double spaceBefore = 0;
+                if (LayoutBoxUtils.IsBoxHasWhitespace(b))
+                    spaceBefore = CollapsesSpaces(b) ? line.AddCollapsibleSpace(box.ActualWordSpacing) : box.ActualWordSpacing;
+
                 bool wrapNoWrapBox = false;
 
                 // A box that does not wrap goes to the next line whole when it does not fit, where
@@ -1470,19 +1480,40 @@ internal static class CssLayoutEngine
 
                 if (doesNotWrap && curx > startx && MayBreakBefore(b, blockbox) && SoftWrapOpportunities.BeforeFirstWord(b))
                 {
-                    var boxRight = curx + WidthToLineBreak(b, out bool lineBreak);
+                    double width = WidthToLineBreak(b, out bool lineBreak);
                     var right = limitRight;
+                    var last = b.Words[^1];
 
-                    if (!lineBreak && LineHoldsContent(line) && !SoftWrapOpportunities.After(b.Words[^1]))
+                    // CSS Text 3 §4.1.3: the space after the last word is removed where the line ends
+                    // there, whatever room it has, and what closes there has to fit after the word.
+                    // Where the line goes on, the space is on it. It counted at the end as well: "foo "
+                    // then a nowrap span holding "bar " went on two lines of a 59px block, in a font
+                    // whose characters are 8px wide, and of an inline-block as wide as its text, where
+                    // browsers keep it on one, 56px wide.
+                    //
+                    // The space before the first word, which curx is not past yet, has to fit as well
+                    // where the line may break before it: " bar" after "foo" and a <wbr> went past the
+                    // edge of a 50px block. After text it may not (§5.1), and browsers let the box
+                    // overflow the line there. It is broken here all the same, and what fits is held to
+                    // the words and the space at their end, as before.
+                    bool breaksBefore = spaceBefore == 0 || SoftWrapOpportunities.FollowsBreak(b);
+                    double closingEdges = 0;
+                    bool lineEnds = !lineBreak && last.HasSpaceAfter && breaksBefore
+                        && SoftWrapOpportunities.LineEndsAfter(b, out closingEdges);
+                    double space = (breaksBefore ? spaceBefore : 0) + (lineBreak || lineEnds ? 0 : last.ActualWordSpacing);
+
+                    if (!lineBreak && LineHoldsContent(line) && (lineEnds || !SoftWrapOpportunities.After(last)))
                     {
-                        boxRight += SoftWrapOpportunities.RunAfterLastWord(g, b, limitRight - startx - (boxRight - curx));
-                        noWrapRunWidth = boxRight - curx;
+                        width += lineEnds
+                            ? closingEdges
+                            : SoftWrapOpportunities.RunAfterLastWord(g, b, limitRight - startx - width);
+                        noWrapRunWidth = width;
 
                         double lineHeight = box.ActualLineHeight > 0 ? box.ActualLineHeight : box.ActualFont.Height;
                         right = BandRightAt(blockbox, cury, lineHeight, limitRight);
                     }
 
-                    if (boxRight > right + FitTolerance)
+                    if (curx + space + width > right + FitTolerance)
                         wrapNoWrapBox = true;
                 }
 
@@ -1500,24 +1531,7 @@ internal static class CssLayoutEngine
                         noWrapRunWidth = width + SoftWrapOpportunities.RunAfterLastWord(g, b, limitRight - startx - width);
                 }
 
-                // CSS Text 3 §4.1.3: collapsible white space at the start of a line is removed, and a
-                // line starts with what the flow puts on it in the flow, whatever empty inline boxes,
-                // box boundaries and boxes out of the flow come before it. The space before the text
-                // was kept there: after an empty named anchor starting a paragraph its words stood a
-                // space in, where browsers start them at its edge, and a right-to-left line, which is
-                // mirrored with the anchor (ApplyRightToLeftOnLine), ended a space short of its edge.
-                if (LayoutBoxUtils.IsBoxHasWhitespace(b))
-                {
-                    if (!CollapsesSpaces(b))
-                    {
-                        curx += box.ActualWordSpacing;
-                    }
-                    else if (line.ContentCount > 0)
-                    {
-                        curx += box.ActualWordSpacing;
-                        line.TrailingSpace += box.ActualWordSpacing;
-                    }
-                }
+                curx += spaceBefore;
 
                 for (int wordIndex = 0; wordIndex < b.Words.Count; wordIndex++)
                 {
@@ -1734,7 +1748,7 @@ internal static class CssLayoutEngine
 
                     // A forced break starts the line it is put on, which holds nothing yet.
                     if (!word.IsLineBreak)
-                        line.ReportContent(CollapsesSpaces(b) ? word.ActualWordSpacing : 0);
+                        line.ReportContent(word.HasSpaceAfter && CollapsesSpaces(b) ? word.ActualWordSpacing : null);
 
                     maxRight = Math.Max(maxRight, word.Right);
                     maxbottom = Math.Max(maxbottom, InlineWordLineBoxBottom(word));
@@ -1858,7 +1872,7 @@ internal static class CssLayoutEngine
                 // Nor do its words and white space count as the line's (see CssLineBox.TrailingSpace):
                 // text in a visually hidden span that ends in a space moved an icon after the span
                 // back over the word before it.
-                line.RestoreFlowState(childSaveContent, childSaveSpace, childSaveOpenings);
+                line.RestoreFlowState(childSaveContent, childSaveSpace, childSaveOpenings, childSaveOpeningsBeforeBreak);
             }
         }
 
@@ -1884,7 +1898,7 @@ internal static class CssLayoutEngine
             // hack for actual width handling
             curx += box.ActualWidth - (curx - startX);
             line.Rectangles.Add(box, new RectangleF((float)startX, (float)startY, (float)box.ActualWidth, (float)box.ActualHeight));
-            line.ReportContent(0);
+            line.ReportContent();
         }
         else if (box.IsInline && box != blockbox && !line.Rectangles.ContainsKey(box)
             && !InlineBoxHasInFlowContent(box))
@@ -1911,17 +1925,21 @@ internal static class CssLayoutEngine
                 line.EmptyInlineBoxes.Add(new EmptyInlineBox(box, startSpace, line.ContentCount));
         }
 
-        // handle box that is only a whitespace; at the start of a line it is removed where white
-        // space collapses, as above
-        if (box.Text.Length > 0 && box.Text.Span.IsWhiteSpace() && !box.IsImage && box.IsInline && box.Boxes.Count == 0 && box.Words.Count == 0
-            && (line.ContentCount > 0 || !CollapsesSpaces(box)))
+        // handle box that is only a whitespace, which takes room only where it does not collapse
+        if (box.Text.Length > 0 && box.Text.Span.IsWhiteSpace() && !box.IsImage && box.IsInline && box.Boxes.Count == 0 && box.Words.Count == 0)
         {
-            curx += box.ActualWordSpacing;
-
-            // Only collapsible white space goes at the end of a line (CSS Text 3 §4.1.3). A space
-            // that break-spaces keeps stays before an empty box after it.
             if (CollapsesSpaces(box))
-                line.TrailingSpace += box.ActualWordSpacing;
+            {
+                curx += line.AddCollapsibleSpace(box.ActualWordSpacing);
+            }
+            else
+            {
+                // Only collapsible white space goes at the end of a line, or with the space before it
+                // (CSS Text 3 §4.1). A space that break-spaces keeps stays before an empty box after
+                // it, and between two spaces that collapse.
+                curx += box.ActualWordSpacing;
+                line.ReportContent();
+            }
         }
 
         // hack to support specific absolute position elements
@@ -2081,7 +2099,7 @@ internal static class CssLayoutEngine
         {
             line.Rectangles[b] = new RectangleF(b.Location.X, b.Location.Y,
                 b.Size.Width, (float)(b.ActualBottom - b.Location.Y));
-            line.ReportContent(0);
+            line.ReportContent();
 
             curx = b.Location.X + b.Size.Width - b.ActualBorderRightWidth - b.ActualPaddingRight;
             maxRight = Math.Max(maxRight, b.Location.X + b.Size.Width);
@@ -2117,7 +2135,7 @@ internal static class CssLayoutEngine
         }
         else if (b.Width != CssConstants.Auto && !string.IsNullOrEmpty(b.Width))
         {
-            ibContentWidth = b.ParseLength(b.Width, containerWidth);
+            ibContentWidth = b.ParseUsedWidth(b.Width, containerWidth);
             if (b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase))
             {
                 ibContentWidth -= b.ActualBorderLeftWidth + b.ActualBorderRightWidth
@@ -2156,7 +2174,7 @@ internal static class CssLayoutEngine
         // shrink-to-fit for auto-width inline-blocks).
         if (!isReplaced && b.MinWidth != "0" && !string.IsNullOrEmpty(b.MinWidth))
         {
-            double minW = b.ParseLength(b.MinWidth, containerWidth);
+            double minW = b.ParseUsedWidth(b.MinWidth, containerWidth);
             double minContentW = b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase)
                 ? minW - b.ActualBorderLeftWidth - b.ActualBorderRightWidth
                     - b.ActualPaddingLeft - b.ActualPaddingRight
@@ -2172,7 +2190,7 @@ internal static class CssLayoutEngine
         // exceeds max-width (CSS2.1 §10.4).
         if (!isReplaced && b.MaxWidth != "none" && !string.IsNullOrEmpty(b.MaxWidth))
         {
-            double maxW = b.ParseLength(b.MaxWidth, containerWidth);
+            double maxW = b.ParseUsedWidth(b.MaxWidth, containerWidth);
             double maxContentW = b.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase)
                 ? maxW - b.ActualBorderLeftWidth - b.ActualBorderRightWidth
                     - b.ActualPaddingLeft - b.ActualPaddingRight
@@ -2498,6 +2516,8 @@ internal static class CssLayoutEngine
 
         }
 
+        b.HeightBeforeItsLimits = ibHeight;
+
         // CSS 2.1 §10.7: clamp the block axis to min-height / max-height. ibHeight is a border-box
         // height, so a content-box bound has the box's own border and padding added to it.
         // max-height had no arm here at all until now, which is why a `display: inline-block` box
@@ -2555,7 +2575,7 @@ internal static class CssLayoutEngine
         // --- Register the inline-block as a rectangle in the line box ---
         line.Rectangles[b] = new RectangleF(b.Location.X, b.Location.Y,
             (float)physicalBoxWidth, (float)(b.ActualBottom - b.Location.Y));
-        line.ReportContent(0);
+        line.ReportContent();
 
         // --- Advance flow position ---
         // curx has leftspacing (margin+border+padding) already added.
@@ -2705,7 +2725,7 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>Whether <paramref name="box"/> is a descendant of <paramref name="ancestor"/>.</summary>
-    private static bool IsInside(CssBox box, CssBox ancestor)
+    internal static bool IsInside(CssBox box, CssBox ancestor)
     {
         for (var parent = box.ParentBox; parent != null; parent = parent.ParentBox)
         {
@@ -4112,14 +4132,14 @@ internal static class CssLayoutEngine
         for (int i = 0; i < line.EmptyInlineBoxes.Count; i++)
         {
             var empty = line.EmptyInlineBoxes[i];
-            if (empty.SpaceBefore > 0 && empty.ContentBefore == line.ContentCount)
+            if (empty.SpaceBefore is double space && empty.ContentBefore == line.ContentCount)
             {
                 var box = empty.Box;
-                box.Location = new PointF((float)(box.Location.X - empty.SpaceBefore), box.Location.Y);
+                box.Location = new PointF((float)(box.Location.X - space), box.Location.Y);
 
                 // The space is gone; a pass over the line again (see CssLineBox.AssignRectanglesToBoxes)
                 // does not take it away twice.
-                line.EmptyInlineBoxes[i] = empty with { SpaceBefore = 0 };
+                line.EmptyInlineBoxes[i] = empty with { SpaceBefore = null };
             }
         }
     }
@@ -5025,13 +5045,6 @@ internal static class CssLayoutEngine
     /// around such a box, which take it in (PlaceEmptyInlineBoxes), reached back to it.
     /// </para>
     /// <para>
-    /// A box kept to the word after it stands against that word: white space between them follows
-    /// the space before the box, and collapses (CSS Text 3 §4.1.1), where the flow keeps it. Kept
-    /// where the flow put it, an empty named anchor between "aa " and " bb" took that space for
-    /// room of its own beside "bb" (EmptyInlineBoxRoom), and the gap before "bb" on a justified
-    /// line was a space wider than the others.
-    /// </para>
-    /// <para>
     /// The words of an absolutely or fixed positioned box on the line are out of the flow (CSS 2.1
     /// §9.6.1), at their own offsets: an empty span kept to such a word, a tooltip 400px along, was
     /// placed hundreds of pixels left of the block, and the link around it stretched to it.
@@ -5051,7 +5064,7 @@ internal static class CssLayoutEngine
 
         foreach (var empty in line.EmptyInlineBoxes)
         {
-            var (word, offset) = AnchorTo(words, empty.Box.Location.X, empty.SpaceBefore, empty.SpaceAfter);
+            var (word, offset) = AnchorTo(words, empty.Box.Location.X, afterSpace: empty.SpaceBefore != null);
             anchors.Add((empty.Box, word, offset));
         }
 
@@ -5076,7 +5089,7 @@ internal static class CssLayoutEngine
             if (box.IsAlone || words.Count == 0)
                 continue;
 
-            var (word, offset) = AnchorTo(words, box.X, box.SpaceBefore, box.SpaceAfter);
+            var (word, offset) = AnchorTo(words, box.X, afterSpace: box.SpaceBefore != null);
             anchors.Add((box, word, offset));
         }
 
@@ -5087,18 +5100,18 @@ internal static class CssLayoutEngine
         line.Words.FindAll(word => !IsInAbsposSubtree(word.OwnerBox, line.OwnerBox));
 
     /// <summary>
-    /// Which of <paramref name="words"/> what stands at <paramref name="x"/>, between the given white
-    /// space, keeps to (<see cref="AnchorEmptyInlineBoxes"/>), and how far from its left.
+    /// Which of <paramref name="words"/> what stands at <paramref name="x"/>, after white space or not,
+    /// keeps to (<see cref="AnchorEmptyInlineBoxes"/>), and how far from its left.
     /// </summary>
-    private static (CssRect Word, double Offset) AnchorTo(List<CssRect> words, double x, double spaceBefore, double spaceAfter)
+    private static (CssRect Word, double Offset) AnchorTo(List<CssRect> words, double x, bool afterSpace)
     {
         int next = 0;
         while (next < words.Count && words[next].Left < x)
             next++;
 
-        bool keepsToNext = next < words.Count && (next == 0 || spaceBefore > 0);
+        bool keepsToNext = next < words.Count && (next == 0 || afterSpace);
         CssRect word = words[keepsToNext ? next : next - 1];
-        return (word, x - word.Left + (keepsToNext ? spaceAfter : 0));
+        return (word, x - word.Left);
     }
 
     private static void ApplyCenterAlignment(CssLineBox line)

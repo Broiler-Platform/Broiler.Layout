@@ -1176,10 +1176,10 @@ internal partial class CssBox
         string savedHeight = item.SpecifiedHeight;
         var savedLocation = item.Location;
 
-        item.Width = FormatGridPx(item.UsesBorderBoxSizing
+        item.Width = FormatGridPx(item.StatedWidth(item.UsesBorderBoxSizing
             ? borderBoxWidth
             : borderBoxWidth - item.ActualPaddingLeft - item.ActualPaddingRight
-              - item.ActualBorderLeftWidth - item.ActualBorderRightWidth);
+              - item.ActualBorderLeftWidth - item.ActualBorderRightWidth));
 
         if (borderBoxHeight is { } height)
         {

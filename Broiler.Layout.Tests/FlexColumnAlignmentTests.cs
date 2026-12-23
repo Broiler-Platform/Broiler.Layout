@@ -195,34 +195,29 @@ public sealed class FlexColumnAlignmentTests
     [InlineData("0.5", "none", "center", "10 20 60")]
     [InlineData("1", "35px", "flex-end", "25 35 70")]
     public void Items_Are_Aligned_In_What_Flexing_Leaves(string flexGrow, string maxHeight, string justifyContent, string tops) =>
-        AssertTops(tops, ["height", "row", "row min-height", "row sibling"], [10, 20, 30], column =>
+        AssertTops(tops, Roomy, [10, 20, 30], column =>
         {
             column.JustifyContent = justifyContent;
             (column.Boxes[1].FlexGrow, column.Boxes[1].MaxHeight) = (flexGrow, maxHeight);
         });
 
     /// <summary>
-    /// Browsers flex the items into a <c>min-height</c> or a <c>max-height</c> alone, too, and this
-    /// engine does not. What the items would take of it is not there to align them in, so they stay at
-    /// the top, where the first of them belongs.
+    /// Nor do items that shrink overflow the column, for <c>justify-content</c> to put half of that above it:
+    /// of two 80px ones that can, in 100px, the second is at 50. In a <c>max-height</c> it was at 80.
     /// </summary>
     [Fact(Timeout = 600000)]
-    public void Items_That_Would_Flex_Are_Not_Aligned_In_The_Space_They_Would_Take()
-    {
-        AssertTops("0 10 30", ["min-height"], [10, 20, 30], column =>
-            (column.JustifyContent, column.Boxes[1].FlexGrow) = ("center", "1"));
-
-        AssertTops("0 80", ["max-height"], [80, 80], column =>
+    public void Items_That_Shrink_Leave_Nothing_To_Align_Them_In() =>
+        AssertTops("0 50", Tight, [80, 80], column =>
         {
             column.JustifyContent = "center";
             foreach (var item in column.Boxes)
                 item.FlexShrink = "1";
         });
-    }
 
     /// <summary>
-    /// Nor does this engine break the items of a column that wraps into lines at a <c>max-height</c>, as
-    /// browsers do, with the second of these beside the first and nothing that overflows the column.
+    /// Browsers break the items of a column that wraps into lines at a <c>max-height</c>, with the second of
+    /// these beside the first and nothing that overflows the column, and this engine does not. They stay at
+    /// the top, where the first of them belongs.
     /// </summary>
     [Fact(Timeout = 600000)]
     public void Items_That_Would_Wrap_Are_Not_Aligned_By_How_They_Overflow() =>
@@ -302,7 +297,7 @@ public sealed class FlexColumnAlignmentTests
     [InlineData("stretch", "0 0 0", 200)]
     public void Items_Keep_Their_Place_And_Width_Across_The_Column(string alignItems, string lefts, double growingWidth)
     {
-        foreach (string way in (string[])["height", "row", "row min-height", "row sibling"])
+        foreach (string way in Roomy)
         {
             var page = new LayoutTestPage("800px");
             var column = Column(page, "flex", way);
