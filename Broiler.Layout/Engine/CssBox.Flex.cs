@@ -2694,19 +2694,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return null;
         }
 
-        double borders = child.ActualBorderLeftWidth + child.ActualBorderRightWidth;
-
         if (!child.TryResolveAspectRatioInlineWidth(borderBoxHeight, out double borderBoxWidth))
-            borderBoxWidth = borders + child.ActualPaddingLeft + child.ActualPaddingRight;
+            borderBoxWidth = child.ToBorderBoxWidth(0);
 
         bool hasAutomaticMinimum = !IsAutoSize(child.Height) && IsVisibleOverflow(child.Overflow)
             && (!child.IsMinWidthSpecified || child.MinWidth.Equals("auto", StringComparison.OrdinalIgnoreCase));
 
         if (hasAutomaticMinimum)
         {
-            child.GetContentMinMaxWidth(out double minContentWidth, out _);
+            // A border-box width, with the item's borders in it. They were added to it once more: around a
+            // 60px box, 10px borders made the item 100px wide, where browsers make it 80px.
+            child.GetContentMinMaxWidth(out double minBorderBoxWidth, out _);
 
-            borderBoxWidth = Math.Max(borderBoxWidth, Math.Min(minContentWidth + borders,
+            borderBoxWidth = Math.Max(borderBoxWidth, Math.Min(minBorderBoxWidth,
                 child.ResolveSpecifiedWidthToBorderBox(child.ResolveInlineSizeBounds().Max)));
         }
 
