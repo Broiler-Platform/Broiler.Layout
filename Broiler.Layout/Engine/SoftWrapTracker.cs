@@ -32,7 +32,7 @@ internal struct SoftWrapTracker
     // Whether the box around the last content wraps, or one that the line has come out into since.
     private bool _comesFromWrapping;
 
-    // Whether white space came after that, and whether the first of it is in the text of the last word.
+    // Whether white space came after that, and whether all of it is in the text of the last word, but for what collapses into it.
     private bool _followsSpace;
     private bool _followsOwnSpace;
 
@@ -83,7 +83,7 @@ internal struct SoftWrapTracker
         bool couldBreak = _mayBreak;
 
         _mayBreak |= Wraps(around) || _followsEndOfWrapping && !collapses;
-        NoteSpace(around);
+        NoteSpace(around, collapses);
         return _mayBreak && !couldBreak;
     }
 
@@ -91,12 +91,12 @@ internal struct SoftWrapTracker
     internal void PassKeptSpace(CssBox around)
     {
         _mayBreak = Wraps(around);
-        NoteSpace(around);
+        NoteSpace(around, collapses: false);
     }
 
-    private void NoteSpace(CssBox around)
+    private void NoteSpace(CssBox around, bool collapses)
     {
-        _followsOwnSpace |= !_followsSpace && _previous?.OwnerBox == around;
+        _followsOwnSpace = _previous?.OwnerBox == around || _followsOwnSpace && collapses;
         _followsSpace = true;
         _followsEndOfWrapping = false;
     }

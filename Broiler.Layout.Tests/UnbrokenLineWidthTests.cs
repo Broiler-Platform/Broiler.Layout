@@ -255,6 +255,8 @@ public sealed class UnbrokenLineWidthTests
     [InlineData("<b style='padding-right:7px'>aa bbbbb cc </b>dd", 47)]
     [InlineData("<b style='white-space:pre-wrap;padding-right:7px'>aa bbbbb cc </b>dd", 47)]
     [InlineData("<b style='padding-right:7px'>aa bbbbb cc</b> dd", 40)]
+    [InlineData("<b style='white-space:pre-wrap;padding-right:7px'>aa bbbbb cc </b> dd", 40)]
+    [InlineData("aa bbbbb cc <b style='white-space:pre-wrap;padding-left:9px'> dd</b>", 40)]
     [InlineData("<b style='padding-right:7px'>aa bbbbb cc</b>dd", 40)]
     [InlineData("<b style='padding-right:7px'>aa <i>bbbbb</i> cc</b>", 40)]
     public void What_Ends_With_A_Text_Is_Beside_The_Widest_Of_Its_Words(string content, int width) => AssertLeastWidth(width, "", content);
