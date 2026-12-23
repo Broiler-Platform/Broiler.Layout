@@ -822,8 +822,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // Broiler.HTML's default style gives an <input>, a <select> and a <textarea> a minimum that browsers do not have,
         // and on a line, a maximum still wins over that one. Otherwise, a text field with `max-width: 100px` would be 173px
-        // wide.
-        if (isOnALine && CssBoxHelper.IsFormControlWithDefaultMinWidth(this))
+        // wide. One by the content does not: what is in a field does not say how wide that is.
+        if (isOnALine && CssBoxHelper.IsFormControlWithDefaultMinWidth(this) && !IsSizeByContent(max))
             least = Math.Min(least, most);
 
         return (least, most);

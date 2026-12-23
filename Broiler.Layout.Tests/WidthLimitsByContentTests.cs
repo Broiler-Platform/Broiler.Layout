@@ -77,12 +77,16 @@ public sealed class WidthLimitsByContentTests
         Assert.Equal("60x64", SizeOf(Lay("position:relative;height:100px", box + ";max-width:min-content")));
     }
 
-    /// <summary>The limits can have their flow-relative names, and the keywords a prefix, or capitals.</summary>
+    /// <summary>The sizes can have their flow-relative names, and the keywords a prefix, or capitals.</summary>
     [Theory]
     [InlineData("max-inline-size:max-content")]
     [InlineData("width:50px;min-inline-size:max-content")]
     [InlineData("max-width:-webkit-max-content")]
     [InlineData("width:50px;min-width:-webkit-fit-content")]
+    [InlineData("width:-webkit-max-content")]
+    [InlineData("float:left;width:-webkit-fit-content")]
+    [InlineData("display:inline-block;width:-webkit-max-content")]
+    [InlineData("inline-size:-webkit-max-content")]
     [InlineData("max-width:MAX-CONTENT")]
     public void The_Names_Can_Be_Others(string style) => Assert.Equal("164x16", SizeOf(Lay("", style)));
 
@@ -226,11 +230,12 @@ public sealed class WidthLimitsByContentTests
 
     /// <summary>
     /// A flex row that is measured counts <c>min-width: fit-content</c> as <c>min-content</c>, 60px, where the item has a
-    /// length for its width, as Chromium does. That leaves this one the 70px it is given.
+    /// length for its width and can't grow, as Chromium does. That leaves this one the 70px it is given.
     /// </summary>
     [Theory]
     [InlineData("width:50px;min-width:fit-content", 70)]
     [InlineData("width:10px;min-width:fit-content", 60)]
+    [InlineData("width:30px;flex-grow:1;min-width:fit-content", 164)]
     [InlineData("width:50px;min-width:max-content", 164)]
     [InlineData("width:300px;max-width:fit-content", 164)]
     public void So_Does_A_Flex_Row(string item, double width)
@@ -401,6 +406,51 @@ public sealed class WidthLimitsByContentTests
             page.Layout();
 
             Assert.Equal($"canvas, {place}: {size}", $"canvas, {place}: {SizeOf(canvas)}");
+        }
+    }
+
+    /// <summary>
+    /// A frame, a video or an object has no natural size here. Its host gives it the 300px by 150px that browsers do, as its
+    /// <c>width</c> and <c>height</c>, and it keeps them, as in browsers. It was 0px wide, and so was a float around it.
+    /// </summary>
+    [Theory]
+    [InlineData("max-width:max-content")]
+    [InlineData("max-width:min-content")]
+    [InlineData("max-width:fit-content")]
+    [InlineData("min-width:max-content")]
+    public void A_Frame_Keeps_Its_Width(string limit)
+    {
+        foreach (string name in (string[])["iframe", "video", "object"])
+        {
+            foreach (string place in (string[])["display:block", "display:inline-block", "display:block;float:left"])
+            {
+                var page = new LayoutTestPage("500px");
+                var around = MarkupBoxes.Add(page.Block,
+                    $"<div style='float:left'><{name} style='{place};width:300px;height:150px;{limit}'></{name}></div>");
+                page.Layout();
+
+                Assert.Equal((name, place, 300, 300), (name, place, Width(around), Width(InnermostElement(around))));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Nor does what is in a text field say how wide that is. The default style has a minimum for it, 177px here with the
+    /// padding, and such a maximum makes it no narrower, as in browsers. On a line, it was 4px wide, as its padding.
+    /// </summary>
+    [Theory]
+    [InlineData("max-width:max-content")]
+    [InlineData("max-width:min-content")]
+    [InlineData("max-width:fit-content")]
+    public void A_Text_Field_Keeps_Its_Width(string limit)
+    {
+        foreach (string place in (string[])["display:inline-block", "display:block", "display:block;float:left"])
+        {
+            var page = new LayoutTestPage("500px");
+            var around = MarkupBoxes.Add(page.Block, $"<div><input style='{place};padding:2px;min-width:173px;{limit}'></input></div>");
+            page.Layout();
+
+            Assert.Equal((place, 177), (place, Width(InnermostElement(around))));
         }
     }
 

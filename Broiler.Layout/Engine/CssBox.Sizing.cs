@@ -118,9 +118,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
-    /// The size by its content that <paramref name="size"/> names, or null where it is another, as a length. Pages still
-    /// give the names with a prefix, too. <c>fit-content()</c> is <c>fit-content</c>, as it is for the <c>width</c>
-    /// (<see cref="IsIntrinsicSizingWidthKeyword"/>).
+    /// The size by its content that <paramref name="size"/> names, or null where it is another, as a length.
+    /// <c>fit-content()</c> is <c>fit-content</c>, as it is for the <c>width</c> (<see cref="IsIntrinsicSizingWidthKeyword"/>).
     /// </summary>
     private static ContentSize? ContentSizeOf(string? size)
     {
@@ -128,11 +127,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (size is null or "" or "none" or "0" || char.IsAsciiDigit(size[0]))
             return null;
 
-        string name = size.Trim();
-        string prefix = name.StartsWith("-webkit-", StringComparison.OrdinalIgnoreCase) ? "-webkit-"
-            : name.StartsWith("-moz-", StringComparison.OrdinalIgnoreCase) ? "-moz-" : "";
-
-        return name[prefix.Length..].ToLowerInvariant() switch
+        return size.Trim().ToLowerInvariant() switch
         {
             "min-content" => ContentSize.Min,
             "max-content" => ContentSize.Max,
@@ -143,6 +138,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>Whether <paramref name="size"/> goes by the content, as <c>max-content</c> does.</summary>
     internal static bool IsSizeByContent(string? size) => ContentSizeOf(size) is not null;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Not for a frame, a video or another replaced box without a natural size here. The host gives it the 300px by 150px that
+    /// browsers do, as its <c>width</c> and <c>height</c>, and held to an empty box, it was 0px wide.
+    /// </remarks>
+    protected override bool HasContentWidth() =>
+        !IsReplaced || IsFormControl || AppliesSizeContainment || TryGetNaturalReplacedSize(out _);
 
     /// <summary>
     /// The border-box width that <paramref name="size"/>, the <c>width</c>, <c>min-width</c> or <c>max-width</c> of this
@@ -838,8 +841,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             (minContent, maxContent) = measured;
 
         // In a flex row, `min-width: fit-content` beside a length for the width is `min-content` in both, as browsers
-        // have it.
-        if (minSize == ContentSize.Fit && hasLength && ParentBox?.IsRowFlexContainer() == true)
+        // have it, unless the item can grow.
+        if (minSize == ContentSize.Fit && hasLength && ParentBox?.IsRowFlexContainer() == true && ParseFlexFactor(FlexGrow, 0) == 0)
             minSize = ContentSize.Min;
 
         double most = IsSizeConstraintLength(maxWidth) && !maxWidth.Contains('%')
