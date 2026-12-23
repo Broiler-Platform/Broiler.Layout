@@ -356,7 +356,8 @@ public sealed class WidthLimitsByContentTests
     /// <summary>
     /// An image is as wide by its content as it is without a <c>width</c>: 40px, its natural width, or as wide as its
     /// ratio makes it by its height or the limits of that. Its box had the width it was given, or, centred, none at all.
-    /// The same goes for a canvas. The minimum wins here, too, which it did not.
+    /// The same goes for a canvas. The minimum wins here, too, which it did not. A ratio that is declared is one of the
+    /// border box under <c>border-box</c>, with the padding in it.
     /// </summary>
     [Theory]
     [InlineData("width:300px;max-width:max-content", "40x20")]
@@ -367,6 +368,9 @@ public sealed class WidthLimitsByContentTests
     [InlineData("width:300px;max-height:10px;max-width:max-content", "20x10")]
     [InlineData("width:300px;max-width:max-content;padding:0 10px", "60x20")]
     [InlineData("width:300px;max-width:max-content;padding:0 10px;box-sizing:border-box", "60x20")]
+    [InlineData("width:300px;max-width:max-content;padding:10px;box-sizing:border-box;aspect-ratio:1", "60x60")]
+    [InlineData("height:50px;width:300px;max-width:max-content;padding:10px;box-sizing:border-box;aspect-ratio:2", "100x50")]
+    [InlineData("width:300px;max-height:24px;max-width:max-content;padding:10px;box-sizing:border-box;aspect-ratio:2", "48x24")]
     [InlineData("max-width:10px;min-width:min-content", "40x20")]
     [InlineData("max-width:10px;min-width:90px", "90x45")]
     [InlineData("max-height:5px;min-height:40px", "80x40")]

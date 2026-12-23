@@ -274,18 +274,8 @@ internal static class CssLayoutEngine
                 ? attributeRatio
                 : 0;
 
-        bool widthDriven = hasStatedWidth && !hasStatedHeight;
-
-        if (usedRatio > 0)
-        {
-            // If only the width was stated, the ratio fills in the height, and vice versa.
-            if (widthDriven)
-                imageWord.Height = imageWord.Width / usedRatio;
-            else if (hasStatedHeight && !hasStatedWidth)
-                imageWord.Width = imageWord.Height * usedRatio;
-        }
-
-        // CSS2.1 §10.4/§10.7: apply the min/max constraints to the tentative size settled above.
+        // If only the width was stated, the ratio fills in the height, and vice versa. Then, CSS2.1
+        // §10.4/§10.7: apply the min/max constraints to the tentative size settled above.
         // The two axes are coupled through the ratio, so this cannot be four independent clamps —
         // see ReplacedBoxSizing for the table §10.4 resolves a double violation with.
         // They are the border box's under `box-sizing: border-box`, and the size is the content box's.
@@ -294,11 +284,12 @@ internal static class CssLayoutEngine
         var box = imageWord.OwnerBox;
         double naturalWidth = image is not { } bitmap ? usedWidth
             : imageWord.ImageRectangle == RectangleF.Empty ? bitmap.Width : imageWord.ImageRectangle.Width / density;
+        var edgesInRatio = hasCssAspectRatio ? box.EdgesInDeclaredRatio() : default;
 
-        ReplacedBoxSizing.ApplyMinMax(
+        ReplacedBoxSizing.Resolve(
             ref usedWidth, ref usedHeight,
-            widthIsAuto: !hasStatedWidth, heightIsAuto: !hasStatedHeight, usedRatio,
-            box.ResolveReplacedWidthBounds(naturalWidth, usedRatio),
+            widthIsAuto: !hasStatedWidth, heightIsAuto: !hasStatedHeight, usedRatio, edgesInRatio,
+            box.ResolveReplacedWidthBounds(widthIsAuto: !hasStatedWidth, naturalWidth, usedRatio, edgesInRatio),
             box.ToContentBoxBounds(box.ResolveBlockSizeBounds(),
                 box.ActualPaddingTop + box.ActualPaddingBottom + box.ActualBorderTopWidth + box.ActualBorderBottomWidth));
 

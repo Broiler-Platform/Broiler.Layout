@@ -170,6 +170,60 @@ public sealed class GridAutoFitTests
         Assert.Equal(expected, Boxes([grid, .. items]));
     }
 
+    /// <summary>
+    /// With <c>auto-fill</c>, such a grid has as many columns as it takes to reach its <c>min-width</c>, and is as wide as
+    /// they are, unless a <c>max-width</c> says how many fit. The minimum did not count, and a grid with one of 250px had
+    /// that width, and the two columns that fit in there. Under <c>border-box</c>, it has the padding in it.
+    /// </summary>
+    [Theory]
+    [InlineData("min-width:250px", 320, 220)]
+    [InlineData("min-width:320px", 320, 220)]
+    [InlineData("min-width:330px", 430, 330)]
+    [InlineData("box-sizing:border-box;padding:0 10px;min-width:230px", 230, 110)]
+    [InlineData("box-sizing:border-box;padding:0 10px;min-width:250px", 340, 220)]
+    [InlineData("box-sizing:border-box;padding:0 10px;min-width:340px", 340, 220)]
+    [InlineData("min-width:250px;max-width:450px", 430, 330)]
+    public void Columns_Reach_The_Minimum_Of_A_Grid_As_Wide_As_Its_Content(string width, double expected, double last)
+    {
+        foreach (string box in (string[])["display:grid;float:left", "display:grid;position:absolute", "display:grid;width:fit-content",
+            "display:grid;width:min-content", "display:inline-grid"])
+        {
+            var page = new LayoutTestPage("500px");
+            var grid = Styled(page.Block, $"{box};column-gap:10px;grid-template-columns:repeat(auto-fill,100px);{width}");
+            var item = Styled(grid, "height:10px;grid-column:-2");
+            page.Layout();
+
+            Assert.Equal((box, expected, last), (box, Math.Round(grid.Size.Width, 1), Math.Round(item.Location.X - grid.ClientLeft, 1)));
+        }
+    }
+
+    /// <summary>
+    /// The columns of vertical text run down the page, so it is its <c>min-height</c> that they reach, with the padding above
+    /// and below them. A <c>min-width</c> makes no more of them.
+    /// </summary>
+    [Theory]
+    [InlineData("min-height:250px", 320, 220)]
+    [InlineData("min-height:330px", 430, 330)]
+    [InlineData("box-sizing:border-box;padding:10px 0;min-height:230px", 230, 110)]
+    [InlineData("box-sizing:border-box;padding:10px 0;min-height:250px", 340, 220)]
+    [InlineData("min-height:250px;max-height:450px", 430, 330)]
+    [InlineData("min-width:250px", 100, 0)]
+    public void Columns_Of_Vertical_Text_Reach_Its_Minimum_Height(string limits, double expected, double last)
+    {
+        foreach (string box in (string[])["display:grid", "display:grid;float:left", "display:grid;position:absolute",
+            "display:grid;height:fit-content", "display:inline-grid"])
+        {
+            var page = new LayoutTestPage("500px");
+            var grid = Styled(page.Block, "writing-mode:vertical-rl;"
+                + $"{box};column-gap:10px;grid-template-columns:repeat(auto-fill,100px);{limits}");
+            var item = Styled(grid, "writing-mode:vertical-rl;width:10px;grid-column:-2");
+            page.Layout();
+
+            Assert.Equal((box, expected, last), (box, Math.Round(grid.ActualBottom - grid.Location.Y, 1),
+                Math.Round(item.Location.Y - grid.ClientTop, 1)));
+        }
+    }
+
     /// <summary>The text of a card wraps in its column, and all cards of a row are as tall as the tallest.</summary>
     [Fact]
     public void Cards_Are_Laid_Out_In_Their_Columns()

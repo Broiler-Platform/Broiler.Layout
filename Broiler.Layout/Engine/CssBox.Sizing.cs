@@ -9,7 +9,7 @@ namespace Broiler.Layout.Engine;
 
 internal partial class CssBox : CssBoxProperties, IDisposable
 {
-    private bool UsesBorderBoxSizing =>
+    private protected bool UsesBorderBoxSizing =>
         BoxSizing != null && BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
@@ -214,8 +214,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // Of a replaced box, and of one whose height gives it a width by its ratio (CSS Sizing 4 §4), that is both.
         if (TryGetNaturalReplacedSize(out SizeF natural))
         {
-            double ratio = TryParseAspectRatio(AspectRatio, out double preferred) ? preferred : natural.Width / natural.Height;
-            minContent = maxContent = ToBorderBoxWidth(ReplacedWidthByContent(natural.Width, ratio));
+            double width = TryParseAspectRatio(AspectRatio, out double ratio) && ratio > 0
+                ? ReplacedWidthByContent(natural.Width, ratio, EdgesInDeclaredRatio())
+                : ReplacedWidthByContent(natural.Width, natural.Width / natural.Height, default);
+            minContent = maxContent = ToBorderBoxWidth(width);
             return;
         }
 
@@ -533,16 +535,23 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// Such a limit held nothing: <c>width: 100%; max-width: max-content</c>, for an image that is to fill its block but
     /// not to be larger than it is, made one of 40px 500px wide in a block of that width.
     /// </remarks>
+    /// <param name="widthIsAuto">Whether the box has that width already. Then, such a maximum changes nothing, and such a
+    /// minimum leaves nothing to a maximum, over which it wins.</param>
+    /// <param name="edgesInRatio">See <see cref="ReplacedBoxSizing.Resolve"/>.</param>
     /// <param name="limitBasis">As in <see cref="ResolveInlineSizeBounds"/>.</param>
-    internal ReplacedBoxSizing.Bounds ResolveReplacedWidthBounds(double naturalWidth, double ratio, double? limitBasis = null)
+    internal ReplacedBoxSizing.Bounds ResolveReplacedWidthBounds(
+        bool widthIsAuto, double naturalWidth, double ratio, (double Width, double Height) edgesInRatio, double? limitBasis = null)
     {
         var bounds = ToContentBoxBounds(ResolveInlineSizeBounds(limitBasis), ToBorderBoxWidth(0));
 
+        if (widthIsAuto)
+            return IsSizeByContent(MinWidth) ? ReplacedBoxSizing.Bounds.Unconstrained : bounds;
+
         if (IsSizeByContent(MinWidth))
-            bounds = bounds with { Min = ReplacedWidthByContent(naturalWidth, ratio) };
+            bounds = bounds with { Min = ReplacedWidthByContent(naturalWidth, ratio, edgesInRatio) };
 
         if (IsSizeByContent(MaxWidth))
-            bounds = bounds with { Max = ReplacedWidthByContent(naturalWidth, ratio) };
+            bounds = bounds with { Max = ReplacedWidthByContent(naturalWidth, ratio, edgesInRatio) };
 
         return bounds;
     }
@@ -551,7 +560,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// How wide the content box of a replaced box is where its <c>width</c> is <c>auto</c>: what the ratio makes of its
     /// <c>height</c>, or its natural width, within what the ratio makes of the limits of the height.
     /// </summary>
-    private double ReplacedWidthByContent(double naturalWidth, double ratio)
+    private double ReplacedWidthByContent(double naturalWidth, double ratio, (double Width, double Height) edgesInRatio)
     {
         if (!(ratio > 0))
             return naturalWidth;
@@ -559,8 +568,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         var heights = ToContentBoxBounds(ResolveBlockSizeBounds(), ToBorderBoxHeight(0));
 
         return TryResolveSpecifiedReplacedContentHeight(out double height)
-            ? heights.Clamp(height) * ratio
-            : new ReplacedBoxSizing.Bounds(heights.Min * ratio, heights.Max * ratio).Clamp(naturalWidth);
+            ? WidthOf(heights.Clamp(height))
+            : new ReplacedBoxSizing.Bounds(heights.Min > 0 ? WidthOf(heights.Min) : 0, WidthOf(heights.Max)).Clamp(naturalWidth);
+
+        double WidthOf(double height) => Math.Max(0, (height + edgesInRatio.Height) * ratio - edgesInRatio.Width);
     }
 
     /// <summary>
@@ -660,24 +671,36 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // CSS Sizing 4 §4: an author `aspect-ratio` is a *preferred* ratio that replaces the
         // natural one for filling in whichever axis is auto.
         double ratio = natural.Height > 0 ? natural.Width / natural.Height : 0;
-        if (TryParseAspectRatio(AspectRatio, out double preferred) && preferred > 0)
-            ratio = preferred;
+        (double Width, double Height) edgesInRatio = default;
 
-        if (ratio > 0)
+        if (TryParseAspectRatio(AspectRatio, out double preferred) && preferred > 0)
         {
-            if (widthIsAuto && !heightIsAuto)
-                contentWidth = contentHeight * ratio;
-            else if (heightIsAuto && !widthIsAuto)
-                contentHeight = contentWidth / ratio;
+            ratio = preferred;
+            edgesInRatio = EdgesInDeclaredRatio();
         }
 
-        ReplacedBoxSizing.ApplyMinMax(
-            ref contentWidth, ref contentHeight, widthIsAuto, heightIsAuto, ratio,
-            ResolveReplacedWidthBounds(natural.Width, ratio, limitBasis),
+        ReplacedBoxSizing.Resolve(
+            ref contentWidth, ref contentHeight, widthIsAuto, heightIsAuto, ratio, edgesInRatio,
+            ResolveReplacedWidthBounds(widthIsAuto, natural.Width, ratio, edgesInRatio, limitBasis),
             ToContentBoxBounds(
                 ignoresHeightLimits ? ReplacedBoxSizing.Bounds.Unconstrained : ResolveBlockSizeBounds(),
                 ActualBorderTopWidth + ActualBorderBottomWidth + ActualPaddingTop + ActualPaddingBottom));
     }
+
+    /// <summary>
+    /// The padding and the borders of this box, across and down, where the <c>aspect-ratio</c> it declares is one of its border
+    /// box, and nothing where it is one of the content box.
+    /// </summary>
+    /// <remarks>
+    /// CSS Sizing 4 §4: a declared ratio is that of the box <c>box-sizing</c> names, but one with <c>auto</c> is that of the
+    /// content box, as a natural one is. An image had each as one of its content box: under <c>border-box</c>, with
+    /// <c>width: 200px; padding: 10px; aspect-ratio: 2</c>, it was 110px high, where browsers make it 100px high.
+    /// </remarks>
+    internal (double Width, double Height) EdgesInDeclaredRatio() =>
+        UsesBorderBoxSizing && !AspectRatio.Contains(CssConstants.Auto, StringComparison.OrdinalIgnoreCase)
+            ? (ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth,
+               ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth)
+            : default;
 
     /// <summary>
     /// A natural size of this box, zoomed as browsers zoom it: with <c>zoom: 2</c>, a canvas of 20 × 10 is 40 × 20.

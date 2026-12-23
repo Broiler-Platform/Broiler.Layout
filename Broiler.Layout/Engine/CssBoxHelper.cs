@@ -378,7 +378,7 @@ internal static class CssBoxHelper
         else if (box.Words.Count > 0)
         {
             foreach (CssRect word in box.Words)
-                lines.AddWord(word);
+                lines.AddWord(word, box is CssBoxImage image ? image.ContributedWidth : word.Width);
         }
         else if (box.TryGetFlexRowIntrinsicContentWidths(out double flexMin, out double flexMax))
         {
