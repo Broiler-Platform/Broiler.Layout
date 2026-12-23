@@ -348,6 +348,11 @@ internal static class CssLayoutEngine
         double maxRight = startx;
         double maxBottom = starty;
 
+        // Words that a positioned box holds itself, as an image does, are on none of its lines, nor on
+        // those of the block around it (FlowBox).
+        if (CssBoxHelper.IsOutOfFlowPositioned(blockBox))
+            PlaceOwnWords(blockBox);
+
         //First line box
         CssLineBox line = new(blockBox) { FlowTop = cury };
 
@@ -1348,10 +1353,21 @@ internal static class CssLayoutEngine
             // the box put them: in a paragraph of 16px/20px text, a span with `position: absolute;
             // top: 30px` holding "X" moved the paragraph's text 33px down and made it 51px tall, and
             // text in it longer than the line broke onto lines of the paragraph that stayed there.
-            // A box holding words itself, as an image does, lays out no lines of its own to put them
-            // on, and has them placed here still, from its static position (AdjustAbsolutePosition).
             if (isAbsposChild && b.Words.Count == 0 && LaysOutOutOfFlowBoxAfterLines(box, blockbox))
                 continue;
+
+            // A positioned box that holds words itself, as an image does, needs no more either. The words
+            // go where the box goes (InlineStaticPositions.SetPlace). They were put on the line, where
+            // they counted for its baseline and its alignment, made the inline box around them content of
+            // it, and began another line where they did not fit: in a 36.5px block of 8px characters and
+            // 16px lines, "aaaa " and a link holding a positioned image, 8x5px, and "bbbb" were 55.8px
+            // tall, "bbbb" 39.8px down, where browsers make two lines of them, 32px tall.
+            if (isAbsposChild && b.Words.Count > 0)
+            {
+                b.RectanglesReset();
+                b.MeasureWordsSize(g);
+                continue;
+            }
 
             // The parser gives a <br> an empty line's height wherever it takes it to follow a block,
             // a line holding an inline element among them, and a block drops or corrects it when it
@@ -1720,12 +1736,6 @@ internal static class CssLayoutEngine
                         maxbottom = Math.Max(maxbottom,
                             word.Bottom + imageMarginBottom + StrutDescent(blockbox));
                     }
-
-                    if (b.Position == CssConstants.Absolute)
-                    {
-                        word.Left += box.ActualMarginLeft;
-                        word.Top += box.ActualMarginTop;
-                    }
                 }
             }
             else
@@ -1947,6 +1957,52 @@ internal static class CssLayoutEngine
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Puts <paramref name="box"/>, a positioned one that holds words itself, as an image does, at its
+    /// static position (CSS2.1 §10.3.7, §10.6.4), as large as they are.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="LayoutOutOfFlowInlineDescendants"/> lays the box out from there, with its insets, but
+    /// not in a block that is on the lines itself, as one in an inline box of an inline-block. There the
+    /// box stays at this place.
+    /// </remarks>
+    internal static void PlaceAtStaticPosition(CssBox box, InlineStaticPosition place)
+    {
+        double width = box.ActualBorderLeftWidth + box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderRightWidth;
+        double height = 0;
+
+        foreach (var word in box.Words)
+        {
+            width += word == box.Words[^1] ? word.Width : word.FullWidth;
+            height = Math.Max(height, word.Height);
+        }
+
+        double left = place.IsRightToLeft ? place.X - RightMargin(box) - width : place.X + LeftMargin(box);
+
+        box.Location = new PointF((float)left, (float)(place.Y + box.ActualMarginTop));
+        box.Size = new SizeF((float)width, (float)height);
+        PlaceOwnWords(box);
+    }
+
+    /// <summary>
+    /// Puts the words that <paramref name="box"/>, a positioned one, holds itself in a row at the start of
+    /// its content. The height of an image's word has the padding and border above and below it in it
+    /// (<see cref="MeasureImageSize"/>), so that one starts where the box does.
+    /// </summary>
+    private static void PlaceOwnWords(CssBox box)
+    {
+        double left = box.Location.X + box.ActualBorderLeftWidth + box.ActualPaddingLeft;
+        double top = box.Location.Y
+            + (box.IsImage ? 0 : box.ActualBorderTopWidth + box.ActualPaddingTop + HalfLeading(box));
+
+        foreach (var word in box.Words)
+        {
+            word.Left = left;
+            word.Top = top;
+            left += word.FullWidth;
+        }
     }
 
     /// <summary>

@@ -110,8 +110,8 @@ internal static class InlineStaticPositions
         if (InlineFloats.IsFlexOrGridContainer(block)
             || (VerticalFlowPrototype.Enabled && CssBoxProperties.IsVerticalWritingMode(block.WritingMode)))
         {
-            box.InlineStaticPosition = new InlineStaticPosition(
-                block, x - block.Location.X, lineTop - block.Location.Y, Height: 0, IsRightToLeft: false, IsAligned: true);
+            SetPlace(box, new InlineStaticPosition(
+                block, x - block.Location.X, lineTop - block.Location.Y, Height: 0, IsRightToLeft: false, IsAligned: true));
             return;
         }
 
@@ -268,8 +268,25 @@ internal static class InlineStaticPositions
             // Where line-height is 0 a line has no height, though its letters do.
             double height = box.IsAlone || block.ActualLineHeight <= 0 ? 0 : bottom - top;
 
-            box.Box.InlineStaticPosition = new InlineStaticPosition(
-                block, x - block.Location.X, top - block.Location.Y, height, line.IsRightToLeft, isAligned);
+            SetPlace(box.Box, new InlineStaticPosition(
+                block, x - block.Location.X, top - block.Location.Y, height, line.IsRightToLeft, isAligned));
+
+            // Text that the box holds itself is drawn from a line, and goes on this one now that nothing
+            // on it is placed any more. An image is drawn from its box.
+            if (!box.Box.IsImage)
+                box.Box.Words.ForEach(line.ReportExistanceOf);
         }
+    }
+
+    /// <summary>
+    /// Gives <paramref name="box"/> its static position, and puts it there if it holds words itself, which
+    /// the flow has not put on the line.
+    /// </summary>
+    private static void SetPlace(CssBox box, InlineStaticPosition place)
+    {
+        box.InlineStaticPosition = place;
+
+        if (box.Words.Count > 0)
+            CssLayoutEngine.PlaceAtStaticPosition(box, place);
     }
 }
