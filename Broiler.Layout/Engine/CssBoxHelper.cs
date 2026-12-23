@@ -439,6 +439,8 @@ internal static class CssBoxHelper
     private static void AddOuterWidths(CssBox box, ref IntrinsicLine line, ref double min, ref double max)
     {
         MeasureIntrinsicWidths(box, ignoreOwnWidth: false, out double boxMin, out double boxMax);
+        boxMin = box.HoldContribution(boxMin);
+        boxMax = box.HoldContribution(boxMax);
         double margins = box.ActualMarginLeft + box.ActualMarginRight;
 
         if (SoftWrapOpportunities.IsAtomicInline(box))
@@ -553,7 +555,7 @@ internal static class CssBoxHelper
     /// <c>&lt;textarea&gt;</c>, the form controls that the default style gives a placeholder
     /// minimum width (see <see cref="AtomicInlineMinWidth"/>).
     /// </summary>
-    private static bool IsFormControlWithDefaultMinWidth(CssBox box)
+    internal static bool IsFormControlWithDefaultMinWidth(CssBox box)
     {
         string? name = box.HtmlTag?.Name;
         return name != null
