@@ -1832,15 +1832,16 @@ internal sealed class CssLayoutEngineTable
     /// </summary>
     /// <remarks>
     /// The minimum is the min-content width, which <see cref="CssBox.GetMinMaxWidth"/> measures with
-    /// the widths of the blocks in the cell, or its longest word where that is wider.
-    /// <see cref="CssBox.GetMinimumWidth"/> is the longest word alone, so a block with a width of
-    /// its own counted for nothing on its own: a table with <c>width: 100px</c> stayed 100px wide
-    /// around a 400px block in a cell, and the block ran out of it.
+    /// the widths of the boxes in the cell. It was the width of the longest word, at first alone, and a
+    /// block with a width of its own counted for nothing: a table with <c>width: 100px</c> stayed 100px
+    /// wide around a 400px block in a cell, and the block ran out of it. Then it was that at the least,
+    /// and a cell was as wide as an 80px word that runs out of a 30px block, where browsers make it as
+    /// wide as the block. Beside a cell with a line that does not wrap, the table was too wide by that.
     /// </remarks>
     private static void MeasureCell(CssBox cell, out double min, out double max)
     {
         cell.GetMinMaxWidth(out double minContentWidth, out double maxContentWidth);
-        min = Math.Max(cell.GetMinimumWidth(), double.IsNaN(minContentWidth) ? 0 : minContentWidth);
+        min = double.IsNaN(minContentWidth) ? 0 : minContentWidth;
         max = Math.Max(min, double.IsNaN(maxContentWidth) ? 0 : maxContentWidth);
 
         min = cell.HoldCellWidth(min);

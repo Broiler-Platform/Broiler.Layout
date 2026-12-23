@@ -362,6 +362,21 @@ public sealed class UnbrokenLineWidthTests
             + $"<div style='display:table-cell;white-space:nowrap;{cell}'>{Text}</div><div style='display:table-cell'>xx</div></p></div></div>")));
 
     /// <summary>
+    /// A cell is as wide at least as the boxes in it, and not as a word that runs out of them. It was as wide as its longest
+    /// word, 80px here, with the padding around that. The sizes are those of the table, its cells, and the box in the first.
+    /// </summary>
+    [Theory]
+    [InlineData("20px", "<div style='width:30px'>aaaaaaaaaa bb</div>", "", "30x32 30x32 30x32")]
+    [InlineData("20px", "<div style='max-width:30px'>aaaaaaaaaa bb</div>", "", "30x32 30x32 30x32")]
+    [InlineData("20px", "<div style='padding-left:5px;margin-left:-9px'>aaaaaaaaaa bb</div>", "", "76x32 76x32 85x32")]
+    [InlineData("20px", "<b style='padding-left:5px;padding-right:7px'>aaaaaaaaaa bb</b>", "", "85x32 85x32")]
+    [InlineData("20px", "aaaaaaaaaa bb", "", "80x32 80x32")]
+    [InlineData("200px", "<div style='width:30px'>aaaaaaaaaa bb</div>",
+        "<div style='display:table-cell;white-space:nowrap'>some words of text here too</div>", "246x32 30x32 30x32 216x32")]
+    public void A_Cell_Is_As_Wide_As_The_Boxes_In_It(string room, string content, string nextCell, string sizes) => Assert.Equal(sizes,
+        string.Join(" ", Lay(room, $"<div style='display:table'><p style='display:table-row'><div style='display:table-cell'>{content}</div>{nextCell}</p></div>")));
+
+    /// <summary>
     /// What keeps a long line from making a layout wider still does: <c>min-width: 0</c> or <c>overflow</c> on the item of a flex
     /// row, <c>minmax(0, 1fr)</c> and the same in a grid, and a <c>max-width</c>. Without any of them, the line does.
     /// </summary>
