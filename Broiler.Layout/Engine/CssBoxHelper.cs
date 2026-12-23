@@ -1204,6 +1204,10 @@ internal static class CssBoxHelper
                 || child.Position == CssConstants.Fixed)
                 continue;
 
+            // The margins above and below an inline box have no effect (CSS2.1 §8.3), here either.
+            if (child.Display == CssConstants.Inline)
+                continue;
+
             // CSS2.1 §9.2.4: a display:none element generates no box, so it has no margins to
             // collapse through. Collecting them anyway hands a hidden element's margin to the
             // next visible sibling: www.mediawiki.org's empty .vector-column-start holds two

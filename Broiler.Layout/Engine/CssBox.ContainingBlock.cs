@@ -400,6 +400,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 cbPadHeight = bbox.Height;
                 return;
             }
+
+            // One with no rectangle is where the flow opened it, which is the left of its content, at
+            // the top of its line (CssLayoutEngine.FlowBox). Of one that the host broke around a block,
+            // that is the first piece, on a line that its text is still to come on.
+            var first = cb.SplitFragments is [var piece, ..] ? piece : cb;
+            cbPadLeft = first.Location.X - first.ActualPaddingLeft;
+            cbPadTop = first.Location.Y + first.ActualBorderTopWidth;
+            cbPadWidth = cb.ActualPaddingLeft + cb.ActualPaddingRight;
+            cbPadHeight = 0;
+            return;
         }
 
         if (IsInitialContainingBlock(cb))
@@ -537,12 +547,20 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             // Try the inline's own Rectangles (populated when the
             // inline element has direct text words).
-            foreach (var rect in box.Rectangles.Values)
+            foreach (var (line, rect) in box.Rectangles)
             {
                 if (rect.Left < minX) minX = rect.Left;
                 if (rect.Top < minY) minY = rect.Top;
                 if (rect.Right > maxX) maxX = rect.Right;
                 if (rect.Bottom > maxY) maxY = rect.Bottom;
+
+                // CSS2.1 §10.6.1: the inline is as tall as its own font whatever it holds, where
+                // its rectangle is fitted around that: around an 8px image, a link was 8px tall.
+                if (CssLayoutEngine.InlineBoxExtentOn(line, box) is var (top, bottom))
+                {
+                    minY = Math.Min(minY, (float)top);
+                    maxY = Math.Max(maxY, (float)bottom);
+                }
             }
 
             // Also scan child boxes (inline-blocks etc.) for their
