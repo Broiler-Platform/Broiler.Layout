@@ -57,15 +57,17 @@ internal sealed class CssBoxImage : CssBox
     /// How wide the image is, without its padding and borders, to a box around it whose content is being measured.
     /// </summary>
     /// <remarks>
-    /// A percentage padding counts for nothing there (see <see cref="CssBox.IsInsideContentMeasurement"/>), but the word was
-    /// measured before, with the padding as it was then, and under <c>box-sizing: border-box</c> that comes off its width: in
-    /// a 400px block, a float around an image with <c>width: 100px; padding: 5%</c> would be 60px wide.
+    /// A percentage padding counts for nothing there (see <see cref="CssBox.IsInsideContentMeasurement"/>), and one in its
+    /// <c>min-width</c> is resolved against zero (see <see cref="CssBox.ResolveInlineSizeBounds"/>), but the word was measured
+    /// before, with both as they were then. In a 400px block, a float around an image of 100px with <c>min-width: 50%</c>
+    /// would be 200px wide, and one around an image with <c>box-sizing: border-box; width: 100px; padding: 5%</c>, where the
+    /// padding comes off the width, 60px wide.
     /// </remarks>
     internal double ContributedWidth
     {
         get
         {
-            if (!UsesBorderBoxSizing || !HasPercentagePadding)
+            if (!IsPercentageWidth(FrameMinWidth) && (!UsesBorderBoxSizing || !HasPercentagePadding))
                 return _imageWord.Width;
 
             // The word stays as it was: what is measured can be laid out already, and need not be again.
