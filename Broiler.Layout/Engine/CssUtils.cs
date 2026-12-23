@@ -173,6 +173,7 @@ internal static partial class CssUtils
             "grid-row" => cssBox.GridRow,
             "grid-column" => cssBox.GridColumn,
             "grid-template-columns" => cssBox.GridTemplateColumns,
+            "grid-template-areas" => cssBox.GridTemplateAreas,
             "grid-template-rows" => cssBox.GridTemplateRows,
             "grid-auto-flow" => cssBox.GridAutoFlow,
             "grid-auto-rows" => cssBox.GridAutoRows,
@@ -514,6 +515,10 @@ internal static partial class CssUtils
                 break;
             case "grid-template-rows":
                 cssBox.GridTemplateRows = value;
+                break;
+            case "grid-template-areas":
+                if (CssBox.IsGridTemplateAreas(value))
+                    cssBox.GridTemplateAreas = value;
                 break;
             case "grid-auto-flow":
                 cssBox.GridAutoFlow = value;
@@ -981,18 +986,6 @@ internal static partial class CssUtils
     }
 
     /// <summary>
-    /// CSS Grid §7.4/§7.8: expand the <c>grid</c> and <c>grid-template</c>
-    /// shorthands into <c>grid-template-rows</c>/<c>grid-template-columns</c>.
-    /// Only the <c>none</c> and <c>&lt;rows&gt; / &lt;columns&gt;</c> forms are
-    /// expanded (they cover the common author usage, e.g.
-    /// <c>grid: 50px 50px / 50px 50px</c>); the <c>auto-flow</c> and
-    /// template-areas <c>&lt;string&gt;</c> forms are left untouched — their
-    /// longhands keep their cascaded/initial values — rather than risk
-    /// mis-parsing them. The full <c>grid</c> shorthand additionally resets the
-    /// implicit-track longhands to their initial values when it applies, per the
-    /// spec's reset semantics.
-    /// </summary>
-    /// <summary>
     /// CSS Sizing 4 §5: expands <c>contain-intrinsic-size</c> into
     /// <c>contain-intrinsic-width</c> and <c>contain-intrinsic-height</c>. One component sets
     /// both; two set width then height.
@@ -1042,6 +1035,17 @@ internal static partial class CssUtils
             ? cssBox.ContainIntrinsicWidth
             : cssBox.ContainIntrinsicWidth + " " + cssBox.ContainIntrinsicHeight;
 
+    /// <summary>
+    /// CSS Grid §7.4/§7.8: expand the <c>grid</c> and <c>grid-template</c>
+    /// shorthands into <c>grid-template-rows</c>/<c>grid-template-columns</c>/
+    /// <c>grid-template-areas</c>. The <c>none</c> and <c>&lt;rows&gt; / &lt;columns&gt;</c>
+    /// forms are expanded, and the one that draws the areas with a
+    /// <c>&lt;string&gt;</c> for each row; the <c>auto-flow</c> form and any value that is
+    /// not valid are left untouched — their longhands keep their cascaded/initial
+    /// values — rather than risk mis-parsing them. The full <c>grid</c> shorthand
+    /// additionally resets the implicit-track longhands to their initial values when
+    /// it applies, per the spec's reset semantics.
+    /// </summary>
     private static void ApplyGridShorthand(CssBox cssBox, string value, bool resetAutoTracks)
     {
         string v = value.Trim();
@@ -1050,15 +1054,28 @@ internal static partial class CssUtils
         {
             cssBox.GridTemplateRows = "none";
             cssBox.GridTemplateColumns = "none";
+            cssBox.GridTemplateAreas = "none";
         
             if (resetAutoTracks) ResetGridAutoTracks(cssBox);
             return;
         }
 
-        // The auto-flow and template-areas (<string>) forms are out of scope:
-        // leave every longhand as the cascade already set it.
-        if (v.Contains("auto-flow", StringComparison.OrdinalIgnoreCase)
-            || v.Contains('"') || v.Contains('\''))
+        if (v.Contains('"') || v.Contains('\''))
+        {
+            if (!CssBox.TryParseGridTemplateWithAreas(v, out string areas, out string sizes, out string columns))
+                return;
+
+            cssBox.GridTemplateRows = sizes;
+            cssBox.GridTemplateColumns = columns;
+            cssBox.GridTemplateAreas = areas;
+
+            if (resetAutoTracks) ResetGridAutoTracks(cssBox);
+            return;
+        }
+
+        // The auto-flow form is out of scope: leave every longhand as the cascade
+        // already set it.
+        if (v.Contains("auto-flow", StringComparison.OrdinalIgnoreCase))
             return;
 
         int slash = TopLevelSlashIndex(v);
@@ -1072,6 +1089,7 @@ internal static partial class CssUtils
 
         cssBox.GridTemplateRows = rows;
         cssBox.GridTemplateColumns = cols;
+        cssBox.GridTemplateAreas = "none";
         
         if (resetAutoTracks) ResetGridAutoTracks(cssBox);
     }
@@ -1118,7 +1136,8 @@ internal static partial class CssUtils
         int slash = cur?.IndexOf('/') ?? -1;
         string start = slash >= 0 && cur != null ? cur[..slash].Trim()
                      : string.IsNullOrWhiteSpace(cur) ? "auto" : cur.Trim();
-        string end = slash >= 0 && cur != null ? cur[(slash + 1)..].Trim() : "auto";
+        // A name alone is that of both edges (§8.4).
+        string end = slash >= 0 && cur != null ? cur[(slash + 1)..].Trim() : IsCustomIdent(start) ? start : "auto";
         if (isStart) start = value.Trim(); else end = value.Trim();
         string combined = CombineGridLine(start, end);
         if (isRow) cssBox.GridRow = combined; else cssBox.GridColumn = combined;
@@ -1127,7 +1146,8 @@ internal static partial class CssUtils
     private static string CombineGridLine(string start, string end)
     {
         if (string.IsNullOrWhiteSpace(start)) start = "auto";
-        return string.IsNullOrWhiteSpace(end) || end == "auto" ? start : start + " / " + end;
+        // Left out, an `auto` end after a name would read as that name.
+        return string.IsNullOrWhiteSpace(end) || end == "auto" && !IsCustomIdent(start) ? start : start + " / " + end;
     }
 
     /// <summary>True for a grid-line custom-ident (a named line) — not a number,
