@@ -263,8 +263,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             child.GetMinMaxWidth(out double childMin, out double childMax);
             double margins = child.ActualMarginLeft + child.ActualMarginRight;
 
-            childMin = (double.IsNaN(childMin) ? 0 : childMin) + (double.IsNaN(margins) ? 0 : margins);
-            childMax = (double.IsNaN(childMax) ? 0 : childMax) + (double.IsNaN(margins) ? 0 : margins);
+            childMin = child.HoldContribution(double.IsNaN(childMin) ? 0 : childMin) + (double.IsNaN(margins) ? 0 : margins);
+            childMax = child.HoldContribution(double.IsNaN(childMax) ? 0 : childMax) + (double.IsNaN(margins) ? 0 : margins);
 
             sumOfMins += childMin;
             sumOfMaxes += childMax;
@@ -804,6 +804,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if (useAutomaticMinWidth)
         {
+            // CSS Flexbox §4.5: an item that scrolls has an automatic minimum of zero. A pane with
+            // `flex: 1; overflow: auto` was as wide as the widest thing in it.
+            if (!IsVisibleOverflow(child.Overflow))
+                return Math.Max(0, borderBoxWidth);
+
             // CSS Flexbox §4.5 automatic minimum size. The content-based minimum is the *content
             // size suggestion* — the item's min-content size — and, when the item has a definite
             // specified main size, no larger than that *specified size suggestion* either.
@@ -817,6 +822,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // which is the suggestion §4.5 actually asks for. `min-width: 0` was the workaround
             // that worked, because it takes the branch below instead of this one.
             child.GetContentMinMaxWidth(out double contentSuggestion, out _);
+
+            // A grid whose columns have fixed minimums is no wider than those at the least, and what it
+            // holds runs out of them. The measurement above takes the grid's items for blocks.
+            if (child.TryComputeGridIntrinsicContentWidth(useMax: false, out double columns))
+            {
+                contentSuggestion = columns
+                    + child.ActualBorderLeftWidth + child.ActualBorderRightWidth
+                    + child.ActualPaddingLeft + child.ActualPaddingRight;
+            }
 
             // §4.5 *content size suggestion*: the item's min-content main size. For a replaced item
             // that is its NATURAL inline size — the bitmap's width — not the width the author
