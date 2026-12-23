@@ -227,8 +227,8 @@ internal sealed class ContentLines
     /// <summary>Lets the line break here whatever is around it, as at a <c>&lt;wbr&gt;</c>.</summary>
     internal void AddBreak() => _breaks.PassBreak();
 
-    /// <summary>Puts a table cell on the line, which does not break beside it.</summary>
-    internal void AddCell(double least, double greatest) => Add(least, greatest);
+    /// <summary>Puts the columns of a table on the line, which does not break between them.</summary>
+    internal void AddColumns(double least, double greatest) => Add(least, greatest);
 
     /// <summary>
     /// Puts something on the line that is no content of it: white space, or the margin, border and padding on one side of an

@@ -144,6 +144,22 @@ public sealed class NestedGridLayoutCountTests
         Assert.True(twentyFour <= 5 * twelve, $"{twelve} at 12 levels, {twentyFour} at 24");
     }
 
+    /// <summary>Nor do tables, which measure the ones in their cells for the widths of their columns.</summary>
+    [Theory]
+    [InlineData("display:table", "display:table-row", "display:table-cell")]
+    [InlineData("display:table;border-collapse:collapse", "display:table-row", "display:table-cell;border:1px solid")]
+    [InlineData("display:table;width:100%", "display:table-row", "display:table-cell;width:10%;white-space:nowrap")]
+    [InlineData("display:table;table-layout:fixed;width:100%", "display:table-row", "display:table-cell")]
+    [InlineData("float:left", "display:table", "display:table-row", "display:table-cell")]
+    [InlineData("display:flex", "display:table;width:max-content", "display:table-row", "display:table-cell")]
+    public void Nor_Do_Nested_Tables(params string[] level)
+    {
+        var six = Count(6, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
+        var twelve = Count(12, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
+
+        Assert.True(twelve <= 8 * six, $"{six} at 6 levels, {twelve} at 12");
+    }
+
     /// <summary>
     /// Nor do widths and limits that go by the content, in grids or not. The content of a box with both is measured for
     /// one and once more for the other, and 24 levels of the fourth would have taken 25 seconds.

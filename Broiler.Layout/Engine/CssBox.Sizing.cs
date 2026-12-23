@@ -515,7 +515,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// an unrecognised unit to <c>0px</c>, so handing it <c>max-width: fit-content</c> would clamp
     /// the box to nothing rather than leave it alone.
     /// </remarks>
-    private static bool IsSizeConstraintLength(string value)
+    internal static bool IsSizeConstraintLength(string value)
     {
         if (string.IsNullOrWhiteSpace(value))
             return false;
@@ -1172,7 +1172,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// Whether the <c>width</c> of this box is <c>min-content</c> or <c>max-content</c>, and which:
     /// <paramref name="isMax"/> for the second.
     /// </summary>
-    private bool HasMinOrMaxContentWidth(out bool isMax)
+    internal bool HasMinOrMaxContentWidth(out bool isMax)
     {
         isMax = string.Equals(Width, "max-content", StringComparison.OrdinalIgnoreCase);
         return isMax || string.Equals(Width, "min-content", StringComparison.OrdinalIgnoreCase);

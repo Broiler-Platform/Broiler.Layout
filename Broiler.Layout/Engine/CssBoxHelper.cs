@@ -303,8 +303,8 @@ internal static class CssBoxHelper
         // explicit widths still count.
         //
         // CSS2.1 §10.3.5, §10.3.7, §17.5.2: any other box with a width is that wide, whatever it
-        // holds. An inline box, which has no width, is as wide as its content, and a table cell is
-        // held to its width by its row (see HoldToCellWidth).
+        // holds. An inline box, which has no width, is as wide as its content, and what the width of a
+        // table cell makes of its column is for the table (see CssLayoutEngineTable.MeasureWidths).
         if (box != suppressExplicitWidthFor
             && (box.Float != CssConstants.None || box.Display is not (CssConstants.Inline or CssConstants.TableCell))
             && box.TryGetWidthForContentMeasurement(out double borderBoxWidth))
@@ -313,16 +313,15 @@ internal static class CssBoxHelper
             return;
         }
 
-        // This box's own border and padding, and the border spacing a table and its rows have, are
-        // around everything inside it: each of its lines is that much wider.
+        // This box's own border and padding are around everything inside it: each of its lines is
+        // that much wider.
         //
         // A table in the collapsing border model and its cells take halves of the borders they
         // share, resolved when the table is laid out; one measured before that is resolved here.
         if (box.Display is CssConstants.Table or CssConstants.InlineTable)
             CssLayoutEngineTable.EnsureCollapsedBorders(box);
 
-        double edges = box.ActualBorderLeftWidth + box.ActualBorderRightWidth + box.ActualPaddingRight + box.ActualPaddingLeft
-            + CssLayoutEngineTable.GetSpacingInside(box);
+        double edges = box.ActualBorderLeftWidth + box.ActualBorderRightWidth + box.ActualPaddingRight + box.ActualPaddingLeft;
 
         // An inline box is on the lines of the box around it, and has its left border and padding on
         // the line it begins on and its right ones on the line it ends on (CSS 2.1 §8.6). One that is
@@ -383,6 +382,15 @@ internal static class CssBoxHelper
         {
             bool wraps = SoftWrapTracker.Wraps(box);
 
+            // The rows of a table share its columns, so it is as wide as those, and only its captions have lines beside them.
+            bool isTable = box.Display is CssConstants.Table or CssConstants.InlineTable;
+
+            if (isTable)
+            {
+                CssLayoutEngineTable.MeasureWidths(box, out double leastColumns, out double greatestColumns);
+                lines.AddColumns(leastColumns, greatestColumns);
+            }
+
             // recursively on all the child boxes
             foreach (CssBox childBox in box.Boxes)
             {
@@ -391,7 +399,7 @@ internal static class CssBoxHelper
                 // or in any word's path. This walk measured it like any other child, so a dropdown
                 // menu 300px wide, positioned in an inline-block, a float or a table cell, made the
                 // box around it 300px wide, where browsers size that box to the rest of its content.
-                if (IsOutOfFlowPositioned(childBox))
+                if (IsOutOfFlowPositioned(childBox) || isTable && childBox.Display != CssConstants.TableCaption)
                     continue;
 
                 bool isBreak = SoftWrapOpportunities.IsBreakWithoutContent(childBox, wraps);
@@ -427,15 +435,7 @@ internal static class CssBoxHelper
 
                 double marginLeft = childBox.ActualMarginLeft, marginRight = childBox.ActualMarginRight;
 
-                if (box.Display == CssConstants.TableRow || childBox.Display == CssConstants.TableCell)
-                {
-                    // The cells of a row sit side by side and nothing wraps between them, so its minimum
-                    // is the sum of theirs, where anywhere else a minimum is the widest thing on any one path.
-                    var (cellMin, cellMax) = MeasureOnOwnLines(childBox, childBox.MinWidthOnThePage);
-                    cellMin = childBox.HoldCellWidth(cellMin);
-                    lines.AddCell(cellMin, HoldToCellWidth(childBox, cellMax, cellMin) + marginLeft + marginRight);
-                }
-                else if (childBox.Float != CssConstants.None)
+                if (childBox.Float != CssConstants.None)
                 {
                     var (min, max) = MeasureContribution(childBox);
                     lines.AddFloat(min + marginLeft + marginRight, max + marginLeft + marginRight, childBox.Float, childBox.Clear);
@@ -558,38 +558,6 @@ internal static class CssBoxHelper
             && (name.Equals("input", StringComparison.OrdinalIgnoreCase)
                 || name.Equals("select", StringComparison.OrdinalIgnoreCase)
                 || name.Equals("textarea", StringComparison.OrdinalIgnoreCase));
-    }
-
-    /// <summary>
-    /// What <paramref name="cell"/> adds to its row's line: <paramref name="contentWidth"/>, its widest
-    /// line, or where it is given a width of its own, that width from border edge to border edge, or
-    /// the cell's minimum, <paramref name="cellMin"/>, where that is wider.
-    /// </summary>
-    /// <remarks>
-    /// CSS 2.1 §17.5.2.2: a column given a width is that wide unless its cells need more, as
-    /// CssLayoutEngineTable.MeasureColumns makes it, and browsers measure a table from outside it
-    /// the same way: a <c>width: 152px</c> cell holding "I'm not a robot" makes a 152px table and a
-    /// shrink-to-fit box around it 152px wide, and a <c>width: 50px</c> cell holding a sentence a
-    /// 50px table. Its minimum stays its content's: in a 20px container that table is 20px wide.
-    /// This walk took the cell for its content: reCAPTCHA's label, a <c>width: 152px</c> cell in a
-    /// table in an inline-block, made the inline-block as wide as its text, 89px, and the table ran
-    /// out of it. A percentage resolves against the width being measured, and holds nothing here
-    /// (CSS Sizing 3 §5.2.1).
-    /// </remarks>
-    private static double HoldToCellWidth(CssBox cell, double contentWidth, double cellMin)
-    {
-        if (cell.Display != CssConstants.TableCell
-            || string.IsNullOrEmpty(cell.Width)
-            || cell.Width == CssConstants.Auto
-            || cell.Width.Contains('%'))
-        {
-            return cell.HoldCellWidth(contentWidth);
-        }
-
-        double width = cell.ParseUsedWidth(cell.Width, 0);
-        return width > 0
-            ? Math.Max(cell.CapCellWidth(cell.ResolveSpecifiedWidthToBorderBox(width)), cellMin)
-            : cell.HoldCellWidth(contentWidth);
     }
 
     /// <summary>
