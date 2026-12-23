@@ -11,7 +11,7 @@ namespace Broiler.Layout.Tests;
 /// <summary>
 /// A block of inline content, given as markup, for tests to share that say where words stand on their
 /// lines: <c>aa &lt;b style='padding-left:5px'&gt;bb&lt;/b&gt;</c>. Its elements and texts become the
-/// boxes that Broiler.HTML makes of them.
+/// boxes that Broiler.HTML makes of them, a <c>br</c> a block.
 /// </summary>
 /// <remarks>
 /// The block's font is 16px and its lines 20px. Every character, the space among them, is half as wide as
@@ -48,10 +48,12 @@ internal sealed class InlineTestBlock
 
     /// <summary>
     /// How far each word starts from the left of the block's content, in the order of the text, the lines
-    /// apart by a bar: <c>0 24 | 0</c>. A space that is a word of its own is left out.
+    /// apart by a bar: <c>0 24 | 0</c>. A space that is a word of its own is left out, as is a newline, and
+    /// a line with no other words.
     /// </summary>
     internal string Lefts => string.Join(" | ", Block.LineBoxes.Select(line => string.Join(' ',
-        line.Words.Where(word => !word.IsSpaces || word.IsImage).Select(word => Number(word.Left - Block.ClientLeft)))));
+        line.Words.Where(word => !word.IsSpaces || word.IsImage).Select(word => Number(word.Left - Block.ClientLeft))))
+        .Where(lefts => lefts.Length > 0));
 
     /// <summary>Lays the block out, again after the first time, and fails if layout reports an error.</summary>
     internal void Layout()
@@ -103,7 +105,7 @@ internal sealed class InlineTestBlock
             var child = node as XElement;
             var box = new CssBox(parent, child == null ? null : new HtmlTag(child.Name.LocalName, false, null), BaseUrl);
             box.InheritStyle();
-            box.Display = CssConstants.Inline;
+            box.Display = child?.Name.LocalName == "br" ? CssConstants.Block : CssConstants.Inline;
 
             if (child != null)
             {

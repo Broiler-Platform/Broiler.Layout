@@ -213,7 +213,11 @@ internal static class InlineStaticPositions
         double before = Math.Max(0, box.X - left);
         double free = Math.Max(0, right - left - before);
 
-        double freeAtLeft = CssLayoutEngine.LineAlignment(line, line.IsRightToLeft) switch
+        // Text with no room beside the floats has gone below them. It wraps from the line it left the box
+        // on, however its own line ends.
+        bool endsInSoftWrap = line.EndsInSoftWrap || box.LineTop < line.FlowTop;
+
+        double freeAtLeft = CssLayoutEngine.LineAlignment(block, line.IsRightToLeft, endsInSoftWrap) switch
         {
             CssConstants.Right => free,
             CssConstants.Center => free / 2,

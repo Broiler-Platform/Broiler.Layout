@@ -96,6 +96,23 @@ public sealed class LineBoxReentrantLayoutTests
         Assert.Equal([0, 25.75, 51.5, 77.25, 103], paragraph.LineBoxes[0].Words.Select(word => word.Left));
     }
 
+    // The last line of the text is still the last where the outer pass puts another after it, with the words
+    // that were yet to come. Taken for one that the text wraps from, it was stretched, and "gg" 135px along.
+    [Fact(Timeout = 600000)]
+    public void The_Last_Line_Of_A_Justified_Block_Re_Entered_Is_Not_Stretched()
+    {
+        var environment = new ReentrantLayoutEnvironment { ReenterOn = "ff" };
+        var (root, paragraph) = Paragraph(environment, "aa ", "bb ", "cc ", "dd ", "eeeeee ", "ff ", "gg");
+        paragraph.Width = "151px";
+        paragraph.TextAlign = CssConstants.Justify;
+        environment.Reenter = () => root.PerformLayout(environment);
+
+        root.PerformLayout(environment);
+
+        Assert.True(environment.ReenterFired, "the callback never re-entered, so nothing was tested");
+        Assert.Equal([0, 24], paragraph.LineBoxes[1].Words.Select(word => word.Left));
+    }
+
     // ...and so is the place of a positioned box beside one of them, here "bb".
     [Fact(Timeout = 600000)]
     public void A_Positioned_Box_On_A_Justified_Line_Re_Entered_Is_Moved_Once()

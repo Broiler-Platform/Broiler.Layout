@@ -136,7 +136,8 @@ internal sealed class LineJustification
 
     /// <summary>
     /// Whether <paramref name="word"/> is white space that <c>white-space</c> preserves. At the end of a
-    /// line it hangs (CSS Text 3 §4.1.3): the line is stretched as if it ended before it.
+    /// line that the text wraps from it hangs (CSS Text 3 §4.1.3): the line is stretched as if it ended
+    /// before it. Before a forced break it keeps its room, but takes no share.
     /// </summary>
     internal static bool IsPreservedSpace(CssRect? word) =>
         word is { Text: [' ' or '\t', ..], OwnerBox.WhiteSpace: CssConstants.Pre or CssConstants.PreWrap };

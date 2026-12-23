@@ -200,6 +200,14 @@ internal sealed class CssLineBox
     internal double? FlowBottom { get; set; }
 
     /// <summary>
+    /// Whether the text wraps from the line to the next one, as the flow notes when it ends the line. If
+    /// not, the line is the last of the text or ends in a forced break: at a newline that
+    /// <c>white-space</c> keeps, at a <c>&lt;br&gt;</c>, or at a block among the text, before or after it.
+    /// <c>text-align-last</c> aligns it then, and not <c>text-align</c> (CssLayoutEngine.LineAlignment).
+    /// </summary>
+    internal bool EndsInSoftWrap { get; set; }
+
+    /// <summary>
     /// How far the line's top has moved down since the flow put it at <see cref="FlowTop"/>: by as
     /// much as content raised above the lines before it moved them (CSS2.1 §10.8.1).
     /// </summary>
