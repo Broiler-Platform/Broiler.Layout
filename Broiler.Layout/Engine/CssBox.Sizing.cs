@@ -20,6 +20,22 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return Math.Max(0, cssWidth);
     }
 
+    /// <summary>
+    /// What to state as this box's <c>width</c> for a layout that is to make it <paramref name="usedWidth"/> wide.
+    /// </summary>
+    /// <remarks>
+    /// A used width has the box's <c>zoom</c> in it, and a stated one is zoomed when it is resolved, so it is stated
+    /// without. The width of an <c>&lt;hr&gt;</c> or a replaced box is resolved without the zoom, and stated as it is.
+    /// </remarks>
+    internal double StatedWidth(double usedWidth)
+    {
+        double zoom = EffectiveZoom;
+
+        return zoom == 1.0 || this is CssBoxHr || IsImage || TryGetNaturalReplacedSize(out _)
+            ? usedWidth
+            : usedWidth / zoom;
+    }
+
     /// <summary>CSS Sizing 3: <c>true</c> for a content-based intrinsic width
     /// keyword (<c>min-content</c>, <c>max-content</c>, <c>fit-content</c> /
     /// <c>fit-content()</c>) that resolves to the box's content size rather than a
@@ -632,8 +648,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// 100%, pinned to the viewport not its content).
     /// <para>
     /// The length is resolved as it is when the box is laid out, so that the box has the room it will
-    /// take. The layout of an atomic inline-level box and of a table knows neither the root's font size
-    /// for <c>rem</c>, nor the zoom.
+    /// take. The layout of an atomic inline-level box and of a table does not know the root's font size
+    /// for <c>rem</c>.
     /// </para>
     /// </remarks>
     internal bool TryGetWidthForContentMeasurement(out double borderBoxWidth)
@@ -651,7 +667,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         double basis = ContainingBlock?.Size.Width ?? 0;
         double width = Float == CssConstants.None && (CssBoxHelper.IsAtomicInlineLevel(Display) || Display == CssConstants.Table)
-            ? CssLengthParser.ParseLength(Width, basis, GetEmHeight())
+            ? ParseUsedWidth(Width, basis)
             : ParseLengthWithLineHeight(Width, basis);
 
         borderBoxWidth = ResolveSpecifiedWidthToBorderBox(width);

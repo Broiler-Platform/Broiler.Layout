@@ -598,8 +598,7 @@ internal static class CssBoxHelper
             || minWidth == CssConstants.Auto || minWidth.Contains('%') || IsFormControlWithDefaultMinWidth(box))
             return 0;
 
-        double length = CssLengthParser.ParseLength(
-            minWidth, box.ContainingBlock?.Size.Width ?? 0, box.GetEmHeight());
+        double length = box.ParseUsedWidth(minWidth, box.ContainingBlock?.Size.Width ?? 0);
         if (!(length > 0))
             return 0;
 
@@ -679,7 +678,7 @@ internal static class CssBoxHelper
             return contentWidth;
         }
 
-        double width = CssLengthParser.ParseLength(cell.Width, 0, cell.GetEmHeight());
+        double width = cell.ParseUsedWidth(cell.Width, 0);
         return width > 0 ? Math.Max(cell.ResolveSpecifiedWidthToBorderBox(width), cellMin) : contentWidth;
     }
 
