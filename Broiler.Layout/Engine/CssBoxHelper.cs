@@ -536,7 +536,8 @@ internal static class CssBoxHelper
     /// <c>&lt;select&gt;</c> can be as narrow as the box around them leaves them (CSS Sizing 3 §5.2.2). A field inherits
     /// <c>white-space: nowrap</c> from a toolbar or a table cell, and then all of its text counted: in 300px, a value of 48
     /// characters in an <c>&lt;input&gt;</c> with <c>width: 100%</c> made the item of a flex row around it 390px wide, where
-    /// browsers make it 268px wide, beside one of 32px. A button is as wide as its text in browsers, too.
+    /// browsers make it 268px wide, beside one of 32px. A button is as wide as its text in browsers, too. A field with blocks
+    /// in it is as wide as those: Broiler.HTML gives it one for its <c>size</c> or <c>cols</c>, and the text no width.
     /// </remarks>
     private static bool TryGetLeastWidthOfField(CssBox box, out double least)
     {
@@ -551,6 +552,9 @@ internal static class CssBoxHelper
         bool givesWay = CssBox.IsPercentageWidth(box.Width);
 
         if (!scrollsText && !(isSelect && givesWay))
+            return false;
+
+        if (!givesWay && box.Boxes.Exists(static child => child.Display is not (CssConstants.Inline or CssConstants.None)))
             return false;
 
         CssRect? longest = null;
