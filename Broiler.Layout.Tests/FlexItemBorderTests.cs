@@ -201,6 +201,36 @@ public sealed class FlexItemBorderTests
     }
 
     /// <summary>
+    /// An item of a column with an <c>aspect-ratio</c> takes its width from the height the column flexes
+    /// it to, but no less than its content and its borders. Around a 60px box, 10px borders made it 100px
+    /// wide. The last three are controls, which pass before and after: one that is wider by its ratio, and
+    /// two that are held to their <c>max-width</c>.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("30px", "box-sizing:content-box;height:100px;aspect-ratio:1", 80)]
+    [InlineData("30px", "box-sizing:border-box;height:100px;aspect-ratio:1", 80)]
+    [InlineData("200px", "box-sizing:content-box;height:40px;flex-grow:1;aspect-ratio:1/4", 80)]
+    [InlineData("200px", "box-sizing:border-box;height:40px;flex-grow:1;aspect-ratio:1/4", 80)]
+    [InlineData("200px", "box-sizing:content-box;height:40px;flex-grow:1;aspect-ratio:1", 200)]
+    [InlineData("30px", "box-sizing:content-box;height:100px;aspect-ratio:1;max-width:50px", 70)]
+    [InlineData("30px", "box-sizing:border-box;height:100px;aspect-ratio:1;max-width:50px", 50)]
+    public void An_Item_Of_A_Column_Is_As_Wide_As_Its_Content_And_Its_Borders(string column, string item, double width)
+    {
+        foreach (string edges in (string[])["border", "padding"])
+        {
+            var page = new LayoutTestPage("800px");
+            var container = LayoutTestPage.Styled(
+                page.Block, "display:flex;flex-direction:column;align-items:flex-start;height:" + column);
+            var box = LayoutTestPage.Styled(container, Edges(edges, 10) + item);
+            LayoutTestPage.Styled(box, "width:60px;height:5px");
+
+            page.Layout();
+
+            Assert.Equal(width, box.Size.Width, 1);
+        }
+    }
+
+    /// <summary>
     /// Control, which passes before and after: and so are those of a replaced item, 300px by 150px, in
     /// a column 10px tall.
     /// </summary>
