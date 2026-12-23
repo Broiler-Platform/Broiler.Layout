@@ -293,6 +293,9 @@ public sealed class CollapsibleSpaceTests
     [InlineData($"foo {NoWrap}bar </span><i style='position:absolute'></i>", 56)]
     [InlineData($"foo {NoWrap}bar </span><br>", 56)]
     [InlineData($"foo {NoWrap}bar </span><i><br></i>", 56)]
+    [InlineData($"<b>foo {NoWrap}bar </span><i style='display:block'>x</i></b>", 56)]
+    [InlineData($"<b>foo {NoWrap}bar </span><i style='display:table'>x</i></b>", 56)]
+    [InlineData($"<b>foo {NoWrap}bar </span><i style='display:list-item'>x</i></b>", 56)]
     public void What_Closes_With_The_Box_Has_To_Fit(string markup, int needed)
     {
         Assert.StartsWith("foo@0 bar@32", Words(Layout($"display:inline-block;width:{needed}px", markup)));

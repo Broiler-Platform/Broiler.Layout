@@ -424,7 +424,8 @@ internal static class SoftWrapOpportunities
         if (IsPositioned(box) || box.Display == CssConstants.None || box.Float != CssConstants.None)
             return null;
 
-        if (box.IsBrElement || box.IsBlock)
+        // A <br> is not inline-level here: it ends the line, as a block, a table or a list item does.
+        if (!box.IsInline)
             return true;
 
         if (box.Words.Count > 0)
