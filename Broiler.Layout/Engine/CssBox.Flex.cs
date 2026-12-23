@@ -2077,13 +2077,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         string savedWidth = child.SpecifiedWidth;
         double borderBoxWidth = child.Size.Width;
-        double cssWidth = child.UsesBorderBoxSizing
-            ? borderBoxWidth
-            : borderBoxWidth
-              - child.ActualPaddingLeft - child.ActualPaddingRight
-              - child.ActualBorderLeftWidth - child.ActualBorderRightWidth;
 
-        child.Width = FormatCssPx(child.StatedWidth(Math.Max(0, cssWidth)));
+        child.Width = FormatCssPx(child.StatedWidthOfBorderBox(borderBoxWidth));
         child.Height = CssConstants.Auto;
         child._columnItemLayout = ColumnItemLayout.Measure;
         child._isMeasuredForItsColumn = !IsIntrinsicSizingHeightKeyword(savedHeight);
@@ -2642,13 +2637,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         string savedHeight = onItsSide ? child.SpecifiedWidth : child.SpecifiedHeight;
 
         if (borderBoxWidth is { } width)
-        {
-            child.Width = FormatCssPx(child.StatedWidth(Math.Max(0, child.UsesBorderBoxSizing
-                ? width
-                : width
-                  - child.ActualPaddingLeft - child.ActualPaddingRight
-                  - child.ActualBorderLeftWidth - child.ActualBorderRightWidth)));
-        }
+            child.Width = FormatCssPx(child.StatedWidthOfBorderBox(width));
 
         if (borderBoxHeight is { } height)
         {

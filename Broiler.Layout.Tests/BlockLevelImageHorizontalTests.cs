@@ -24,9 +24,15 @@ namespace Broiler.Layout.Tests;
 /// browsers leave at its start.
 /// </para>
 /// <para>
+/// The wrapper that has the width of its image was as wide as that alone, whatever the padding and the borders of the image,
+/// and it is the wrapper that the margins place. So an image with <c>width: 100px; padding: 10px</c>, 120px wide, started
+/// where one 100px wide does, and stuck out of the wrapper at its end.
+/// </para>
+/// <para>
 /// Each tree is built the way <c>DomParser.PrepareCssTree</c> leaves it:
 /// <see cref="FlexGridItemBlockification.Generate"/>, then what <c>CorrectImgBoxes</c> does. The
-/// container is 320px wide, and an image is a 300×150 bitmap.
+/// container is 320px wide, and an image is a 300×150 bitmap. Where an image has a width, they are
+/// 400px and 30×20 (<see cref="AssertPlace"/>), and the places are Chromium 159's.
 /// </para>
 /// </remarks>
 public sealed class BlockLevelImageHorizontalTests
@@ -206,6 +212,138 @@ public sealed class BlockLevelImageHorizontalTests
     }
 
     /// <summary>
+    /// An image with a width is placed by its border box as well: 120px wide with <c>width: 100px; padding: 10px</c>, it starts
+    /// at 140. It was at 150, where one 100px wide is. With <c>box-sizing: border-box</c>, it was right unless its padding and
+    /// borders are wider than its width.
+    /// </summary>
+    [Theory]
+    [InlineData("padding:10px;width:100px", 140, 120)]
+    [InlineData("padding:10px;width:50%", 90, 220)]
+    [InlineData("padding:10px;width:calc(50% - 20px)", 100, 200)]
+    [InlineData("padding:0 10px 0 30px;width:100px", 130, 140)]
+    [InlineData("border:5px solid;width:100px", 145, 110)]
+    [InlineData("box-sizing:border-box;padding:10px;width:5px", 190, 20)]
+    [InlineData("box-sizing:border-box;border:5px solid;width:0", 195, 10)]
+    [InlineData("position:relative;left:5px;padding:10px;width:100px", 145, 120)]
+    [InlineData("margin:0 0 0 auto;padding:10px;width:100px", 280, 120)]
+    [InlineData("margin:0 10px 0 auto;padding:10px;width:100px", 270, 120)]
+    public void An_Image_With_A_Width_Is_Placed_By_Its_Border_Box(string image, double x, double width) =>
+        AssertPlace("", image, x, width);
+
+    /// <summary>
+    /// So it is as an item of a column or a grid, which take the wrapper for the item, and lay it out again at the width they
+    /// give it.
+    /// </summary>
+    [Theory]
+    [InlineData("display:flex;flex-direction:column", "padding:10px;width:100px", 140, 120)]
+    [InlineData("display:flex;flex-direction:column", "box-sizing:border-box;padding:10px;width:5px", 190, 20)]
+    [InlineData("display:flex;flex-direction:column;align-items:center", "padding:10px;width:50%", 90, 220)]
+    [InlineData("display:flex;flex-direction:column;align-items:flex-start", "margin:0 0 0 auto;border:5px solid;width:100px", 290, 110)]
+    [InlineData("display:grid", "padding:10px;width:100px", 140, 120)]
+    [InlineData("display:grid", "box-sizing:border-box;padding:10px;width:5px", 190, 20)]
+    [InlineData("display:grid;justify-items:center", "margin:0 0 0 auto;border:5px solid;width:100px", 290, 110)]
+    [InlineData("display:grid;grid-template-columns:1fr 1fr", "padding:10px;width:50%", 40, 120)]
+    [InlineData("display:grid;grid-template-columns:1fr 1fr", "padding:10%;width:50%", 30, 140)]
+    [InlineData("display:grid;grid-template-columns:1fr 1fr", "padding:10px;width:20%;min-width:50%", 40, 120)]
+    public void An_Image_With_A_Width_Is_Placed_By_Its_Border_Box_As_An_Item(string container, string image, double x, double width) =>
+        AssertPlace(container, image, x, width);
+
+    /// <summary>
+    /// A container as wide as its content has room for the padding and the borders of the image. It was as wide as the image's
+    /// <c>width</c>, and the image stuck out of it.
+    /// </summary>
+    [Theory]
+    [InlineData("float:left", "padding:10px;width:100px", 120)]
+    [InlineData("display:inline-block", "border:5px solid;width:100px", 110)]
+    [InlineData("position:absolute", "box-sizing:border-box;padding:10px;width:5px", 20)]
+    public void A_Container_As_Wide_As_Its_Content_Holds_The_Border_Box(string container, string image, double width) =>
+        Assert.Equal(width, AssertPlace(container, image, 0, width).Size.Width, 1);
+
+    /// <summary>
+    /// The limits of the width hold the box that <c>box-sizing</c> names, and a percentage, be it of a limit, the padding or a
+    /// margin, is one of the container. They were percentages of the wrapper: with <c>max-width: 50%</c>, the image was half as
+    /// wide as browsers make it, and with <c>padding: 10%; width: 100px</c>, it had 10px of padding instead of 40px.
+    /// </summary>
+    [Theory]
+    [InlineData("padding:10px;width:100px;max-width:80px", 150, 0, 100)]
+    [InlineData("width:300px;max-width:50%", 100, 0, 200)]
+    [InlineData("padding:10px;width:300px;max-width:50%", 90, 0, 220)]
+    [InlineData("box-sizing:border-box;padding:10px;width:300px;max-width:50%", 100, 0, 200)]
+    [InlineData("padding:10px;width:10px;min-width:100%", 0, 0, 420)]
+    [InlineData("padding:10%;width:100px", 110, 0, 180)]
+    [InlineData("margin:10% auto;width:100px", 150, 40, 100)]
+    public void The_Limits_And_Percentages_Of_An_Image_Count_Once(string image, double x, double y, double width) =>
+        AssertPlace("overflow:hidden", image, x, width, y);
+
+    /// <summary>
+    /// With a width that is a keyword for that of its content, an image is as wide as by nature, or as its height makes it, and
+    /// held to its limits. It filled the container, and stuck out of that with its padding.
+    /// </summary>
+    [Theory]
+    [InlineData("width:fit-content", 185, 30)]
+    [InlineData("padding:10px;width:max-content", 175, 50)]
+    [InlineData("padding:10px;width:fit-content;height:40px", 160, 80)]
+    [InlineData("padding:10px;width:fit-content;max-width:20px", 180, 40)]
+    [InlineData("padding:10px;width:fit-content;max-width:5%", 180, 40)]
+    public void An_Image_With_A_Content_Based_Width_Has_Its_Natural_One(string image, double x, double width) =>
+        AssertPlace("", image, x, width);
+
+    /// <summary>
+    /// Laid out again in a container that is 300px wide instead of 400px, an image with <c>padding: 10%; width: 50%</c> has the
+    /// place it would have had there from the start, and back at 400px the one it had before.
+    /// </summary>
+    [Fact]
+    public void An_Image_With_A_Width_Is_Placed_Anew_At_Another_Width()
+    {
+        var page = new LayoutTestPage("400px");
+        var image = AddImage(page.Block, "margin:0 auto;padding:10%;width:50%");
+        Prepare(page.Root);
+
+        foreach (var (container, x, width) in new[] { ("400px", 60, 280), ("300px", 45, 210), ("400px", 60, 280) })
+        {
+            page.Block.Width = container;
+            page.Layout();
+            AssertBorderBox(x, width, page.Block, image);
+        }
+    }
+
+    /// <summary>
+    /// Controls, which pass before and after: without padding and borders, without a width, without an <c>auto</c> margin, and
+    /// with a <c>border-box</c> width that has room for them, an image is where it was. One too wide for its container still
+    /// starts at its start, a floated one is at its edge, and a percentage of a positioned one is not of the wrapper.
+    /// </summary>
+    [Theory]
+    [InlineData("", "width:100px", 150, 100)]
+    [InlineData("", "padding:10px", 175, 50)]
+    [InlineData("", "margin:0;padding:10px;width:100%", 0, 420)]
+    [InlineData("", "box-sizing:border-box;padding:10px;width:100px", 150, 100)]
+    [InlineData("", "padding:10px;width:500px", 0, 520)]
+    [InlineData("direction:rtl", "padding:10px;width:500px", -120, 520)]
+    [InlineData("", "margin:0 0 0 auto;float:right;padding:10px;width:100px", 280, 120)]
+    [InlineData("position:relative", "position:absolute;padding:10px;width:100%", 0, 420)]
+    public void Control_Images_With_A_Width_Placed_As_Before(string container, string image, double x, double width) =>
+        AssertPlace(container, image, x, width);
+
+    /// <summary>
+    /// A control, too: vertical text is laid out on its side, where the width that the fix-up hands over is the image's height.
+    /// The wrapper does not have the width of the image then, and leaves it the size it had, 20×20 with its padding.
+    /// </summary>
+    [Fact]
+    public void Control_An_Image_In_Vertical_Text_Has_The_Size_It_Had()
+    {
+        var page = new LayoutTestPage("400px");
+        var block = LayoutTestPage.Styled(page.Block, "writing-mode:vertical-rl;width:200px");
+        var image = AddImage(block, "margin:auto;float:left;box-sizing:border-box;padding:0 10px;width:5px;height:20px;max-height:50px");
+        Prepare(page.Root);
+
+        for (int layout = 1; layout <= 2; layout++)
+        {
+            page.Layout();
+            Assert.Equal(new RectangleF(180, 0, 20, 20), ScriptRectangle(image));
+        }
+    }
+
+    /// <summary>
     /// The image's border box on its line starts <paramref name="x"/> from the container's left edge
     /// and is <paramref name="width"/> wide.
     /// </summary>
@@ -214,6 +352,46 @@ public sealed class BlockLevelImageHorizontalTests
         var rectangle = Assert.Single(image.Rectangles).Value;
         Assert.Equal(x, rectangle.X - container.Location.X, 1);
         Assert.Equal(width, rectangle.Width, 1);
+    }
+
+    /// <summary>
+    /// The border box of a 30×20 image with <c>margin: 0 auto</c> and the declarations of <paramref name="image"/> starts
+    /// <paramref name="x"/> from the left and <paramref name="y"/> from the top of a box with those of
+    /// <paramref name="container"/>, in 400px, and is <paramref name="width"/> wide, in a second layout as in the first. Returns
+    /// the box around the image.
+    /// </summary>
+    private static CssBox AssertPlace(string container, string image, double x, double width, double y = 0)
+    {
+        var page = new LayoutTestPage("400px");
+        var box = LayoutTestPage.Styled(page.Block, container);
+        var img = AddImage(box, "margin:0 auto;" + image);
+        Prepare(page.Root);
+
+        for (int layout = 1; layout <= 2; layout++)
+        {
+            page.Layout();
+
+            var place = ScriptRectangle(img);
+            Assert.Equal((x, y, width), (
+                Math.Round(place.X - box.Location.X, 1), Math.Round(place.Y - box.Location.Y, 1), Math.Round(place.Width, 1)));
+        }
+
+        return box;
+    }
+
+    /// <summary>A <c>display: block</c> image, 30×20 by nature, with the declarations of <paramref name="style"/>.</summary>
+    private static CssBoxImage AddImage(CssBox parent, string style)
+    {
+        var tag = new HtmlTag("img", true, new Dictionary<string, string> { ["src"] = "30x20" });
+        var image = new CssBoxImage(parent, tag, BaseUrl) { Display = CssConstants.Block };
+        LayoutTestPage.Style(image, style);
+        return image;
+    }
+
+    private static void Prepare(CssBox root)
+    {
+        FlexGridItemBlockification.Generate(root);
+        WrapBlockLevelImages(root);
     }
 
     /// <summary>
@@ -254,8 +432,7 @@ public sealed class BlockLevelImageHorizontalTests
             Height = "10px",
         };
 
-        FlexGridItemBlockification.Generate(root);
-        WrapBlockLevelImages(root);
+        Prepare(root);
 
         // CorrectInlineBoxesParent: an inline image beside a block goes into an anonymous block.
         if (image.Display == CssConstants.Inline && image.ParentBox == container)
