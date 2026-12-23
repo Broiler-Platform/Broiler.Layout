@@ -487,6 +487,10 @@ internal partial class CssBox
         {
             used = Math.Max(0, filled);
         }
+        else if ((string.IsNullOrEmpty(width) || width == CssConstants.Auto) && CssLayoutEngine.BlockLevelImageOf(item) is { } image)
+        {
+            used = image.MeasureAsItem(LayoutEnvironment, filled);
+        }
         else if (string.IsNullOrEmpty(width) || width == CssConstants.Auto || IsStretch(width) || IsIntrinsicSizingWidthKeyword(width))
         {
             MeasureItem(item, out double min, out double max);
@@ -533,22 +537,10 @@ internal partial class CssBox
     {
         min = max = 0;
 
-        if (!IsCanvasItem(out var natural))
+        if (!IsCanvasItem(out _) || !TryGetReplacedContentWidths(out double least, out double greatest))
             return false;
 
-        string width = SpecifiedWidth;
-        bool isPercentage = IsPercentageWidth(width);
-
-        if (isPercentage)
-            Width = CssConstants.Auto;
-
-        ResolveReplacedContentSize(natural, 0, out double content, out _, limitBasis: double.NaN);
-
-        if (isPercentage)
-            Width = width;
-
-        max = ToBorderBoxWidth(content);
-        min = isPercentage || IsPercentageWidth(MaxWidth) ? Math.Min(max, HoldToWidthLimits(0, 0)) : max;
+        (min, max) = (ToBorderBoxWidth(least), ToBorderBoxWidth(greatest));
         return true;
     }
 
@@ -613,7 +605,7 @@ internal partial class CssBox
 
         if (box.WhiteSpace == CssConstants.NoWrap && HoldsOnlyText(box))
         {
-            box.GetMinMaxWidth(out _, out widest);
+            widest = box.WidthWithImagesCompressed();
         }
         else
         {

@@ -2150,14 +2150,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // Size.Width is final. Without it a `display: block` <canvas> measured its content height as
         // zero and vanished, and an absolutely positioned <img> with four insets stretched to fill
         // them.
-        {
-            double availableInlineSize = ContainingBlock.Size.Width
-                - ContainingBlock.ActualPaddingLeft - ContainingBlock.ActualPaddingRight
-                - ContainingBlock.ActualBorderLeftWidth - ContainingBlock.ActualBorderRightWidth;
-
-            if (TryResolveReplacedBorderBoxSize(availableInlineSize, out _, out double replacedHeight))
-                ActualBottom = Location.Y + replacedHeight;
-        }
+        //
+        // A positioned one takes its percentages of what it is positioned against for this, too. Its
+        // height came from its percentage of the block it is in: an image with `width: 50%` positioned
+        // in 400px, in a float with nothing else in it, was 200px wide and 0px tall.
+        if (TryResolveReplacedBorderBoxSize(PercentageSizeBasisWidth(), out _, out double replacedHeight))
+            ActualBottom = Location.Y + replacedHeight;
 
         // CSS Sizing 4 §4: a box with a preferred aspect-ratio and an auto block
         // (height) axis derives its used height from its used inline (width) size.

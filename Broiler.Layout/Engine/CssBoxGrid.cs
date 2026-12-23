@@ -653,7 +653,8 @@ internal partial class CssBox
 
         if (w == "min-content")
             max = min;
-        else if (w == "max-content")
+        // Browsers let an image with `max-content` for its width be no narrower than that, whatever its `max-width` is.
+        else if (w == "max-content" || CssLayoutEngine.BlockLevelImageOf(item)?.Width == "max-content")
             min = max;
 
         item.HoldContributions(ref min, ref max);

@@ -2023,7 +2023,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         contentHeight + ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
 
     /// <summary>The border-box width around a content width, as <see cref="ToBorderBoxHeight"/> has it for heights.</summary>
-    private double ToBorderBoxWidth(double contentWidth) =>
+    private protected double ToBorderBoxWidth(double contentWidth) =>
         contentWidth + ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth;
 
     private static bool IsVisibleOverflow(string overflow) =>

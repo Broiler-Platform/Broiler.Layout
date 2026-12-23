@@ -1853,7 +1853,7 @@ internal sealed class CssLayoutEngineTable
     private static void MeasureCell(CssBox cell, out double min, out double max)
     {
         cell.GetMinMaxWidth(out double minContentWidth, out double maxContentWidth);
-        min = Math.Max(cell.GetMinimumWidth(), double.IsNaN(minContentWidth) ? 0 : minContentWidth);
+        min = Math.Max(cell.GetMinimumWidth(isLaidOut: false), double.IsNaN(minContentWidth) ? 0 : minContentWidth);
         max = Math.Max(min, double.IsNaN(maxContentWidth) ? 0 : maxContentWidth);
     }
 

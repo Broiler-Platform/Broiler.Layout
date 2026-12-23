@@ -65,7 +65,9 @@ internal static class ReplacedBoxSizing
         if (widthBounds.IsUnconstrained && heightBounds.IsUnconstrained)
             return;
 
-        bool hasRatio = ratio > 0 && !double.IsInfinity(ratio) && width > 0 && height > 0;
+        // A stated axis of 0, as a percentage of nothing is, may still have a minimum to carry over to the other.
+        bool hasRatio = ratio > 0 && !double.IsInfinity(ratio)
+            && (widthIsAuto != heightIsAuto || width > 0 && height > 0);
 
         if (!hasRatio)
         {

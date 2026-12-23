@@ -174,7 +174,7 @@ internal static class CssBoxHelper
     /// </remarks>
     internal static double LoneSpaceWidth(CssBox box) => Math.Max(0, box.ActualWordSpacing);
 
-    public static void GetMinimumWidth_LongestWord(CssBox box, ref double maxWidth, ref CssRect? maxWidthWord)
+    public static void GetMinimumWidth_LongestWord(CssBox box, bool isLaidOut, ref double maxWidth, ref CssRect? maxWidthWord)
     {
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.IntrinsicVisits);
 
@@ -184,6 +184,9 @@ internal static class CssBoxHelper
         // any shrink-to-fit ancestor. A <div style="display:inline-block"> holding one <li> and a
         // stylesheet measured 861px wide instead of 65px.
         if (box.Display == CssConstants.None)
+            return;
+
+        if (!isLaidOut && box is CssBoxImage { HasPercentageForItsWidth: true })
             return;
 
         if (box.Words.Count > 0)
@@ -205,7 +208,7 @@ internal static class CssBoxHelper
                 if (IsOutOfFlowPositioned(childBox))
                     continue;
 
-                GetMinimumWidth_LongestWord(childBox, ref maxWidth, ref maxWidthWord);
+                GetMinimumWidth_LongestWord(childBox, isLaidOut, ref maxWidth, ref maxWidthWord);
             }
         }
     }
@@ -364,7 +367,7 @@ internal static class CssBoxHelper
             && box.TryGetWidthForContentMeasurement(out double borderBoxWidth))
         {
             lines.AddBox(borderBoxWidth);
-            min = Math.Max(min, path + borderBoxWidth);
+            min = Math.Max(min, path + box.LeastWidth(borderBoxWidth));
             return;
         }
 
@@ -403,14 +406,12 @@ internal static class CssBoxHelper
         // a shrink-to-fit box around one came out as wide as its other content and no wider. The
         // canvas of css-sizing/intrinsic-percent-replaced-001 sizes itself correctly from its
         // `height: 100%` and its ratio; it was the float around it that collapsed to nothing.
-        else if (box.Words.Count == 0
-            && box.IntrinsicReplacedSize is { Width: > 0, Height: > 0 } natural)
+        //
+        // Nor is the word of an <img> as wide as what it asks for: it has been measured for a line.
+        else if (box.TryGetReplacedContentWidths(out double replacedMin, out double replacedMax))
         {
-            box.ResolveReplacedContentSize(box.ZoomNaturalSize(natural.Width, natural.Height), box.ContainingBlock?.Size.Width ?? 0,
-                out double replacedContentWidth, out _);
-
-            lines.AddBox(replacedContentWidth);
-            min = Math.Max(min, path + replacedContentWidth);
+            lines.AddBox(replacedMax);
+            min = Math.Max(min, path + replacedMin);
         }
         else if (box.Words.Count > 0)
         {

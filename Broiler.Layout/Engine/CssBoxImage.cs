@@ -36,6 +36,44 @@ internal sealed class CssBoxImage : CssBox
     /// </summary>
     internal bool IsBlockLevel { get; set; }
 
+    /// <summary>
+    /// The <c>width</c> a block-level image is given, and null for any other. The box fix-up has some of them fill the
+    /// block it wraps them in, by <c>width: 100%</c>: one whose width it hands to that block with its side margins, and one
+    /// that a column flex container stretches, whose width is <c>auto</c>. Recorded with <see cref="IsBlockLevel"/>.
+    /// </summary>
+    internal string? DeclaredWidth { get; set; }
+
+    /// <summary>Whether the box fix-up has this image fill the block it is wrapped in: see <see cref="DeclaredWidth"/>.</summary>
+    internal bool FillsItsBlock => DeclaredWidth is { } declared && SpecifiedWidth == "100%" && declared != SpecifiedWidth;
+
+    /// <summary>
+    /// Whether the width of this image depends on that of its containing block, or of the block it fills
+    /// (<see cref="FillsItsBlock"/>).
+    /// </summary>
+    internal bool HasPercentageForItsWidth =>
+        IsPercentageWidth(Width) || IsPercentageWidth(MinWidth) || IsPercentageWidth(MaxWidth);
+
+    /// <summary>
+    /// How wide the content box of this image is where nothing says yet what a percentage in its style refers to.
+    /// </summary>
+    internal double ContentWidthWithoutPercentages() =>
+        CssLayoutEngine.ImageContentSize(LayoutEnvironment, _imageWord, double.NaN, double.NaN).Width;
+
+    /// <summary>
+    /// Measures this image, and gives the width of the anonymous block around it as an item of a grid or a column flex
+    /// container that does not stretch it. The image is the item, so the block is as wide as the image with its margins, and
+    /// the container aligns that. But an <c>auto</c> margin of the image takes the space beside it before anything aligns it
+    /// (CSS Flexbox §8.1, CSS Grid §10.2), and so the block is as wide as there is room, <paramref name="available"/>.
+    /// </summary>
+    internal double MeasureAsItem(ILayoutEnvironment g, double available)
+    {
+        MeasureWordsSize(g);
+
+        return IsSpecifiedMarginLeftAuto || IsSpecifiedMarginRightAuto
+            ? available
+            : Math.Max(0, ToBorderBoxWidth(_imageWord.Width) + ActualMarginLeft + ActualMarginRight);
+    }
+
     internal override void MeasureWordsSize(ILayoutEnvironment g)
     {
         if (!_wordsSizeMeasured)
