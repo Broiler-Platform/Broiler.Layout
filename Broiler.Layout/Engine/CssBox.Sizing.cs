@@ -915,7 +915,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// layout tells how wide they make it. Whatever that comes to, it is within the limits of its width.
     /// </para>
     /// </remarks>
-    internal void HoldContributions(ref double min, ref double max)
+    /// <param name="content">The min- and max-content widths of the box, where they are known.</param>
+    internal void HoldContributions(ref double min, ref double max, (double Min, double Max)? content = null)
     {
         if (!HasWidthLimits || HasVerticalLines() && !HasTurnedLimits())
             return;
@@ -937,7 +938,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // the work at every level otherwise.
         bool hasLength = IsSizeConstraintLength(Width) && !IsPercentageWidth(Width);
 
-        if (hasLength && (maxSize ?? minSize) is not null)
+        if (content is { } known)
+            (minContent, maxContent) = known;
+        else if (hasLength && (maxSize ?? minSize) is not null)
             MeasureContentWidths(out minContent, out maxContent);
         else if (HasMinOrMaxContentWidth(out _) && _contentWidths is { } measured)
             (minContent, maxContent) = measured;
