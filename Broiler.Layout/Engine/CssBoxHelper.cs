@@ -270,20 +270,21 @@ internal static class CssBoxHelper
     /// the widest line.
     /// </summary>
     internal static void GetMinMaxSumWords(CssBox box, out double min, out double max, CssBox? suppressExplicitWidthFor = null) =>
-        (min, max) = MeasureOnOwnLines(box, suppressExplicitWidthFor);
+        (min, max) = MeasureOnOwnLines(box, box.FrameMinWidth, suppressExplicitWidthFor);
 
     /// <summary>
     /// Measures <paramref name="box"/>, which lays out lines of its own, as <see cref="MeasureOnLines"/>
     /// does, and returns how wide the widest thing in it that cannot be broken and the widest of its lines
     /// make it, from border edge to border edge.
     /// </summary>
-    private static (double Min, double Max) MeasureOnOwnLines(CssBox box, CssBox? suppressExplicitWidthFor = null)
+    /// <param name="minWidth">The minimum of the width that is measured (<see cref="AtomicInlineMinWidth"/>).</param>
+    private static (double Min, double Max) MeasureOnOwnLines(CssBox box, string minWidth, CssBox? suppressExplicitWidthFor = null)
     {
         var lines = new ContentLines();
         MeasureOnLines(box, lines, suppressExplicitWidthFor, hasOwnLines: true);
 
         var (min, max) = lines.End();
-        double least = AtomicInlineMinWidth(box);
+        double least = AtomicInlineMinWidth(box, minWidth);
         return (Math.Max(min, least), Math.Max(max, least));
     }
 
@@ -294,7 +295,7 @@ internal static class CssBoxHelper
     /// </summary>
     private static (double Min, double Max) MeasureContribution(CssBox box)
     {
-        var (min, max) = MeasureOnOwnLines(box);
+        var (min, max) = MeasureOnOwnLines(box, box.MinWidthOnThePage);
         box.HoldContributions(ref min, ref max);
         return (min, max);
     }
@@ -444,7 +445,7 @@ internal static class CssBoxHelper
                 {
                     // The cells of a row sit side by side and nothing wraps between them, so its minimum
                     // is the sum of theirs, where anywhere else a minimum is the widest thing on any one path.
-                    var (cellMin, cellMax) = MeasureOnOwnLines(childBox);
+                    var (cellMin, cellMax) = MeasureOnOwnLines(childBox, childBox.MinWidthOnThePage);
                     cellMin = childBox.HoldCellWidth(cellMin);
                     lines.AddCell(cellMin, HoldToCellWidth(childBox, cellMax, cellMin) + marginLeft + marginRight);
                 }
@@ -522,7 +523,7 @@ internal static class CssBoxHelper
         box.HtmlTag == null && box.Boxes is [{ IsImage: true, Float: CssConstants.None }];
 
     /// <summary>
-    /// The width from border edge to border edge that the <c>min-width</c> of
+    /// The width from border edge to border edge that <paramref name="minWidth"/>, the <c>min-width</c> of
     /// <paramref name="box"/>, an atomic inline-level box, holds it to, or 0 where it holds nothing:
     /// for any other box, and for a percentage.
     /// </summary>
@@ -542,9 +543,8 @@ internal static class CssBoxHelper
     /// <c>&lt;select&gt;</c> came out 50-150px wider than browsers make them.
     /// </para>
     /// </remarks>
-    private static double AtomicInlineMinWidth(CssBox box)
+    private static double AtomicInlineMinWidth(CssBox box, string minWidth)
     {
-        string minWidth = box.MinWidth;
         if (!IsAtomicInlineLevel(box.Display) || string.IsNullOrEmpty(minWidth) || minWidth == "0"
             || minWidth == CssConstants.Auto || minWidth.Contains('%') || IsFormControlWithDefaultMinWidth(box))
             return 0;

@@ -289,6 +289,7 @@ public sealed class WidthLimitsByContentTests
             ("height:400px", ""),
             ("height:400px", "float:left"),
             ("height:400px;position:relative", "position:absolute"),
+            ("height:400px", "display:inline-block"),
             ("height:400px;" + Vertical, ""),
             ("", ""),
         ];
@@ -301,16 +302,17 @@ public sealed class WidthLimitsByContentTests
     }
 
     /// <summary>
-    /// So they are for one on a line, but without padding, which it has on the wrong sides whatever its size.
+    /// On a line, too, <c>fit-content</c> has the height of the block for its room then, and not its width of 500px.
     /// </summary>
     [Theory]
-    [InlineData("max-height:min-content", "64x40")]
-    [InlineData("height:50px;min-height:max-content", "16x144")]
-    [InlineData("height:300px;max-height:max-content", "16x144")]
-    [InlineData("height:300px;max-width:max-content", "16x300")]
-    [InlineData("max-height:25%", "32x100")]
-    public void So_They_Are_On_A_Line(string style, string size) =>
-        Assert.Equal(size, SizeOf(Lay("height:400px", $"padding:0;writing-mode:vertical-rl;display:inline-block;{style}")));
+    [InlineData("100px", "height:fit-content", "32x100")]
+    [InlineData("400px", "height:fit-content", "16x164")]
+    [InlineData("100px", "height:min-content", "64x60")]
+    [InlineData("100px", "height:max-content", "16x164")]
+    [InlineData("100px", "height:50px;min-height:fit-content", "32x100")]
+    [InlineData("100px", "height:300px;max-height:fit-content", "32x100")]
+    public void The_Room_For_Vertical_Text_Is_The_Height_Of_The_Block(string height, string style, string size) =>
+        Assert.Equal(size, SizeOf(Lay($"height:{height}", $"padding:10px 0;writing-mode:vertical-rl;display:inline-block;{style}")));
 
     /// <summary>
     /// The minimum of an inline-block wins over its maximum, as that of any other box does. It did not, and the first was

@@ -1130,9 +1130,9 @@ internal sealed class CssLayoutEngineTable
         // the row-area top (below any top caption) rather than the table origin —
         // this is what vertically centres a `vertical-align:middle` cell whose
         // table has a tall min-height (WPT table-grid-item-dynamic-002).
-        if (!string.IsNullOrEmpty(_tableBox.MinHeight) && _tableBox.MinHeight != "0")
+        if (!string.IsNullOrEmpty(_tableBox.FrameMinHeight) && _tableBox.FrameMinHeight != "0")
         {
-            double minH = _tableBox.ParseUsedHeight(_tableBox.MinHeight, cbHeight);
+            double minH = _tableBox.ParseUsedHeight(_tableBox.FrameMinHeight, cbHeight);
             if (!double.IsNaN(minH) && minH > 0)
             {
                 double minBottom = rowAreaTop + minH
@@ -1680,17 +1680,17 @@ internal sealed class CssLayoutEngineTable
     /// </remarks>
     private double GetMaxTableWidth()
     {
-        if (TryGetTableWidth(_tableBox.MaxWidth, out double width))
+        if (TryGetTableWidth(_tableBox.FrameMaxWidth, out double width))
         {
             _widthSpecified = true;
             return width;
         }
 
-        if (!CssBox.IsSizeByContent(_tableBox.MaxWidth) || _columnCount == 0 || IsFixedLayout)
+        if (!CssBox.IsSizeByContent(_tableBox.FrameMaxWidth) || _columnCount == 0 || IsFixedLayout)
             return double.PositiveInfinity;
 
         double around = GetWidthSum() - _columnWidths.Sum();
-        return _tableBox.WidthByContent(_tableBox.MaxWidth, TableParent.AvailableWidth,
+        return _tableBox.WidthByContent(_tableBox.FrameMaxWidth, TableParent.AvailableWidth,
             around + GetColumnMinWidths().Sum(), around + GetAutoWidth(double.PositiveInfinity)) ?? double.PositiveInfinity;
     }
 
