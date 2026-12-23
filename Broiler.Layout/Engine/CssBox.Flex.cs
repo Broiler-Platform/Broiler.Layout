@@ -2496,7 +2496,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// after (<see cref="ApplyVerticalWritingModeFlow"/>), and gives its height as its width and its width
     /// as its height for that.
     /// </summary>
-    private bool IsLaidOutOnItsSide =>
+    internal bool IsLaidOutOnItsSide =>
         IsVerticalWritingMode(WritingMode) && VerticalFlowPrototype.Enabled
         && ParentBox is { } parent && !IsVerticalWritingMode(parent.WritingMode);
 

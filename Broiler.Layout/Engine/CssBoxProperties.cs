@@ -2676,6 +2676,25 @@ internal abstract partial class CssBoxProperties
     internal static void PopVerticalFrameLayout() => _verticalFrameLayoutDepth--;
 
     /// <summary>
+    /// A frame layout from <see cref="PushVerticalFrameLayout"/> to <see cref="PopVerticalFrameLayout"/> for a method that
+    /// ends it before it returns. With <c>using</c>, it ends where the method fails, too, and only once.
+    /// </summary>
+    internal sealed class VerticalFrameLayout : IDisposable
+    {
+        private bool _ended;
+
+        public VerticalFrameLayout() => PushVerticalFrameLayout();
+
+        public void Dispose()
+        {
+            if (!_ended)
+                PopVerticalFrameLayout();
+
+            _ended = true;
+        }
+    }
+
+    /// <summary>
     /// PROTOTYPE (BROILER_VERTICAL_FLOW): whether this box's physical border and
     /// padding insets must be remapped onto the logical (frame) axes for the
     /// in-progress vertical-flow frame layout. True only for a transposed

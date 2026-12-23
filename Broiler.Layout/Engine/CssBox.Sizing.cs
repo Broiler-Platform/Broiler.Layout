@@ -44,7 +44,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>
     /// Whether this box gives its height as its width, and its width as its height, but has its borders and
     /// padding where they are on the page: a box with vertical text outside of the frame it is laid out in, as
-    /// an inline-block is on its line. Its borders are not those of the size then, and no floor for it.
+    /// where the box around it is measured by it. Its borders are not those of the size then, and no floor for it.
     /// </summary>
     private bool HasOnlyItsSizesTurned() => HasVerticalLines() && !InVerticalFrameLayout;
 
@@ -227,6 +227,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         length = Math.Min(LayoutEnvironment.ViewportSize.Height, mostHeight);
         return length > 0;
     }
+
+    /// <summary>
+    /// How long the lines of this box with vertical text can be in a containing block without: as high as that is, or as
+    /// <see cref="TryGetLineLengthInAnAutoHeight"/> has it. A grid holds its items to their areas once it knows those.
+    /// </summary>
+    internal double RoomForVerticalLines() =>
+        TryGetPercentageBlockSizeBasis(out double height) || TryGetLineLengthInAnAutoHeight(out height)
+            ? height : double.PositiveInfinity;
 
     /// <summary>
     /// CSS2.1 §10.4: the limits of the width this box is laid out with, its <c>min-width</c>/<c>max-width</c> unless
