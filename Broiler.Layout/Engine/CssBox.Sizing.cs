@@ -318,8 +318,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// block-level one (<see cref="ResolveBlockUsedWidth"/> / <see cref="ResolveUsedBlockHeight"/>),
     /// so a <c>display: block</c> canvas is sized by the same rules as an inline one.
     /// </remarks>
+    /// <param name="ignoresHeightLimits">Whether to size it without its <c>min-height</c> and
+    /// <c>max-height</c>.</param>
     internal void ResolveReplacedContentSize(
-        SizeF natural, double availableInlineSize, out double contentWidth, out double contentHeight)
+        SizeF natural, double availableInlineSize, out double contentWidth, out double contentHeight,
+        bool ignoresHeightLimits = false)
     {
         bool widthIsAuto = !TryResolveSpecifiedReplacedContentWidth(availableInlineSize, out contentWidth);
         bool heightIsAuto = !TryResolveSpecifiedReplacedContentHeight(out contentHeight);
@@ -347,7 +350,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             ref contentWidth, ref contentHeight, widthIsAuto, heightIsAuto, ratio,
             ToContentBoxBounds(ResolveInlineSizeBounds(),
                 ActualBorderLeftWidth + ActualBorderRightWidth + ActualPaddingLeft + ActualPaddingRight),
-            ToContentBoxBounds(ResolveBlockSizeBounds(),
+            ToContentBoxBounds(
+                ignoresHeightLimits ? ReplacedBoxSizing.Bounds.Unconstrained : ResolveBlockSizeBounds(),
                 ActualBorderTopWidth + ActualBorderBottomWidth + ActualPaddingTop + ActualPaddingBottom));
     }
 

@@ -94,9 +94,10 @@ public sealed class PercentageSizeTests
     /// <summary>
     /// A percentage is of the height the block ends up with, by its <c>min-height</c> or <c>max-height</c>
     /// (CSS2.1 §10.7): 200px in each of these. It was of the <c>height</c> alone, and half of a block with
-    /// <c>height: 150px; min-height: 200px</c> was 75px.
+    /// <c>height: 150px; min-height: 200px</c> was 75px; and with <c>height: 0</c> it was nothing.
     /// </summary>
     [Theory]
+    [InlineData("height:0;min-height:200px")]
     [InlineData("height:150px;min-height:200px")]
     [InlineData("height:300px;max-height:200px")]
     [InlineData("height:150px;min-height:220px;padding-top:20px;box-sizing:border-box")]
@@ -110,6 +111,50 @@ public sealed class PercentageSizeTests
             page.Layout();
 
             Assert.Equal(100, Height(box), 1);
+        }
+    }
+
+    /// <summary>
+    /// And of its content box, also where an <c>aspect-ratio</c> gives it its height: half of 100px, and not of
+    /// the 120 with its padding, or half of 80px where those 100 are its border box's; and of 40 or 160px where
+    /// a limit makes it that.
+    /// </summary>
+    [Theory]
+    [InlineData("box-sizing:content-box", 50)]
+    [InlineData("box-sizing:border-box", 40)]
+    [InlineData("max-height:40px", 20)]
+    [InlineData("min-height:160px", 80)]
+    public void A_Percentage_Limit_Is_Of_The_Height_An_Aspect_Ratio_Gives(string style, float half)
+    {
+        var page = new LayoutTestPage("400px");
+        var square = Styled(page.Block, $"width:100px;aspect-ratio:1 / 1;padding-top:20px;{style}");
+        var least = Styled(square, "min-height:50%");
+        var most = Styled(square, "max-height:50%");
+        Styled(most, "height:300px");
+        page.Layout();
+
+        Assert.Equal(half, Height(least), 1);
+        Assert.Equal(half, Height(most), 1);
+    }
+
+    /// <summary>
+    /// What <c>height: 100%</c> comes to is asked once of each box around it. It was twice, and took twice as
+    /// long with every box in another: half a second for 18 of them, and years for the 40 here.
+    /// </summary>
+    [Fact(Timeout = 60000)]
+    public void Percentage_Heights_In_Each_Other_Are_Resolved_Once()
+    {
+        foreach (string block in (string[])["height:auto", "height:200px"])
+        {
+            var page = new LayoutTestPage("400px");
+            Style(page.Block, block);
+            var inner = page.Block;
+            for (int level = 0; level < 40; level++)
+                inner = Styled(inner, "height:100%");
+            Words(inner, "word");
+            page.Layout();
+
+            Assert.Equal(block == "height:auto" ? 16 : 200, Height(inner), 1);
         }
     }
 

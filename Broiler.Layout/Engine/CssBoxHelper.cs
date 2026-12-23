@@ -941,9 +941,7 @@ internal static class CssBoxHelper
 
         if (box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height))
         {
-            bool resolvedToAuto = box.Height.Contains('%')
-                && (box.ContainingBlock.Height == CssConstants.Auto
-                    || string.IsNullOrEmpty(box.ContainingBlock.Height));
+            bool resolvedToAuto = box.Height.Contains('%') && box.ContainingBlock.HasAutoHeight;
             if (!resolvedToAuto)
                 return mb;
         }
@@ -1238,9 +1236,7 @@ internal static class CssBoxHelper
         // Check if height resolves to zero/auto
         if (box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height))
         {
-            bool resolvedToAuto = box.Height.Contains('%')
-                && (box.ContainingBlock.Height == CssConstants.Auto
-                    || string.IsNullOrEmpty(box.ContainingBlock.Height));
+            bool resolvedToAuto = box.Height.Contains('%') && box.ContainingBlock.HasAutoHeight;
 
             if (!resolvedToAuto)
             {
