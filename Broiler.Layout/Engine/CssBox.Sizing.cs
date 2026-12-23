@@ -239,12 +239,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // A percentage refers to what is around an anonymous block, and not to the block (CSS 2.1 §9.2.1.1): that around an
         // image can be as wide as the image. A positioned box goes by another.
-        var block = Position is CssConstants.Absolute or CssConstants.Fixed ? null : AnonymousBlockAroundImage;
-        basis = Math.Max(0, (block ?? this).PercentageSizeBasisWidth());
+        bool isPositioned = Position is CssConstants.Absolute or CssConstants.Fixed;
+        var box = isPositioned ? this : AnonymousBlockAroundImage ?? this;
+        basis = Math.Max(0, box.PercentageSizeBasisWidth());
 
-        // An image or a canvas knows whether it is being measured. When it is not, a containing block 0px wide is just that,
-        // as one around an image that has given way to nothing is, and `max-width: 50%` is 0 in it.
-        return !IsInsideContentMeasurement();
+        // An image or a canvas knows whether it is being measured. When it is not, a containing block can be 0px wide, as one
+        // is where an image has given way to nothing, and `max-width: 50%` is 0 in it. Or it has no width yet.
+        return !IsInsideContentMeasurement() && (basis > 0 || !box.IsInRoomWithoutWidth);
     }
 
     /// <summary>
@@ -503,7 +504,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     internal double PercentageSizeBasisWidth()
     {
         if (Position is CssConstants.Absolute or CssConstants.Fixed)
-            return PositionedContainingBlockWidth();
+        {
+            double width = PositionedContainingBlockWidth();
+
+            return width <= 0 && FindPositionedContainingBlock() is { IsPassedThroughByLines: true } around
+                ? around.ContentWidthToFill() + around.ActualPaddingLeft + around.ActualPaddingRight
+                : width;
+        }
 
         if (ParentBox is { Display: "grid" or "inline-grid" } && GridAreaWidth is { } area)
             return area;
@@ -528,22 +535,69 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         && AnonymousBlockAroundImage is { ParentBox.Display: "flex" or "inline-flex" or "grid" or "inline-grid" };
 
     /// <summary>
+    /// Whether this is a table, or rows of one. They get their width last, from their cells, and have none while what is in
+    /// those is laid out.
+    /// </summary>
+    private bool IsTableOrRows => Display is CssConstants.Table or CssConstants.InlineTable or CssConstants.TableRow
+        or CssConstants.TableRowGroup or CssConstants.TableHeaderGroup or CssConstants.TableFooterGroup;
+
+    /// <summary>
+    /// Whether this is a cell that no table lays out, and that has no width for that reason. The box fix-up takes a table
+    /// apart that comes after text in an inline box, as in <c>&lt;b&gt;text &lt;table&gt;</c>.
+    /// </summary>
+    private bool IsCellWithoutTable =>
+        Display == CssConstants.TableCell && ParentBox is not { Display: CssConstants.TableRow };
+
+    /// <summary>
+    /// Whether the containing block of this box has no width that layout has found for it, or got the 0 it has from one that
+    /// has none: a table that a positioned box goes by, whose cells are being laid out, or a box that lines go through. A box
+    /// around an image that gives way has found its width from that.
+    /// </summary>
+    private bool IsInRoomWithoutWidth
+    {
+        get
+        {
+            for (var box = this; ;)
+            {
+                bool isPositioned = box.Position is CssConstants.Absolute or CssConstants.Fixed;
+                box = isPositioned ? box.FindPositionedContainingBlock() : box.ContainingBlock;
+
+                // One that the box fix-up has split is in the tree no more (see SplitPositionedAncestor).
+                if (box.LayoutEnvironment is null || isPositioned && box.IsTableOrRows || box.IsPassedThroughByLines)
+                    return true;
+
+                if (box.AvailableWidth > 0 || box.HasImageThatGivesWay || box.ParentBox is null)
+                    return false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether this box has no width of its own, as the lines of a block around it go through it. Where the box fix-up has
+    /// left a block in an inline box, as in an inline-block, the inline flow of <see cref="CssLayoutEngine"/> goes through
+    /// that block to its words and images, and through the blocks and tables in it, too, but not through what has a layout
+    /// of its own. A cell without a table (<see cref="IsCellWithoutTable"/>) has none either.
+    /// </summary>
+    private bool IsPassedThroughByLines =>
+        Size.Width <= 0
+        && Display != CssConstants.Inline && !CssBoxHelper.IsAtomicInlineLevel(Display)
+        && Float == CssConstants.None && Position is not (CssConstants.Absolute or CssConstants.Fixed)
+        && ParentBox is { } parent
+        && (IsCellWithoutTable || parent.IsInlineNonReplaced
+            || parent.Display is not ("flex" or "grid") && parent.IsPassedThroughByLines);
+
+    /// <summary>
     /// The width of this block's content box, which a percentage of a box in it refers to.
     /// </summary>
     /// <remarks>
-    /// A block in an inline box is laid out by the block that has the lines, where the box fix-up has left it there: in
-    /// an inline-block (see <see cref="CssLayoutEngine"/>'s inline flow). That gives it no width, and an image with
-    /// <c>display: block; width: 100%</c> in a link in an inline-block was 0px wide, in the anonymous block around it. It
-    /// is as wide as it would be in the block with the lines.
+    /// A block that lines go through (<see cref="IsPassedThroughByLines"/>) has no width, and an image with <c>display: block;
+    /// width: 100%</c> in a link in an inline-block was 0px wide, in the anonymous block around it. Such a block is as wide as
+    /// it would be in the block with the lines.
     /// </remarks>
     private double ContentWidthToFill()
     {
-        if (Size.Width > 0 || !IsBlock || Float != CssConstants.None
-            || Position is CssConstants.Absolute or CssConstants.Fixed
-            || ParentBox is not { IsInlineNonReplaced: true } || IsInVerticalText)
-        {
+        if (!IsPassedThroughByLines || IsInVerticalText)
             return AvailableWidth;
-        }
 
         double basis = ContainingBlock.ContentWidthToFill();
         double borderBoxWidth = IsSizeConstraintLength(Width)
@@ -723,12 +777,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return false;
 
         // Layout reads a `stretch` size as a percentage, and an image that a flex column stretches has one for its width.
-        bool givesWay = IsPercentageWidth(SpecifiedMaxWidth)
+        bool givesWay = IsPercentageWidth(SpecifiedMaxWidth) && !sized.KeepsItsWidthInGrid
             || IsPercentageWidth(sized.SpecifiedWidth) && this is not CssBoxImage { IsStretchedInColumn: true };
 
         double edges = ActualBorderLeftWidth + ActualBorderRightWidth + ActualPaddingLeft + ActualPaddingRight;
         var limits = ToContentBoxBounds(sized.ResolveInlineSizeBounds(percentBasis: double.NaN), edges);
-        NoteInMeasuredBoxes(sized.ParentBox, out bool withoutRoom, out bool inCaption);
+        NoteInMeasuredBoxes(sized.ParentBox, out bool withoutRoom, out bool inCaption, out bool inUnknownRoom);
 
         if (withoutRoom)
             greatest = limits.Min;
@@ -741,7 +795,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         else if (IntrinsicReplacedSize is { } natural)
             ResolveReplacedContentSize(ZoomNaturalSize(natural.Width, natural.Height), availableInlineSize: 0, out greatest, out _);
 
-        least = givesWay ? limits.Min : greatest;
+        least = givesWay && !inUnknownRoom ? limits.Min : greatest;
 
         // A caption adds no more than its least width to its table (CSS 2.1 §17.5.2).
         if (inCaption)
@@ -749,6 +803,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         return true;
     }
+
+    /// <summary>
+    /// Whether this is an image, the anonymous block around one, or a canvas that is the item of a grid and has <c>width:
+    /// max-content</c>. Browsers make a column as wide as that at the least, also with a percentage in the <c>max-width</c>.
+    /// With <c>min-content</c> or <c>fit-content</c>, or in a box of its own, it gives way.
+    /// </summary>
+    private bool KeepsItsWidthInGrid =>
+        IsMaxContentWide && (AnonymousBlockAroundImage ?? this).ParentBox is { Display: "grid" or "inline-grid" };
 
     /// <summary>
     /// Notes in each box being measured, from <paramref name="innermost"/> outwards, that there is an image in it that goes by
@@ -760,12 +822,21 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </remarks>
     /// <param name="withoutRoom">Whether images give way in one of the boxes for the greatest width, too.</param>
     /// <param name="inCaption">Whether one of the boxes around the image is a table's caption.</param>
-    private static void NoteInMeasuredBoxes(CssBox? innermost, out bool withoutRoom, out bool inCaption)
+    /// <param name="inUnknownRoom">Whether one of the boxes is measured for a room that has no width yet: a table that it is
+    /// positioned against, or a cell without a table around it. The image would give way to nothing there.</param>
+    private static void NoteInMeasuredBoxes(
+        CssBox? innermost, out bool withoutRoom, out bool inCaption, out bool inUnknownRoom)
     {
-        withoutRoom = inCaption = false;
+        withoutRoom = inCaption = inUnknownRoom = false;
+        bool isMeasured = false;
 
         for (var box = innermost; box != null; box = box.ParentBox)
         {
+            inUnknownRoom |= isMeasured && box.IsCellWithoutTable;
+            isMeasured |= box._contentMeasurementDepth > 0;
+            inUnknownRoom |= isMeasured && box.Position == CssConstants.Absolute
+                && box.FindPositionedContainingBlock() is { IsTableOrRows: true };
+
             if (box.IsMaxContentWide)
             {
                 box.HasImageThatGivesWay = true;

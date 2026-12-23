@@ -667,7 +667,7 @@ internal partial class CssBox
             min = max;
 
         // An image gives way for a percentage in its `max-width`, also where the anonymous block around it has its width.
-        if (item.FillingImage is { } image && IsPercentageWidth(image.SpecifiedMaxWidth))
+        if (item.FillingImage is { } image && IsPercentageWidth(image.SpecifiedMaxWidth) && !item.KeepsItsWidthInGrid)
             min = 0;
 
         double most = IsLength(item.FrameMaxWidth)

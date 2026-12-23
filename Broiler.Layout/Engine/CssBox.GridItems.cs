@@ -553,7 +553,8 @@ internal partial class CssBox
             Width = width;
 
         max = ToBorderBoxWidth(content);
-        min = isPercentage || IsPercentageWidth(MaxWidth) ? Math.Min(max, HoldToWidthLimits(0, 0)) : max;
+        min = isPercentage || IsPercentageWidth(SpecifiedMaxWidth) && !KeepsItsWidthInGrid
+            ? Math.Min(max, HoldToWidthLimits(0, 0)) : max;
         return true;
     }
 
