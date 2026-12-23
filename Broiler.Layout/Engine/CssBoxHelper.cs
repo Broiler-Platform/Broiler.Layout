@@ -332,6 +332,13 @@ internal static class CssBoxHelper
         else
             lines.Indent(edges);
 
+        // The lines in a form field count in its greatest width alone.
+        var around = lines;
+        bool isField = TryGetLeastWidthOfField(box, out double fieldMin);
+
+        if (isField)
+            lines = new ContentLines();
+
         if (box != suppressExplicitWidthFor && box.TryGetContentIndependentWidths(out double ownMin, out double ownMax))
         {
             lines.AddBox(ownMin, ownMax, box);
@@ -486,8 +493,51 @@ internal static class CssBoxHelper
             }
         }
 
+        if (isField)
+        {
+            around.AddBox(fieldMin, lines.End().Greatest, box);
+            lines = around;
+        }
+
         if (isOnLines)
             lines.End(box);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="box"/> is a form field with text in it that does not make it any wider at least by the length of its
+    /// lines, and how wide the text is at least then: as its longest word, or not at all where the width of the field is a
+    /// percentage.
+    /// </summary>
+    /// <remarks>
+    /// The text in an <c>&lt;input&gt;</c> or a <c>&lt;textarea&gt;</c> scrolls in it. Browsers go by its <c>size</c> or
+    /// <c>cols</c>, for which the longest word stands here. With a percentage for its width, such a field and a
+    /// <c>&lt;select&gt;</c> can be as narrow as the box around them leaves them (CSS Sizing 3 §5.2.2). A field inherits
+    /// <c>white-space: nowrap</c> from a toolbar or a table cell, and then all of its text counted: in 300px, a value of 48
+    /// characters in an <c>&lt;input&gt;</c> with <c>width: 100%</c> made the item of a flex row around it 390px wide, where
+    /// browsers make it 268px wide, beside one of 32px. A button is as wide as its text in browsers, too.
+    /// </remarks>
+    private static bool TryGetLeastWidthOfField(CssBox box, out double least)
+    {
+        least = 0;
+
+        string? name = box.HtmlTag?.Name;
+        bool isSelect = string.Equals(name, "select", StringComparison.OrdinalIgnoreCase);
+        bool scrollsText = string.Equals(name, "textarea", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "input", StringComparison.OrdinalIgnoreCase)
+                && box.GetAttribute("type")?.Trim().ToLowerInvariant() is not ("submit" or "reset" or "button");
+
+        bool givesWay = CssBox.IsPercentageWidth(box.Width);
+
+        if (!scrollsText && !(isSelect && givesWay))
+            return false;
+
+        CssRect? longest = null;
+        GetMinimumWidth_LongestWord(box, ref least, ref longest);
+
+        if (givesWay)
+            least = 0;
+
+        return longest != null;
     }
 
     /// <summary>
