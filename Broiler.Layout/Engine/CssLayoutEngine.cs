@@ -816,8 +816,11 @@ internal static class CssLayoutEngine
         // containing block.
         foreach (var linebox in blockBox.LineBoxes)
         {
+            double lineBottom = lineBottoms[linebox] + linebox.RestackBottom;
+
             BubbleAtomicInlineRectangles(linebox);
-            InlineStaticPositions.Place(linebox, lineBottoms[linebox] + linebox.RestackBottom);
+            InlineStaticPositions.Place(linebox, lineBottom);
+            MeasureFloatsBeside(linebox, lineBottom);
         }
 
         // CSS2.1 §9.6.1 / §10.3.7: An out-of-flow (absolutely/fixed positioned)
@@ -964,6 +967,23 @@ internal static class CssLayoutEngine
         contentRight < 90999 && blockbox.LineFloatBands is { IsEmpty: false } bands
             ? bands.RightAt(top, lineHeight, contentRight)
             : contentRight;
+
+    /// <summary>
+    /// Notes how far the floats beside <paramref name="line"/>, which has its place now and ends at
+    /// <paramref name="bottom"/>, reach into its block (<see cref="CssLineBox.FloatsAtLeft"/>).
+    /// </summary>
+    private static void MeasureFloatsBeside(CssLineBox line, double bottom)
+    {
+        var block = line.OwnerBox;
+
+        if (block.LineFloatBands is not { IsEmpty: false })
+            return;
+
+        double top = (line.FlowTop ?? block.ClientTop) + line.RestackTop;
+
+        line.FloatsAtLeft = BandLeftAt(block, top, bottom - top, block.ClientLeft) - block.ClientLeft;
+        line.FloatsAtRight = block.ClientRight - BandRightAt(block, top, bottom - top, block.ClientRight);
+    }
 
     /// <summary>
     /// CSS2.1 §9.5: moves a line down past the floats beside it when <paramref name="needed"/>
@@ -1449,6 +1469,14 @@ internal static class CssLayoutEngine
             // middle one empty, where browsers make it two.
             if (b.IsBrElement)
                 b.ResolveBrLineHeight();
+
+            // Text and a <br> have no place of their own: their words and lines say where they are. But they are moved
+            // with what is around them, and kept what all the layouts before had moved them by. Whoever looks for the
+            // end of some content by the boxes in it found it there: a table cell with a <br> got taller with each
+            // layout and its text went up, a clamped block showed the lines after its last one, and columns got longer.
+            // So they are put where the content of the block starts, which is below none of its lines.
+            if (b.IsBrElement || b.Words.Count > 0 && b.IsInlineNonReplaced)
+                b.Location = new PointF((float)blockbox.ClientLeft, (float)blockbox.ClientTop);
 
             double childSaveCurx = curx;
             double childSaveCury = cury;

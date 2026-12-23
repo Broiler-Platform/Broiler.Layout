@@ -939,7 +939,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// around a table with <c>min-width: 200px</c> was as wide as the text in it, the table running out of it.
     /// </para>
     /// </remarks>
-    internal void HoldContributions(ref double min, ref double max)
+    /// <param name="content">The min- and max-content widths of the box, where they are known.</param>
+    internal void HoldContributions(ref double min, ref double max, (double Min, double Max)? content = null)
     {
         if (!HasWidthLimits || HasVerticalLines() && !HasTurnedLimits())
             return;
@@ -961,15 +962,24 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // the work at every level otherwise.
         bool hasLength = IsSizeConstraintLength(Width) && !IsPercentageWidth(Width);
 
-        if (hasLength && (IsTable || (maxSize ?? minSize) is not null))
+        if (content is { } known)
+            (minContent, maxContent) = known;
+        else if (hasLength && (IsTable || (maxSize ?? minSize) is not null))
             MeasureContentWidths(out minContent, out maxContent, forABoxAround: true);
         else if (HasMinOrMaxContentWidth(out _) && _contentWidths is { } measured)
             (minContent, maxContent) = measured;
 
-        // In a flex row, `min-width: fit-content` beside a length for the width is `min-content` in both, as browsers
-        // have it, unless the item can grow.
-        if (minSize == ContentSize.Fit && hasLength && ParentBox?.IsRowFlexContainer() == true && ParseFlexFactor(FlexGrow, 0) == 0)
-            minSize = ContentSize.Min;
+        // An item of a flex row that flexes from a length for its width adds that where it cannot flex to anything else, as
+        // browsers have it: `min-width: fit-content` is `min-content` in both then, unless the item can grow, and `max-width:
+        // fit-content` is `max-content` in both, unless it can shrink, or the row wraps.
+        if (hasLength && ParentBox is { } row && row.IsRowFlexContainer() && IsAutoSize(FlexBasis))
+        {
+            if (minSize == ContentSize.Fit && ParseFlexFactor(FlexGrow, 0) == 0)
+                minSize = ContentSize.Min;
+
+            if (maxSize == ContentSize.Fit && ParseFlexFactor(FlexShrink, 1) == 0 && row.FlexWrap is not ("wrap" or "wrap-reverse"))
+                maxSize = ContentSize.Max;
+        }
 
         double most = IsSizeConstraintLength(maxWidth) && !maxWidth.Contains('%')
             ? ResolveSpecifiedWidthToBorderBox(ResolveMaxWidthLength(0)) : double.PositiveInfinity;

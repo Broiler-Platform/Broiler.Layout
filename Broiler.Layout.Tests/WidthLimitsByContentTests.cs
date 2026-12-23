@@ -230,18 +230,40 @@ public sealed class WidthLimitsByContentTests
 
     /// <summary>
     /// A flex row that is measured counts <c>min-width: fit-content</c> as <c>min-content</c>, 60px, where the item has a
-    /// length for its width and can't grow, as Chromium does. That leaves this one the 70px it is given.
+    /// length for its width and can't grow, as Chromium does. That leaves this one the 70px it is given. One with another
+    /// <c>flex-basis</c> does not flex from its width.
     /// </summary>
     [Theory]
     [InlineData("width:50px;min-width:fit-content", 70)]
     [InlineData("width:10px;min-width:fit-content", 60)]
     [InlineData("width:30px;flex-grow:1;min-width:fit-content", 164)]
+    [InlineData("width:30px;flex-basis:content;min-width:fit-content", 164)]
     [InlineData("width:50px;min-width:max-content", 164)]
     [InlineData("width:300px;max-width:fit-content", 164)]
     public void So_Does_A_Flex_Row(string item, double width)
     {
         var page = new LayoutTestPage("500px");
         var row = MarkupBoxes.Add(page.Block, $"<div style='float:left;display:flex'><div style='{Padding}{item}'>{Text}</div></div>");
+        page.Layout();
+
+        Assert.Equal((width, width), (Width(row), Width(row.Boxes[0])));
+    }
+
+    /// <summary>
+    /// In the least width of a row, <c>max-width: fit-content</c> is <c>min-content</c>, 60px, beside a length for the width,
+    /// and <c>max-content</c> where the item can't shrink from that, as Chromium has it, unless the row wraps.
+    /// </summary>
+    [Theory]
+    [InlineData("", "width:300px;max-width:fit-content", 60)]
+    [InlineData("", "width:300px;flex-shrink:0;max-width:fit-content", 164)]
+    [InlineData("", "width:50px;flex-shrink:0;max-width:fit-content", 70)]
+    [InlineData("", "width:300px;flex:none;flex-basis:content;max-width:fit-content", 60)]
+    [InlineData("flex-wrap:wrap", "width:300px;flex-shrink:0;max-width:fit-content", 60)]
+    public void The_Least_Width_Of_A_Flex_Row_Goes_By_What_Can_Shrink(string wrap, string item, double width)
+    {
+        var page = new LayoutTestPage("500px");
+        var row = MarkupBoxes.Add(page.Block,
+            $"<div style='width:min-content;display:flex;{wrap}'><div style='{Padding}{item}'>{Text}</div></div>");
         page.Layout();
 
         Assert.Equal((width, width), (Width(row), Width(row.Boxes[0])));
@@ -304,6 +326,19 @@ public sealed class WidthLimitsByContentTests
             var laidOut = Lay(block, $"{Vertical}padding:10px 0;{box};{style}");
             Assert.Equal($"{block}, {box}: {size}", $"{block}, {box}: {SizeOf(laidOut)}");
         }
+    }
+
+    /// <summary>
+    /// The width of an item with vertical text in a flex row without is not held to the length of its lines, 144px here, as in
+    /// browsers. They stand side by side in it.
+    /// </summary>
+    [Theory]
+    [InlineData("width:50px;min-width:max-content")]
+    [InlineData("width:50px;min-width:fit-content")]
+    public void They_Do_Not_Hold_Its_Width_In_A_Flex_Row(string style)
+    {
+        foreach (string row in (string[])["display:flex", "display:inline-flex", "display:flex;float:left"])
+            Assert.Equal((row, "50x400"), (row, SizeOf(Lay($"height:400px;{row}", $"padding:0;writing-mode:vertical-rl;{style}"))));
     }
 
     /// <summary>

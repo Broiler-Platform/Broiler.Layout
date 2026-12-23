@@ -179,6 +179,8 @@ public sealed class NestedGridLayoutCountTests
     [InlineData("display:table;width:300px;max-width:100px", "display:table-row", "display:table-cell")]
     [InlineData("float:left", "display:table;table-layout:fixed;width:300px;min-width:200px", "display:table-row", "display:table-cell")]
     [InlineData("display:flex", "display:table;min-width:200px", "display:table-row", "display:table-cell")]
+    [InlineData("display:flex", "display:table;flex:0 0 50px;min-width:200px", "display:table-row", "display:table-cell")]
+    [InlineData("display:flex", "display:table;flex:0 0 50px;width:300px;max-width:max-content", "display:table-row", "display:table-cell")]
     [InlineData("display:grid", "display:table;min-width:200px", "display:table-row", "display:table-cell")]
     [InlineData("display:grid;grid-template-columns:auto;grid-template-rows:auto auto", "display:table;max-width:80%", "display:table-row", "display:table-cell")]
     public void Nor_Do_The_Limits_Of_Tables(params string[] level)
@@ -188,6 +190,28 @@ public sealed class NestedGridLayoutCountTests
             long twelve = Count(12, level, counter).Count, twentyFour = Count(24, level, counter).Count;
             Assert.True(twentyFour <= 8 * twelve, $"{counter}: {twelve} at 12 levels, {twentyFour} at 24");
         }
+    }
+
+    /// <summary>
+    /// Nor do nested flex rows, whose items count by their <c>flex-basis</c> and are held to their minimum and maximum widths
+    /// for that. Were an item measured once more for its automatic minimum, or for a keyword, the work would double with
+    /// each level.
+    /// </summary>
+    [Theory]
+    [InlineData("display:flex", "flex:0 0 5px")]
+    [InlineData("display:flex", "width:900px;flex:0 0 5px")]
+    [InlineData("display:flex;flex:0 0 5px")]
+    [InlineData("display:flex;flex-wrap:wrap", "flex:0 0 5px")]
+    [InlineData("display:flex", "flex:0 0 900px;max-width:max-content")]
+    [InlineData("display:flex", "flex:0 0 5px;min-width:min-content")]
+    [InlineData("display:flex;white-space:nowrap", "flex:0 0 5px;white-space:nowrap")]
+    [InlineData("display:grid;grid-template-columns:auto auto", "display:flex;white-space:nowrap", "flex:0 0 5px;white-space:nowrap")]
+    public void Nested_Rows_Do_Not_Double_What_Is_Measured(params string[] level)
+    {
+        var twelve = Count(12, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
+        var twentyFour = Count(24, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
+
+        Assert.True(twentyFour <= 9 * twelve, $"{twelve} at 12 levels, {twentyFour} at 24");
     }
 
     /// <summary>

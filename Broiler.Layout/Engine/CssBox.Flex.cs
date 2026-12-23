@@ -221,11 +221,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The max-content width is the sum of the items' max-content contributions, each item's
-    /// max-content width and its horizontal margins, with a column gap between each two. The
-    /// min-content width of a single-line container is the same sum over the min-content
-    /// contributions. A multi-line one can break between any two items, so its min-content width
-    /// is its largest single contribution, with no gap.
+    /// The max-content width is the sum of the items' max-content contributions
+    /// (<see cref="GetFlexRowItemContributions"/>) and their horizontal margins, with a column gap
+    /// between each two. The min-content width of a single-line container is the same sum over the
+    /// min-content contributions. A multi-line one can break between any two items, so its
+    /// min-content width is its largest single contribution, with no gap. Margins that are less than
+    /// nothing do not make its max-content width less than that.
     /// </para>
     /// <para>
     /// Every intrinsic measurement took a flex container for a block container. Its items are
@@ -260,15 +261,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (!IsInFlowFlexItem(child) || IsCollapsibleWhitespaceItem(child))
                 continue;
 
-            child.GetMinMaxWidth(out double childMin, out double childMax);
+            GetFlexRowItemContributions(child, multiLine, out double childMin, out double childMax);
             double margins = child.ActualMarginLeft + child.ActualMarginRight;
 
-            childMin = double.IsNaN(childMin) ? 0 : childMin;
-            childMax = double.IsNaN(childMax) ? 0 : childMax;
-            child.HoldContributions(ref childMin, ref childMax);
-
-            childMin += double.IsNaN(margins) ? 0 : margins;
-            childMax += double.IsNaN(margins) ? 0 : margins;
+            if (!double.IsNaN(margins))
+            {
+                childMin += margins;
+                childMax += margins;
+            }
 
             sumOfMins += childMin;
             sumOfMaxes += childMax;
@@ -277,10 +277,121 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
 
         double gaps = items > 1 && gap > 0 ? (items - 1) * gap : 0;
-        maxContent = sumOfMaxes + gaps;
         minContent = multiLine ? largestMin : sumOfMins + gaps;
+        maxContent = Math.Max(minContent, sumOfMaxes + gaps);
         return true;
     }
+
+    /// <summary>
+    /// CSS Flexbox §9.9.1: what <paramref name="child"/>, an item of this row, adds to the row's min- and max-content width,
+    /// from border edge to border edge: its own, by its <c>width</c> or else by its content, held to its limits and to its
+    /// <c>flex-basis</c> (<see cref="HoldToFlexBasis"/>).
+    /// </summary>
+    /// <remarks>
+    /// The basis did not count. A float around a row with an "a" in an item with <c>flex: 0 0 50px</c> and "aaaa" in the next
+    /// was as wide as the two texts, 40px, where Chromium makes it 82px wide, and the second item ran out of it.
+    /// </remarks>
+    private void GetFlexRowItemContributions(CssBox child, bool multiLine, out double min, out double max)
+    {
+        child.GetMinMaxWidth(out min, out max);
+
+        if (double.IsNaN(min))
+            min = 0;
+        if (double.IsNaN(max))
+            max = 0;
+
+        bool hasBasis = child.HasLengthForItsFlexBasis();
+        bool isImage = child.TryGetNaturalReplacedSize(out _);
+        bool hasPercentageWidth = isImage && IsPercentage(child.WidthOnThePage);
+
+        // Its automatic minimum goes by its content also where it has a width, and has been measured by that. An <iframe> has
+        // no content to measure, and the default style gives it the width it has by itself.
+        bool isMeasuredByItsContent = isImage
+            ? IsAutoSize(child.WidthOnThePage)
+            : child.IsReplaced || !IsGiven(child.WidthOnThePage);
+
+        // With `width: max-content` or `min-content` it is as wide as that in both, and what the content measures is kept.
+        (double Min, double Max)? content = child.HasMinOrMaxContentWidth(out _) ? child._contentWidths
+            : isMeasuredByItsContent ? (min, max) : null;
+
+        if (hasBasis || hasPercentageWidth)
+            content ??= ContentWidths(child, ResolveFlexItemDefiniteCrossContentHeight(child, TryGetDefiniteContentHeight()));
+
+        // CSS Sizing 3 §5.2.1: a percentage for the width of an image counts as auto here, but the image has been measured by
+        // what it came to in a width that the row does not have yet.
+        if (hasPercentageWidth)
+            max = content!.Value.Max;
+
+        // §5.2.2: with one there or in its max-width, an image can be as narrow as the row makes it, but not where it has a
+        // width that it cannot shrink from. Any other image is as wide at the least as at the most.
+        bool keepsItsWidth = !multiLine && IsGiven(child.WidthOnThePage)
+            && IsAutoSize(child.FlexBasis) && ParseFlexFactor(child.FlexShrink, 1) <= 0;
+
+        if (isImage)
+            min = child.CanBeAsNarrowAsItsRow() && !keepsItsWidth ? child.ToBorderBoxWidth(0) : max;
+
+        child.HoldContributions(ref min, ref max, content);
+
+        if (!hasBasis)
+            return;
+
+        max = HoldToFlexBasis(child, max, content!.Value);
+
+        if (!multiLine)
+            min = HoldToFlexBasis(child, min, content.Value);
+    }
+
+    /// <summary>
+    /// What <paramref name="child"/>, an item of this row, adds to the row's width where it asks for
+    /// <paramref name="contribution"/>: that, if it can flex to it from a length its <c>flex-basis</c> gives, and otherwise
+    /// what the basis makes it, held to its minimum and maximum width as in the layout of the row.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// An item with <c>flex: 0 0 100px</c> that asks for less cannot shrink to it, and one with <c>flex: 0 1 10px</c> that
+    /// asks for more cannot grow to it.
+    /// </para>
+    /// <para>
+    /// This is what Chromium does. By the specification, an item with any other <c>flex-basis</c> would be held to its flex
+    /// base size, too: one with <c>flex: none</c> would count with all its text on one line, also in the min-content width of
+    /// the row, where Chromium counts its longest word. A percentage is one of the width being measured, and counts as
+    /// <c>auto</c>. And where the row wraps, its min-content width goes by what the items ask for alone.
+    /// </para>
+    /// </remarks>
+    /// <param name="content">The min- and max-content widths of the item, whatever its <c>width</c>.</param>
+    private double HoldToFlexBasis(CssBox child, double contribution, (double Min, double Max) content)
+    {
+        double? crossContentHeight = ResolveFlexItemDefiniteCrossContentHeight(child, TryGetDefiniteContentHeight());
+        double flexBase = ResolveFlexItemFlexBaseBorderBoxWidth(child, containerContentWidth: 0, crossContentHeight);
+
+        bool flexesToIt = contribution > flexBase
+            ? ParseFlexFactor(child.FlexGrow, 0) > 0
+            : contribution == flexBase || ParseFlexFactor(child.FlexShrink, 1) > 0;
+
+        if (flexesToIt)
+            return contribution;
+
+        double held = ClampFlexItemBorderBoxWidth(child, flexBase, containerContentWidth: null, crossContentHeight, content);
+
+        // A table is as wide as its cells need at the least, whatever its min-width.
+        return child.Display == CssConstants.Table ? Math.Max(held, content.Min) : held;
+    }
+
+    /// <summary>
+    /// Whether this item of a row can be as narrow as the row makes it: an image with a percentage for its <c>width</c> or its
+    /// <c>max-width</c> (CSS Sizing 3 §5.2.2), unless its <c>min-width</c> is that of its content.
+    /// </summary>
+    internal bool CanBeAsNarrowAsItsRow() =>
+        (IsPercentage(WidthOnThePage) || IsPercentage(MaxWidthOnThePage))
+        && !IsIntrinsicSizingWidthKeyword(MinWidthOnThePage)
+        && TryGetNaturalReplacedSize(out _);
+
+    /// <summary>
+    /// Whether the <c>flex-basis</c> of this item of a row gives it a width whatever that of the row is: whether it is a
+    /// length, and no keyword or percentage.
+    /// </summary>
+    internal bool HasLengthForItsFlexBasis() =>
+        UsedFlexBasis(isWidth: true) is { } basis && IsSizeConstraintLength(basis) && !IsPercentage(basis);
 
     internal void PerformFlexRowLayout(ILayoutEnvironment g)
     {
@@ -685,15 +796,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// the minimum is then the content size suggestion alone.
     /// </summary>
     private static bool TryGetSpecifiedSizeSuggestion(
-        CssBox child, double containerContentWidth, out double borderBoxWidth)
+        CssBox child, double? containerContentWidth, out double borderBoxWidth)
     {
         borderBoxWidth = 0;
 
-        if (IsAutoSize(child.WidthOnThePage) || IsIntrinsicWidthKeyword(child.WidthOnThePage))
+        if (IsAutoSize(child.WidthOnThePage) || IsIntrinsicWidthKeyword(child.WidthOnThePage)
+            || IsPercentageOfNothing(child.WidthOnThePage, containerContentWidth))
+        {
             return false;
+        }
 
         borderBoxWidth = child.ResolveSpecifiedWidthToBorderBox(
-            ParseFlexLengthOrZero(child, child.WidthOnThePage, containerContentWidth));
+            ParseFlexLengthOrZero(child, child.WidthOnThePage, containerContentWidth ?? 0));
         return true;
     }
 
@@ -811,11 +925,21 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
     }
 
+    /// <summary>
+    /// CSS Flexbox §4.5 and §9.7 step 4: <paramref name="borderBoxWidth"/> clamped by the <c>max-width</c> and the
+    /// <c>min-width</c> of <paramref name="child"/>, an item of a row, or by its automatic minimum where that is <c>auto</c>.
+    /// </summary>
+    /// <param name="containerContentWidth">The row's width, or null while that is being measured by its items: a
+    /// <c>max-width</c> in percent is no limit then, and a <c>min-width</c> in percent one of nothing (CSS Sizing 3
+    /// §5.2.1).</param>
+    /// <param name="content">The item's min- and max-content widths, whatever its <c>width</c>, where they are known
+    /// already. Measured again for each item, those of a nest of rows would double the work at every level.</param>
     private static double ClampFlexItemBorderBoxWidth(
         CssBox child,
         double borderBoxWidth,
-        double containerContentWidth,
-        double? definiteCrossContentHeight)
+        double? containerContentWidth,
+        double? definiteCrossContentHeight,
+        (double Min, double Max)? content = null)
     {
         // §9.2 step 3 and §9.7 step 4 floor the content box at zero, too, so the item is as wide as its
         // border and padding at the least. It would shrink to less where its minimum is zero.
@@ -824,20 +948,25 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // A table is as wide as its columns need, whatever its width and its limits are. With `max-width: 20px`, the item
         // after one with 72px of them was put 20px in, over its cells.
         if (child.IsTable && !child.HasTurnedLimits())
-            child.MeasureContentWidths(out leastBorderBoxWidth, out _);
+        {
+            content ??= ContentWidths(child, definiteCrossContentHeight);
+            leastBorderBoxWidth = content.Value.Min;
+        }
 
         // The definite maximum, which caps the automatic minimum below too. One that goes by the content does not
         // count, and is no less than that minimum anyway.
         double? definiteMaxBorderBoxWidth = null;
         string childMinWidth = child.MinWidthOnThePage, childMaxWidth = child.MaxWidthOnThePage;
 
-        if (child.TryGetWidthByContent(childMaxWidth, containerContentWidth, out double maxByContent))
+        if (TryGetLimitByContent(
+            child, childMaxWidth, containerContentWidth ?? double.PositiveInfinity, content, out double maxByContent))
         {
             borderBoxWidth = Math.Min(borderBoxWidth, maxByContent);
         }
-        else if (!string.IsNullOrEmpty(childMaxWidth) && !childMaxWidth.Equals("none", StringComparison.OrdinalIgnoreCase))
+        else if (!string.IsNullOrEmpty(childMaxWidth) && !childMaxWidth.Equals("none", StringComparison.OrdinalIgnoreCase)
+            && !IsPercentageOfNothing(childMaxWidth, containerContentWidth))
         {
-            double length = ParseFlexLengthOrZero(child, childMaxWidth, containerContentWidth);
+            double length = ParseFlexLengthOrZero(child, childMaxWidth, containerContentWidth ?? 0);
             double maxWidth = child.ResolveSpecifiedWidthToBorderBox(length);
 
             if (borderBoxWidth > maxWidth)
@@ -859,49 +988,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // CSS Flexbox §4.5 automatic minimum size. The content-based minimum is the *content
             // size suggestion* — the item's min-content size — and, when the item has a definite
             // specified main size, no larger than that *specified size suggestion* either.
-            //
-            // GetMinMaxWidth folds the box's own `width` into what it reports, so it answered the
-            // specified width rather than the content's: a `width: 300px` item declared a 300px
-            // floor, and `flex-shrink` — which defaults to 1 — could not move it at all. A 300px
-            // item in a 100px container simply overflowed, and every flex layout that relies on
-            // shrinking an explicitly-sized item was wrong by the amount it should have shrunk.
-            // GetContentMinMaxWidth is the same measurement with the box's own width suppressed,
-            // which is the suggestion §4.5 actually asks for. `min-width: 0` was the workaround
-            // that worked, because it takes the branch below instead of this one.
-            child.GetContentMinMaxWidth(out double contentSuggestion, out _);
-
-            // A grid whose columns have fixed minimums is no wider than those at the least, and what it
-            // holds runs out of them.
-            if (child.TryComputeGridIntrinsicContentWidth(out double columns, out _))
-            {
-                contentSuggestion = child.ToBorderBoxWidth(columns);
-            }
-
-            // §4.5 *content size suggestion*: the item's min-content main size. For a replaced item
-            // that is its NATURAL inline size — the bitmap's width — not the width the author
-            // declared. The measurement above reports the width the box was laid out at even with
-            // the box's own width suppressed (its whole purpose), because a replaced box's single
-            // word carries the used size; so an <img style="width:999px"> claimed a 999px
-            // min-content size and pinned the item there however much its container asked it to
-            // shrink. Only the flex minimum reads it this way — grid track sizing asks the same
-            // method a different question — so the correction lives here.
-            if (child.TryGetNaturalReplacedSize(out SizeF naturalItem) && naturalItem.Width > 0)
-            {
-                contentSuggestion = child.ToBorderBoxWidth(naturalItem.Width);
-            }
-
-            // §4.5 *transferred size suggestion*: when the item has a preferred aspect ratio and a
-            // definite cross size, that cross size converted through the ratio bounds the content
-            // size suggestion. An <img> stretched to a 50px-tall flex line has a min-content width
-            // of 50 × 300/150 = 100px, not the 300px its bitmap is wide — which is what
-            // css-flexbox/flex-minimum-width-flex-items-013 measures, and what decides whether an
-            // image in a fixed-height flex row shrinks to its line or overflows it.
-            if (TryGetTransferredSizeSuggestion(
-                    child, definiteCrossContentHeight, authorRatioCounts: false, out double transferred)
-                && transferred < contentSuggestion)
-            {
-                contentSuggestion = transferred;
-            }
+            content ??= ContentWidths(child, definiteCrossContentHeight);
+            double contentSuggestion = content.Value.Min;
 
             // Every suggestion is a border-box width. The item's borders were added to the smallest
             // once more, so it could not shrink below its content and twice its borders, and a
@@ -928,15 +1016,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     borderBoxWidth = minBorderBoxWidth;
             }
         }
-        // `min-width: fit-content` with `overflow: hidden` is how a chip or a pill that must not clip its own label is
-        // written.
-        else if (child.TryGetWidthByContent(childMinWidth, containerContentWidth, out double minByContent))
+        else if (TryGetLimitByContent(child, childMinWidth, containerContentWidth ?? 0, content, out double minByContent))
         {
             borderBoxWidth = Math.Max(borderBoxWidth, minByContent);
         }
         else if (!string.IsNullOrEmpty(childMinWidth) && !childMinWidth.Equals("0", StringComparison.OrdinalIgnoreCase))
         {
-            double length = ParseFlexLengthOrZero(child, childMinWidth, containerContentWidth);
+            double length = ParseFlexLengthOrZero(child, childMinWidth, containerContentWidth ?? 0);
             double minWidth = child.ResolveSpecifiedWidthToBorderBox(length);
 
             if (borderBoxWidth < minWidth)
@@ -944,6 +1030,92 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
 
         return Math.Max(leastBorderBoxWidth, borderBoxWidth);
+    }
+
+    /// <summary>
+    /// The min- and max-content widths of <paramref name="child"/>, an item of a row, whatever its own <c>width</c>, from
+    /// border edge to border edge. The first is its <em>content size suggestion</em> (CSS Flexbox §4.5).
+    /// </summary>
+    private static (double Min, double Max) ContentWidths(CssBox child, double? definiteCrossContentHeight)
+    {
+        if (child.IsTable && !child.HasTurnedLimits())
+        {
+            child.MeasureContentWidths(out double least, out double greatest);
+            return (least, greatest);
+        }
+
+        // GetMinMaxWidth folds the box's own `width` into what it reports, so it answered the
+        // specified width rather than the content's: a `width: 300px` item declared a 300px
+        // floor, and `flex-shrink` — which defaults to 1 — could not move it at all. A 300px
+        // item in a 100px container simply overflowed, and every flex layout that relies on
+        // shrinking an explicitly-sized item was wrong by the amount it should have shrunk.
+        // GetContentMinMaxWidth is the same measurement with the box's own width suppressed,
+        // which is the suggestion §4.5 actually asks for. `min-width: 0` was the workaround
+        // that worked, because it leaves out the automatic minimum.
+        child.GetContentMinMaxWidth(out double min, out double max);
+
+        // A grid whose columns have fixed minimums is no wider than those at the least, and what it
+        // holds runs out of them.
+        if (child.TryComputeGridIntrinsicContentWidth(out double leastColumns, out double columns))
+        {
+            min = child.ToBorderBoxWidth(leastColumns);
+            max = child.ToBorderBoxWidth(columns);
+        }
+
+        // For a replaced item it is its NATURAL inline size — the bitmap's width — not the width the
+        // author declared. The measurement above reports the width the box was laid out at even with
+        // the box's own width suppressed (its whole purpose), because a replaced box's single
+        // word carries the used size; so an <img style="width:999px"> claimed a 999px
+        // min-content size and pinned the item there however much its container asked it to
+        // shrink. Only the flex minimum reads it this way — grid track sizing asks the same
+        // method a different question — so the correction lives here. One that declares no width has
+        // been measured by its natural size, and by what its height and the limits of that make of it:
+        // with `min-height: 40px`, a 40x20 image is 80px wide, and shrank to 40px, too.
+        if (!IsAutoSize(child.WidthOnThePage)
+            && child.TryGetNaturalReplacedSize(out SizeF naturalItem) && naturalItem.Width > 0)
+        {
+            min = max = child.ToBorderBoxWidth(naturalItem.Width);
+        }
+
+        // §4.5 *transferred size suggestion*: when the item has a preferred aspect ratio and a
+        // definite cross size, that cross size converted through the ratio bounds the content
+        // size suggestion. An <img> stretched to a 50px-tall flex line has a min-content width
+        // of 50 × 300/150 = 100px, not the 300px its bitmap is wide — which is what
+        // css-flexbox/flex-minimum-width-flex-items-013 measures, and what decides whether an
+        // image in a fixed-height flex row shrinks to its line or overflows it.
+        //
+        // Where it is the item's own height, that is its content size suggestion, too, as the width of
+        // an item of a column is (ClampFlexColumnItemBorderBoxHeight): with `height: 40px`, a 40x20
+        // image is 80px wide, and shrank to 40px in a row too narrow for it.
+        if (TryGetTransferredSizeSuggestion(
+                child, definiteCrossContentHeight, authorRatioCounts: false, out double transferred)
+            && (transferred < min || IsGiven(child.HeightOnThePage)))
+        {
+            min = max = transferred;
+        }
+
+        return (min, Math.Max(min, max));
+    }
+
+    /// <summary>
+    /// The width that <paramref name="limit"/>, the <c>min-width</c> or the <c>max-width</c> of <paramref name="child"/>, an item
+    /// of a row, comes to where it goes by the content, as <c>max-content</c> does; <see langword="false"/> for any other.
+    /// </summary>
+    /// <remarks>
+    /// <c>min-width: fit-content</c> with <c>overflow: hidden</c> is how a chip or a pill that must not clip its own label is
+    /// written.
+    /// </remarks>
+    /// <param name="room">The row's width, which <c>fit-content</c> keeps the item in.</param>
+    /// <param name="content">The item's <see cref="ContentWidths"/>, where they are known already.</param>
+    private static bool TryGetLimitByContent(
+        CssBox child, string limit, double room, (double Min, double Max)? content, out double borderBoxWidth)
+    {
+        if (content is not { } known)
+            return child.TryGetWidthByContent(limit, room, out borderBoxWidth);
+
+        double? width = child.WidthByContent(limit, room, known.Min, known.Max);
+        borderBoxWidth = width ?? 0;
+        return width is not null;
     }
 
     /// <summary>
@@ -2500,10 +2672,17 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// The limits of <see cref="WidthOnThePage"/>, those of the height where that is given for it
     /// (<see cref="CssBoxProperties.FrameMinWidth"/>).
     /// </summary>
-    internal string MinWidthOnThePage => IsLaidOutOnItsSide ? MinWidth : FrameMinWidth;
+    /// <remarks>
+    /// One that goes by the content, as <c>max-content</c>, is none across the lines of vertical text. How wide they are side
+    /// by side, only layout tells, and the length of the lines is not it: an item of a flex row with <c>width: 50px;
+    /// min-width: max-content</c> was as wide as its text is high.
+    /// </remarks>
+    internal string MinWidthOnThePage =>
+        !IsLaidOutOnItsSide ? FrameMinWidth : IsSizeByContent(MinWidth) ? "0" : MinWidth;
 
     /// <inheritdoc cref="MinWidthOnThePage"/>
-    internal string MaxWidthOnThePage => IsLaidOutOnItsSide ? MaxWidth : FrameMaxWidth;
+    internal string MaxWidthOnThePage =>
+        !IsLaidOutOnItsSide ? FrameMaxWidth : IsSizeByContent(MaxWidth) ? "none" : MaxWidth;
 
     /// <summary>The limits of <see cref="HeightOnThePage"/>, as <see cref="MinWidthOnThePage"/> has those of the width.</summary>
     private string MinHeightOnThePage => IsLaidOutOnItsSide ? MinHeight : FrameMinHeight;
@@ -3070,6 +3249,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return fallback;
     }
 
+    /// <summary>
+    /// The gap between the items or the lines of this flex container. A length has its zoom, and a percentage none of
+    /// its own, as <paramref name="percentBase"/>, the size of this container, has it.
+    /// </summary>
     private double ResolveFlexGap(string value, double percentBase)
     {
         if (string.IsNullOrEmpty(value) || value.Equals("normal", StringComparison.OrdinalIgnoreCase))
@@ -3077,7 +3260,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         try
         {
-            return CssLengthParser.ParseLength(value, percentBase, GetEmHeight());
+            return ParseUsedLength(value, percentBase, percentAgainstContainingBlock: false);
         }
         catch
         {
