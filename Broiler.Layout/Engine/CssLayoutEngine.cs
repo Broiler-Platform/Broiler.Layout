@@ -2222,7 +2222,7 @@ internal static class CssLayoutEngine
         else if (b.Width != CssConstants.Auto && !string.IsNullOrEmpty(b.Width))
         {
             double room = frame is null ? containerWidth : b.RoomForVerticalLines();
-            ibContentWidth = Math.Max(0, (b.TryGetWidthByContent(b.Width, room, out double byContent)
+            ibContentWidth = Math.Max(0, (b.TryGetWidthByContentOnALine(room, out double byContent)
                 ? byContent
                 : b.ResolveSpecifiedWidthToBorderBox(b.ParseUsedWidth(b.Width, containerWidth))) - ibEdges);
         }
@@ -2231,7 +2231,7 @@ internal static class CssLayoutEngine
             // CSS 2.1 §10.3.9: auto-width inline-block uses shrink-to-fit.
             // Measure descendant words for intrinsic width computation.
             MeasureDescendantWords(g, b);
-            b.GetMinMaxWidth(out double prefMin, out double prefMax);
+            b.GetMinMaxWidthOnALine(out double prefMin, out double prefMax);
             if (double.IsNaN(prefMin)) prefMin = 0;
             if (double.IsNaN(prefMax)) prefMax = 0;
             // GetMinMaxWidth returns border-box widths (content + padding +
@@ -2260,7 +2260,10 @@ internal static class CssLayoutEngine
         // it 120px wide. How long the lines of vertical text are, which is the width here, is held to the limits of its
         // height, and a percentage in those is not one of the width of this line.
         if (!isReplaced)
-            ibBoxWidth = b.HoldToWidthLimits(ibBoxWidth, containerWidth, isOnALine: true);
+        {
+            ibBoxWidth = b.HoldToWidthLimits(
+                ibBoxWidth, containerWidth, isOnALine: true, throughItsRatio: !b.LeavesItsRatioToItsColumn);
+        }
 
         // --- Line wrap check ---
         // How wide vertical text is, only its layout tells: it is put on its line once it is turned, below.

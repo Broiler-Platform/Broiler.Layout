@@ -299,7 +299,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </remarks>
     private void GetFlexRowItemContributions(CssBox child, bool multiLine, out double min, out double max)
     {
-        child.GetMinMaxWidth(out min, out max);
+        bool isStretchedToAHeight = TryGetWidthOfStretchedItem(child, multiLine, out min);
+
+        if (isStretchedToAHeight)
+            max = min;
+        else
+            child.GetMinMaxWidth(out min, out max);
 
         if (double.IsNaN(min))
             min = 0;
@@ -315,6 +320,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         bool isMeasuredByItsContent = isImage
             ? IsAutoSize(child.WidthOnThePage)
             : child.IsReplaced || !IsGiven(child.WidthOnThePage);
+
+        // Without a length for its width, the limits of its height hold it through its ratio.
+        if (isMeasuredByItsContent && !isStretchedToAHeight)
+        {
+            var transferredBounds = child.TransferredWidthBounds();
+            (min, max) = (transferredBounds.Clamp(min), transferredBounds.Clamp(max));
+        }
 
         // With `width: max-content` or `min-content` it is as wide as that in both, and what the content measures is kept.
         (double Min, double Max)? content = child.HasMinOrMaxContentWidth(out _) ? child._contentWidths
@@ -336,7 +348,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (isImage)
             min = child.CanBeAsNarrowAsItsRow() && !keepsItsWidth ? child.ToBorderBoxWidth(0) : max;
 
-        child.HoldContributions(ref min, ref max, content);
+        child.HoldContributions(ref min, ref max, content, throughItsRatio: !isStretchedToAHeight);
 
         if (!hasBasis)
             return;
@@ -345,6 +357,26 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if (!multiLine)
             min = HoldToFlexBasis(child, min, content.Value);
+    }
+
+    /// <summary>
+    /// The border-box width that its <c>aspect-ratio</c> gives <paramref name="child"/> where this row, which has a height of its
+    /// own and one line, stretches it to that: it is as good as a height of the item (<see cref="TryGetWidthByItsHeight"/>).
+    /// </summary>
+    private bool TryGetWidthOfStretchedItem(CssBox child, bool multiLine, out double borderBoxWidth)
+    {
+        borderBoxWidth = 0;
+
+        if (multiLine || !IsAutoSize(child.HeightOnThePage) || IsGiven(child.WidthOnThePage)
+            || !child.TryGetRatioForItsWidth(out double ratio)
+            || ResolveFlexItemDefiniteCrossContentHeight(child, TryGetDefiniteContentHeight()) is not { } contentHeight)
+        {
+            return false;
+        }
+
+        borderBoxWidth = Math.Max(
+            child.TransferredWidth(child.ToBorderBoxHeight(contentHeight), ratio), child.LeastWidthBesideItsRatio());
+        return true;
     }
 
     /// <summary>
@@ -781,7 +813,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // The measurement is a border-box width. The item's borders were added to it once more,
             // so an item with borders and no width of its own was too wide by them even in a row
             // with room for it.
-            borderBoxWidth = preferred;
+            borderBoxWidth = child.TransferredWidthBounds().Clamp(preferred);
         }
 
         return Math.Max(LeastFlexItemBorderBoxWidth(child), borderBoxWidth);
@@ -869,7 +901,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return null;
 
         cross = child.ToContentBoxBounds(child.HeightBoundsOnThePage(), blockEdges).Clamp(cross);
-        return cross > 0 ? cross : null;
+
+        // None at all is a height, too, but not as a percentage of one that is not known.
+        return cross > 0 ? cross
+            : IsPercentageOfNothing(child.HeightOnThePage, containerDefiniteContentHeight) ? null : 0;
     }
 
     /// <summary>
@@ -1087,6 +1122,26 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             && (transferred < min || IsGiven(child.HeightOnThePage)))
         {
             min = max = transferred;
+        }
+
+        // So it is for any box with an `aspect-ratio`, but none is narrower than its content for it: with `height: 50px;
+        // aspect-ratio: 2` around a 30px block, an item is 100px wide at the least. Without a definite cross size, the
+        // limits of that hold the content size suggestion through the ratio.
+        if (child.TryGetRatioForItsWidth(out double ratio))
+        {
+            // Lines that a row breaks its items into are only as tall as those make them.
+            bool hasDefiniteHeight = IsAutoSize(child.HeightOnThePage)
+                ? child.ParentBox!.FlexWrap is not ("wrap" or "wrap-reverse")
+                : !child.HeightPercentageResolvesToAuto();
+
+            if (hasDefiniteHeight && definiteCrossContentHeight is { } contentHeight)
+            {
+                double ofItsHeight = child.TransferredWidth(child.ToBorderBoxHeight(contentHeight), ratio);
+                return (Math.Max(min, ofItsHeight), Math.Max(max, ofItsHeight));
+            }
+
+            var transferredBounds = child.TransferredWidthBounds();
+            (min, max) = (transferredBounds.Clamp(min), transferredBounds.Clamp(max));
         }
 
         return (min, Math.Max(min, max));
@@ -3003,10 +3058,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// Whether nothing but an aspect ratio gives <paramref name="child"/>, an item of a column, its width: it
-    /// has none of its own, and the column does not stretch it.
+    /// has none of its own, or one by its content, as <c>max-content</c>, and the column does not stretch it.
     /// </summary>
     private static bool GetsItsWidthFromItsRatio(CssBox child) =>
-        IsAutoSize(child.Width) && IsSizedByItsRatio(child) && !IsStretchedAcrossItsColumn(child);
+        (IsAutoSize(child.Width) || IsIntrinsicSizingWidthKeyword(child.Width))
+        && IsSizedByItsRatio(child) && !IsStretchedAcrossItsColumn(child);
 
     /// <summary>
     /// Whether an aspect ratio may have a column lay <paramref name="child"/> out again: as wide as its height makes it
@@ -3020,7 +3076,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// out at (<see cref="GetsItsWidthFromItsRatio"/>).
     /// </summary>
     /// <remarks>
-    /// None of no height: laid out as a block then, it filled its container. And no less than its content
+    /// None but its <c>min-width</c> of no height: laid out as a block then, it filled its container. And no less than its content
     /// needs (CSS Sizing 4 §5.2.2.1), unless it scrolls or has a <c>min-width</c>, but only, as browsers have
     /// it, where it has a <c>height</c>: 80px of content make an item flexed to 20px with a ratio of 1 80px
     /// wide with a <c>height: 50px</c>, and overflow a 20px one without.
@@ -3028,19 +3084,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     private static double WidthFromItsRatio(CssBox child, double borderBoxHeight)
     {
         if (!child.TryResolveAspectRatioInlineWidth(borderBoxHeight, out double borderBoxWidth))
-            borderBoxWidth = child.ToBorderBoxWidth(0);
+            borderBoxWidth = child.ResolveSpecifiedWidthToBorderBox(child.ResolveInlineSizeBounds().Min);
 
-        bool hasAutomaticMinimum = !IsAutoSize(child.Height) && IsVisibleOverflow(child.Overflow)
-            && (!child.IsMinWidthSpecified || child.MinWidth.Equals("auto", StringComparison.OrdinalIgnoreCase));
-
-        if (hasAutomaticMinimum)
+        if (!IsAutoSize(child.Height))
         {
             // A border-box width, with the item's borders in it. They were added to it once more: around a
             // 60px box, 10px borders made the item 100px wide, where browsers make it 80px.
-            child.GetContentMinMaxWidth(out double minBorderBoxWidth, out _);
-
-            borderBoxWidth = Math.Max(borderBoxWidth, Math.Min(minBorderBoxWidth,
-                child.ResolveSpecifiedWidthToBorderBox(child.ResolveInlineSizeBounds().Max)));
+            borderBoxWidth = child.AtLeastAsWideAsItsContent(borderBoxWidth);
         }
 
         return borderBoxWidth;

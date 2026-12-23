@@ -519,7 +519,9 @@ internal partial class CssBox
                 item.ParseLengthWithLineHeight(item.Width, areaWidth, percentAgainstContainingBlock: true));
         }
 
-        used = item.HoldToWidthLimits(used, areaWidth);
+        // What the height of an item makes of its `auto` width is found once it has one (ItemWidthFollowsItsHeight).
+        used = item.HoldToWidthLimits(
+            used, areaWidth, throughItsRatio: !IsAutoSize(width) && !HasHeightGivenInItsArea(item));
 
         return Math.Max(HoldToStretch(item, used, filled, isWidth: true),
             item.ActualPaddingLeft + item.ActualPaddingRight + item.ActualBorderLeftWidth + item.ActualBorderRightWidth);
@@ -729,6 +731,14 @@ internal partial class CssBox
         var (least, most) = BorderBoxHeightLimits(item, areaHeight);
         return item.IsMinHeightOnThePageSpecified && height <= least + 0.01 || height >= most - 0.01;
     }
+
+    /// <summary>
+    /// Whether <paramref name="item"/> has its height in its area whatever is in it: by its <c>height</c>, or because its own
+    /// <c>align-self</c> stretches it.
+    /// </summary>
+    private static bool HasHeightGivenInItsArea(CssBox item) =>
+        !IsAutoSize(item.SpecifiedHeight) && !IsIntrinsicSizingHeightKeyword(item.SpecifiedHeight)
+        || UsedSelfAlignment(item.AlignSelf, CssConstants.Normal).Keyword == "stretch";
 
     private static bool ItemFillsArea(CssBox item, string size, string self, string items, bool hasAutoMargin)
     {

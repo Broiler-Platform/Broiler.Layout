@@ -635,7 +635,12 @@ internal partial class CssBox
 
         string w = item.Width;
         if (!string.IsNullOrEmpty(w) && w.EndsWith('%'))
-            item.GetContentMinMaxWidth(out min, out max);
+        {
+            if (item.TryGetWidthByItsHeight(out min))
+                max = min;
+            else
+                item.GetContentMinMaxWidth(out min, out max);
+        }
         else if (item.IsSizedByItsGridArea && IsLength(w))
             min = max = item.ResolveSpecifiedWidthToBorderBox(item.ParseLengthWithLineHeight(w, 0));
         else
@@ -653,7 +658,9 @@ internal partial class CssBox
         if (w == "min-content")
             max = min;
 
+        double least = IsLength(w) ? 0 : item.LeastWidthInItsRow(min);
         item.HoldContributions(ref min, ref max);
+        (min, max) = (Math.Max(min, least), Math.Max(max, least));
 
         if (w == "max-content")
             min = max;
@@ -1106,7 +1113,7 @@ internal partial class CssBox
         if (replacedDefiniteH <= 0 && ItemWidthFollowsItsHeight(item, newHeight, areaHeight)
             && item.TryResolveAspectRatioInlineWidth(newHeight, out double ratioWidth, onThePage: true))
         {
-            newWidth = ratioWidth;
+            newWidth = HasHeightGivenInItsArea(item) ? item.AtLeastAsWideAsItsContent(ratioWidth, areaWidth) : ratioWidth;
         }
 
         double targetLeft = areaLeft + item.ActualMarginLeft + OffsetInAreaWidth(item, areaWidth, newWidth);

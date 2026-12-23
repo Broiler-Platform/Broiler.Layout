@@ -305,7 +305,7 @@ internal static class CssBoxHelper
 
         // See GetMinimumWidth_LongestWord: a display:none box generates no boxes, so it adds
         // nothing to the running max-content line. This is the max-content half of the same fix.
-        if (box.Display == CssConstants.None)
+        if (box.Display == CssConstants.None || box.IsUnknownBesideARatio)
             return;
 
         // When measuring a grid item's content contribution, its own explicit
@@ -367,7 +367,8 @@ internal static class CssBoxHelper
             box.ResolveReplacedContentSize(box.ZoomNaturalSize(natural.Width, natural.Height), box.ContainingBlock?.Size.Width ?? 0,
                 out double replacedContentWidth, out _);
 
-            lines.AddBox(replacedContentWidth, replacedContentWidth, box);
+            double leastWidth = box.GivesWayToARatio(out double narrowest) ? narrowest - edges : replacedContentWidth;
+            lines.AddBox(Math.Min(leastWidth, replacedContentWidth), replacedContentWidth, box);
         }
         else if (box.Words.Count > 0)
         {
@@ -378,7 +379,8 @@ internal static class CssBoxHelper
                 if (box is CssBoxImage image)
                 {
                     width = image.ContributedWidth;
-                    least = image.GivesWayToItsContainer ? 0 : width;
+                    least = image.GivesWayToItsContainer ? 0
+                        : image.GivesWayToARatio(out double narrowest) ? Math.Min(narrowest - edges, width) : width;
                 }
 
                 lines.AddWord(word, least, width);
