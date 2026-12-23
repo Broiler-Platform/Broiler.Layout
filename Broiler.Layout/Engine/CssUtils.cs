@@ -1106,8 +1106,8 @@ internal static partial class CssUtils
     /// (<c>&lt;row-start&gt; / &lt;col-start&gt; / &lt;row-end&gt; / &lt;col-end&gt;</c>,
     /// 1–4 slash-separated components) into the <c>grid-row</c>/<c>grid-column</c>
     /// (<c>start / end</c>) longhands the placement reader consumes. An omitted end
-    /// mirrors its start when the start is a custom-ident (a named line), else it is
-    /// <c>auto</c>; a lone custom-ident sets all four edges (§8.4).
+    /// mirrors its start when the start is a custom-ident alone (a named line or area), else it
+    /// is <c>auto</c>; a lone custom-ident sets all four edges (§8.4).
     /// </summary>
     private static void ApplyGridAreaShorthand(CssBox cssBox, string value)
     {
@@ -1122,9 +1122,8 @@ internal static partial class CssUtils
         cssBox.GridRow = CombineGridLine(rs, re);
         cssBox.GridColumn = CombineGridLine(cs, ce);
 
-        // A custom-ident (named line) mirrors to the opposite edge; a number/span/
-        // auto does not.
-        static string Mirror(string s) => IsCustomIdent(s) ? s : "auto";
+        // A custom-ident alone mirrors to the opposite edge; a number/span/auto does not.
+        static string Mirror(string s) => CssBox.IsGridLineNameAlone(s) ? s : "auto";
     }
 
     /// <summary>Set one edge (<paramref name="isStart"/>) of <c>grid-row</c>/
@@ -1137,7 +1136,7 @@ internal static partial class CssUtils
         string start = slash >= 0 && cur != null ? cur[..slash].Trim()
                      : string.IsNullOrWhiteSpace(cur) ? "auto" : cur.Trim();
         // A name alone is that of both edges (§8.4).
-        string end = slash >= 0 && cur != null ? cur[(slash + 1)..].Trim() : IsCustomIdent(start) ? start : "auto";
+        string end = slash >= 0 && cur != null ? cur[(slash + 1)..].Trim() : CssBox.IsGridLineNameAlone(start) ? start : "auto";
         if (isStart) start = value.Trim(); else end = value.Trim();
         string combined = CombineGridLine(start, end);
         if (isRow) cssBox.GridRow = combined; else cssBox.GridColumn = combined;
@@ -1147,20 +1146,7 @@ internal static partial class CssUtils
     {
         if (string.IsNullOrWhiteSpace(start)) start = "auto";
         // Left out, an `auto` end after a name would read as that name.
-        return string.IsNullOrWhiteSpace(end) || end == "auto" && !IsCustomIdent(start) ? start : start + " / " + end;
-    }
-
-    /// <summary>True for a grid-line custom-ident (a named line) — not a number,
-    /// <c>auto</c>, or a <c>span</c> expression.</summary>
-    private static bool IsCustomIdent(string s)
-    {
-        s = s?.Trim() ?? "";
-        if (s.Length == 0 || s.Equals("auto", StringComparison.OrdinalIgnoreCase)
-            || s.StartsWith("span", StringComparison.OrdinalIgnoreCase))
-            return false;
-        
-        char c = s[0];
-        return !(char.IsDigit(c) || c == '-' || c == '+' || c == '.');
+        return string.IsNullOrWhiteSpace(end) || end == "auto" && !CssBox.IsGridLineNameAlone(start) ? start : start + " / " + end;
     }
 
     private static readonly string[] DisplayOutsideKeywords = ["block", "inline", "run-in"];

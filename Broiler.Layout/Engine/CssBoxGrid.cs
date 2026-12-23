@@ -249,8 +249,9 @@ internal partial class CssBox
         // (WPT css-grid/subgrid/repeat-auto-fill-002/-003/-004). The baseline half
         // stays unconditional: a shared baseline shifts items *within* a row, which
         // fixed tracks do not make safe.
-        // Nor is there anything to protect in a grid with named areas: one column would lose them all.
-        if ((colImplicitOnly || rowImplicitOnly) && !hasAreas
+        // Neither half holds for a grid with named areas, or with as many tracks as fit: one
+        // column would lose all that it is for, and is worse whatever its items are.
+        if ((colImplicitOnly || rowImplicitOnly) && !hasAreas && colRepeat.Tracks == 0 && rowRepeat.Tracks == 0
             && !ImplicitAxesAreInScope(colSpecs, implicitCol, rowSpecs, implicitRow))
             return false;
 
@@ -283,13 +284,12 @@ internal partial class CssBox
             return false;
 
         // A grid with no in-flow items has the tracks of its explicit grid, and is as
-        // tall as those; with none either, the pass declines to the approximation. It
-        // must not when the grid carries
-        // absolutely-positioned children, though: their grid areas are their
-        // containing blocks (CSS Grid §9), and those areas come from the explicit
-        // template, which sizes perfectly well with nothing placed in it. Declining
-        // here left every abspos child of an item-less grid resolving against the
-        // container's padding box instead — the whole of
+        // tall as those; with no rows there, the pass declines to the approximation. It
+        // must not when the grid carries absolutely-positioned children, though: their
+        // grid areas are their containing blocks (CSS Grid §9), and those areas come
+        // from the explicit template, which sizes perfectly well with nothing placed in
+        // it. Declining here left every abspos child of an item-less grid resolving
+        // against the container's padding box instead — the whole of
         // css-grid/abspos/grid-sizing-positioned-items-001, whose eight grids hold
         // nothing but abspos children.
         if (placements.Count == 0 && absposItems == null && explicitRows == 0)
@@ -775,8 +775,9 @@ internal partial class CssBox
                 continue;
             }
 
-            var (rowStart, rowSpan) = ParseGridLine(child.GridRow, explicitRows, rowNames);
-            var (colStart, colSpan) = ParseGridLine(child.GridColumn, explicitCols, colNames);
+            var placed = child.PlacedInGrid;
+            var (rowStart, rowSpan) = ParseGridLine(placed.GridRow, explicitRows, rowNames);
+            var (colStart, colSpan) = ParseGridLine(placed.GridColumn, explicitCols, colNames);
 
             // Decline rather than lay out an implausibly large grid. A negative
             // start references a leading implicit track (normalised by
@@ -1401,7 +1402,7 @@ internal partial class CssBox
             if (child.Position is CssConstants.Absolute or CssConstants.Fixed)
                 continue;
 
-            var (rowStart, rowSpan) = ParseGridLine(child.GridRow, parentSpan);
+            var (rowStart, rowSpan) = ParseGridLine(child.PlacedInGrid.GridRow, parentSpan);
             if (!rowStart.HasValue || rowSpan != 1)
                 return null;
 
@@ -1787,7 +1788,8 @@ internal partial class CssBox
 
         bool hasAreas = AddNamedAreas(colSpecs, implicitCol, colNames, rowSpecs, implicitRow, rowNames);
 
-        if (isImplicit && !hasAreas && !ImplicitAxesAreInScope(colSpecs, implicitCol, rowSpecs, implicitRow))
+        if (isImplicit && !hasAreas && colRepeat.Tracks == 0 && rowRepeat.Tracks == 0
+            && !ImplicitAxesAreInScope(colSpecs, implicitCol, rowSpecs, implicitRow))
             return false;
 
         if (!TryCollectGridPlacements(colSpecs.Count, rowSpecs.Count, colNames, rowNames,

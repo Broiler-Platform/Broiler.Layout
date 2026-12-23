@@ -2,6 +2,7 @@ using Broiler.CSS;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 
 namespace Broiler.Layout.Engine;
@@ -319,6 +320,9 @@ internal partial class CssBox
     /// </summary>
     private readonly record struct GridLineReference(bool IsSpan, int Number, string? Name)
     {
+        // Farther than any line that a grid can have here, counted from either end.
+        private const int FarthestNumber = 3 * MaxGridLine;
+
         /// <summary>Whether it is a name alone, which stands for the area of that name as well.</summary>
         public bool IsNameAlone => !IsSpan && Number == 0 && Name != null;
 
@@ -331,7 +335,8 @@ internal partial class CssBox
             foreach (string token in side.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
             {
                 if (token.Equals("span", StringComparison.OrdinalIgnoreCase)) isSpan = true;
-                else if (int.TryParse(token, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int parsed)) number = parsed;
+                else if (BigInteger.TryParse(token, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var parsed))
+                    number = (int)BigInteger.Clamp(parsed, -FarthestNumber, FarthestNumber);
                 else if (!token.Equals(CssConstants.Auto, StringComparison.OrdinalIgnoreCase)) name = token;
             }
 
@@ -347,6 +352,19 @@ internal partial class CssBox
             return (start, slash >= 0 ? Parse(v[(slash + 1)..]) : start.IsNameAlone ? start : default);
         }
     }
+
+    /// <summary>
+    /// The box whose <c>grid-column</c> and <c>grid-row</c> say where this item of a grid goes: its own, but for an
+    /// anonymous block that is there for the block-level image in it (<see cref="CssLayoutEngine.BlockLevelImageOf"/>),
+    /// where the image has them.
+    /// </summary>
+    private CssBox PlacedInGrid => CssLayoutEngine.BlockLevelImageOf(this) ?? this;
+
+    /// <summary>
+    /// Whether <paramref name="side"/>, one side of a <c>grid-column</c> or <c>grid-row</c>, is a name alone, which is that of
+    /// the other side as well where nothing is said of it (§8.4).
+    /// </summary>
+    internal static bool IsGridLineNameAlone(string side) => GridLineReference.Parse(side).IsNameAlone;
 
     /// <summary>The lines of one axis of a grid that items can name.</summary>
     private readonly struct GridLines(int tracks, IReadOnlyDictionary<string, List<int>>? names)

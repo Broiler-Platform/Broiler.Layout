@@ -3432,7 +3432,7 @@ internal static class CssLayoutEngine
     /// the wrapper's, and is left alone.
     /// </para>
     /// </remarks>
-    private static CssBoxImage? BlockLevelImageOf(CssBox blockBox) =>
+    internal static CssBoxImage? BlockLevelImageOf(CssBox blockBox) =>
         blockBox.HtmlTag == null
         && blockBox.Display == CssConstants.Block
         && blockBox.Boxes.Count == 1
