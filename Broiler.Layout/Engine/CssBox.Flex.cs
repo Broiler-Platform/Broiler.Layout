@@ -1255,7 +1255,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         double rowGap = ResolveFlexColumnRowGap(definiteMain);
         bool flexes = definiteMain is not null || FlexesIntoItsLimits() || FlexesFromABasis()
-            || items.Exists(child => child.NeedsLayoutAtItsHeight);
+            || items.Exists(child => child.NeedsLayoutAtItsHeight
+                || MissesWidthOfItsRatio(child, GetFlexItemOuterHeight(child)));
         double mainSize = 0, contentSize = 0;
 
         foreach (var child in items)
@@ -1560,6 +1561,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
 
         var laidOutAgain = new List<int>();
+        bool haveTheirHeights = true;
 
         for (int i = 0; i < count; i++)
         {
@@ -1567,16 +1569,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // where an item held at its automatic minimum ends. It is still laid out without a height
             // then, and so is what is in it: a column with `height: 100px; max-height: 10px`, measured
             // at 10px, held a 100px item it had not flexed.
-            if (MissesFlexedHeight(items[i], targets[i])
-                || items[i].NeedsLayoutAtItsHeight
-                || !HasContentLaidOutInItsHeight(items[i], targets[i], percentageBase, measured: contentHeights[i] is not null))
-            {
+            bool hasItsHeight = !MissesFlexedHeight(items[i], targets[i])
+                && HasContentLaidOutInItsHeight(items[i], targets[i], percentageBase, measured: contentHeights[i] is not null);
+
+            haveTheirHeights &= hasItsHeight;
+
+            if (!hasItsHeight || items[i].NeedsLayoutAtItsHeight || MissesWidthOfItsRatio(items[i], targets[i]))
                 laidOutAgain.Add(i);
-            }
         }
 
-        if (definiteMain is null && laidOutAgain.Count > 0 && LeavesItemsToALaterLayout())
-            return contentSize;
+        // Also a column with a height, where its items have theirs, and are laid out again for what follows from it.
+        if (laidOutAgain.Count > 0 && (definiteMain is null || haveTheirHeights) && LeavesItemsToALaterLayout(haveTheirHeights))
+            return haveTheirHeights ? mainSize : contentSize;
 
         bool isDefinite = percentageBase is not null || HasDefiniteHeightInItsColumn();
 
@@ -1634,6 +1638,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private static bool MissesFlexedHeight(CssBox child, double targetOuterHeight) =>
         Math.Abs(targetOuterHeight - GetFlexItemOuterHeight(child)) > 0.1;
+
+    /// <summary>
+    /// Whether a column's item gets its width from the height it is flexed to, through an aspect ratio, and
+    /// is not that wide yet.
+    /// </summary>
+    private static bool MissesWidthOfItsRatio(CssBox child, double targetOuterHeight) =>
+        GetsItsWidthFromItsRatio(child)
+        && Math.Abs(WidthFromItsRatio(child, Math.Max(0, targetOuterHeight
+            - child.ActualMarginTop - child.ActualMarginBottom)) - child.Size.Width) > 0.1;
 
     /// <summary>
     /// <see cref="ClampFlexColumnItemBorderBoxHeight"/> over an <em>outer</em> height, since that
@@ -2239,8 +2252,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         bool lineFillsContainer = !wrap
             || (NormalizeBoxAlignment(AlignContent) is "" or "auto" or "normal" or "stretch"
-                && !items.Exists(child =>
-                    child.Size.Width + child.ActualMarginLeft + child.ActualMarginRight > contentWidth));
+                && !items.Exists(child => OuterWidthInItsLine(g, child, definiteMain) > contentWidth));
 
         if (lines.Count == 1 && !reverse && lineFillsContainer)
             return false;
@@ -2248,7 +2260,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         using var trace = LayoutWorkTrace.Measure(LayoutWorkTrace.Ops.Flex);
 
         var crossAxis = FlexColumnCrossAxis(contentWidth);
-        ResolveFlexColumnLineCrossSizes(lines, wrap, crossAxis, columnGap, out double lineOffset, out double lineGap);
+        ResolveFlexColumnLineCrossSizes(
+            g, lines, wrap, definiteMain, crossAxis, columnGap, out double lineOffset, out double lineGap);
         FlexBaselineItem = lines[crossAxis.Reversed ? ^1 : 0].Items[reverse ? ^1 : 0];
 
         double usedMain = 0;
@@ -2301,16 +2314,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         foreach (var child in items)
         {
-            // Its hypothetical main size (§9.3), which it is stacked at unless its `flex-basis` says
-            // otherwise.
-            double outerHeight = GetFlexItemOuterHeight(child);
-
-            if (mainLimit is not null && HasFlexBasisOfItsOwn(child, percentageBase))
-            {
-                double? contentHeight = null;
-                double flexBase = ResolveFlexItemBaseOuterHeight(g, child, percentageBase, ref contentHeight);
-                outerHeight = ClampFlexColumnItemOuterHeight(g, child, flexBase, percentageBase, ref contentHeight);
-            }
+            double outerHeight = mainLimit is not null
+                ? HypotheticalOuterHeight(g, child, percentageBase)
+                : GetFlexItemOuterHeight(child);
 
             if (mainLimit is { } limit && current.Items.Count > 0
                 && current.MainSize + rowGap + outerHeight > limit + 0.5)
@@ -2331,14 +2337,28 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
+    /// The hypothetical main size (CSS Flexbox §9.3) of an item of a column, with its margins: it is stacked at
+    /// that unless its <c>flex-basis</c> says otherwise.
+    /// </summary>
+    private static double HypotheticalOuterHeight(ILayoutEnvironment g, CssBox child, double? percentageBase)
+    {
+        if (!HasFlexBasisOfItsOwn(child, percentageBase))
+            return GetFlexItemOuterHeight(child);
+
+        double? contentHeight = null;
+        double flexBase = ResolveFlexItemBaseOuterHeight(g, child, percentageBase, ref contentHeight);
+        return ClampFlexColumnItemOuterHeight(g, child, flexBase, percentageBase, ref contentHeight);
+    }
+
+    /// <summary>
     /// CSS Flexbox §9.4 step 8 and §9.6 step 15/16: sizes each line across the cross (inline) axis
     /// — the widest item's margin box — and then distributes the container's leftover cross space
     /// per <c>align-content</c>. The one line of a container that does not wrap is as wide as the
     /// container, whatever is in it (step 15).
     /// </summary>
     private void ResolveFlexColumnLineCrossSizes(
-        List<FlexColumnLine> lines, bool wrap, FlexAxis crossAxis, double columnGap,
-        out double lineOffset, out double lineGap)
+        ILayoutEnvironment g, List<FlexColumnLine> lines, bool wrap, double? definiteMain, FlexAxis crossAxis,
+        double columnGap, out double lineOffset, out double lineGap)
     {
         lineOffset = 0;
         lineGap = columnGap;
@@ -2356,7 +2376,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             double cross = 0;
 
             foreach (var child in line.Items)
-                cross = Math.Max(cross, child.Size.Width + child.ActualMarginLeft + child.ActualMarginRight);
+                cross = Math.Max(cross, OuterWidthInItsLine(g, child, definiteMain));
 
             line.CrossSize = cross;
             usedCross += cross;
@@ -2381,6 +2401,24 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         ResolveContentDistribution(
             align, safe, lines.Count, freeCross, columnGap, crossAxis, out lineOffset, out lineGap);
+    }
+
+    /// <summary>
+    /// How wide an item makes its line in this column, which wraps, with its margins. One that gets its width from
+    /// its height by an aspect ratio (<see cref="GetsItsWidthFromItsRatio"/>) has been laid out as wide as its
+    /// content, and is as wide as its hypothetical height makes it.
+    /// </summary>
+    private double OuterWidthInItsLine(ILayoutEnvironment g, CssBox child, double? definiteMain)
+    {
+        double width = child.Size.Width;
+
+        if (GetsItsWidthFromItsRatio(child))
+        {
+            double height = HypotheticalOuterHeight(g, child, _flexedHeightIsDefinite is false ? null : definiteMain);
+            width = WidthFromItsRatio(child, Math.Max(0, height - child.ActualMarginTop - child.ActualMarginBottom));
+        }
+
+        return width + child.ActualMarginLeft + child.ActualMarginRight;
     }
 
     /// <summary>
@@ -2634,7 +2672,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             ? Math.Max(0, outerWidth - child.ActualMarginLeft - child.ActualMarginRight)
             : isFinal || !isFirstLayout && (FillsItsContainerWhenLaidOutAsABlock(child) || IsStretchedAcrossItsColumn(child))
                 ? child.Size.Width
-                : WidthFromItsRatio(child, borderBoxHeight ?? 0);
+                : GetsItsWidthFromItsRatio(child) ? WidthFromItsRatio(child, borderBoxHeight ?? 0) : null;
 
         // Such a box gives the width it declares as its height, and its height as its width.
         bool onItsSide = child.IsLaidOutOnItsSide;
@@ -2722,7 +2760,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         string? basis = item.UsedFlexBasis(isWidth: false);
 
-        if (IsGiven(basis))
+        if (IsGiven(basis) || GetsASizeFromItsRatio(item))
             return true;
 
         return (IsPercentage(basis) || IsGiven(item.Height) || IsPercentage(item.Height)
@@ -2776,8 +2814,32 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
-    /// The border-box width that an aspect ratio gives <paramref name="child"/> from the height it is laid
-    /// out at, where nothing else gives it one, or null.
+    /// Whether an aspect ratio gives <paramref name="child"/>, an item of a column, one of its sizes from the other:
+    /// not a table, which has those its own layout gives it, nor a replaced box, which has settled both.
+    /// </summary>
+    private static bool IsSizedByItsRatio(CssBox child) =>
+        !IsVerticalWritingMode(child.WritingMode)
+        && child.Display is not (CssConstants.Table or CssConstants.InlineTable)
+        && TryParseAspectRatio(child.AspectRatio, out double ratio) && ratio > 0
+        && !child.TryGetNaturalReplacedSize(out _);
+
+    /// <summary>
+    /// Whether nothing but an aspect ratio gives <paramref name="child"/>, an item of a column, its width: it
+    /// has none of its own, and the column does not stretch it.
+    /// </summary>
+    private static bool GetsItsWidthFromItsRatio(CssBox child) =>
+        IsAutoSize(child.Width) && IsSizedByItsRatio(child) && !IsStretchedAcrossItsColumn(child);
+
+    /// <summary>
+    /// Whether an aspect ratio may have a column lay <paramref name="child"/> out again: as wide as its height makes it
+    /// (<see cref="GetsItsWidthFromItsRatio"/>), or at the height its width gives it (<see cref="NoteHeightOfItsRatio"/>).
+    /// </summary>
+    private static bool GetsASizeFromItsRatio(CssBox child) =>
+        IsAutoSize(child.Height) && IsSizedByItsRatio(child) || GetsItsWidthFromItsRatio(child);
+
+    /// <summary>
+    /// The border-box width that its aspect ratio gives <paramref name="child"/> from the height it is laid
+    /// out at (<see cref="GetsItsWidthFromItsRatio"/>).
     /// </summary>
     /// <remarks>
     /// None of no height: laid out as a block then, it filled its container. And no less than its content
@@ -2785,16 +2847,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// it, where it has a <c>height</c>: 80px of content make an item flexed to 20px with a ratio of 1 80px
     /// wide with a <c>height: 50px</c>, and overflow a 20px one without.
     /// </remarks>
-    private static double? WidthFromItsRatio(CssBox child, double borderBoxHeight)
+    private static double WidthFromItsRatio(CssBox child, double borderBoxHeight)
     {
-        if (!IsAutoSize(child.Width) || IsVerticalWritingMode(child.WritingMode)
-            || child.Display is CssConstants.Table or CssConstants.InlineTable
-            || child.TryGetNaturalReplacedSize(out _)
-            || !TryParseAspectRatio(child.AspectRatio, out double ratio) || ratio <= 0)
-        {
-            return null;
-        }
-
         if (!child.TryResolveAspectRatioInlineWidth(borderBoxHeight, out double borderBoxWidth))
             borderBoxWidth = child.ToBorderBoxWidth(0);
 
@@ -3265,6 +3319,29 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
+    /// Whether this column flex container lays <paramref name="item"/> out again after the layout the item is in,
+    /// because of its aspect ratio (<see cref="GetsASizeFromItsRatio"/>), as far as can be said before that is over.
+    /// In the later layout the item has both its sizes, and the ratio none to give it.
+    /// </summary>
+    private bool WillFitColumnItemToItsRatio(CssBox item) =>
+        IsColumnFlexContainer() && !IsVerticalWritingMode(WritingMode)
+        && IsInFlowFlexItem(item) && GetsASizeFromItsRatio(item);
+
+    /// <summary>
+    /// Has the column that this box is an item of lay it out again, where its aspect ratio has made it
+    /// <paramref name="height"/> tall and what is in it has been laid out without that, and came to
+    /// <paramref name="contentHeight"/>.
+    /// </summary>
+    internal void NoteHeightOfItsRatio(double height, double contentHeight)
+    {
+        if (Math.Abs(height - contentHeight) > 0.1 && Boxes.Count > 0 && !IsReplaced
+            && IsSizedByItsRatio(this) && IsFlexItem() && ParentBox!.IsColumnFlexContainer())
+        {
+            NeedsLayoutAtItsHeight = true;
+        }
+    }
+
+    /// <summary>
     /// What this column's items came to as they were stacked, with the gaps between them, while they are laid
     /// out again across it; otherwise null.
     /// </summary>
@@ -3293,10 +3370,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// from its own container (<see cref="LeavesHeightsToALaterLayout"/>). The column is no taller or
     /// shorter for it.
     /// </summary>
-    private bool LeavesItemsToALaterLayout()
+    /// <param name="haveTheirHeights">Whether the items have their heights, and are laid out again only for what follows
+    /// from those: the widths that their ratios give them, and what is in them.</param>
+    private bool LeavesItemsToALaterLayout(bool haveTheirHeights = false)
     {
         if (!IsStretchedByItsRow())
-            return LeavesHeightsToALaterLayout();
+            return LeavesHeightsToALaterLayout(haveTheirHeights);
 
         NeedsLayoutAtItsHeight = true;
         return true;
@@ -3391,6 +3470,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     private bool _isMeasuredForItsColumn;
 
     /// <summary>
+    /// Whether this item of a column has a <c>height</c> that is that of its content, <c>fit-content</c> say, and is
+    /// being laid out without it to find that.
+    /// </summary>
+    private bool IsMeasuredForAHeightOfItsContent =>
+        _columnItemLayout == ColumnItemLayout.Measure && !_isMeasuredForItsColumn;
+
+    /// <summary>
     /// While a flex container lays this item out at the height it gives it: whether that height is
     /// definite, so that percentages in the item resolve against it. Null in any other layout.
     /// </summary>
@@ -3439,8 +3525,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>
     /// Whether this layout of a flex container is a first one, because the container is, or is in, an
     /// item that its own container lays out again: a column at its stretched width
-    /// (<see cref="WillStretchColumnItem"/>), at its flexed height (<see cref="WillLayOutColumnItemAgain"/>) or
-    /// after measuring its content, or a row at its stretched height (<see cref="WillStretchRowItem"/>).
+    /// (<see cref="WillStretchColumnItem"/>), at its flexed height (<see cref="WillLayOutColumnItemAgain"/>), as
+    /// its ratio has it (<see cref="WillFitColumnItemToItsRatio"/>) or after measuring its content, or a row at its
+    /// stretched height (<see cref="WillStretchRowItem"/>).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -3458,18 +3545,28 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// page, placed against the page, a row waited for a layout of that part, and a column in it never
     /// pushed its last item to its bottom.
     /// </para>
+    /// <para>
+    /// An item that its ratio has laid out again keeps the height that this layout gives it, and a line in it is as
+    /// tall as the baselines on it make it, which go by the heights in a flex container that is on it.
+    /// </para>
     /// </remarks>
-    private bool LeavesHeightsToALaterLayout()
+    /// <param name="haveTheirHeights">See <see cref="LeavesItemsToALaterLayout"/>.</param>
+    private bool LeavesHeightsToALaterLayout(bool haveTheirHeights = false)
     {
+        bool isOnALine = false;
+
         for (var item = this; (item._laidOutForTheHeightOf ?? item.ParentBox) is { } container; item = container)
         {
             if (item._isMeasuredForItsColumn
                 || container.WillStretchColumnItem(item) || container.WillLayOutColumnItemAgain(item)
-                || container.WillStretchRowItem(item))
+                || container.WillStretchRowItem(item)
+                || (haveTheirHeights || !isOnALine) && container.WillFitColumnItemToItsRatio(item))
             {
                 item.NeedsLayoutAtItsHeight = true;
                 return true;
             }
+
+            isOnALine |= CssBoxHelper.IsAtomicInlineLevel(item.Display);
         }
 
         return false;

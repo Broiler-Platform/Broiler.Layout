@@ -796,26 +796,49 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// against a definite containing block.</para>
     /// </summary>
     /// <summary>
-    /// CSS Sizing 4 §5.1: whether this box's <c>min-height: auto</c> resolves to its content-based
-    /// minimum, which is what stops a preferred aspect ratio from sizing a box shorter than the
-    /// content it holds. An explicit <c>min-height</c> replaces the automatic minimum, and a scroll
-    /// container's content scrolls instead of pushing its box out.
+    /// How tall a border box this box has at the least, whose content comes to
+    /// <paramref name="contentHeight"/>, where a preferred aspect ratio would make it shorter.
     /// </summary>
-    private bool AutomaticMinimumSizeApplies
+    /// <remarks>
+    /// <para>
+    /// CSS Sizing 4 §5.1: as tall as its content, which is what <c>min-height: auto</c> comes to there. A
+    /// <c>min-height</c>, <c>0</c> as well, replaces that, a scroll container's content scrolls instead of
+    /// pushing its box out, and content that <c>content-visibility</c> hides takes no room. Nor does it count, as
+    /// browsers have it, beside a <c>max-height</c> that is that of the content, <c>min-content</c> say, which
+    /// comes to what the ratio makes it. A table is as tall as its rows whatever it says (CSS2.1 §17.5.3).
+    /// </para>
+    /// <para>
+    /// An item of a column is no taller for it than its <c>max-width</c> makes it through the ratio (CSS Flexbox
+    /// §4.5): with a ratio of 2, <c>max-width: 60px</c> and 40px of content, 30px. Nor is it for the size that
+    /// <c>contain-intrinsic-size</c> gives it instead of its content, or with a <c>height</c> that is that of its
+    /// content.
+    /// </para>
+    /// </remarks>
+    internal double LeastHeightBesideItsRatio(double contentHeight)
     {
-        get
-        {
-            var minimum = MinHeight?.Trim();
-            if (!string.IsNullOrEmpty(minimum)
-                && !minimum.Equals("0", StringComparison.Ordinal)
-                && !minimum.Equals(CssConstants.Auto, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
+        // A box that scrolls along one axis does along the other (CSS Overflow 3 §3.1).
+        bool scrolls = !IsVisibleOverflow(Overflow) || !IsVisibleOverflow(OverflowX) || !IsVisibleOverflow(OverflowY);
 
-            return string.IsNullOrEmpty(Overflow)
-                || Overflow.Equals(CssConstants.Visible, StringComparison.OrdinalIgnoreCase);
+        if (Display is not (CssConstants.Table or CssConstants.InlineTable)
+            && (!HasAutomaticMinHeight(this) || scrolls
+                || IsIntrinsicSizingHeightKeyword(MaxHeight)
+                || ContentVisibility.Equals("hidden", StringComparison.OrdinalIgnoreCase)))
+        {
+            return 0;
         }
+
+        if (!IsFlexItem() || !ParentBox!.IsColumnFlexContainer())
+            return contentHeight;
+
+        if (AppliesSizeContainment || IsMeasuredForAHeightOfItsContent)
+            return 0;
+
+        double widest = ResolveInlineSizeBounds().Clamp(double.PositiveInfinity);
+
+        return !double.IsPositiveInfinity(widest)
+            && TryGetHeightOfItsRatio(ResolveSpecifiedWidthToBorderBox(widest), out double most)
+                ? Math.Min(contentHeight, most)
+                : contentHeight;
     }
 
     private bool CanTransferAspectRatioToBlockHeight
@@ -841,7 +864,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (!string.IsNullOrEmpty(Width) && Width != CssConstants.Auto)
                 return true;
 
-            return Display == CssConstants.Block && Float == CssConstants.None;
+            // An item of a flex column has a width before it has a height, too, that of its content or of its line,
+            // whatever it is laid out as inside. One with `display: flex` was as tall as its content.
+            return (Display == CssConstants.Block && Float == CssConstants.None)
+                || (IsFlexItem() && ParentBox!.IsColumnFlexContainer()
+                    && Display is not (CssConstants.Table or CssConstants.InlineTable));
         }
     }
 
@@ -892,14 +919,17 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return TryGetContainedPresentationalRatio(out ratio) && ratio > 0;
     }
 
-    private bool TryResolveAspectRatioBlockHeight(out double borderBoxHeight)
+    private bool TryResolveAspectRatioBlockHeight(out double borderBoxHeight) =>
+        TryGetHeightOfItsRatio(Size.Width, out borderBoxHeight);
+
+    /// <summary>The border-box height that the preferred aspect ratio of this box gives it at a border-box width.</summary>
+    private bool TryGetHeightOfItsRatio(double borderBoxWidth, out double borderBoxHeight)
     {
         borderBoxHeight = 0;
 
         if (!TryGetPreferredRatioForBlockTransfer(out double ratio))
             return false;
 
-        double borderBoxWidth = Size.Width;
         if (!(borderBoxWidth > 0))
             return false;
 
