@@ -812,9 +812,9 @@ internal abstract partial class CssBoxProperties
     /// <summary>
     /// For a float placed from <see cref="InlineFloatPlacement"/>: the highest its margin box
     /// could go, from where the content before it was then. The block lays its lines out again
-    /// beside its floats and places them again only when that has moved.
+    /// only when that has moved.
     /// </summary>
-    internal double? InlineFloatTopFloor { get; set; }
+    internal InlineFloatFloor? InlineFloatFloor { get; set; }
 
     /// <summary>
     /// The lines this absolutely positioned child of a grid is placed between (CSS Grid §9), where it names
@@ -853,13 +853,33 @@ internal abstract partial class CssBoxProperties
 
     public string Height
     {
-        get => ResolveStretch(SpecifiedHeight, CssConstants.Auto, isWidth: false);
+        get => _heightFromItsRow ?? ResolveStretch(SpecifiedHeight, CssConstants.Auto, isWidth: false);
         set
         {
             _height = value;
             _actualHeight = double.NaN;
         }
     }
+
+    /// <summary>
+    /// What <see cref="Height"/> is while a table lays this cell out, whose height is that of its row (see
+    /// <c>CssBox.LayOutForItsRow</c>). Null at any other time, when it is the box's own.
+    /// </summary>
+    /// <remarks>
+    /// Not stated as the height itself, as other passes do. <c>auto</c> would leave a <c>block-size</c> in force, and in a
+    /// vertical table the height of a cell is its <c>width</c>.
+    /// </remarks>
+    private protected string? HeightFromItsRow
+    {
+        get => _heightFromItsRow;
+        set
+        {
+            _heightFromItsRow = value;
+            _actualHeight = double.NaN;
+        }
+    }
+
+    private string? _heightFromItsRow;
 
     public string MaxHeight
     {
