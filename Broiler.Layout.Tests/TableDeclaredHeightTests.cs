@@ -73,14 +73,22 @@ public sealed class TableDeclaredHeightTests
     }
 
     /// <summary>
-    /// Control, which passes before and after: a pane that scrolls keeps the height of its content in a table whose height is
-    /// a percentage of its area in a grid. The grid lays the table out before that has a height, and not again.
+    /// A pane that scrolls has the height of the area of a grid that the table takes, in a cell that takes all of that, and
+    /// not the 40px of its content. A grid laid the table out before the area had a height, and not again.
     /// </summary>
-    [Fact(Timeout = 600000)]
-    public void Control_A_Pane_In_The_Area_Of_A_Grid_Has_A_Height() =>
-        AssertPlaces("0,0 800x40(0,0 100x40(0,0 100x40(0,0 100x40(0,0 30x40))))",
-            Item("display:grid;grid-template-columns:100px;grid-template-rows:40px",
-                Table("height:100%;width:100px", Item("height:100%;overflow:auto", Item("width:30px;height:40px")))));
+    [Theory(Timeout = 600000)]
+    [InlineData("grid-template-rows:40px", "height:100%", 40)]
+    [InlineData("grid-template-rows:100px", "height:100%", 100)]
+    [InlineData("grid-template-rows:100px", "height:30%", 30)]
+    [InlineData("height:100px", "height:100%", 100)]
+    public void A_Pane_Has_The_Height_Of_The_Area_Of_A_Grid(string rows, string table, int height)
+    {
+        int area = rows.Contains("40px") ? 40 : 100;
+
+        AssertPlaces($"0,0 800x{area}(0,0 100x{height}(0,0 100x{height}(0,0 100x{height}(0,0 30x40))))",
+            Item("display:grid;grid-template-columns:100px;" + rows,
+                Table(table + ";width:100px", Item("height:100%;overflow:auto", Item("width:30px;height:40px")))));
+    }
 
     /// <summary>A table with each of <paramref name="content"/> in a cell of its own, beside each other.</summary>
     private static Action<CssBox> Table(string style, params Action<CssBox>[] content) =>

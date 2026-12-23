@@ -58,6 +58,20 @@ public sealed class TableRowHeightsTests
         AssertRows(places, "min-height:300px", $"body {rows}");
     }
 
+    /// <summary>
+    /// Rows with a length, a percentage and neither beside each other, in a 200px table with 10px in each cell. All of them
+    /// grew by the same, and one of <c>100%</c> ran out of the table.
+    /// </summary>
+    [Theory]
+    [InlineData("30px/10 /10 20px/10", "0+30 30+150 180+20")]
+    [InlineData("30px/10 100%/10 20px/10", "0+30 30+150 180+20")]
+    [InlineData("30px/10 50%/10 20px/10", "0+40 40+133.3 173.3+26.7")]
+    [InlineData("60%/10 60%/10", "0+120 120+80")]
+    [InlineData("100%/10 100%/10", "0+190 190+10")]
+    [InlineData("10%/10 /10 /10", "0+20 20+90 110+90")]
+    public void Rows_Of_Every_Kind_Come_To_The_Height_Of_The_Table(string rows, string places) =>
+        AssertRows(places, "height:200px", $"body {rows}");
+
     /// <summary>The spacing between the rows is part of the table's height, and of what a percentage is one of.</summary>
     [Theory]
     [InlineData("50px/10 /16", "6+50 62+232")]
@@ -148,7 +162,7 @@ public sealed class TableRowHeightsTests
     /// <summary>
     /// Lays out a table with the row groups of <paramref name="groups"/> and, before the cell of the row that each of
     /// <paramref name="spans"/> starts in, a cell that spans that many rows, or all of them for 0. The rows have to be where
-    /// their cells are, too (<see cref="CssBox.RowBounds"/>).
+    /// their cells are, too (<see cref="CssBox.RowBounds"/>), after one layout and after two.
     /// </summary>
     private static void AssertRows(string places, string table, string groups, params (int Row, int Rows, string Cell)[] spans)
     {
@@ -177,15 +191,18 @@ public sealed class TableRowHeightsTests
             return $"<t{parts[0]} style='display:{display}'>{content}</t{parts[0]}>";
         }));
 
-        var page = new TableTestPage($"<table style='display:table;border-spacing:0;width:300px;{table}'>{markup}</table>");
-        Assert.Equal(places, page.Rows());
-        Assert.Equal(page.Table.ActualBottom, page.Next.Location.Y, 1);
-
-        foreach (CssBox cell in page.Cells.Where(static cell => HtmlTableSpans.GetRowSpan(cell) == 1))
+        foreach (int layouts in (int[])[1, 2])
         {
-            var bounds = Assert.NotNull(cell.ParentBox!.RowBounds);
-            Assert.Equal(cell.Location.Y, bounds.Top, 1);
-            Assert.Equal(cell.ActualBottom, bounds.Bottom, 1);
+            var page = new TableTestPage($"<table style='display:table;border-spacing:0;width:300px;{table}'>{markup}</table>", layouts);
+            Assert.Equal((layouts, places), (layouts, page.Rows()));
+            Assert.Equal(page.Table.ActualBottom, page.Next.Location.Y, 1);
+
+            foreach (CssBox cell in page.Cells.Where(static cell => HtmlTableSpans.GetRowSpan(cell) == 1))
+            {
+                var bounds = Assert.NotNull(cell.ParentBox!.RowBounds);
+                Assert.Equal(cell.Location.Y, bounds.Top, 1);
+                Assert.Equal(cell.ActualBottom, bounds.Bottom, 1);
+            }
         }
     }
 }

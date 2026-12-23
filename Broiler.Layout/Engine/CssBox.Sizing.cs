@@ -92,14 +92,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>
     /// What to state as this box's <c>width</c> for a layout that is to make its border box
     /// <paramref name="borderBoxWidth"/> wide: the inverse of <see cref="ResolveSpecifiedWidthToBorderBox"/>, without the
-    /// zoom, as <see cref="StatedWidth"/>.
+    /// zoom, as <see cref="StatedWidth"/>. That of a table is its border box's, as <see cref="CssLayoutEngineTable"/> reads
+    /// it, whatever its <c>box-sizing</c>. On its side (<see cref="IsLaidOutOnItsSide"/>), it is the table's height there,
+    /// which does go by it.
     /// </summary>
     internal double StatedWidthOfBorderBox(double borderBoxWidth)
     {
         if (FillingImage is { } image)
             return image.StatedWidthOfBorderBox(borderBoxWidth);
 
-        return StatedWidth(Math.Max(0, UsesBorderBoxSizing
+        return StatedWidth(Math.Max(0, UsesBorderBoxSizing || (IsTable && !IsLaidOutOnItsSide)
             ? borderBoxWidth
             : borderBoxWidth - ActualPaddingLeft - ActualPaddingRight - ActualBorderLeftWidth - ActualBorderRightWidth));
     }
@@ -280,14 +282,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     };
 
     /// <summary>
+    /// How wide the grid area of this item is, which is its containing block (CSS Grid §6.2), as the item is laid out in the
+    /// whole grid. Null before its grid knows that, and for any other box.
+    /// </summary>
+    internal double? WidthOfItsGridArea => IsSizedByItsGridArea ? GridAreaWidth : null;
+
+    /// <summary>
     /// How wide the border box of this box can be in a containing block <paramref name="containingWidth"/> wide, with its
     /// margins, and with its insets where it is positioned. For vertical text both widths are heights on the page.
     /// </summary>
     private double RoomIn(double containingWidth)
     {
-        // The containing block of a grid item is its area (CSS Grid §6.2), and the item is laid out in the whole grid.
-        if (IsSizedByItsGridArea && GridAreaWidth is { } areaWidth)
-            containingWidth = areaWidth;
+        containingWidth = WidthOfItsGridArea ?? containingWidth;
 
         if (HasVerticalLines())
             return containingWidth - ActualMarginTop - ActualMarginBottom;

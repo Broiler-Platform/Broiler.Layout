@@ -528,10 +528,12 @@ internal sealed class CssLayoutEngineTable
     /// <summary>
     /// Whether the table is laid out by the fixed table layout algorithm (CSS 2.1 §17.5.2.1): its
     /// <c>table-layout</c> is <c>fixed</c> and it has a width of its own. Browsers lay a table with
-    /// an <c>auto</c> width out by the automatic algorithm, whatever its <c>table-layout</c>.
+    /// an <c>auto</c> width out by the automatic algorithm, whatever its <c>table-layout</c>, and
+    /// whatever width a flex container or a grid gives it.
     /// </summary>
     private bool IsFixedLayout =>
         string.Equals(_tableBox.TableLayout, "fixed", StringComparison.OrdinalIgnoreCase)
+        && _tableBox.DeclaredWidth is not (null or "" or CssConstants.Auto)
         && TryGetTableWidth(_tableBox.Width, out _);
 
     /// <summary>
@@ -831,6 +833,14 @@ internal sealed class CssLayoutEngineTable
                 TryGetTableWidth(_tableBox.Width, out _) ? Math.Min(GetAvailableTableWidth(), GetMaxTableWidth()) : 0), _captionMinWidth);
         double topCaptionHeight = LayoutTopCaptions(g, captionWidth);
 
+        // The height that its container gives the table has the captions in it, and the rows get what those leave. So the ones
+        // below the rows are laid out before them then, and moved down to their place after.
+        bool hasHeightFromItsContainer = _tableBox.HasHeightFromItsContainer;
+        double tableTop = _tableBox.Location.Y;
+        double bottomCaptionHeight = hasHeightFromItsContainer
+            ? Math.Max(0, LayoutBottomCaptions(g, captionWidth, tableTop) - tableTop)
+            : 0;
+
         // CSS2.1 §17.6.1: border spacing lies between the cells, and between them and the
         // table's border, so a table with no cells has none. It was put on both sides of the
         // cells whether there were any or not: an empty table was 4x4px with the default
@@ -964,10 +974,7 @@ internal sealed class CssLayoutEngineTable
             currentrow++;
         }
 
-        // A column gives the table the height of all of it. How tall the captions below it are is known once they are
-        // laid out, wherever that is.
-        double captions = _tableBox.HasFlexedHeight ? topCaptionHeight + LayoutBottomCaptions(g, captionWidth, 0) : 0;
-        double leastHeight = _tableBox.LeastTableHeight(captions);
+        double leastHeight = _tableBox.LeastTableHeight(captionWidth, hasHeightFromItsContainer ? topCaptionHeight + bottomCaptionHeight : 0);
 
         maxBottom = GiveRowsTheirHeights(rows, maxBottom, starty, leastHeight, verticalSpacing, out double neededBottom);
 
@@ -1004,10 +1011,14 @@ internal sealed class CssLayoutEngineTable
 
         // CSS2.1 §17.4.1: lay out bottom-side captions below the table box and
         // extend the table's bottom to enclose them.
-        double bottomCaptionBottom = LayoutBottomCaptions(g, captionWidth, _tableBox.ActualBottom);
-        _tableBox.CaptionsHeight = topCaptionHeight + bottomCaptionBottom - _tableBox.ActualBottom;
-        if (bottomCaptionBottom > _tableBox.ActualBottom)
-            _tableBox.ActualBottom = bottomCaptionBottom;
+        double rowAreaBottom = _tableBox.ActualBottom;
+        if (hasHeightFromItsContainer)
+            MoveBottomCaptions(rowAreaBottom - tableTop);
+        else
+            bottomCaptionHeight = Math.Max(0, LayoutBottomCaptions(g, captionWidth, rowAreaBottom) - rowAreaBottom);
+
+        _tableBox.ActualBottom = rowAreaBottom + bottomCaptionHeight;
+        _tableBox.CaptionsHeight = topCaptionHeight + bottomCaptionHeight;
 
         // CSS2.1 §17.5.2: Update the table box's Size to match the
         // computed layout dimensions so background painting, overflow
@@ -1017,7 +1028,9 @@ internal sealed class CssLayoutEngineTable
             (float)(_tableBox.ActualRight - _tableBox.Location.X),
             (float)(_tableBox.ActualBottom - _tableBox.Location.Y));
 
+        // In a column it flexes from what its rows and captions need, and is held to its `min-height` after that.
         _tableBox.LeastHeight = _tableBox.Size.Height - (maxBottom - neededBottom);
+        _tableBox.HeightBeforeItsRowsFlexed = _tableBox.LeastHeight;
 
         PlaceRows(rows, startx, _tableBox.ClientRight - horizontalSpacing);
     }
@@ -1160,6 +1173,16 @@ internal sealed class CssLayoutEngineTable
         }
 
         return y;
+    }
+
+    /// <summary>Moves the bottom-side captions down, which were laid out before the rows.</summary>
+    private void MoveBottomCaptions(double distance)
+    {
+        foreach (var caption in _captions)
+        {
+            if (IsBottomCaption(caption))
+                caption.OffsetTopInFlow(distance);
+        }
     }
 
     /// <summary>
@@ -1687,6 +1710,12 @@ internal sealed class CssLayoutEngineTable
     private CssBox TableParent => _tableBox.ParentBox ?? throw new InvalidOperationException("Table box has no parent box.");
 
     /// <summary>
+    /// How wide the containing block of the table is, which a percentage for its width refers to: for an item of a grid, its
+    /// area (CSS Grid §6.2).
+    /// </summary>
+    private double ContainingWidth => _tableBox.WidthOfItsGridArea ?? TableParent.AvailableWidth;
+
+    /// <summary>
     /// What <paramref name="size"/>, the table's <c>width</c> or <c>max-width</c>, comes to, where it is
     /// a length or a percentage above 0, or a function that comes to one.
     /// </summary>
@@ -1701,7 +1730,7 @@ internal sealed class CssLayoutEngineTable
         if (!isLength && size?.Contains('(') != true)
             return false;
 
-        width = _tableBox.ParseUsedWidth(size, TableParent.AvailableWidth);
+        width = _tableBox.ParseUsedWidth(size, ContainingWidth);
         return isLength || width > 0;
     }
 
@@ -1720,6 +1749,9 @@ internal sealed class CssLayoutEngineTable
             // narrowed to it. The algorithm took its container's whole width: beside a 100px float
             // in 1024px, a table with an auto width and a long line of text came out 1024px wide
             // and ran 100px past the edge, where browsers make it 924px wide and wrap the text.
+            if (_tableBox.WidthOfItsGridArea is { } area)
+                return Math.Max(0, area - _tableBox.ActualMarginLeft - _tableBox.ActualMarginRight);
+
             return _tableBox.WidthBesideFloats is double space
                 ? Math.Min(TableParent.AvailableWidth, space)
                 : TableParent.AvailableWidth;
@@ -1742,7 +1774,7 @@ internal sealed class CssLayoutEngineTable
             return double.PositiveInfinity;
 
         double around = GetWidthSum() - _columnWidths.Sum();
-        return _tableBox.WidthByContent(_tableBox.FrameMaxWidth, TableParent.AvailableWidth,
+        return _tableBox.WidthByContent(_tableBox.FrameMaxWidth, ContainingWidth,
             around + GetColumnMinWidths().Sum(), around + GetAutoWidth(double.PositiveInfinity)) ?? double.PositiveInfinity;
     }
 

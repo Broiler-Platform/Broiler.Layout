@@ -712,15 +712,18 @@ internal abstract partial class CssBoxProperties
     /// stated a width or a height of its own for a pass, that is the one (<see cref="StatedSizes"/>). One that
     /// goes by the content has its name of today (<see cref="WithoutPrefix"/>).
     /// </summary>
-    internal string SpecifiedWidth => _statedWidth ?? WithoutPrefix(ResolvePhysicalSize(_width, isWidth: true));
+    internal string SpecifiedWidth => _statedWidth ?? DeclaredWidth;
     internal string SpecifiedMinWidth => WithoutPrefix(ResolvePhysicalBound(_minWidth, MinInlineSize, MinBlockSize, "0"));
     internal string SpecifiedMaxWidth => WithoutPrefix(ResolvePhysicalBound(_maxWidth, MaxInlineSize, MaxBlockSize, "none"));
     internal string SpecifiedHeight => _statedHeight ?? DeclaredHeight;
-
-    /// <summary>The <c>height</c> this box declares, also while layout has stated another one for it (<see cref="StatedSizes"/>).</summary>
-    internal string DeclaredHeight => WithoutPrefix(ResolvePhysicalSize(_height, isWidth: false));
     internal string SpecifiedMinHeight => WithoutPrefix(ResolvePhysicalBound(_minHeight, MinBlockSize, MinInlineSize, "0"));
     internal string SpecifiedMaxHeight => WithoutPrefix(ResolvePhysicalBound(_maxHeight, MaxBlockSize, MaxInlineSize, "none"));
+
+    /// <summary>
+    /// <see cref="SpecifiedWidth"/> and <see cref="SpecifiedHeight"/>, also while layout has stated others.
+    /// </summary>
+    internal string DeclaredWidth => WithoutPrefix(ResolvePhysicalSize(_width, isWidth: true));
+    internal string DeclaredHeight => WithoutPrefix(ResolvePhysicalSize(_height, isWidth: false));
 
     /// <summary>
     /// <paramref name="size"/>, or <c>max-content</c> for <c>-webkit-max-content</c> or <c>-moz-max-content</c>, the older names

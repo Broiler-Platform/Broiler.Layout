@@ -260,7 +260,7 @@ public sealed class TableLeastSizeTests
 
     /// <summary>
     /// Control, which passes before and after: a table with <c>height: 100%</c> is as tall as its area, and not as the
-    /// grid, which it is laid out in before that has areas.
+    /// grid.
     /// </summary>
     [Fact(Timeout = 600000)]
     public void Control_A_Table_Has_A_Percentage_Of_The_Height_Of_Its_Area()

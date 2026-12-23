@@ -614,7 +614,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // which otherwise collapse to zero height (WPT css-view-transitions nested tests).
         if (cbPadHeight <= 0
             && (cb.Position == CssConstants.Absolute || cb.Position == CssConstants.Fixed)
-            && (string.IsNullOrEmpty(cb.Height) || cb.Height == CssConstants.Auto)
+            && (string.IsNullOrEmpty(cb.Height) || cb.Height == CssConstants.Auto) && !cb.IsTable
             && cb.Top is not (null or CssConstants.Auto)
             && cb.Bottom is not (null or CssConstants.Auto))
         {
@@ -847,7 +847,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (Position is not (CssConstants.Absolute or CssConstants.Fixed))
             return false;
 
-        if (!string.IsNullOrEmpty(Height) && Height != CssConstants.Auto)
+        // A table is as tall as its rows between the two.
+        if (!string.IsNullOrEmpty(Height) && Height != CssConstants.Auto || IsTable)
             return false;
 
         if (Top is null or CssConstants.Auto || Bottom is null or CssConstants.Auto)
