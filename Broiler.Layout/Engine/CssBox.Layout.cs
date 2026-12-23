@@ -186,6 +186,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         HeightBeforeItsLimits = HeightBeforeItsRowsFlexed = null;
         WaitsForItsColumn = false;
         LaidOutAtItsHeight = IsFlexContainer() ? !HeightPercentageResolvesToAuto() : !HeightOnThePage.Contains('%');
+        HoldsUnresolvedPercentages = FindsUnresolvedPercentages();
 
         ApplyViewportOverflowPropagation();
 

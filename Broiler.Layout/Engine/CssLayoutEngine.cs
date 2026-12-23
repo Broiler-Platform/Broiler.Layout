@@ -2241,6 +2241,7 @@ internal static class CssLayoutEngine
         b.ActualBottom = b.Location.Y;
         b.WaitsForItsColumn = b.ParentBox!.FlexesBeforeLayout(b);
         b.LaidOutAtItsHeight = b.Display is "flex" or "inline-flex" && !b.HeightPercentageResolvesToAuto();
+        b.HoldsUnresolvedPercentages = b.FindsUnresolvedPercentages();
 
         if (!isReplaced)
             PreResolvePercentageHeight(b, containerWidth);
