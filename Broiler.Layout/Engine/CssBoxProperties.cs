@@ -753,6 +753,9 @@ internal abstract partial class CssBoxProperties
     private string? _statedWidth;
     private string? _statedHeight;
 
+    /// <summary>Whether the author gave the box a <c>width</c>, whatever layout has stated for it for a pass.</summary>
+    internal bool HasOwnWidth => ResolvePhysicalSize(_width, isWidth: true) is not (null or "" or CssConstants.Auto);
+
     /// <summary>
     /// <paramref name="size"/>, one of the box's sizes, as layout reads it: <c>stretch</c> worked out for
     /// this box (see <see cref="StretchSize"/>), and any other as it is.

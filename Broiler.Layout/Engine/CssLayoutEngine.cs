@@ -811,10 +811,12 @@ internal static class CssLayoutEngine
         // Not where the height is a percentage that comes to auto (§10.5): the box had no height
         // then, and `overflow: hidden` with `height: 100%` hid the text in a block with an auto
         // height, where browsers make the box as tall as its lines.
+        //
+        // Nor where the box is held to the height of its content, all of its lines.
         if (hasExplicitHeight
             && blockBox.Overflow is CssConstants.Hidden or CssConstants.Auto or CssConstants.Scroll
             && blockBox.ActualBottom - blockBox.Location.Y > blockBox.ActualHeight
-            && !blockBox.HeightPercentageResolvesToAuto())
+            && !blockBox.HeightPercentageResolvesToAuto() && !blockBox.HasHeightLimitsByContent)
             blockBox.ActualBottom = blockBox.Location.Y + blockBox.ActualHeight;
 
         // The inline boxes an inline-block sits in wrap it only now that the lines are settled,
@@ -2490,9 +2492,13 @@ internal static class CssLayoutEngine
         // As a block with a ratio, the box is no shorter than its content, unless it has a `min-height` or
         // scrolls (CSS Sizing 4 §5.1): 50px wide with a ratio of 5, and 40px of content, it was 10px tall.
         // With a height in percent of nothing it is that in browsers, too.
-        else if (b.TryGetAspectRatioBlockHeight(out double ratioHeight))
+        // So it is with `fit-content`, `min-content` and `max-content`, which without a ratio are the height of
+        // the content. They were read as a length, and an inline-block or an item of a column was 0px tall.
+        else if (CssBox.IsIntrinsicSizingHeightKeyword(b.Height) || b.TryGetAspectRatioBlockHeight(out _))
         {
-            ibHeight = heightIsPercent ? ratioHeight : Math.Max(ratioHeight, b.LeastHeightBesideItsRatio(contentHeight));
+            double heightByContent = b.HeightByContent(contentHeight);
+
+            ibHeight = heightIsPercent ? heightByContent : Math.Max(heightByContent, b.LeastHeightBesideItsRatio(contentHeight));
             b.NoteHeightOfItsRatio(ibHeight, contentHeight);
         }
         else
@@ -2509,15 +2515,8 @@ internal static class CssLayoutEngine
         // with `height: 1000px; max-height: 60px` stayed 1000px tall while the same declarations on
         // a `display: block` box clamped correctly (WPT issue #1562 problem 30 recorded it as the
         // second of the three gaps behind css-sizing/replaced-max-size-saturation).
-        // Those of a table hold its height (see CssBox.LeastTableHeight), and not the rows, which may need more.
-        var blockBounds = isReplaced || b.IsTable ? ReplacedBoxSizing.Bounds.Unconstrained : b.ResolveBlockSizeBounds();
-        if (!blockBounds.IsUnconstrained)
-        {
-            ibHeight = new ReplacedBoxSizing.Bounds(
-                    b.ResolveSpecifiedHeightToBorderBox(blockBounds.Min),
-                    b.ResolveSpecifiedHeightToBorderBox(blockBounds.Max))
-                .Clamp(ibHeight);
-        }
+        if (!isReplaced)
+            ibHeight = b.HoldToHeightLimits(ibHeight, contentHeight);
 
         b.ActualBottom = b.Location.Y + ibHeight;
         b.Size = new SizeF(b.Size.Width, (float)ibHeight);
@@ -2825,8 +2824,8 @@ internal static class CssLayoutEngine
 
     /// <summary>
     /// The specified block size an atomic inline-level box takes from its own <c>height</c>, or
-    /// <see langword="false"/> when it has none the caller can use — an <c>auto</c> height, or a
-    /// percentage the containing block cannot give a basis for.
+    /// <see langword="false"/> when it has none the caller can use — an <c>auto</c> height, one that is
+    /// that of the content, or a percentage the containing block cannot give a basis for.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -2848,7 +2847,7 @@ internal static class CssLayoutEngine
         CssBox b, double containerWidth, out double cssHeight)
     {
         cssHeight = 0;
-        if (b.Height == CssConstants.Auto || string.IsNullOrEmpty(b.Height))
+        if (CssBox.IsHeightOfContent(b.Height))
             return false;
 
         if (!b.Height.Contains('%'))

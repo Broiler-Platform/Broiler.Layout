@@ -699,9 +699,11 @@ internal static class CssBoxHelper
             // CSS2.1 §10.5: Percentage heights resolve to auto when the
             // containing block's height is not explicitly specified —
             // use OuterBottom (layout-computed) in that case, and for a
-            // table, whose rows may need more than its height.
+            // table, whose rows may need more than its height, and where the
+            // height, or a limit of it, goes by the content.
             double bottom;
-            bool hasExplicitHeight = box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height) && !box.IsTable;
+            bool hasExplicitHeight = box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height) && !box.IsTable
+                && !CssBox.IsIntrinsicSizingHeightKeyword(box.Height) && !box.HasHeightLimitsByContent;
 
             if (hasExplicitHeight && !box.HeightPercentageResolvesToAuto())
                 bottom = box.PlacedAt.Y + box.ActualHeight
