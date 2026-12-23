@@ -27,6 +27,9 @@ namespace Broiler.Layout.Engine;
 /// </remarks>
 internal sealed class LineFloatBands
 {
+    /// <summary>How far a float and a line may reach past each other's edge and still only touch, in pixels.</summary>
+    private const double TouchTolerance = 0.01;
+
     private static readonly LineFloatBands EmptyBands = new([]);
 
     private readonly List<CssBox> _floats;
@@ -159,11 +162,16 @@ internal sealed class LineFloatBands
     /// A zero-height line still occupies its own y, so an empty slice is treated as a hairline —
     /// otherwise a line whose height is not known yet would see no float at all.
     /// </summary>
+    /// <remarks>
+    /// Where they only touch they share none. A float as tall as a line ends where the next line starts, but a
+    /// box has its place in 32 bits, which can put its end a millionth of a pixel further down: below a 19.2px
+    /// float, a line 19.2px down was still beside it.
+    /// </remarks>
     private static bool Overlaps(CssBox floatBox, double top, double height)
     {
         double floatTop = floatBox.Location.Y - floatBox.ActualMarginTop;
         double floatBottom = floatBox.ActualBottom + floatBox.ActualMarginBottom;
 
-        return floatTop < top + Math.Max(height, 0.01) && floatBottom > top;
+        return floatTop < top + Math.Max(height - TouchTolerance, TouchTolerance) && floatBottom > top + TouchTolerance;
     }
 }
