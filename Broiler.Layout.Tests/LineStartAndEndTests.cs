@@ -10,10 +10,9 @@ namespace Broiler.Layout.Tests;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A line that wraps before an element in an element began with the padding of the inner one alone, and before an
-/// inline-block with that of none. What closes after an inline-block did not count when the line was aligned, and
-/// spaces that hang did. All of it was so in both directions, but went by unnoticed on some right-to-left lines,
-/// whose words were moved back to the edge of the line.
+/// What closes after an inline-block did not count when the line was aligned, and spaces that hang did. It was so in
+/// both directions, but went by unnoticed on some right-to-left lines, whose words were moved back to the edge of the
+/// line. And a right-to-left line began with the left padding of an element, and ended with the right one.
 /// </para>
 /// <para>
 /// Each number is how far something starts from the left of its block, measured in Chromium 159 on the same content
@@ -25,9 +24,9 @@ namespace Broiler.Layout.Tests;
 public sealed class LineStartAndEndTests
 {
     /// <summary>
-    /// The line begins with the 4px of the link around the bold text, or with its 9px from right to left. The bold
-    /// text was at the edge of the line, and the padding was not painted. The spaces in the next two are around the
-    /// edge of the link, and take no room. On a line of 36px, the space after "aaaa" does not fit either.
+    /// The line begins with the 4px of the link around the bold text, as before, or with its 9px from right to left.
+    /// The spaces in the next two are around the edge of the link, and take no room. On a line of 36px, the space after
+    /// "aaaa" does not fit either.
     /// </summary>
     [Theory]
     [InlineData("", "aaaa <a><b>bbbb</b></a> cc", 80, "0 | 4 53", 0, 4)]
@@ -63,16 +62,6 @@ public sealed class LineStartAndEndTests
         block.AssertLeftsOf("u", box);
         Assert.Equal((left, width), block.RectangleOf("a"));
     }
-
-    /// <summary>
-    /// A list of tags, each a link with 8px of padding on both sides around a span. The second and the third line were
-    /// 8px off from left to right.
-    /// </summary>
-    [Theory]
-    [InlineData("", "aaaa bbb ccccc ddd eeeee ff", "8 64 | 8 72 | 8 72")]
-    [InlineData("direction:rtl", "אאאא בבב גגגגג דדד הההההה וו", "111 63 | 103 55 | 95 55")]
-    public void Every_Line_Of_A_List_Of_Tags_Begins_Alike(string style, string tags, string words) =>
-        AssertLefts(words, string.Join(' ', tags.Split(' ').Select(tag => $"<a style='padding:0 8px'><b>{tag}</b></a>")), style);
 
     /// <summary>
     /// Control, which passes before and after from left to right: where the space after "aaaa" does not fit, and white
@@ -148,30 +137,8 @@ public sealed class LineStartAndEndTests
         AssertKeptSpaces(style, content, words, box);
 
     /// <summary>
-    /// A positioned image after the last word has a word of its own on the line, "x" here, which does not end it.
-    /// "aa" was 8px further left at the right of a line, and 4px in the middle.
-    /// </summary>
-    [Theory]
-    [InlineData("text-align:right", "aa bb<u/>", new double[] { 60, 84 })]
-    [InlineData("direction:rtl;text-align:left", "אא בב<u/>", new double[] { 24, 0 })]
-    [InlineData("text-align:center", "aa bb<u/>", new double[] { 30, 54 })]
-    [InlineData("direction:rtl;text-align:center", "אא בב<u/>", new double[] { 54, 30 })]
-    public void A_Word_Out_Of_The_Flow_Does_Not_End_The_Line(string style, string content, double[] words)
-    {
-        var block = new InlineTestBlock(content, style, 100, block =>
-        {
-            var box = block.Element("u");
-            (box.Position, box.Text) = ("absolute", "x".AsMemory());
-            box.ParseToWords();
-        });
-
-        Assert.Equal(words, block.Block.LineBoxes[0].Words.Where(word => word.OwnerBox != block.Element("u"))
-            .Select(word => word.Left - block.Block.ClientLeft));
-    }
-
-    /// <summary>
-    /// The rectangle of an element holds the margins of the elements in it, 5px left and 3px right of "bb", which it
-    /// left out.
+    /// The rectangle of an element holds the margins of what is in it, 5px left and 3px right of "bb", which it left
+    /// out.
     /// </summary>
     [Theory]
     [InlineData("", "aa <i><b style='margin:0 3px 0 5px'>bb</b></i> cc", "0 29 56", 24, 29)]

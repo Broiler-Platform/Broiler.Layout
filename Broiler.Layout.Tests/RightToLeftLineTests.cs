@@ -236,18 +236,32 @@ public sealed class RightToLeftLineTests
         Assert.Equal((47, 4), block.RectangleOf("s"));
     }
 
+    /// <summary>So does one that begins a line after a &lt;br&gt;, in an inline-block 45px wide.</summary>
+    [Fact]
+    public void So_Does_One_After_A_Line_Break()
+    {
+        var block = new InlineTestBlock(
+            "<u>אאאא<br style='display:block'/><b style='padding:0 9px 0 4px'>בב</b> ג</u>", RightToLeft,
+            prepare: block => block.Element("u").Display = "inline-block");
+
+        Assert.Equal([119, 126, 106], WordsIn(block.Element("u")).Where(word => !word.IsLineBreak).Select(word => word.Left - block.Block.ClientLeft));
+    }
+
     /// <summary>
     /// So what has to fit on a line with the first word of an element is the padding on its right, and with the
-    /// last word that on its left, 20px here. In the third, "בב" is part of the word "אאא" starts, and both go to
-    /// the next line. The last two do not wrap inside the element.
+    /// last word that on its left, 20px here. In the third, "בב" is part of the word that "אאא" starts, and both go to
+    /// the next line, as does the word in the fourth, with the element in its middle. The two after that do not wrap in
+    /// the element, and the last two are an inline-block with a margin.
     /// </summary>
     [Theory]
     [InlineData("<b style='padding:0 0 0 20px'>אא בבב</b>", 50, "34 | 26")]
     [InlineData("ד אאא<b style='padding:0 0 0 20px'>בב גג</b>", 70, "62 30 14 | 54")]
     [InlineData("ד אאא<b style='padding:0 20px 0 0'>בב</b>", 70, "62 | 46 10")]
+    [InlineData("ד אאא<b style='padding:0 0 0 20px'>ב</b>גג", 70, "62 | 46 38 2")]
     [InlineData("אא <b style='white-space:nowrap;padding:0 0 0 20px'>בב גג </b>", 70, "54 | 54 30")]
     [InlineData("אא <b style='white-space:nowrap;padding:0 0 0 20px'>בב</b><i>גג</i> דד", 70, "54 | 54 18 | 54")]
     [InlineData("אאא <u style='display:inline-block;width:20px;height:10px;margin:0 20px 0 0'/> ב", 70, "46 | 14")]
+    [InlineData("אאא <u style='display:inline-block;width:20px;height:10px;margin:0 0 0 20px'/> ב", 70, "46 | 14")]
     public void The_Sides_Have_To_Fit_Where_They_Are(string content, int width, string words) =>
         AssertLefts(words, content, RightToLeft, width);
 
@@ -306,22 +320,19 @@ public sealed class RightToLeftLineTests
             RightToLeft + style).AssertLeftsOf("s", left);
 
     /// <summary>
-    /// A positioned image has a word of its own on the line, "x" here, which the flow puts as far in as the block's
-    /// margin is wide, 30px. The line went from the first of its words to that one, and the others were 18px further
-    /// right, out of the block.
+    /// An element that holds only a &lt;br&gt; is where it opens on its line, 16px in from the right, and with it what is
+    /// positioned in it: a 10px box at its left, or at its right.
     /// </summary>
-    [Fact]
-    public void A_Word_Out_Of_The_Flow_Does_Not_Move_The_Line()
+    [Theory]
+    [InlineData("left:0", 84)]
+    [InlineData("right:0", 74)]
+    public void So_Is_One_In_An_Element_With_Nothing_But_A_Line_Break(string side, double left)
     {
-        var block = new InlineTestBlock("אא בב<u/>", RightToLeft + "margin:0 0 0 30px", 60, block =>
-        {
-            var box = block.Element("u");
-            (box.Position, box.Text) = ("absolute", "x".AsMemory());
-            box.ParseToWords();
-        });
+        var block = new InlineTestBlock(
+            $"<u>אא<b style='position:relative'><br style='display:block'/><s style='position:absolute;{side};top:0;width:10px;height:10px'/></b>בב</u>",
+            RightToLeft, 100, block => block.Element("u").Display = "inline-block");
 
-        Assert.Equal([44, 20], WordsIn(block.Block).Where(word => word.OwnerBox != block.Element("u"))
-            .Select(word => word.Left - block.Block.ClientLeft));
+        Assert.Equal(left, block.Element("s").Location.X - block.Block.ClientLeft, 0.01);
     }
 
     /// <summary>An empty element with 2px of padding on its left and 6px on its right keeps to what it is next to.</summary>
@@ -335,10 +346,7 @@ public sealed class RightToLeftLineTests
         Assert.Equal((left, 8.0), block.RectangleOf("s"));
     }
 
-    /// <summary>
-    /// Beside a 30px float at the right the line starts at the float. It started at the right of the block, on the
-    /// float, unless it was justified.
-    /// </summary>
+    /// <summary>Beside a 30px float at the right the line starts at the float, and its second line at the edge of the block.</summary>
     [Theory]
     [InlineData("right", "right", "105 53 5 | 111 79", "77")]
     [InlineData("left", "right", "135 83 35 | 111 79", "107")]
@@ -352,12 +360,75 @@ public sealed class RightToLeftLineTests
         AssertLine(words, boxes,
             $"<i style='display:block;float:{side};width:30px;height:20px'/>אא * בב גגגגג ההההה ווו", "text-align:" + textAlign);
 
-    /// <summary>Beside a 60px float, 40px tall, are the first two lines, and the third is below it.</summary>
+    /// <summary>A float that comes after "בב" takes its 30px from the line as well.</summary>
     [Theory]
-    [InlineData("right", "59 19 | 59 19 | 119 79")]
-    [InlineData("left", "119 79 | 119 79 | 119 79")]
-    public void So_Is_Every_Line_Beside_A_Float(string side, string words) =>
-        AssertLefts(words, $"<i style='display:block;float:{side};width:60px;height:40px'/>אאאא בבבב גגגג דדדד הההה וווו", RightToLeft);
+    [InlineData("left", "", "135 83 59", "107")]
+    [InlineData("right", "", "105 53 29", "77")]
+    [InlineData("left", "text-align:center", "120.5 68.5 44.5", "92.5")]
+    [InlineData("right", "text-align:center", "90.5 38.5 14.5", "62.5")]
+    [InlineData("left", "text-align:left", "106 54 30", "78")]
+    [InlineData("right", "text-align:left", "76 24 0", "48")]
+    [InlineData("left", "text-indent:12px", "123 71 47", "95")]
+    [InlineData("right", "text-indent:12px", "93 41 17", "65")]
+    public void So_Is_One_That_A_Float_Comes_On(string side, string style, string words, string boxes) =>
+        AssertLine(words, boxes, $"אא * בב<i style='display:block;float:{side};width:30px;height:20px'/> גג", style);
+
+    /// <summary>
+    /// A 40px line is beside a 40px wide float at the left and the 60px one below it, and ends at the wider one.
+    /// </summary>
+    [Theory]
+    [InlineData("left", "84 60")]
+    [InlineData("center", "109.5 85.5")]
+    [InlineData("justify;text-align-last:justify", "135 60")]
+    public void It_Ends_At_The_Widest_Float_Beside_Its_Height(string textAlign, string words) =>
+        AssertLefts(words, "<i style='display:block;float:left;width:40px;height:20px'/><s style='display:block;float:left;clear:left;width:60px;height:20px'/>"
+            + "<b style='line-height:40px'>אא בב</b>", RightToLeft + "text-align:" + textAlign);
+
+    /// <summary>
+    /// A float in an element fits beside what comes before it with the element's right padding, and with the left one
+    /// only where the element ends with it, on a line of 120px. It went by the other one each: the float was below its
+    /// line where it is beside it here, and beside it where it is below.
+    /// </summary>
+    [Theory]
+    [InlineData("0 0 0 20px", "אאאאא<i style='width:65px'/> גג", 0)]
+    [InlineData("0 20px 0 0", "אאאאא<i style='width:65px'/> גג", 20)]
+    [InlineData("0 0 0 20px", "אאאאאאאאאא בבבבב<i style='width:75px'/>", 40)]
+    [InlineData("0 20px 0 0", "אאאאאאאאאא בבבבב<i style='width:75px'/>", 20)]
+    public void A_Float_In_An_Element_Has_To_Fit_With_The_Sides_Beside_It(string padding, string content, double top)
+    {
+        var block = new InlineTestBlock(
+            $"<b style='padding:{padding}'>{content.Replace("<i style='", "<i style='display:block;float:left;height:10px;")}</b>", RightToLeft, 120);
+
+        Assert.Equal(top, block.Element("i").Location.Y - block.Block.ClientTop, 0.01);
+    }
+
+    /// <summary>
+    /// Control, which passes before and after: the 40px line of the first word is beside a second, wider float further
+    /// down, which the flow does not go by when it puts the other word on it. Chromium has that on the next line. The
+    /// line stays in its block for that, however it is aligned, and is over the second float.
+    /// </summary>
+    [Theory]
+    [InlineData("right")]
+    [InlineData("left")]
+    [InlineData("center")]
+    [InlineData("justify;text-align-last:justify")]
+    public void Control_A_Line_That_Should_Have_Wrapped_Stays_In_Its_Block(string textAlign) =>
+        AssertLefts("88 0", "<i style='display:block;float:right;width:40px;height:20px'/><s style='display:block;float:right;clear:right;width:60px;height:20px'/>"
+            + "<b style='line-height:40px'>א</b> בבבבבבבבבב", RightToLeft + "text-align:" + textAlign);
+
+    /// <summary>
+    /// Control, which passes before and after: an empty element that has no room beside a float at the right sticks out
+    /// at the left of the block, and moves no word onto the float.
+    /// </summary>
+    [Fact]
+    public void Control_An_Empty_Element_Without_Room_Beside_A_Float_Sticks_Out()
+    {
+        var block = new InlineTestBlock(
+            "<i style='display:block;float:right;width:30px;height:20px'/>אאאאא בבבבבבב <s style='padding:0 5px'/>", RightToLeft, 135);
+
+        block.AssertLefts("65 1");
+        Assert.Equal((-9, 10), block.RectangleOf("s"));
+    }
 
     /// <summary>
     /// A line that goes below a 100px float, as what it starts with does not fit beside it, starts at the right edge
@@ -433,6 +504,8 @@ public sealed class RightToLeftLineTests
     [InlineData("<b style='padding:0 2px 0 8px'>אא * בבב</b> גג דדדדד <i style='padding:0 5px'>* ה</i> וווו ז חחח", "text-align:justify;text-indent:5px")]
     [InlineData("אא  * <b style='padding-right:6px'>בב   גגג</b> *  דדדד  הה", "white-space:pre-wrap;padding:0 3px 0 11px")]
     [InlineData("אאאא * בב<b style='margin:0 4px 0 1px'> גגגג <s style='padding:0 1px 0 4px'/> דדד</b> * ה<i style='padding-left:6px'> וווו</i>", "")]
+    [InlineData("אאאא <b style='position:relative;border-left-width:3px;border-left-style:solid;border-right-width:7px;border-right-style:solid'>בבבב * גגגג<a style='position:absolute;left:0;top:0;width:10px;height:10px'/></b>", "")]
+    [InlineData("אאאא <b style='position:relative;border-left-width:3px;border-left-style:solid;border-right-width:7px;border-right-style:solid'>בבבב * גגגג<a style='position:absolute;right:0;top:0;width:10px;height:10px'/></b>", "")]
     public void It_Is_The_Mirror_Image_Of_A_Left_To_Right_Line(string content, string style)
     {
         var line = new InlineTestBlock(content.Replace("*", InlineBlock), RightToLeft + style, 100);
@@ -450,6 +523,9 @@ public sealed class RightToLeftLineTests
         Assert.Equal(
             image.LeftsOf("u").Split(' ').Select(left => Number(Mirrored(double.Parse(left, Invariant), 20))),
             line.LeftsOf("u").Split(' '));
+        Assert.Equal(
+            PositionedIn(image.Block).Select(box => Number(Mirrored(box.Location.X - image.Block.ClientLeft, box.Size.Width))),
+            PositionedIn(line.Block).Select(box => Number(box.Location.X - line.Block.ClientLeft)));
     }
 
     private static readonly IFormatProvider Invariant = CultureInfo.InvariantCulture;
@@ -470,6 +546,9 @@ public sealed class RightToLeftLineTests
 
     private static IEnumerable<RectangleF> RectanglesIn(CssBox box) =>
         box.Boxes.SelectMany(child => RectanglesIn(child).Concat(child.Rectangles.Values));
+
+    private static IEnumerable<CssBox> PositionedIn(CssBox box) =>
+        box.Boxes.SelectMany(child => PositionedIn(child).Concat(child.Position == "absolute" ? [child] : []));
 
     private static string Number(double value) => value.ToString("0.##", Invariant);
 

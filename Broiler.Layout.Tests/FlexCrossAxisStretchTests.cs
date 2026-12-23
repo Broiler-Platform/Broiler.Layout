@@ -196,12 +196,14 @@ public sealed class FlexCrossAxisStretchTests
     }
 
     // CSS Flexbox §7.1: the shorthand's own defaults, which are not the longhands' — `flex: 1` is
-    // `1 1 0%`, not `1 0 auto`.
+    // `1 1 0%`, not `1 0 auto`. The spaces in a function are not between two of its values.
     [Theory]
     [InlineData("1", "1", "1", "0%")]
     [InlineData("2 3", "2", "3", "0%")]
     [InlineData("1 1 auto", "1", "1", "auto")]
     [InlineData("0 0 200px", "0", "0", "200px")]
+    [InlineData("0 0 calc(50% - 10px)", "0", "0", "calc(50% - 10px)")]
+    [InlineData("0\n\t0  min(100px, 25% + 1em)", "0", "0", "min(100px, 25% + 1em)")]
     [InlineData("none", "0", "0", "auto")]
     [InlineData("auto", "1", "1", "auto")]
     public void Flex_Expands_To_Grow_Shrink_And_Basis(

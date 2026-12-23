@@ -36,6 +36,43 @@ internal sealed class CssBoxImage : CssBox
     /// </summary>
     internal bool IsBlockLevel { get; set; }
 
+    /// <summary>
+    /// The <c>width</c> a block-level image is given, and null for any other. The box fix-up has some of them fill the
+    /// block it wraps them in, by <c>width: 100%</c>: one whose width it hands to that block with its side margins, and one
+    /// that a column flex container stretches, whose width is <c>auto</c>. Recorded with <see cref="IsBlockLevel"/>.
+    /// </summary>
+    internal string? DeclaredWidth { get; set; }
+
+    /// <summary>
+    /// Whether the box fix-up has this image fill the block it is wrapped in: see <see cref="DeclaredWidth"/>. Where that
+    /// block has its width and its limits, it is <see cref="CssBox.FillsItsWrapper"/>, too. Not in vertical text, where the
+    /// fix-up mixes up the two sizes.
+    /// </summary>
+    internal bool FillsItsBlock =>
+        FillsItsWrapper || DeclaredWidth is { } declared && SpecifiedWidth == "100%" && declared != SpecifiedWidth
+            && !IsInVerticalText;
+
+    /// <summary>
+    /// How wide the content box of this image is where nothing says yet what a percentage in its style refers to.
+    /// </summary>
+    internal double ContentWidthWithoutPercentages() =>
+        CssLayoutEngine.ImageContentSize(LayoutEnvironment, _imageWord, double.NaN, double.NaN).Width;
+
+    /// <summary>
+    /// Measures this image, and gives the width of the anonymous block around it as an item of a grid or a column flex
+    /// container that does not stretch it. The image is the item, so the block is as wide as the image with its margins, and
+    /// the container aligns that. But an <c>auto</c> margin of the image takes the space beside it before anything aligns it
+    /// (CSS Flexbox §8.1, CSS Grid §10.2), and so the block is as wide as there is room, <paramref name="available"/>.
+    /// </summary>
+    internal double MeasureAsItem(ILayoutEnvironment g, double available)
+    {
+        MeasureWordsSize(g);
+
+        return IsSpecifiedMarginLeftAuto || IsSpecifiedMarginRightAuto
+            ? available
+            : Math.Max(0, ToBorderBoxWidth(_imageWord.Width) + ActualMarginLeft + ActualMarginRight);
+    }
+
     internal override void MeasureWordsSize(ILayoutEnvironment g)
     {
         if (!_wordsSizeMeasured)
@@ -51,6 +88,32 @@ internal sealed class CssBoxImage : CssBox
         }
 
         CssLayoutEngine.MeasureImageSize(g, _imageWord);
+    }
+
+    /// <summary>
+    /// How wide the image is, without its padding and borders, to a box around it whose content is being measured.
+    /// </summary>
+    /// <remarks>
+    /// A percentage padding counts for nothing there (see <see cref="CssBox.IsInsideContentMeasurement"/>), and one in its
+    /// <c>min-width</c> is resolved against zero (see <see cref="CssBox.ResolveInlineSizeBounds"/>), but the word was measured
+    /// before, with both as they were then. In a 400px block, a float around an image of 100px with <c>min-width: 50%</c>
+    /// would be 200px wide, and one around an image with <c>box-sizing: border-box; width: 100px; padding: 5%</c>, where the
+    /// padding comes off the width, 60px wide.
+    /// </remarks>
+    internal double ContributedWidth
+    {
+        get
+        {
+            if (!IsPercentageWidth(FrameMinWidth) && (!UsesBorderBoxSizing || !HasPercentagePadding))
+                return _imageWord.Width;
+
+            // The word stays as it was: what is measured can be laid out already, and need not be again.
+            var (width, height) = (_imageWord.Width, _imageWord.Height);
+            CssLayoutEngine.MeasureImageSize(LayoutEnvironment, _imageWord);
+            double contributed = _imageWord.Width;
+            (_imageWord.Width, _imageWord.Height) = (width, height);
+            return contributed;
+        }
     }
 
     /// <summary>
