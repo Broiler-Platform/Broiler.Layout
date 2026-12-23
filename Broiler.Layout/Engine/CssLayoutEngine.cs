@@ -2177,26 +2177,27 @@ internal static class CssLayoutEngine
             ibContentWidth = Math.Min(Math.Max(prefMin, available), prefMax);
         }
 
-        // CSS 2.1 §10.4: Apply min-width constraint.
-        // min-width takes priority over computed width (including
-        // shrink-to-fit for auto-width inline-blocks).
-        if (!isReplaced && b.MinWidth != "0" && !string.IsNullOrEmpty(b.MinWidth))
+        // CSS 2.1 §10.4: max-width limits the computed width (including shrink-to-fit for auto-width
+        // inline-blocks) from above, and min-width from below, which wins where it exceeds max-width,
+        // as min-height does below. The maximum came last here, and won: an inline-block, or an item of
+        // a flex column aligned `flex-start`, was 60px wide with `min-width: 120px; max-width: 60px`,
+        // where browsers make it 120px wide.
+        if (!isReplaced)
         {
-            double minContentW = ContentWidthOf(b.MinWidth);
+            double minContentW = b.MinWidth != "0" && !string.IsNullOrEmpty(b.MinWidth)
+                ? ContentWidthOf(b.MinWidth)
+                : 0;
+            double maxContentW = b.MaxWidth != "none" && !string.IsNullOrEmpty(b.MaxWidth)
+                ? ContentWidthOf(b.MaxWidth)
+                : double.PositiveInfinity;
 
-            if (minContentW > ibContentWidth)
-                ibContentWidth = minContentW;
-        }
+            // Broiler.HTML's default style gives an <input>, a <select> and a <textarea> a minimum that
+            // browsers do not have, and a maximum still wins over that one. Otherwise, a text field with
+            // `max-width: 100px` would be 173px wide.
+            if (CssBoxHelper.IsFormControlWithDefaultMinWidth(b))
+                minContentW = Math.Min(minContentW, maxContentW);
 
-        // CSS 2.1 §10.4: Apply max-width constraint.
-        // max-width limits the computed width from above.  When both
-        // min-width and max-width are specified, min-width wins if it
-        // exceeds max-width (CSS2.1 §10.4).
-        if (!isReplaced && b.MaxWidth != "none" && !string.IsNullOrEmpty(b.MaxWidth))
-        {
-            double maxContentW = ContentWidthOf(b.MaxWidth);
-            if (maxContentW < ibContentWidth)
-                ibContentWidth = maxContentW;
+            ibContentWidth = new ReplacedBoxSizing.Bounds(minContentW, maxContentW).Clamp(ibContentWidth);
         }
 
         double ibBoxWidth = ibContentWidth
