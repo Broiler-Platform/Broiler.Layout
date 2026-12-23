@@ -314,6 +314,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return Math.Max(0, containingWidth - insets);
     }
 
+    /// <summary>
+    /// The room for the border box of this positioned box: what its insets and margins leave of its containing block.
+    /// </summary>
+    internal double RoomForPositionedBox() =>
+        Math.Max(0, OutOfFlowAvailableWidth(PositionedContainingBlockWidth()) - ActualMarginLeft - ActualMarginRight);
+
     private protected void ResolveBlockUsedWidth(ILayoutEnvironment g)
     {
         // Each layout solves the side margins again, from the specified ones: at another width they
@@ -370,7 +376,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // block's, and for an absolutely positioned one it is not the inset constraint equation
         // either (`right` is what gives way). The min/max pass inside settles both axes together,
         // and ResolveUsedBlockHeight reads the block one back.
-        if (TryResolveReplacedBorderBoxSize(width, out double replacedWidth, out _))
+        if (TryResolveReplacedBorderBoxSize(WidthBasis(), out double replacedWidth, out _))
         {
             width = replacedWidth;
         }
@@ -720,7 +726,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (double.IsNaN(maxContent))
                 maxContent = 0;
 
-            double minContent = Math.Max(0, minContentBorderBox - ownPadBorder);
+            double minContent = HasNaturalWidth ? maxContent : Math.Max(0, minContentBorderBox - ownPadBorder);
 
             // Not `width`, which still has a positioned box's insets in it, and which max-width and
             // min-width have been applied to: a popover of long text wraps at the viewport's edges,
@@ -827,7 +833,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (max != "none" && !string.IsNullOrEmpty(max) && !TryGetWidthLimitByContent(max, containingWidth, isMinimum: false, out most))
         {
             double length = isOnALine ? ParseUsedWidth(max, containingWidth) : ResolveMaxWidthLength(containingWidth);
-            most = IsNoLimitOfATable(max, length) ? double.PositiveInfinity : ResolveSpecifiedWidthToBorderBox(length);
+
+            // Any other keyword is no maximum, as `auto`, which pages give all the same.
+            most = !IsSizeConstraintLength(max) || IsNoLimitOfATable(max, length)
+                ? double.PositiveInfinity : ResolveSpecifiedWidthToBorderBox(length);
         }
 
         // Broiler.HTML's default style gives an <input>, a <select> and a <textarea> a minimum that browsers do not have,
@@ -2227,14 +2236,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // Size.Width is final. Without it a `display: block` <canvas> measured its content height as
         // zero and vanished, and an absolutely positioned <img> with four insets stretched to fill
         // them.
-        {
-            double availableInlineSize = ContainingBlock.Size.Width
-                - ContainingBlock.ActualPaddingLeft - ContainingBlock.ActualPaddingRight
-                - ContainingBlock.ActualBorderLeftWidth - ContainingBlock.ActualBorderRightWidth;
-
-            if (TryResolveReplacedBorderBoxSize(availableInlineSize, out _, out double replacedHeight))
-                ActualBottom = Location.Y + replacedHeight;
-        }
+        //
+        // A positioned one takes its percentages of what it is positioned against for this, too. Its
+        // height came from its percentage of the block it is in: an image with `width: 50%` positioned
+        // in 400px, in a float with nothing else in it, was 200px wide and 0px tall.
+        if (TryResolveReplacedBorderBoxSize(WidthBasis(), out _, out double replacedHeight))
+            ActualBottom = Location.Y + replacedHeight;
 
         // CSS Sizing 4 §4: a box with a preferred aspect-ratio and an auto block
         // (height) axis derives its used height from its used inline (width) size.
@@ -2496,7 +2503,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// The width of the containing block an absolutely or fixed positioned box's insets resolve
     /// against: the viewport's, or the padding box's of its positioned containing block.
     /// </summary>
-    private double PositionedContainingBlockWidth()
+    internal double PositionedContainingBlockWidth()
     {
         if (Position == CssConstants.Fixed && LayoutEnvironment != null)
             return FixedPositioningViewport().Width;
