@@ -3045,6 +3045,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     private static void LayoutFlexItemAtTargetWidth(ILayoutEnvironment g, CssBox child, double targetOuterWidth) =>
         LayoutFlexItemAtTargetSize(g, child, targetOuterWidth, targetOuterHeight: null);
 
+    private static string FormatCssPx(double value) => value.ToString("0.####", CultureInfo.InvariantCulture) + "px";
+
     /// <summary>
     /// CSS Flexbox §9.7 step 4b: the free space a pass of the flex loop hands out. When the flex
     /// factors of the items still flexing add up to less than 1, they take only that fraction of

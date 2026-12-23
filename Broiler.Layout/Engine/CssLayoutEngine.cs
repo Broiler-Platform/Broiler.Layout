@@ -348,6 +348,11 @@ internal static class CssLayoutEngine
         double maxRight = startx;
         double maxBottom = starty;
 
+        // Words that a positioned box holds itself, as an image does, are on none of its lines, nor on
+        // those of the block around it (FlowBox).
+        if (CssBoxHelper.IsOutOfFlowPositioned(blockBox))
+            PlaceOwnWords(blockBox);
+
         //First line box
         CssLineBox line = new(blockBox) { FlowTop = cury };
 
@@ -735,8 +740,9 @@ internal static class CssLayoutEngine
         // is its used value. Taken for one, it dropped the strut and -- in a scroll container, which the
         // clamp below holds to its explicit height -- the content too: a popover (overflow: auto;
         // height: fit-content) was as tall as its padding and border.
+        // Nor does the height of a cell say how tall its content is, which its table asks for.
         bool hasExplicitHeight = blockBox.Height != null && blockBox.Height != CssConstants.Auto
-            && !CssBox.IsIntrinsicSizingHeightKeyword(blockBox.Height);
+            && !CssBox.IsIntrinsicSizingHeightKeyword(blockBox.Height) && !blockBox.IsLaidOutByItsTable;
         bool hasInlineContent = false;
         foreach (var lb in blockBox.LineBoxes)
         {
@@ -907,95 +913,6 @@ internal static class CssLayoutEngine
         {
             foreach (var child in box.Boxes)
                 LayoutOutOfFlowInlineDescendantsCore(g, child);
-        }
-    }
-
-    public static void ApplyCellVerticalAlignment(ILayoutEnvironment g, CssBox cell)
-    {
-        ArgumentNullException.ThrowIfNull(g);
-        ArgumentNullException.ThrowIfNull(cell);
-
-        if (cell.VerticalAlign == CssConstants.Top || cell.VerticalAlign == CssConstants.Baseline)
-            return;
-
-        double cellbot = cell.ClientBottom;
-        double bottom = CssBoxHelper.GetMaximumBottom(cell, 0f);
-        double dist = 0f;
-
-        if (cell.VerticalAlign == CssConstants.Bottom)
-        {
-            dist = cellbot - bottom;
-        }
-        else if (cell.VerticalAlign == CssConstants.Middle)
-        {
-            dist = (cellbot - bottom) / 2;
-        }
-
-        // CSS Box Alignment §6.2: When align-content is 'normal' on a
-        // table cell, vertical-align maps to safe alignment.  If the
-        // content overflows the cell (dist < 0), safe alignment clamps
-        // to start (top), preventing negative shifts.
-        if (dist < 0 && (cell.AlignContent == null || cell.AlignContent == "normal"))
-            dist = 0;
-
-        foreach (CssBox b in cell.Boxes)
-        {
-            b.OffsetTop(dist);
-        }
-    }
-
-    /// <summary>
-    /// CSS Box Alignment §6.2: aligns a table cell's in-flow content along the
-    /// block axis from the cell's explicit <c>align-content</c> (overriding the
-    /// vertical-align mapping), falling back to <see cref="ApplyCellVerticalAlignment"/>
-    /// when align-content is absent/<c>normal</c>. Used for cells whose final height
-    /// is only known after the row-height pass — notably rowspan cells whose trailing
-    /// rows are collapsed/empty, where the per-box align-content pass in
-    /// <c>CssBox.PerformLayout</c> ran while the cell was still content-sized
-    /// (zero free space) and therefore did nothing.
-    /// </summary>
-    public static void ApplyCellContentAlignment(ILayoutEnvironment g, CssBox cell)
-    {
-        ArgumentNullException.ThrowIfNull(g);
-        ArgumentNullException.ThrowIfNull(cell);
-
-        string ac = cell.AlignContent?.Trim() ?? string.Empty;
-        if (ac.Length == 0 || ac.Equals(CssConstants.Normal, StringComparison.OrdinalIgnoreCase))
-        {
-            ApplyCellVerticalAlignment(g, cell);
-            return;
-        }
-
-        bool isUnsafe = ac.StartsWith("unsafe ", StringComparison.OrdinalIgnoreCase);
-        bool isSafe = ac.StartsWith("safe ", StringComparison.OrdinalIgnoreCase);
-        string kw = (isUnsafe ? ac[7..] : isSafe ? ac[5..] : ac).Trim().ToLowerInvariant();
-
-        double free = cell.ClientBottom - CssBoxHelper.GetMaximumBottom(cell, 0f);
-        double shift = kw switch
-        {
-            "center" or "space-around" or "space-evenly" => free / 2,
-            "end" or "flex-end" => free,
-            // start / flex-start / baseline / space-between / unknown → start edge.
-            _ => 0,
-        };
-
-        // CSS Box Alignment §5.3: overflow alignment defaults to 'safe' (clamp to
-        // the start edge) unless 'unsafe' is requested.
-        if (!isUnsafe && shift < 0)
-            shift = 0;
-
-        if (Math.Abs(shift) <= 0.5)
-            return;
-
-        foreach (CssBox b in cell.Boxes)
-        {
-            if (b.Position == CssConstants.Absolute || b.Position == CssConstants.Fixed)
-                continue;
-
-            if (b.Display == CssConstants.None)
-                continue;
-
-            b.OffsetTop(shift);
         }
     }
 
@@ -1348,10 +1265,21 @@ internal static class CssLayoutEngine
             // the box put them: in a paragraph of 16px/20px text, a span with `position: absolute;
             // top: 30px` holding "X" moved the paragraph's text 33px down and made it 51px tall, and
             // text in it longer than the line broke onto lines of the paragraph that stayed there.
-            // A box holding words itself, as an image does, lays out no lines of its own to put them
-            // on, and has them placed here still, from its static position (AdjustAbsolutePosition).
             if (isAbsposChild && b.Words.Count == 0 && LaysOutOutOfFlowBoxAfterLines(box, blockbox))
                 continue;
+
+            // A positioned box that holds words itself, as an image does, needs no more either. The words
+            // go where the box goes (InlineStaticPositions.SetPlace). They were put on the line, where
+            // they counted for its baseline and its alignment, made the inline box around them content of
+            // it, and began another line where they did not fit: in a 36.5px block of 8px characters and
+            // 16px lines, "aaaa " and a link holding a positioned image, 8x5px, and "bbbb" were 55.8px
+            // tall, "bbbb" 39.8px down, where browsers make two lines of them, 32px tall.
+            if (isAbsposChild && b.Words.Count > 0)
+            {
+                b.RectanglesReset();
+                b.MeasureWordsSize(g);
+                continue;
+            }
 
             // The parser gives a <br> an empty line's height wherever it takes it to follow a block,
             // a line holding an inline element among them, and a block drops or corrects it when it
@@ -1720,12 +1648,6 @@ internal static class CssLayoutEngine
                         maxbottom = Math.Max(maxbottom,
                             word.Bottom + imageMarginBottom + StrutDescent(blockbox));
                     }
-
-                    if (b.Position == CssConstants.Absolute)
-                    {
-                        word.Left += box.ActualMarginLeft;
-                        word.Top += box.ActualMarginTop;
-                    }
                 }
             }
             else
@@ -1951,6 +1873,52 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
+    /// Puts <paramref name="box"/>, a positioned one that holds words itself, as an image does, at its
+    /// static position (CSS2.1 §10.3.7, §10.6.4), as large as they are.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="LayoutOutOfFlowInlineDescendants"/> lays the box out from there, with its insets, but
+    /// not in a block that is on the lines itself, as one in an inline box of an inline-block. There the
+    /// box stays at this place.
+    /// </remarks>
+    internal static void PlaceAtStaticPosition(CssBox box, InlineStaticPosition place)
+    {
+        double width = box.ActualBorderLeftWidth + box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderRightWidth;
+        double height = 0;
+
+        foreach (var word in box.Words)
+        {
+            width += word == box.Words[^1] ? word.Width : word.FullWidth;
+            height = Math.Max(height, word.Height);
+        }
+
+        double left = place.IsRightToLeft ? place.X - RightMargin(box) - width : place.X + LeftMargin(box);
+
+        box.Location = new PointF((float)left, (float)(place.Y + box.ActualMarginTop));
+        box.Size = new SizeF((float)width, (float)height);
+        PlaceOwnWords(box);
+    }
+
+    /// <summary>
+    /// Puts the words that <paramref name="box"/>, a positioned one, holds itself in a row at the start of
+    /// its content. The height of an image's word has the padding and border above and below it in it
+    /// (<see cref="MeasureImageSize"/>), so that one starts where the box does.
+    /// </summary>
+    private static void PlaceOwnWords(CssBox box)
+    {
+        double left = box.Location.X + box.ActualBorderLeftWidth + box.ActualPaddingLeft;
+        double top = box.Location.Y
+            + (box.IsImage ? 0 : box.ActualBorderTopWidth + box.ActualPaddingTop + HalfLeading(box));
+
+        foreach (var word in box.Words)
+        {
+            word.Left = left;
+            word.Top = top;
+            left += word.FullWidth;
+        }
+    }
+
+    /// <summary>
     /// True when an inline box contributes in-flow content to its line — its own words,
     /// or an in-flow child box (a nested inline, an inline-block, or a block-in-inline).
     /// Children that are out of flow (<c>display:none</c>, floated, or absolutely/fixed
@@ -2073,6 +2041,9 @@ internal static class CssLayoutEngine
         double containerWidth = blockbox.Size.Width
             - blockbox.ActualPaddingLeft - blockbox.ActualPaddingRight
             - blockbox.ActualBorderLeftWidth - blockbox.ActualBorderRightWidth;
+
+        // Vertical text goes down the cell that it is in.
+        containerWidth = b.LineLengthInItsCell() ?? containerWidth;
 
         // CSS Images 3 §4 / CSS2.1 §10.4: a replaced atomic inline — a <canvas>, whose natural size
         // is its width/height content attributes — takes an auto axis from its natural size rather
@@ -2357,7 +2328,7 @@ internal static class CssLayoutEngine
                 // A float's margins never collapse, and the box contains the float (§10.6.7).
                 if (child.Float != CssConstants.None)
                 {
-                    childMaxBottom = Math.Max(childMaxBottom, child.ActualBottom + child.ActualMarginBottom);
+                    childMaxBottom = Math.Max(childMaxBottom, child.OuterBottom);
                     continue;
                 }
 
@@ -2413,8 +2384,9 @@ internal static class CssLayoutEngine
                 + b.ActualBorderTopWidth + b.ActualBorderBottomWidth
                 + b.ActualPaddingTop + b.ActualPaddingBottom;
         }
-        else if (heightIsPercent && isInFlowGridItem)
+        else if (heightIsPercent && isInFlowGridItem || b.IsTable)
         {
+            // A table is as tall as its rows, which are as tall as its height by now, or more (CSS2.1 §17.5.3).
             ibHeight = Math.Max(0, b.ActualBottom - b.Location.Y);
         }
         else if (TryResolveAtomicInlineSpecifiedHeight(b, containerWidth, out double cssHeight))
@@ -2450,7 +2422,8 @@ internal static class CssLayoutEngine
         // with `height: 1000px; max-height: 60px` stayed 1000px tall while the same declarations on
         // a `display: block` box clamped correctly (WPT issue #1562 problem 30 recorded it as the
         // second of the three gaps behind css-sizing/replaced-max-size-saturation).
-        var blockBounds = isReplaced ? ReplacedBoxSizing.Bounds.Unconstrained : b.ResolveBlockSizeBounds();
+        // Those of a table hold its height (see CssBox.LeastTableHeight), and not the rows, which may need more.
+        var blockBounds = isReplaced || b.IsTable ? ReplacedBoxSizing.Bounds.Unconstrained : b.ResolveBlockSizeBounds();
         if (!blockBounds.IsUnconstrained)
         {
             ibHeight = new ReplacedBoxSizing.Bounds(
@@ -2482,7 +2455,7 @@ internal static class CssLayoutEngine
         double physicalBoxWidth = ibBoxWidth;
 
         // A table sizes itself (CssLayoutEngineTable), whatever width was measured for it above.
-        if (b.Display is CssConstants.Table or CssConstants.InlineTable)
+        if (b.IsTable)
             physicalBoxWidth = b.Size.Width;
 
         if (frame is not null)
@@ -2712,10 +2685,7 @@ internal static class CssLayoutEngine
             if (dx == 0 && dy == 0)
                 continue;
 
-            if (dx != 0)
-                box.OffsetLeft(dx);
-            if (dy != 0)
-                box.OffsetTop(dy);
+            box.MoveByRelativeOffset(dx, dy);
 
             var rect = line.Rectangles[box];
             line.Rectangles[box] = new RectangleF((float)(rect.X + dx), (float)(rect.Y + dy), rect.Width, rect.Height);
@@ -5324,7 +5294,7 @@ internal static class CssLayoutEngine
 
         foreach (var child in parent.Boxes)
         {
-            child.Location = new PointF((float)(child.Location.X + dx), child.Location.Y);
+            child.MoveAlone(dx, 0);
 
             // Shift rectangles already assigned to this child.
             ShiftAssignedRectangles(child, dx);

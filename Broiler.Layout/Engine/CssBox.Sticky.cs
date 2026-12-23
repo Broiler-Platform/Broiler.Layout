@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using Broiler.CSS;
 
 namespace Broiler.Layout.Engine;
@@ -55,15 +56,19 @@ partial class CssBox
         if (!TryGetStickyScrollport(out double portLeft, out double portTop, out double portRight, out double portBottom))
             return;
 
+        // The rows of a table and the groups of them have no box of their own (see RowBounds). They counted as
+        // empty ones at the top left corner of the page, and their cells went along from where they are.
+        RectangleF bounds = RowBounds ?? Bounds;
+
         // The box's containing block (its nearest block-container ancestor) bounds how far a
         // sticky box may travel (CSS Positioned Layout 3 §6.3).
-        var cb = ContainingBlock;
+        var cb = StickyContainingBlock();
 
         // Both axes read the box's current (post-scroll) geometry before either offset is
         // applied — they are independent (OffsetTop touches only Y, OffsetLeft only X), so
         // computing both up front is order-independent.
-        double dy = ComputeStickyShift(portTop, portBottom, cb, vertical: true);
-        double dx = ComputeStickyShift(portLeft, portRight, cb, vertical: false);
+        double dy = ComputeStickyShift(portTop, portBottom, cb, bounds, vertical: true);
+        double dx = ComputeStickyShift(portLeft, portRight, cb, bounds, vertical: false);
 
         if (dy != 0)
             OffsetTop(dy);
@@ -72,9 +77,27 @@ partial class CssBox
     }
 
     /// <summary>
+    /// The box that this one does not leave by sticking: its containing block, which for the parts of a
+    /// table is the table with its captions, and not their row group. An anonymous table, which layout puts
+    /// around rows or cells without one, does not count: in Chromium they stick in the element around it.
+    /// </summary>
+    private CssBox StickyContainingBlock()
+    {
+        var cb = ContainingBlock;
+        if (cb is { HtmlTag: null, Display: CssConstants.Table or CssConstants.InlineTable })
+        {
+            while (cb is { HtmlTag: null, ParentBox: not null })
+                cb = cb.ContainingBlock;
+        }
+
+        return cb;
+    }
+
+    /// <summary>
     /// The scrollport rectangle (document coords) the sticky box pins within: the content box
     /// of its nearest scroll-clip ancestor, or — when it has none — the viewport (the document
-    /// scrolling element). Page scroll of the document scrolling element has already been
+    /// scrolling element). A row of a table or a row group is no such ancestor, whatever its
+    /// <c>overflow</c>. Page scroll of the document scrolling element has already been
     /// applied to this box's geometry by <see cref="RunScrollSimulation"/> (the twentieth
     /// expansion made <c>&lt;html&gt;</c> scroll native), so a viewport-anchored sticky box
     /// pins correctly against the fixed viewport rect. Returns <c>false</c> only when there is
@@ -84,7 +107,7 @@ partial class CssBox
     {
         for (var p = ParentBox; p != null; p = p.ParentBox)
         {
-            if (p.IsScrollClipContainer())
+            if (p.IsScrollClipContainer() && p.RowBounds == null)
             {
                 left = p.ClientLeft;
                 top = p.ClientTop;
@@ -110,15 +133,16 @@ partial class CssBox
     }
 
     /// <summary>
-    /// The shift (px) needed to keep the box pinned within its scrollport (<paramref name="portStart"/>
-    /// … <paramref name="portEnd"/>, document coords) along one axis. Positive = toward the end
-    /// (down/right), negative = toward the start (up/left). Mirrors the bridge's
-    /// <c>ComputeStickyShift</c>: a start (<c>top</c>/<c>left</c>) inset pins the box down/right
+    /// The shift (px) needed to keep the box, which is at <paramref name="bounds"/>, pinned within its
+    /// scrollport (<paramref name="portStart"/> … <paramref name="portEnd"/>, document coords) along one
+    /// axis. Positive = toward the end (down/right), negative = toward the start (up/left). Mirrors the
+    /// bridge's <c>ComputeStickyShift</c>: a start (<c>top</c>/<c>left</c>) inset pins the box down/right
     /// when it would scroll above the inset line; an end (<c>bottom</c>/<c>right</c>) inset pins
-    /// it up/left when it would scroll past the far edge. The result is clamped so the box never
-    /// leaves its containing block.
+    /// it up/left when it would scroll past the far edge, but not beyond the start one, as in Chromium: the
+    /// rows of a table that is wider than the scrollport do not fit between a <c>left</c> and a
+    /// <c>right</c> inset. The result is clamped so the box never leaves its containing block.
     /// </summary>
-    private double ComputeStickyShift(double portStart, double portEnd, CssBox cb, bool vertical)
+    private double ComputeStickyShift(double portStart, double portEnd, CssBox cb, RectangleF bounds, bool vertical)
     {
         string startInset = vertical ? Top : Left;
         string endInset = vertical ? Bottom : Right;
@@ -131,24 +155,19 @@ partial class CssBox
 
         // The box's current (post-scroll) border-box position within the scrollport, and its
         // border-box size along the axis.
-        double boxStart = vertical ? Bounds.Y : Bounds.X;
-        double size = vertical ? Bounds.Height : Bounds.Width;
+        double boxStart = vertical ? bounds.Y : bounds.X;
+        double size = vertical ? bounds.Height : bounds.Width;
         double posInScrollport = boxStart - portStart;
 
-        double shift = 0;
-        if (hasStart)
-        {
-            double inset = ParseStickyInset(startInset, portSize);
-            double needed = inset - posInScrollport; // push toward the end (down/right)
-            if (needed > 0)
-                shift = needed;
-        }
+        // How far the start inset is from the box: it pushes that toward the end (down/right).
+        double needed = hasStart ? ParseStickyInset(startInset, portSize) - posInScrollport : double.NegativeInfinity;
+        double shift = Math.Max(needed, 0);
         if (shift == 0 && hasEnd)
         {
             double inset = ParseStickyInset(endInset, portSize);
             double overflow = (posInScrollport + size) - (portSize - inset);
             if (overflow > 0)
-                shift = -overflow; // push toward the start (up/left)
+                shift = Math.Max(-overflow, needed); // push toward the start (up/left)
         }
         if (shift == 0)
             return 0;

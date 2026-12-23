@@ -62,7 +62,7 @@ public sealed class StatedSizeTests
             "<div style=\"writing-mode:vertical-lr;display:table;border-spacing:0;height:50px\">"
             + "<div style=\"display:table-caption\">aa</div>" + Row("<div>bbbb cccc</div>") + "</div>"));
 
-    /// <summary>A percentage width in a cell is one of the cell, 90px. It counted for nothing.</summary>
+    /// <summary>A percentage width in a cell is one of the cell, 90px.</summary>
     [Fact]
     public void A_Percentage_In_A_Cell_Is_One_Of_Its_Width() =>
         Assert.Equal("0,0,90,16 0,0,90,16 0,0,45,16", Lay(

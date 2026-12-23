@@ -234,30 +234,6 @@ internal static class CssBoxHelper
         return sum;
     }
 
-    internal static double GetMaximumBottom(CssBox startBox, double currentMaxBottom)
-    {
-        // CSS2.1 §10.6.1: an inline, non-replaced box's bottom padding and border are not part of
-        // its line, so what a table cell centres ends at its words, not at its rectangles.
-        if (startBox.IsInlineNonReplaced)
-        {
-            foreach (var word in startBox.Words)
-                currentMaxBottom = Math.Max(currentMaxBottom, word.Bottom);
-        }
-        else
-        {
-            foreach (var line in startBox.Rectangles.Keys)
-                currentMaxBottom = Math.Max(currentMaxBottom, startBox.Rectangles[line].Bottom);
-        }
-
-        foreach (var b in startBox.Boxes)
-        {
-            currentMaxBottom = Math.Max(currentMaxBottom, b.ActualBottom + b.ActualMarginBottom);
-            currentMaxBottom = Math.Max(currentMaxBottom, GetMaximumBottom(b, currentMaxBottom));
-        }
-
-        return currentMaxBottom;
-    }
-
     /// <summary>An atomic inline-level box (inline-block / inline-table /
     /// inline-flex / inline-grid): inline-level, so it shares a line with siblings
     /// for max-content sizing rather than starting a new one.</summary>
@@ -772,18 +748,18 @@ internal static class CssBoxHelper
             // element below the float's full margin box.
             // CSS2.1 §10.5: Percentage heights resolve to auto when the
             // containing block's height is not explicitly specified —
-            // use ActualBottom (layout-computed) in that case.
+            // use OuterBottom (layout-computed) in that case, and for a
+            // table, whose rows may need more than its height.
             double bottom;
-            bool hasExplicitHeight = box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height);
+            bool hasExplicitHeight = box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height) && !box.IsTable;
 
             if (hasExplicitHeight && !box.HeightPercentageResolvesToAuto())
-                bottom = box.Location.Y + box.ActualHeight
+                bottom = box.PlacedAt.Y + box.ActualHeight
                     + box.ActualPaddingTop + box.ActualPaddingBottom
                     + box.ActualBorderTopWidth + box.ActualBorderBottomWidth
                     + box.ActualMarginBottom;
             else
-                bottom = box.ActualBottom
-                    + box.ActualMarginBottom;
+                bottom = box.OuterBottom;
 
             // One without a place is not there to clear, though the page's origin, where it stands,
             // is below a box above the page's top.
@@ -1003,7 +979,7 @@ internal static class CssBoxHelper
                 return;
 
             Any = true;
-            LowestTop = Math.Max(LowestTop, floatBox.Location.Y - floatBox.ActualMarginTop);
+            LowestTop = Math.Max(LowestTop, floatBox.OuterTop);
             double limit = dropPassed ? LowestTop : below;
 
             if (Bottom(floatBox) <= limit)
@@ -1020,7 +996,7 @@ internal static class CssBoxHelper
 
         private static void DropEndingAbove(List<CssBox> floats, double limit) => floats.RemoveAll(f => Bottom(f) <= limit);
 
-        private static double Bottom(CssBox f) => f.ActualBottom + Math.Max(0, f.ActualMarginBottom);
+        private static double Bottom(CssBox f) => f.PlacedBottom + Math.Max(0, f.ActualMarginBottom);
     }
 
     private static void CollectPrecedingFloats(CssBox box, ref FloatCollector result)
