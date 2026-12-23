@@ -73,6 +73,8 @@ public sealed class CompressibleImageTests
     [InlineData("max-width:calc(100% - 20px)", "180x120 in 200", "100x66.7 in 120")]
     [InlineData("width:calc(100% - 20px)", "180x120 in 200", "100x66.7 in 120")]
     [InlineData("max-width:min(100%, 150px)", "150x100 in 200", "120x80 in 120")]
+    [InlineData("width:clamp(80px, 50%, 200px)", "100x66.7 in 200", "80x53.3 in 120")]
+    [InlineData("max-width:clamp(80px, 50%, 200px)", "100x66.7 in 200", "80x53.3 in 120")]
     // A minimum holds the image and the box to it. A percentage of the box is none for the box.
     [InlineData("max-width:100%;min-width:150px", "200x133.3 in 200", "150x100 in 150")]
     [InlineData("width:50%;min-width:150px", "150x100 in 200", "150x100 in 150")]
