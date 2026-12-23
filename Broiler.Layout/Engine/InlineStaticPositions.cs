@@ -227,7 +227,7 @@ internal static class InlineStaticPositions
             right = Math.Max(right, rect.Right + box.ActualMarginRight);
         }
 
-        double start = Math.Max(right, line.OwnerBox.ClientRight);
+        double start = Math.Max(right, CssLayoutEngine.RightBesideFloats(line));
 
         foreach (var box in line.OutOfFlowBoxes)
         {
