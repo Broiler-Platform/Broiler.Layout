@@ -1369,14 +1369,10 @@ internal static class CssLayoutEngine
                 continue;
             }
 
-            // The parser gives a <br> an empty line's height wherever it takes it to follow a block,
-            // a line holding an inline element among them, and a block drops or corrects it when it
-            // lays the <br> out (CssBox.ResolveBrLineHeight). A <br> on lines laid out in one pass,
-            // an inline-block's or a flex or grid item's, is not laid out but flowed here, so it
-            // kept the height: <span>Hello</span><br>World in an inline-block was three lines, the
-            // middle one empty, where browsers make it two.
+            // A <br> on lines laid out in one pass, an inline-block's or a flex or grid item's, is not
+            // laid out but flowed here, so this is where it gets the height of the empty line it makes.
             if (b.IsBrElement)
-                b.ResolveBrLineHeight();
+                b.ResolveBrLineHeight(lineOwner: blockbox);
 
             double childSaveCurx = curx;
             double childSaveCury = cury;
@@ -3620,86 +3616,96 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
-    /// Returns whether <paramref name="box"/> ends with atomic inline-level
-    /// content (an <c>inline-block</c>/<c>inline-flex</c>/<c>inline-grid</c>
-    /// box), looking through the anonymous block wrapper that the
-    /// block-inside-inline correction generates around inline content split by a
-    /// <c>&lt;br&gt;</c>.  Used to decide whether a following <c>&lt;br&gt;</c>'s
-    /// empty-line spacer is spurious (it merely ends the inline-block's line).
+    /// Whether a <c>&lt;br&gt;</c> after <paramref name="previous"/> ends the line
+    /// <paramref name="previous"/> ends on instead of making an empty line of its own. Broiler.HTML
+    /// asks this too, of a line it has put in an anonymous block (<c>InlineBreaker</c>).
     /// </summary>
-    internal static bool EndsWithAtomicInlineBlock(CssBox box)
+    internal static bool BrEndsLineOf(CssBox previous) => EndsOnFilledLine(previous, isFlowed: false) == true;
+
+    /// <summary>
+    /// Whether <paramref name="br"/>, a <c>&lt;br&gt;</c>, ends the line before it instead of making
+    /// an empty one. The nearest thing before it that is on a line, or that ends one, tells, also
+    /// outside the inline element the <c>&lt;br&gt;</c> is in. At the start of a block there is none,
+    /// and the line is empty.
+    /// </summary>
+    /// <param name="br">The <c>&lt;br&gt;</c>.</param>
+    /// <param name="lineOwner">
+    /// The box on whose lines the <c>&lt;br&gt;</c> is flowed, or null where it is laid out as a block,
+    /// between those that hold the lines.
+    /// </param>
+    internal static bool BrEndsLine(CssBox br, CssBox? lineOwner)
     {
-        if (box == null)
+        bool isFlowed = lineOwner != null;
+
+        for (var box = br; box.ParentBox is { } parent; box = parent)
+        {
+            for (int i = box.SiblingIndex - 1; i >= 0; i--)
+            {
+                if (EndsOnFilledLine(parent.Boxes[i], isFlowed) is { } filled)
+                    return filled;
+            }
+
+            if (IsOutOfLines(parent) || (parent.Display != CssConstants.Inline && !IsAnonymousOrSplitBlock(parent)))
+                break;
+
+            isFlowed &= parent != lineOwner;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether the line that <paramref name="box"/> ends on has something on it: text, an image, or a
+    /// box that stands on the line whole. Null when nothing in the box is on a line, nor ends one, so
+    /// that it depends on what is before the box.
+    /// </summary>
+    /// <param name="box">The box.</param>
+    /// <param name="isFlowed">
+    /// Whether the lines are being flowed, and not laid out already in a block of their own. A line feed
+    /// that <c>white-space</c> keeps begins a line there. At the end of a block it begins none
+    /// (<see cref="DropTrailingForcedBreakLine"/>), nor does it at the end of the anonymous one that the
+    /// text before a <c>&lt;br&gt;</c> is in: the <c>&lt;br&gt;</c> makes that line.
+    /// </param>
+    /// <remarks>
+    /// The last thing in the box counts, and not any: after <c>&lt;b&gt;one&lt;br&gt;&lt;/b&gt;</c>
+    /// comes an empty line, as the <c>&lt;br&gt;</c> in it has ended the line of the text.
+    /// </remarks>
+    private static bool? EndsOnFilledLine(CssBox box, bool isFlowed)
+    {
+        if (IsOutOfLines(box))
+            return null;
+
+        // A <br> ends its line, and so does a block. The parser makes an image that is a block inline.
+        if ((!box.IsInline && !IsAnonymousOrSplitBlock(box)) || box is CssBoxImage { IsBlockLevel: true })
             return false;
 
-        if (box.Display == CssConstants.InlineBlock
-            || box.Display is "inline-flex" or "inline-grid")
+        if (box.IsInline && (box.Display != CssConstants.Inline || box.IsReplaced))
             return true;
 
-        if (box.Kind != BoxKind.Anonymous)
-            return false;
+        // White space that collapses is no word.
+        if (box.Words is [.., var word])
+            return !word.IsLineBreak || isFlowed;
 
         for (int i = box.Boxes.Count - 1; i >= 0; i--)
         {
-            var c = box.Boxes[i];
-            if (c.Display == CssConstants.None
-                || c.Position is CssConstants.Absolute or CssConstants.Fixed
-                || c.Float != CssConstants.None)
-                continue;
-
-            return EndsWithAtomicInlineBlock(c);
+            if (EndsOnFilledLine(box.Boxes[i], isFlowed) is { } filled)
+                return filled;
         }
 
-        return false;
+        return null;
     }
 
-    /// <summary>
-    /// Returns whether <paramref name="box"/> is the anonymous block wrapper that the
-    /// block-inside-inline correction generates around inline content, and that content holds
-    /// text or an image, looking through the inline boxes it is in. A following
-    /// <c>&lt;br&gt;</c> ends the content's last line, as it ends the line of an inline-block (see
-    /// <see cref="EndsWithAtomicInlineBlock"/>), rather than making an empty one.
-    /// </summary>
-    /// <remarks>
-    /// The wrapper is the box without an element: <see cref="CssBoxProperties.Kind"/> is
-    /// <c>Anonymous</c> for every box the host does not classify, a <c>&lt;div&gt;</c> included, and
-    /// a <c>&lt;br&gt;</c> after a <c>&lt;div&gt;</c> does start an empty line.
-    /// </remarks>
-    internal static bool HoldsInlineContent(CssBox box) =>
-        box is { HtmlTag: null, IsInline: false } && box.Display != CssConstants.None && InlineRunHoldsContent(box);
+    /// <summary>Whether <paramref name="box"/> is hidden or out of the flow, and so on none of the lines around it.</summary>
+    private static bool IsOutOfLines(CssBox box) =>
+        box.Display == CssConstants.None || box.Float != CssConstants.None || CssBoxHelper.IsOutOfFlowPositioned(box);
 
     /// <summary>
-    /// Whether a <c>&lt;br&gt;</c> after <paramref name="previous"/> ends the line
-    /// <paramref name="previous"/> is on instead of making an empty line of its own: it follows an
-    /// inline-block (see <see cref="EndsWithAtomicInlineBlock"/>), or inline content holding text
-    /// or an image, in the anonymous block the parser put the content in (see
-    /// <see cref="HoldsInlineContent"/>) or, on lines a box lays out in one pass, which the parser
-    /// does not reach, in the inline box itself.
+    /// Whether <paramref name="box"/> is a block only because lines and blocks do not go together
+    /// (CSS 2.1 §9.2.1.1): the anonymous block around a run of inline content, or a part of an inline
+    /// element that is broken around a block or a <c>&lt;br&gt;</c>.
     /// </summary>
-    internal static bool BrEndsLineOf(CssBox previous) =>
-        EndsWithAtomicInlineBlock(previous)
-        || HoldsInlineContent(previous)
-        || (previous is { Display: CssConstants.Inline } && previous.Float == CssConstants.None && InlineRunHoldsContent(previous));
-
-    private static bool InlineRunHoldsContent(CssBox box)
-    {
-        foreach (var word in box.Words)
-        {
-            if (word.IsImage || !word.IsSpaces)
-                return true;
-        }
-
-        foreach (var child in box.Boxes)
-        {
-            if (child.Display == CssConstants.Inline
-                && child.Position is not (CssConstants.Absolute or CssConstants.Fixed)
-                && child.Float == CssConstants.None
-                && InlineRunHoldsContent(child))
-                return true;
-        }
-
-        return false;
-    }
+    private static bool IsAnonymousOrSplitBlock(CssBox box) =>
+        box.Display == CssConstants.Block && (box.HtmlTag == null || box.IsBlockifiedInlineSplit);
 
     /// <summary>
     /// How far the box's line height reaches above its glyphs (CSS 2.1 §10.8.1): half its leading,
