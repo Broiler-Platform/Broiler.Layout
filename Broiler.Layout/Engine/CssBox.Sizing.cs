@@ -13,6 +13,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         BoxSizing != null && BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
+    /// Whether the <c>width</c> that makes this box's border box a given width is that width. The table algorithm takes a
+    /// table's for that whatever its <c>box-sizing</c> is: stated without them, the borders and the padding of a table that is
+    /// an item of a flex container or a grid came off its columns twice. The width of a table that is laid out on its side is
+    /// a height until it is turned.
+    /// </summary>
+    private bool StatesBorderBoxWidth =>
+        UsesBorderBoxSizing || Display is CssConstants.Table or CssConstants.InlineTable && !IsLaidOutOnItsSide;
+
+    /// <summary>
     /// The border-box width that <paramref name="cssWidth"/> gives this box as its <c>width</c>,
     /// <c>min-width</c> or <c>max-width</c>, whichever box its <c>box-sizing</c> has that measure.
     /// </summary>

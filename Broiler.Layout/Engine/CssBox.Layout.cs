@@ -320,6 +320,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return Math.Max(0, containingWidth - insets);
     }
 
+    /// <summary>
+    /// The room for the border box of this positioned box: what its insets and margins leave of its containing block.
+    /// </summary>
+    internal double RoomForPositionedBox() =>
+        Math.Max(0, OutOfFlowAvailableWidth(PositionedContainingBlockWidth()) - ActualMarginLeft - ActualMarginRight);
+
     private protected void ResolveBlockUsedWidth(ILayoutEnvironment g)
     {
         // Each layout solves the side margins again, from the specified ones: at another width they
@@ -2411,7 +2417,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// The width of the containing block an absolutely or fixed positioned box's insets resolve
     /// against: the viewport's, or the padding box's of its positioned containing block.
     /// </summary>
-    private double PositionedContainingBlockWidth()
+    internal double PositionedContainingBlockWidth()
     {
         if (Position == CssConstants.Fixed && LayoutEnvironment != null)
             return FixedPositioningViewport().Width;

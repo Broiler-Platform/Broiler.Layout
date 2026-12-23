@@ -1311,7 +1311,7 @@ internal partial class CssBox
 
     /// <summary>States the <c>width</c> that makes this item's border box <paramref name="borderBoxWidth"/> wide.</summary>
     private void StateBorderBoxWidth(double borderBoxWidth) =>
-        WidthOnThePage = FormatGridPx(StatedWidth(UsesBorderBoxSizing
+        WidthOnThePage = FormatGridPx(StatedWidth(StatesBorderBoxWidth
             ? borderBoxWidth
             : borderBoxWidth - ActualPaddingLeft - ActualPaddingRight - ActualBorderLeftWidth - ActualBorderRightWidth));
 

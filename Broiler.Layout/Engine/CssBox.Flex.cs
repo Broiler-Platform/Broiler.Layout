@@ -2100,7 +2100,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         string savedWidth = child.SpecifiedWidth;
         double borderBoxWidth = child.Size.Width;
-        double cssWidth = child.UsesBorderBoxSizing
+        double cssWidth = child.StatesBorderBoxWidth
             ? borderBoxWidth
             : borderBoxWidth
               - child.ActualPaddingLeft - child.ActualPaddingRight
@@ -2763,7 +2763,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if (borderBoxWidth is { } width)
         {
-            child.WidthOnThePage = FormatCssPx(child.StatedWidth(Math.Max(0, child.UsesBorderBoxSizing
+            child.WidthOnThePage = FormatCssPx(child.StatedWidth(Math.Max(0, child.StatesBorderBoxWidth
                 ? width
                 : width
                   - child.ActualPaddingLeft - child.ActualPaddingRight

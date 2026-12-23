@@ -64,6 +64,40 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
+    /// The box that has the width of this one's containing block. That is <see cref="ContainingBlock"/>, but for two cases:
+    /// </summary>
+    /// <remarks>
+    /// A positioned box is a block (CSS2.1 §9.7), but it keeps <c>display: inline</c> here, and <see cref="ContainingBlock"/>
+    /// passes over it. And where the host leaves a block in an inline box, as it does in an inline-block, what is in it is
+    /// laid out on the line the inline box is on, and the block has no width: that of the block around the line counts.
+    /// </remarks>
+    internal CssBox BlockWithAWidth
+    {
+        get
+        {
+            var block = ContainingBlock;
+
+            for (var box = ParentBox; box != null && box != block; box = box.ParentBox)
+            {
+                if (CssBoxHelper.IsOutOfFlowPositioned(box))
+                    return box;
+            }
+
+            for (var box = block; box.Size.Width == 0 && box.ParentBox is { } parent; box = parent)
+            {
+                if (parent.Display == CssConstants.Inline && box.Display != CssConstants.Inline
+                    && !CssBoxHelper.IsAtomicInlineLevel(box.Display)
+                    && box.Float == CssConstants.None && !CssBoxHelper.IsOutOfFlowPositioned(box))
+                {
+                    block = parent = parent.ContainingBlock;
+                }
+            }
+
+            return block;
+        }
+    }
+
+    /// <summary>
     /// The width of the containing block a percentage margin or padding of this box refers to
     /// (CSS2.1 §8.3, §8.4): the viewport's for a fixed box, the padding box's of its positioned
     /// ancestor for an absolutely positioned one, and otherwise the content box's of

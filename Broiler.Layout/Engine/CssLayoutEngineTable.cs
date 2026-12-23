@@ -633,7 +633,7 @@ internal sealed class CssLayoutEngineTable
     /// </summary>
     private bool IsRoomDefinite()
     {
-        // Its room would be that of its containing block, but it is measured as that of its parent.
+        // What it is positioned against can be as wide as its content.
         if (CssBoxHelper.IsOutOfFlowPositioned(_tableBox))
             return false;
 
@@ -1631,8 +1631,11 @@ internal sealed class CssLayoutEngineTable
         return _columnWidths[columnIndex] > GetColumnMinWidths()[columnIndex];
     }
 
-    // A table box is always laid out inside its containing box.
-    private CssBox TableParent => _tableBox.ParentBox ?? throw new InvalidOperationException("Table box has no parent box.");
+    // A table box is always laid out inside its containing box, or on a line of the block around that, if it is inline: an
+    // inline box has no width, and a table in one was as narrow as what is in it can be.
+    private CssBox TableParent => _tableBox.ParentBox is { } parent
+        ? parent.Display == CssConstants.Inline ? _tableBox.BlockWithAWidth : parent
+        : throw new InvalidOperationException("Table box has no parent box.");
 
     // As in browsers: percentages of its columns can ask for any width.
     private const double GreatestTableWidth = 1_000_000;
@@ -1644,6 +1647,10 @@ internal sealed class CssLayoutEngineTable
     /// <remarks>
     /// A function was taken for <c>auto</c>: a table with <c>width: calc(100% - 40px)</c> and a 60px
     /// word was 60px wide in a 400px block, where browsers make it 360px wide.
+    /// <para>
+    /// A percentage of a positioned table is one of what it is positioned against (§10.1). Its columns had one of the box it is
+    /// in: with <c>width: 100%</c>, in a 100px block in one of 300px, the table was 300px wide, and its cell 100px.
+    /// </para>
     /// </remarks>
     private bool TryGetTableWidth(string size, out double width)
     {
@@ -1652,7 +1659,9 @@ internal sealed class CssLayoutEngineTable
         if (!isLength && size?.Contains('(') != true)
             return false;
 
-        width = _tableBox.ParseUsedWidth(size, TableParent.AvailableWidth);
+        width = _tableBox.ParseUsedWidth(size, CssBoxHelper.IsOutOfFlowPositioned(_tableBox)
+            ? _tableBox.PositionedContainingBlockWidth()
+            : TableParent.AvailableWidth);
         return isLength || width > 0;
     }
 
@@ -1677,8 +1686,11 @@ internal sealed class CssLayoutEngineTable
             // narrowed to it. The algorithm took its container's whole width: beside a 100px float
             // in 1024px, a table with an auto width and a long line of text came out 1024px wide
             // and ran 100px past the edge, where browsers make it 924px wide and wrap the text.
-            return _tableBox.WidthBesideFloats is double space
-                ? Math.Min(TableParent.AvailableWidth, space)
+            //
+            // A positioned one has what its insets and margins leave it of its containing block (§10.3.7). It had the width of
+            // the box it is in: in a 100px block in a page of 1024px, its text wrapped at 100px.
+            return CssBoxHelper.IsOutOfFlowPositioned(_tableBox) ? _tableBox.RoomForPositionedBox()
+                : _tableBox.WidthBesideFloats is double space ? Math.Min(TableParent.AvailableWidth, space)
                 : TableParent.AvailableWidth;
         }
     }
