@@ -391,6 +391,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return new RectangleF(0, 0, vp.Width, vp.Height);
     }
 
+    /// <summary>
+    /// How wide this table is, from border edge to border edge, while its cells are laid out, and otherwise null. It has its size
+    /// after that, but what is in the cells can be positioned against it.
+    /// </summary>
+    internal double? WidthOfTable { get; set; }
+
     private void GetAbsoluteContainingBlockPaddingBox(CssBox cb,
         out double cbPadLeft,
         out double cbPadTop,
@@ -515,7 +521,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return;
         }
 
-        cbPadWidth = cb.Size.Width - cb.ActualBorderLeftWidth - cb.ActualBorderRightWidth;
+        cbPadWidth = CssLayoutEngineTable.GetPaddingBoxWidth(cb);
         cbPadHeight = (cb.ActualBottom - cb.Location.Y) - cb.ActualBorderTopWidth - cb.ActualBorderBottomWidth;
 
         // Block-axis self-alignment of an absolutely positioned descendant can

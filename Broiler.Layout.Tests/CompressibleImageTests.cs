@@ -42,6 +42,10 @@ public sealed class CompressibleImageTests
         ["an item of an inline-flex"] = ["display:inline-flex", ""],
         ["an item of an inline-grid"] = ["display:inline-grid", ""],
         ["a block in a float in a float"] = ["float:left", "float:left", ""],
+        ["a cell that is an item of a row"] = ["display:flex", "display:table-cell"],
+        ["a cell that floats"] = ["display:table-cell;float:left"],
+        ["a box in a cell, positioned against the table"] =
+            ["display:table;width:100%;position:relative", "display:table-row", "display:table-cell", "position:absolute"],
     };
 
     /// <summary>

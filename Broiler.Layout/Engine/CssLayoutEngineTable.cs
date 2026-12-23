@@ -99,6 +99,29 @@ internal sealed class CssLayoutEngineTable
     }
 
     /// <summary>
+    /// The width of the padding box of <paramref name="box"/> for what is positioned against it.
+    /// </summary>
+    /// <remarks>
+    /// A table gets its size once its cells are laid out, but has its columns before (<see cref="CssBox.WidthOfTable"/>). Text in a
+    /// box that is positioned against it broke after every word, and an image was gone. The rows of a table and the groups of them
+    /// have no box of their own (see <see cref="CssBox.RowBounds"/>), and are as wide as the table is between its spacing.
+    /// </remarks>
+    internal static double GetPaddingBoxWidth(CssBox box)
+    {
+        double width = box.WidthOfTable ?? box.Size.Width;
+
+        if (box.Display == CssConstants.TableRow || AnonymousTableBoxes.IsRowGroup(box.Display))
+        {
+            CssBox? table = box.ParentBox is { } parent && AnonymousTableBoxes.IsRowGroup(parent.Display) ? parent.ParentBox : box.ParentBox;
+
+            if (table is { Display: CssConstants.Table or CssConstants.InlineTable })
+                return Math.Max(0, GetPaddingBoxWidth(table) - table.ActualPaddingLeft - table.ActualPaddingRight - 2 * GetHorizontalSpacing(table));
+        }
+
+        return width - box.ActualBorderLeftWidth - box.ActualBorderRightWidth;
+    }
+
+    /// <summary>
     /// Resolves the collapsed borders of a table in the collapsing border model that has not been
     /// laid out yet, so that its intrinsic widths count the halves of the borders its cells and it
     /// take (see <see cref="ResolveCollapsedBorders"/>), not their own borders whole.
@@ -179,8 +202,17 @@ internal sealed class CssLayoutEngineTable
         // However wide that makes it, the table is as wide as its captions need.
         WidenToCaptions();
 
-        //Actually layout cells!
-        LayoutCells(g);
+        _tableBox.WidthOfTable = GetWidthSum();
+
+        try
+        {
+            //Actually layout cells!
+            LayoutCells(g);
+        }
+        finally
+        {
+            _tableBox.WidthOfTable = null;
+        }
     }
 
     /// <summary>

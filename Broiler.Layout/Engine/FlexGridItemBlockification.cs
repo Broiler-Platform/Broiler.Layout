@@ -99,6 +99,12 @@ internal static class FlexGridItemBlockification
                 child.Clear = CssConstants.None;
                 child.Display = BlockifiedDisplay(child.Display);
             }
+            else if (IsPartOfATable(child.Display) && (child.Float != CssConstants.None || CssBoxHelper.IsOutOfFlowPositioned(child)))
+            {
+                // Nor is a box that floats or is positioned part of a table (CSS 2.1 §9.7). Without one, a cell has no width: text
+                // in it broke after every word, and an image with a percentage for its width was gone.
+                child.Display = CssConstants.Block;
+            }
 
             Blockify(child);
         }
@@ -319,9 +325,8 @@ internal static class FlexGridItemBlockification
 
     /// <summary>
     /// The blockified equivalent of a computed <c>display</c>: the inline-level displays map to
-    /// their block-level counterparts and everything else — including a display that is already
-    /// block-level, and the layout-internal table displays, which blockify to themselves — is
-    /// returned unchanged.
+    /// their block-level counterparts, the parts of a table to <c>block</c>, and everything else,
+    /// a display that is block-level already, is returned unchanged.
     /// </summary>
     /// <remarks>
     /// An anonymous text run carries no display of its own. It is inline-level content, and the
@@ -335,8 +340,13 @@ internal static class FlexGridItemBlockification
         "inline-flex" => "flex",
         "inline-grid" => "grid",
         CssConstants.InlineTable => CssConstants.Table,
+        _ when IsPartOfATable(display) => CssConstants.Block,
         // A list item stays a list item; blockification only changes the outer display type, and
         // `list-item` is already block-level on the outside.
         _ => display,
     };
+
+    /// <summary>Whether a box with this <paramref name="display"/> is only there in a table: a cell, a row, a caption or a column.</summary>
+    private static bool IsPartOfATable(string display) =>
+        display == CssConstants.TableCell || AnonymousTableBoxes.IsProperTableChild(display);
 }

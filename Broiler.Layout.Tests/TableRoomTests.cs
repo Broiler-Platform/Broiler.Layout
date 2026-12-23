@@ -84,6 +84,58 @@ public sealed class TableRoomTests
     }
 
     /// <summary>
+    /// As an item of a flex container or a grid, or where it floats or is positioned, a part of a table is a block (CSS2.1 §9.7, CSS
+    /// Display 3 §2.7). Without a table, it had no width, and there was a line for each of the boxes in it, which are 40px by 16px.
+    /// </summary>
+    [Theory]
+    [InlineData("display:flex", "display:table-cell")]
+    [InlineData("display:flex", "display:table-row")]
+    [InlineData("display:inline-flex", "display:table-caption")]
+    [InlineData("display:flex;flex-direction:column;align-items:flex-start", "display:table-cell")]
+    [InlineData("display:grid;justify-items:start", "display:table-cell")]
+    [InlineData("", "display:table-cell;float:left")]
+    [InlineData("", "display:table-row-group;float:right")]
+    [InlineData("position:relative", "display:table-cell;position:absolute")]
+    [InlineData("display:table", "display:table-caption;float:left")]
+    public void A_Part_Of_A_Table_That_Is_In_None_Is_A_Block(string container, string style)
+    {
+        var page = new LayoutTestPage("300px");
+        var box = Styled(Styled(page.Block, container), style);
+        Fill(box, 3);
+        FlexGridItemBlockification.Generate(page.Root);
+        page.Layout();
+
+        Assert.Equal((120.0, 16.0), (Math.Round(box.Size.Width, 1), Math.Round(box.ActualBottom - box.Location.Y, 1)));
+    }
+
+    /// <summary>
+    /// What is positioned in a cell has the room of the table, a row or the cell, whichever it is positioned against, here 200px each.
+    /// The first two had no width yet. It holds four boxes of 40px by 16px, and the numbers are its width and height.
+    /// </summary>
+    [Theory]
+    [InlineData("", 160, 16)]
+    [InlineData("left:10px;right:10px", 180, 16)]
+    [InlineData("right:90px", 110, 32)]
+    [InlineData("width:50%", 100, 32)]
+    [InlineData("max-width:25%", 50, 64)]
+    public void What_Is_Positioned_In_A_Table_Has_Its_Room(string style, double width, double height)
+    {
+        string[] table = ["display:table;width:200px", "display:table-row-group", "display:table-row", "display:table-cell"];
+
+        for (int i = 0; i < table.Length; i++)
+        {
+            var page = new LayoutTestPage("300px");
+            var cell = Nested(page.Block, [.. table.Select((part, k) => k == i ? part + ";position:relative" : part)]);
+            var box = Styled(cell, "position:absolute;" + style);
+            Fill(box, 4);
+            page.Layout();
+
+            Assert.Equal((table[i], width, height),
+                (table[i], Math.Round(box.Size.Width, 1), Math.Round(box.ActualBottom - box.Location.Y, 1)));
+        }
+    }
+
+    /// <summary>
     /// An item of a flex container or a grid is laid out at the width that the container gives it. A table has its padding and
     /// borders in that, and they came off its columns twice: they had 80px less than the table, and the boxes in the cell wrapped.
     /// </summary>
@@ -115,6 +167,13 @@ public sealed class TableRoomTests
             Styled(cell, "display:inline-block;vertical-align:top;width:20px;height:10px");
 
         return table;
+    }
+
+    /// <summary>Puts <paramref name="count"/> boxes on a line, 40px wide and 16px tall each.</summary>
+    private static void Fill(CssBox box, int count)
+    {
+        for (int i = 0; i < count; i++)
+            Styled(box, "display:inline-block;vertical-align:top;width:40px;height:16px");
     }
 
     /// <summary>Boxes in one another in <paramref name="parent"/>, one with each of <paramref name="styles"/>, and the innermost of them.</summary>
