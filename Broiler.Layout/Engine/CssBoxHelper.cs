@@ -174,7 +174,8 @@ internal static class CssBoxHelper
     /// </remarks>
     internal static double LoneSpaceWidth(CssBox box) => Math.Max(0, box.ActualWordSpacing);
 
-    public static void GetMinimumWidth_LongestWord(CssBox box, ref double maxWidth, ref CssRect? maxWidthWord)
+    /// <param name="asMeasured">See <see cref="CssBox.GetMinimumWidth"/>.</param>
+    public static void GetMinimumWidth_LongestWord(CssBox box, bool asMeasured, ref double maxWidth, ref CssRect? maxWidthWord)
     {
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.IntrinsicVisits);
 
@@ -183,16 +184,18 @@ internal static class CssBoxHelper
         // <script>, <title> — were measured, and their source text set the min/max-content width of
         // any shrink-to-fit ancestor. A <div style="display:inline-block"> holding one <li> and a
         // stylesheet measured 861px wide instead of 65px.
-        if (box.Display == CssConstants.None)
+        if (box.Display == CssConstants.None || box.GivesWayToItsContainer)
             return;
 
         if (box.Words.Count > 0)
         {
             foreach (CssRect cssRect in box.Words)
             {
-                if (cssRect.Width > maxWidth)
+                double width = !asMeasured && box is CssBoxImage image ? image.ContributedWidth : cssRect.Width;
+
+                if (width > maxWidth)
                 {
-                    maxWidth = cssRect.Width;
+                    maxWidth = width;
                     maxWidthWord = cssRect;
                 }
             }
@@ -205,7 +208,7 @@ internal static class CssBoxHelper
                 if (IsOutOfFlowPositioned(childBox))
                     continue;
 
-                GetMinimumWidth_LongestWord(childBox, ref maxWidth, ref maxWidthWord);
+                GetMinimumWidth_LongestWord(childBox, asMeasured, ref maxWidth, ref maxWidthWord);
             }
         }
     }
@@ -234,30 +237,6 @@ internal static class CssBoxHelper
         return sum;
     }
 
-    internal static double GetMaximumBottom(CssBox startBox, double currentMaxBottom)
-    {
-        // CSS2.1 §10.6.1: an inline, non-replaced box's bottom padding and border are not part of
-        // its line, so what a table cell centres ends at its words, not at its rectangles.
-        if (startBox.IsInlineNonReplaced)
-        {
-            foreach (var word in startBox.Words)
-                currentMaxBottom = Math.Max(currentMaxBottom, word.Bottom);
-        }
-        else
-        {
-            foreach (var line in startBox.Rectangles.Keys)
-                currentMaxBottom = Math.Max(currentMaxBottom, startBox.Rectangles[line].Bottom);
-        }
-
-        foreach (var b in startBox.Boxes)
-        {
-            currentMaxBottom = Math.Max(currentMaxBottom, b.ActualBottom + b.ActualMarginBottom);
-            currentMaxBottom = Math.Max(currentMaxBottom, GetMaximumBottom(b, currentMaxBottom));
-        }
-
-        return currentMaxBottom;
-    }
-
     /// <summary>An atomic inline-level box (inline-block / inline-table /
     /// inline-flex / inline-grid): inline-level, so it shares a line with siblings
     /// for max-content sizing rather than starting a new one.</summary>
@@ -273,19 +252,24 @@ internal static class CssBoxHelper
     {
         double paddingSum = 0, marginSum = 0;
         min = 0;
-        max = MeasureOnOwnLines(box, ref min, ref paddingSum, ref marginSum, suppressExplicitWidthFor, rowMarginBase: 0);
+        max = MeasureOnOwnLines(
+            box, ref min, ref paddingSum, ref marginSum, suppressExplicitWidthFor, rowMarginBase: 0, box.FrameMinWidth);
     }
 
     /// <summary>
     /// Measures <paramref name="box"/>, which lays out lines of its own, as <see cref="MeasureOnLines"/>
     /// does, and returns how wide the widest of them makes it, from border edge to border edge.
     /// </summary>
+    /// <param name="minWidth">The minimum of the width that is measured (<see cref="AtomicInlineMinWidth"/>), where that is
+    /// not the one the box has in the box around it.</param>
     private static double MeasureOnOwnLines(
-        CssBox box, ref double min, ref double paddingSum, ref double marginSum, CssBox? suppressExplicitWidthFor, double rowMarginBase)
+        CssBox box, ref double min, ref double paddingSum, ref double marginSum, CssBox? suppressExplicitWidthFor,
+        double rowMarginBase, string? minWidth = null)
     {
         var lines = new MaxContentLines();
         MeasureOnLines(box, lines, ref min, ref paddingSum, ref marginSum, suppressExplicitWidthFor, rowMarginBase);
-        return HoldToMinWidth(AtomicInlineMinWidth(box), lines.End(), paddingSum + marginSum - rowMarginBase, ref min);
+        return HoldToMinWidth(AtomicInlineMinWidth(box, minWidth ?? box.MinWidthOnThePage), lines.End(),
+            paddingSum + marginSum - rowMarginBase, ref min);
     }
 
     /// <summary>
@@ -412,8 +396,9 @@ internal static class CssBoxHelper
             // calculate the min and max for all the words in the box
             foreach (CssRect word in box.Words)
             {
-                lines.AddWord(word);
-                min = Math.Max(min, path + word.Width);
+                double width = box is CssBoxImage image ? image.ContributedWidth : word.Width;
+                lines.AddWord(word, width);
+                min = Math.Max(min, box.GivesWayToItsContainer ? path : path + width);
             }
 
             // CSS Text 3 §5.1: the edge of an element inside a word is no place to break a line
@@ -592,7 +577,7 @@ internal static class CssBoxHelper
         box.HtmlTag == null && box.Boxes is [{ IsImage: true, Float: CssConstants.None }];
 
     /// <summary>
-    /// The width from border edge to border edge that the <c>min-width</c> of
+    /// The width from border edge to border edge that <paramref name="minWidth"/>, the <c>min-width</c> of
     /// <paramref name="box"/>, an atomic inline-level box, holds it to, or 0 where it holds nothing:
     /// for any other box, and for a percentage.
     /// </summary>
@@ -612,9 +597,8 @@ internal static class CssBoxHelper
     /// <c>&lt;select&gt;</c> came out 50-150px wider than browsers make them.
     /// </para>
     /// </remarks>
-    private static double AtomicInlineMinWidth(CssBox box)
+    private static double AtomicInlineMinWidth(CssBox box, string minWidth)
     {
-        string minWidth = box.MinWidth;
         if (!IsAtomicInlineLevel(box.Display) || string.IsNullOrEmpty(minWidth) || minWidth == "0"
             || minWidth == CssConstants.Auto || minWidth.Contains('%') || IsFormControlWithDefaultMinWidth(box))
             return 0;
@@ -769,18 +753,18 @@ internal static class CssBoxHelper
             // element below the float's full margin box.
             // CSS2.1 §10.5: Percentage heights resolve to auto when the
             // containing block's height is not explicitly specified —
-            // use ActualBottom (layout-computed) in that case.
+            // use OuterBottom (layout-computed) in that case, and for a
+            // table, whose rows may need more than its height.
             double bottom;
-            bool hasExplicitHeight = box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height);
+            bool hasExplicitHeight = box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height) && !box.IsTable;
 
             if (hasExplicitHeight && !box.HeightPercentageResolvesToAuto())
-                bottom = box.Location.Y + box.ActualHeight
+                bottom = box.PlacedAt.Y + box.ActualHeight
                     + box.ActualPaddingTop + box.ActualPaddingBottom
                     + box.ActualBorderTopWidth + box.ActualBorderBottomWidth
                     + box.ActualMarginBottom;
             else
-                bottom = box.ActualBottom
-                    + box.ActualMarginBottom;
+                bottom = box.OuterBottom;
 
             // One without a place is not there to clear, though the page's origin, where it stands,
             // is below a box above the page's top.
@@ -1000,7 +984,7 @@ internal static class CssBoxHelper
                 return;
 
             Any = true;
-            LowestTop = Math.Max(LowestTop, floatBox.Location.Y - floatBox.ActualMarginTop);
+            LowestTop = Math.Max(LowestTop, floatBox.OuterTop);
             double limit = dropPassed ? LowestTop : below;
 
             if (Bottom(floatBox) <= limit)
@@ -1017,7 +1001,7 @@ internal static class CssBoxHelper
 
         private static void DropEndingAbove(List<CssBox> floats, double limit) => floats.RemoveAll(f => Bottom(f) <= limit);
 
-        private static double Bottom(CssBox f) => f.ActualBottom + Math.Max(0, f.ActualMarginBottom);
+        private static double Bottom(CssBox f) => f.PlacedBottom + Math.Max(0, f.ActualMarginBottom);
     }
 
     private static void CollectPrecedingFloats(CssBox box, ref FloatCollector result)

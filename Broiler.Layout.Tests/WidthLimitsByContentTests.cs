@@ -46,6 +46,8 @@ public sealed class WidthLimitsByContentTests
     [InlineData("width:50px;min-width:fit-content", "164x16")]
     [InlineData("width:30px;min-width:min-content", "60x64")]
     [InlineData("width:300px;min-width:max-content;max-width:min-content", "164x16")]
+    [InlineData("min-width:max-content;max-width:100px", "164x16")]
+    [InlineData("min-width:200px;max-width:max-content;box-sizing:border-box", "200x16")]
     public void A_Box_Is_Held_To_The_Width_Of_Its_Content(string style, string size)
     {
         foreach (string box in (string[])["", "float:left", "float:right", "display:inline-block", "position:absolute"])
@@ -266,8 +268,8 @@ public sealed class WidthLimitsByContentTests
 
     /// <summary>
     /// The lines of vertical text go down the page, so it is the limits of its height that go by their length, 144px and
-    /// 40px, here with 10px of padding above and below. Those of its width go by how many there are, which holds nothing:
-    /// <c>height: 300px; max-width: max-content</c> made a box 20px tall.
+    /// 40px, here with 10px of padding above and below. Those of its width go by how many there are, and hold nothing, as
+    /// the last two have it, which are controls.
     /// </summary>
     [Theory]
     [InlineData("max-height:max-content", "16x164")]
@@ -277,10 +279,8 @@ public sealed class WidthLimitsByContentTests
     [InlineData("height:50px;min-height:fit-content", "16x164")]
     [InlineData("height:300px;max-height:max-content", "16x164")]
     [InlineData("height:300px;max-height:min-content", "64x60")]
-    [InlineData("height:300px;max-width:max-content", "16x320")]
     [InlineData("height:300px;max-width:min-content", "16x320")]
     [InlineData("height:50px;min-width:max-content", "64x70")]
-    [InlineData("height:300px;max-height:100px", "32x120")]
     public void In_Vertical_Text_They_Are_Limits_Of_The_Height(string style, string size)
     {
         const string Vertical = "writing-mode:vertical-rl;";
@@ -288,6 +288,7 @@ public sealed class WidthLimitsByContentTests
         [
             ("height:400px", ""),
             ("height:400px", "float:left"),
+            ("height:400px", "display:inline-block"),
             ("height:400px;position:relative", "position:absolute"),
             ("height:400px;" + Vertical, ""),
             ("", ""),
@@ -299,29 +300,6 @@ public sealed class WidthLimitsByContentTests
             Assert.Equal($"{block}, {box}: {size}", $"{block}, {box}: {SizeOf(laidOut)}");
         }
     }
-
-    /// <summary>
-    /// So they are for one on a line, but without padding, which it has on the wrong sides whatever its size.
-    /// </summary>
-    [Theory]
-    [InlineData("max-height:min-content", "64x40")]
-    [InlineData("height:50px;min-height:max-content", "16x144")]
-    [InlineData("height:300px;max-height:max-content", "16x144")]
-    [InlineData("height:300px;max-width:max-content", "16x300")]
-    [InlineData("max-height:25%", "32x100")]
-    public void So_They_Are_On_A_Line(string style, string size) =>
-        Assert.Equal(size, SizeOf(Lay("height:400px", $"padding:0;writing-mode:vertical-rl;display:inline-block;{style}")));
-
-    /// <summary>
-    /// The minimum of an inline-block wins over its maximum, as that of any other box does. It did not, and the first was
-    /// 120px wide.
-    /// </summary>
-    [Theory]
-    [InlineData("min-width:200px;max-width:100px", "220x16")]
-    [InlineData("min-width:50%;max-width:20%", "270x16")]
-    [InlineData("min-width:max-content;max-width:100px", "164x16")]
-    public void The_Minimum_Of_An_Inline_Block_Wins(string style, string size) =>
-        Assert.Equal(size, SizeOf(Lay("", "display:inline-block;" + style)));
 
     /// <summary>
     /// The <c>width</c> of an inline-block, and that of the item of a column, which is laid out as one first, was read as
@@ -354,7 +332,7 @@ public sealed class WidthLimitsByContentTests
     /// <summary>
     /// An image is as wide by its content as it is without a <c>width</c>: 40px, its natural width, or as wide as its
     /// ratio makes it by its height or the limits of that. Its box had the width it was given, or, centred, none at all.
-    /// The same goes for a canvas. The minimum wins here, too, which it did not.
+    /// The same goes for a canvas. A ratio it declares is that of the box that <c>box-sizing</c> names.
     /// </summary>
     [Theory]
     [InlineData("width:300px;max-width:max-content", "40x20")]
@@ -366,8 +344,9 @@ public sealed class WidthLimitsByContentTests
     [InlineData("width:300px;max-width:max-content;padding:0 10px", "60x20")]
     [InlineData("width:300px;max-width:max-content;padding:0 10px;box-sizing:border-box", "60x20")]
     [InlineData("max-width:10px;min-width:min-content", "40x20")]
-    [InlineData("max-width:10px;min-width:90px", "90x45")]
-    [InlineData("max-height:5px;min-height:40px", "80x40")]
+    [InlineData("width:10px;height:80px;aspect-ratio:3;min-width:max-content;padding:4px 10px", "260x88")]
+    [InlineData("width:10px;height:80px;aspect-ratio:3;min-width:max-content;padding:4px 10px;box-sizing:border-box", "240x80")]
+    [InlineData("width:300px;aspect-ratio:3;max-width:max-content;padding:4px 10px;box-sizing:border-box", "60x20")]
     public void An_Image_Is_Held_To_The_Width_It_Has_By_Itself(string style, string size)
     {
         string[] places = ["", "display:block", "display:block;margin:0 auto", "float:left"];
@@ -411,6 +390,32 @@ public sealed class WidthLimitsByContentTests
         page.Layout();
 
         Assert.Equal(width, Width(canvas));
+    }
+
+    /// <summary>
+    /// The default style of Broiler.HTML gives these form controls a minimum that stands in for the width that browsers
+    /// give them by their attributes (<see cref="CssBoxHelper.IsFormControlWithDefaultMinWidth"/>), and a smaller maximum
+    /// holds them all the same. One that goes by the content is no smaller: they are as wide as without a limit.
+    /// </summary>
+    [Theory]
+    [InlineData("input", "min-width:173px", "", 173)]
+    [InlineData("textarea", "min-width:170px", "a", 170)]
+    [InlineData("select", "min-width:60px", "a", 60)]
+    [InlineData("select", "min-width:60px", Text, 144)]
+    public void The_Default_Minimum_Of_A_Form_Control_Counts_As_Its_Content(string tag, string minimum, string text, double width)
+    {
+        foreach (string container in (string[])["", "float:left", "display:flex", "display:flex;flex-direction:column"])
+        {
+            foreach (string limit in (string[])["max-width:max-content", "width:300px;max-width:fit-content", "width:300px;max-width:max-content"])
+            {
+                var page = new LayoutTestPage("500px");
+                var control = MarkupBoxes.Add(page.Block,
+                    $"<div style='{container}'><{tag} style='display:inline-block;{minimum};{limit}'>{text}</{tag}></div>").Boxes[0];
+                page.Layout();
+
+                Assert.Equal((container, limit, width), (container, limit, Width(control)));
+            }
+        }
     }
 
     /// <summary>
