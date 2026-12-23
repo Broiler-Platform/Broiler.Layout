@@ -51,6 +51,30 @@ public sealed class UnbrokenLineWidthTests
     public void A_Box_Is_As_Wide_As_The_Line_In_It(string room, string markup) =>
         Assert.Equal("144x16", Lay(room, string.Format(markup, Text))[0]);
 
+    private const string Vertical = "writing-mode:vertical-rl;";
+
+    private const string AsHighAsItsLine = $"<div style='{Vertical}height:max-content'>{Text}</div>";
+
+    /// <summary>
+    /// Vertical text is as high as its line then. The sizes are those of a box in a block that is 200px wide, and as high as it
+    /// says, and of the box in it. A flex column stretches its items to its own length, whatever is in them, and the line runs
+    /// out of them.
+    /// </summary>
+    [Theory]
+    [InlineData("height:100px", "float:left;white-space:nowrap", Text, "16x144")]
+    [InlineData("height:100px", "display:inline-block;white-space:nowrap", Text, "16x144")]
+    [InlineData("height:100px;position:relative", "position:absolute;white-space:nowrap", Text, "16x144")]
+    [InlineData(Vertical + "height:100px;display:flex", "white-space:nowrap", Text, "200x144")]
+    [InlineData(Vertical + "height:100px;display:grid", "white-space:nowrap", Text, "200x144")]
+    [InlineData(Vertical + "height:400px", "height:min-content;white-space:nowrap", Text, "16x144")]
+    [InlineData(Vertical + "height:400px", "height:50px;min-height:min-content;white-space:nowrap", Text, "16x144")]
+    [InlineData(Vertical + "height:100px", "float:left", AsHighAsItsLine, "16x144 16x144")]
+    [InlineData(Vertical + "height:100px;display:flex", "", AsHighAsItsLine, "200x144 16x144")]
+    [InlineData(Vertical + "height:100px;display:flex;flex-direction:column", "white-space:nowrap", Text, "16x100")]
+    [InlineData(Vertical + "height:100px;display:flex;flex-direction:column", "", AsHighAsItsLine, "16x100 16x144")]
+    public void Vertical_Text_Is_As_High_As_The_Line_In_It(string block, string box, string content, string sizes) => Assert.Equal(sizes,
+        string.Join(" ", Lay("200px", $"<section style='display:block;width:200px;{block}'><div style='{Vertical}{box}'>{content}</div></section>")));
+
     /// <summary>
     /// In text that wraps, a part that does not goes on into what comes after it, as far as there is nothing to break at. A space
     /// in the part is no place to break, but one after it is, and so is a hyphen at its end.
