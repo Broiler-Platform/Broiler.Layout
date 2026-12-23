@@ -3142,12 +3142,12 @@ internal static class CssLayoutEngine
                 continue;
 
             // CSS 2.1 §9.4.3: a relative offset moves the box and nothing around it, so the inline
-            // box wraps where the flow put it.
+            // box wraps where the flow put it, with its margins (§9.4.2, CssLineBox.UpdateRectangleAlongLine).
             RectangleF rect = line.Rectangles[box];
             if (box.Position == CssConstants.Relative)
                 rect.Offset(-(float)CssBoxHelper.GetRelativeOffsetX(box), -(float)CssBoxHelper.GetRelativeOffsetY(box));
 
-            line.UpdateRectangle(parent, rect.Left, rect.Top, rect.Right, rect.Bottom);
+            line.UpdateRectangle(parent, rect.Left - LeftMargin(box), rect.Top, rect.Right + RightMargin(box), rect.Bottom);
             bubbled = true;
         }
 

@@ -153,6 +153,24 @@ public sealed class LineStartAndEndTests
         Assert.Equal((inner, 16), block.RectangleOf("b"));
     }
 
+    /// <summary>
+    /// It holds those of an inline-block, too: also a negative one, by which the inline-block sticks out of the link at
+    /// the left, past the 4px of padding there.
+    /// </summary>
+    [Theory]
+    [InlineData("", "aa <i>*</i> cc", "5px", "i", 24, 28, "29")]
+    [InlineData("direction:rtl", "אא <i>*</i> גג", "5px", "i", 99, 28, "104")]
+    [InlineData("", "<a>*</a>", "-5px", "a", 0, 31, "-1")]
+    [InlineData("direction:rtl", "<a>*</a>", "-5px", "a", 120, 31, "119")]
+    public void So_Is_One_With_An_Inline_Block_In_It(
+        string style, string content, string marginLeft, string element, double left, double width, string box)
+    {
+        var block = Block(content.Replace("*", $"<u style='display:inline-block;width:20px;height:10px;margin:0 3px 0 {marginLeft}'/>"), style);
+
+        block.AssertLeftsOf("u", box);
+        Assert.Equal((left, width), block.RectangleOf(element));
+    }
+
     private static void AssertKeptSpaces(string style, string content, string words, string box)
     {
         var block = Block(content, style + ";white-space:pre-wrap", 60);
