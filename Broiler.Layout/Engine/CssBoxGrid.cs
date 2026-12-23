@@ -1215,16 +1215,16 @@ internal partial class CssBox
         bool hasPercentageLimits = item.IsLaidOutInItsGridArea
             && (minWidth.Contains('%') || maxWidth.Contains('%') || minHeight.Contains('%') || maxHeight.Contains('%'));
 
-        // A length is zoomed where it is resolved.
-        double zoom = item.EffectiveZoom > 0 ? item.EffectiveZoom : 1;
-
-        item.Width = FormatGridPx((item.UsesBorderBoxSizing
+        item.Width = FormatGridPx(item.StatedWidth(item.UsesBorderBoxSizing
             ? borderBoxWidth
             : borderBoxWidth - item.ActualPaddingLeft - item.ActualPaddingRight
-              - item.ActualBorderLeftWidth - item.ActualBorderRightWidth) / zoom);
+              - item.ActualBorderLeftWidth - item.ActualBorderRightWidth));
 
         if (borderBoxHeight is { } height)
         {
+            // A length is zoomed where it is resolved.
+            double zoom = item.EffectiveZoom > 0 ? item.EffectiveZoom : 1;
+
             item.Height = FormatGridPx((item.UsesBorderBoxSizing
                 ? height
                 : height - item.ActualPaddingTop - item.ActualPaddingBottom

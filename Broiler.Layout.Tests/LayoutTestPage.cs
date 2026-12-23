@@ -12,16 +12,24 @@ namespace Broiler.Layout.Tests;
 /// hold them. For new tests to share, where each test class used to bring an environment of its own.
 /// </summary>
 /// <remarks>
-/// The font is 16px, every character is 8px wide, and a line is 16px tall.
+/// The font is 16px, every character is 8px wide, and a line is 16px tall, whatever size a box asks for, unless the page
+/// scales its font.
 /// </remarks>
 internal sealed class LayoutTestPage
 {
     private static readonly Uri BaseUrl = new("file:///layout-test-page.html");
 
-    private readonly TestEnvironment _environment = new();
+    private readonly TestEnvironment _environment;
 
-    internal LayoutTestPage(string width)
+    /// <param name="width">The width of the block.</param>
+    /// <param name="scalesFont">
+    /// Whether the font has the size a box asks for, zoomed or not, as lengths in <c>em</c> need it, with characters and
+    /// lines as much larger or smaller.
+    /// </param>
+    internal LayoutTestPage(string width, bool scalesFont = false)
     {
+        _environment = new TestEnvironment(scalesFont);
+
         // As a host does for every page it parses. The thread may be in the mode of another test's document still,
         // and in quirks mode the body fills the view.
         DocumentModeContext.CurrentQuirksMode = false;
@@ -103,24 +111,28 @@ internal sealed class LayoutTestPage
         Assert.Empty(_environment.Errors);
     }
 
-    private sealed class TestEnvironment : ILayoutEnvironment
+    private sealed class TestEnvironment(bool scalesFont) : ILayoutEnvironment
     {
-        private static readonly ILayoutFont TheFont = new TestFont();
+        private static readonly ILayoutFont TheFont = new TestFont(12);
 
         internal List<string> Errors { get; } = [];
 
         internal Func<string, RectangleF> Ink { get; set; } = static _ => RectangleF.Empty;
 
-        public ILayoutFont GetFont(string family, double size, LayoutFontStyle style, string? fontFeatures = null) => TheFont;
-        public SizeF MeasureText(ILayoutFont font, string text) => new(8 * text.Length, 16);
+        public ILayoutFont GetFont(string family, double size, LayoutFontStyle style, string? fontFeatures = null) =>
+            scalesFont ? new TestFont(size) : TheFont;
+
+        public SizeF MeasureText(ILayoutFont font, string text) => new((float)(CharacterWidth(font) * text.Length), (float)font.Height);
         public RectangleF MeasureInk(ILayoutFont font, string text) => Ink(text);
-        public double GetWhitespaceWidth(ILayoutFont font) => 8;
+        public double GetWhitespaceWidth(ILayoutFont font) => CharacterWidth(font);
 
         public void MeasureText(ILayoutFont font, string text, double maxWidth, out int charFit, out double charFitWidth)
         {
-            charFit = Math.Min(text.Length, (int)(maxWidth / 8));
-            charFitWidth = 8 * charFit;
+            charFit = Math.Min(text.Length, (int)(maxWidth / CharacterWidth(font)));
+            charFitWidth = CharacterWidth(font) * charFit;
         }
+
+        private static double CharacterWidth(ILayoutFont font) => font.Height / 2;
 
         public SizeF ViewportSize { get; set; } = new(1024, 768);
         public SizeF PageSize => ViewportSize;
@@ -129,7 +141,7 @@ internal sealed class LayoutTestPage
         public int MarginTop => 0;
 
         public ImageIntrinsics GetImageIntrinsics(object imageHandle) => default;
-        public ILayoutImageLoader CreateImageLoader(Action<object?, RectangleF, bool> onComplete) => null!;
+        public ILayoutImageLoader CreateImageLoader(Action<object?, RectangleF, bool> onComplete) => new NoImageLoader();
         public bool AvoidAsyncImagesLoading => true;
         public bool AvoidImagesLateLoading => true;
 
@@ -140,10 +152,19 @@ internal sealed class LayoutTestPage
         public void ReportLayoutError(string message, Exception? exception = null) => Errors.Add($"{message} {exception}");
     }
 
-    private sealed class TestFont : ILayoutFont
+    /// <summary>Finds no image for any source.</summary>
+    private sealed class NoImageLoader : ILayoutImageLoader
     {
-        public double Size => 12; // points
-        public double Height => 16;
+        public object? Image => null;
+        public RectangleF Rectangle => RectangleF.Empty;
+        public void LoadImage(string src, IReadOnlyDictionary<string, string>? attributes, Uri baseUrl) { }
+        public void Dispose() { }
+    }
+
+    private sealed class TestFont(double size) : ILayoutFont
+    {
+        public double Size => size; // points
+        public double Height => size * 4 / 3;
         public double UnderlineOffset => 0;
         public double LeftPadding => 0;
         public string? FontFeatures => null;
