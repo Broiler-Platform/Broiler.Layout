@@ -78,6 +78,109 @@ public sealed class BorderBoxImageTests
         AssertSizes(expected, "height:200px", $"display:block;{Edges}{size}");
 
     /// <summary>
+    /// A length that leaves the image nothing can be raised by a minimum, which gives the other side by the ratio then, as
+    /// for any other length. That side had only the padding and borders.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Places))]
+    public void A_Minimum_Gives_An_Image_With_Nothing_Left_Both_Of_Its_Sides(string container, string image)
+    {
+        AssertSizes("100x56, image 84x42", container, $"{Edges}{image};width:10px;min-width:100px");
+        AssertSizes("88x50, image 72x36", container, $"{Edges}{image};height:10px;min-height:50px");
+    }
+
+    /// <summary>The same goes for a length of nothing under <c>content-box</c>, which left it 20px high.</summary>
+    [Theory]
+    [InlineData("width:0;min-width:80px", "100x60, image 80x40")]
+    [InlineData("height:0;min-height:40px", "100x60, image 80x40")]
+    public void So_It_Does_Without_Border_Box(string size, string expected) =>
+        AssertSizes(expected, "", $"display:block;padding:10px;{size}");
+
+    /// <summary>
+    /// A ratio that the image declares is one of its box, with the padding and borders in it, too (CSS Sizing 4 §4), but one
+    /// with <c>auto</c> is one of the image itself, as its natural one is. Every one was: with a ratio of 2, an image 100px
+    /// wide was 56px high.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Places))]
+    public void A_Declared_Ratio_Is_One_Of_The_Box(string container, string image)
+    {
+        AssertSizes("100x50, image 84x36", container, $"{Edges}{image};aspect-ratio:2;width:100px");
+        AssertSizes("100x50, image 84x36", container, $"{Edges}{image};aspect-ratio:2;height:50px");
+        AssertSizes("60x30, image 44x16", container, $"{Edges}{image};aspect-ratio:2;width:100px;max-width:60px");
+        AssertSizes("80x40, image 64x26", container, $"{Edges}{image};aspect-ratio:2;height:10px;min-height:40px");
+        AssertSizes("100x56, image 84x42", container, $"{Edges}{image};aspect-ratio:auto 2;width:100px");
+    }
+
+    /// <summary>So is that of a canvas, which is sized in a place of its own. The last is a control, with <c>content-box</c>.</summary>
+    [Theory]
+    [InlineData("width:100px", "100x50")]
+    [InlineData("height:50px", "100x50")]
+    [InlineData("width:10px;min-width:100px", "100x50")]
+    [InlineData("width:100px;box-sizing:content-box", "116x64")]
+    public void The_Declared_Ratio_Of_A_Canvas_Is_One_Of_Its_Box(string size, string expected)
+    {
+        foreach (string place in (string[])["display:inline-block", "display:block", "float:left", "position:absolute"])
+        {
+            var page = new LayoutTestPage("500px");
+            var canvas = Tagged(page.Block, "canvas", $"{Edges}aspect-ratio:2;{place};{size}");
+            canvas.IntrinsicReplacedSize = new SizeF(40, 30);
+            page.Layout();
+
+            Assert.Equal($"{place}: {expected}", $"{place}: {SizeOf(canvas.Bounds)}");
+        }
+    }
+
+    /// <summary>
+    /// A box as wide as its content is as wide as the image in it. The image was measured with a percentage padding as it
+    /// was at the time, and the box without it, as CSS Sizing 3 §5.2.1 has it: a float around an image 100px wide with
+    /// 5% of padding on each side was 50px wide in 500px.
+    /// </summary>
+    [Theory]
+    [InlineData("float:left")]
+    [InlineData("position:absolute")]
+    [InlineData("width:fit-content")]
+    [InlineData("display:inline-block")]
+    [InlineData("display:inline-flex")]
+    public void A_Percentage_Padding_Is_In_The_Width_A_Box_Around_The_Image_Has(string container)
+    {
+        foreach (string style in (string[])["padding:5%", "padding:5%;max-width:100px", "padding:0 5% 0 0;display:block"])
+        {
+            var page = new LayoutTestPage("500px");
+            var box = Styled(page.Block, container);
+            var image = Image(box, $"box-sizing:border-box;width:100px;{style}");
+
+            // The second layout starts from the widths of the first.
+            for (int layout = 1; layout <= 2; layout++)
+            {
+                Lay(page);
+                Assert.Equal((style, 100, 100), (style, Math.Round(box.Size.Width, 1), Math.Round(BoxOf(image).Width, 1)));
+            }
+        }
+    }
+
+    /// <summary>
+    /// The image is drawn as large as it is laid out, also where it is measured after that, as what is in a grid is. The item
+    /// around it is as wide as the grid, or as the image, and the padding is 5% of that on each side, 25px or 5px.
+    /// </summary>
+    [Theory]
+    [InlineData("display:grid", "100x75, image 50x25")]
+    [InlineData("display:grid;justify-items:center", "100x55, image 90x45")]
+    public void Measuring_An_Image_Leaves_It_As_It_Is_Laid_Out(string grid, string expected)
+    {
+        var page = new LayoutTestPage("500px");
+        var image = Image(Styled(Styled(page.Block, grid), ""), "box-sizing:border-box;padding:5%;width:100px");
+
+        for (int layout = 1; layout <= 2; layout++)
+        {
+            Lay(page);
+            var word = image.Words[0];
+            Assert.Equal(expected, $"{SizeOf(BoxOf(image))}, "
+                + $"image {Rounded(word.Width)}x{Rounded(word.Height - image.ActualPaddingTop - image.ActualPaddingBottom)}");
+        }
+    }
+
+    /// <summary>
     /// A flex row states the width it gives an item as the item's own, which has the padding and borders in it, too. An
     /// image without sizes was measured 56px by 34px in a box of that size.
     /// </summary>

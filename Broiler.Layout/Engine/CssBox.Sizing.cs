@@ -9,7 +9,7 @@ namespace Broiler.Layout.Engine;
 
 internal partial class CssBox : CssBoxProperties, IDisposable
 {
-    private bool UsesBorderBoxSizing =>
+    private protected bool UsesBorderBoxSizing =>
         BoxSizing != null && BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
@@ -484,25 +484,37 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // CSS Sizing 4 §4: an author `aspect-ratio` is a *preferred* ratio that replaces the
         // natural one for filling in whichever axis is auto.
         double ratio = natural.Height > 0 ? natural.Width / natural.Height : 0;
-        if (TryParseAspectRatio(AspectRatio, out double preferred) && preferred > 0)
-            ratio = preferred;
+        (double, double) edgesInRatio = default;
 
-        if (ratio > 0)
+        if (TryParseAspectRatio(AspectRatio, out double preferred) && preferred > 0)
         {
-            if (widthIsAuto && !heightIsAuto)
-                contentWidth = contentHeight * ratio;
-            else if (heightIsAuto && !widthIsAuto)
-                contentHeight = contentWidth / ratio;
+            ratio = preferred;
+            edgesInRatio = EdgesInDeclaredRatio();
         }
 
-        ReplacedBoxSizing.ApplyMinMax(
-            ref contentWidth, ref contentHeight, widthIsAuto, heightIsAuto, ratio,
+        ReplacedBoxSizing.Resolve(
+            ref contentWidth, ref contentHeight, widthIsAuto, heightIsAuto, ratio, edgesInRatio,
             ToContentBoxBounds(ResolveInlineSizeBounds(limitBasis),
                 ActualBorderLeftWidth + ActualBorderRightWidth + ActualPaddingLeft + ActualPaddingRight),
             ToContentBoxBounds(
                 ignoresHeightLimits ? ReplacedBoxSizing.Bounds.Unconstrained : ResolveBlockSizeBounds(),
                 ActualBorderTopWidth + ActualBorderBottomWidth + ActualPaddingTop + ActualPaddingBottom));
     }
+
+    /// <summary>
+    /// The padding and the borders of this box, across and down, where the <c>aspect-ratio</c> it declares is one of its border
+    /// box, and nothing where it is one of the content box.
+    /// </summary>
+    /// <remarks>
+    /// CSS Sizing 4 §4: a declared ratio is that of the box <c>box-sizing</c> names, but one with <c>auto</c> is that of the
+    /// content box, as a natural one is. An image had each as one of its content box: under <c>border-box</c>, with
+    /// <c>width: 200px; padding: 10px; aspect-ratio: 2</c>, it was 110px high, where browsers make it 100px high.
+    /// </remarks>
+    internal (double Width, double Height) EdgesInDeclaredRatio() =>
+        UsesBorderBoxSizing && !AspectRatio.Contains(CssConstants.Auto, StringComparison.OrdinalIgnoreCase)
+            ? (ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth,
+               ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth)
+            : default;
 
     /// <summary>
     /// A natural size of this box, zoomed as browsers zoom it: with <c>zoom: 2</c>, a canvas of 20 × 10 is 40 × 20.
