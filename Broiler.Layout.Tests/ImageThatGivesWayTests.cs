@@ -375,7 +375,7 @@ public sealed class ImageThatGivesWayTests
         var page = new LayoutTestPage(room + "px");
         var grid = Styled(page.Block, $"display:grid;grid-template-columns:{columns}");
         var line = Styled(Styled(grid, ""), "white-space:nowrap");
-        Words(line, "aa aa ");
+        Words(line, "aa aa ").WhiteSpace = line.WhiteSpace; // It inherits that in a page.
         var word = Image(line, 400, 200, "width:min(100%, 300px)").Words[0];
         var beside = Styled(grid, "height:10px");
         page.Layout();
@@ -452,11 +452,12 @@ public sealed class ImageThatGivesWayTests
     /// own (CSS Containment 2 §3.2), and the float around one is as wide as that.
     /// </summary>
     [Theory]
-    [InlineData("contain:size;contain-intrinsic-size:100px 50px", 100, 50)]
-    [InlineData("contain:size", 0, 0)]
-    public void Under_Size_Containment(string containment, double box, double image)
+    [InlineData("300px", "contain:size;contain-intrinsic-size:100px 50px", 100, 50)]
+    [InlineData("50px", "contain:size;contain-intrinsic-size:100px 50px", 50, 25)]
+    [InlineData("300px", "contain:size", 0, 0)]
+    public void Under_Size_Containment(string room, string containment, double box, double image)
     {
-        var page = new LayoutTestPage("300px");
+        var page = new LayoutTestPage(room);
         CssBox[] around = [Styled(page.Block, "float:left"), Styled(page.Block, "float:left")];
         var word = Image(around[0], 400, 200, "width:50%;" + containment).Words[0];
         var canvas = Canvas(around[1], 400, 200, "width:50%;" + containment);

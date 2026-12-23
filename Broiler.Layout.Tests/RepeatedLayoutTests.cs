@@ -86,18 +86,23 @@ public sealed class RepeatedLayoutTests
     /// container. In the second layout the first two were as tall as all their lines, and the columns as if one had it all.
     /// The text of the second one goes on in another box, which starts below the lines that it keeps. Broiler.HTML takes the
     /// <c>&lt;br&gt;</c> in the last one out of an element, as in <c>&lt;b&gt;aa&lt;br&gt;bb&lt;/b&gt;</c>, and puts it between
-    /// two blocks that have a line each.
+    /// two blocks that have a line each. They are parts of the element: after a block of its own, the <c>&lt;br&gt;</c> would
+    /// make a third line, in browsers too.
     /// </summary>
     [Theory]
     [InlineData("<p style='" + Clamped + "'>aa bb cc dd ee ff</p>")]
     [InlineData("<p style='" + Clamped + "'>aa bb cc dd ee ff gg hh <b style='display:none'>x</b>ii</p>")]
     [InlineData("<p style='" + Columns + "'><q style='display:block'>aa bb cc</q><q style='display:block'>dd</q><q style='display:block'>ee</q></p>")]
-    [InlineData("<p style='" + Columns + "'><q style='display:block'>aa</q><br> </br><q style='display:block'>bb</q><q style='display:block'>cc</q><q style='display:block'>dd</q></p>")]
+    [InlineData("<p style='" + Columns + "'><b style='display:block'>aa</b><br> </br><b style='display:block'>bb</b><q style='display:block'>cc</q><q style='display:block'>dd</q></p>")]
     public void Clamped_Blocks_And_Columns_Stay_As_Tall_As_They_Are(string content)
     {
         foreach (string moved in (string[])[Cell("height:200px;vertical-align:middle", content), $"<u style='display:flex;align-items:flex-end;height:200px'><i style='display:block'>{content}</i></u>"])
         {
-            var page = new InlineTestBlock(moved, "line-height:16px");
+            var page = new InlineTestBlock(moved, "line-height:16px", prepare: page =>
+            {
+                foreach (var part in MarkupBoxes.InDocumentOrder(page.Block).Where(box => box.HtmlTag?.Name == "b" && box.IsBlock))
+                    part.IsBlockifiedInlineSplit = true;
+            });
 
             for (int layout = 1; layout <= 3; layout++, page.Layout())
                 Assert.Equal((layout, 32), (layout, page.Element("p").Size.Height));
