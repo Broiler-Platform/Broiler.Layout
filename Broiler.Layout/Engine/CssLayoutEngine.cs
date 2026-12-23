@@ -355,7 +355,6 @@ internal static class CssLayoutEngine
 
         //Flow words and boxes
         FlowBox(g, blockBox, blockBox, limitRight, 0, startx, ref line, ref curx, ref cury, ref maxRight, ref maxBottom);
-        line.FlowBottom = maxBottom;
 
         DropTrailingForcedBreakLine(blockBox);
 
@@ -1877,6 +1876,12 @@ internal static class CssLayoutEngine
         // `height: 50px` started 50px down, where browsers give the first nothing, the second the
         // width of "xy", and start the line 20px down.
         bool takesSize = !box.IsInlineNonReplaced || box.IsReplaced;
+
+        // The last line ends where its content does, and not where a height of the block takes its bottom:
+        // in a 100px high block, a float that did not fit beside a single 20px line went 100px down, where
+        // browsers put it 20px down, below the line.
+        if (box == blockbox)
+            line.FlowBottom = maxbottom;
 
         // handle height setting
         if (takesSize && maxbottom - startY < box.ActualHeight)
