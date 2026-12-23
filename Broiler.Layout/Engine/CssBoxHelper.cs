@@ -174,7 +174,8 @@ internal static class CssBoxHelper
     /// </remarks>
     internal static double LoneSpaceWidth(CssBox box) => Math.Max(0, box.ActualWordSpacing);
 
-    public static void GetMinimumWidth_LongestWord(CssBox box, ref double maxWidth, ref CssRect? maxWidthWord)
+    /// <param name="asMeasured">See <see cref="CssBox.GetMinimumWidth"/>.</param>
+    public static void GetMinimumWidth_LongestWord(CssBox box, bool asMeasured, ref double maxWidth, ref CssRect? maxWidthWord)
     {
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.IntrinsicVisits);
 
@@ -190,9 +191,11 @@ internal static class CssBoxHelper
         {
             foreach (CssRect cssRect in box.Words)
             {
-                if (cssRect.Width > maxWidth)
+                double width = !asMeasured && box is CssBoxImage image ? image.ContributedWidth : cssRect.Width;
+
+                if (width > maxWidth)
                 {
-                    maxWidth = cssRect.Width;
+                    maxWidth = width;
                     maxWidthWord = cssRect;
                 }
             }
@@ -205,7 +208,7 @@ internal static class CssBoxHelper
                 if (IsOutOfFlowPositioned(childBox))
                     continue;
 
-                GetMinimumWidth_LongestWord(childBox, ref maxWidth, ref maxWidthWord);
+                GetMinimumWidth_LongestWord(childBox, asMeasured, ref maxWidth, ref maxWidthWord);
             }
         }
     }
@@ -410,8 +413,9 @@ internal static class CssBoxHelper
             // calculate the min and max for all the words in the box
             foreach (CssRect word in box.Words)
             {
-                lines.AddWord(word);
-                min = Math.Max(min, path + word.Width);
+                double width = box is CssBoxImage image ? image.ContributedWidth : word.Width;
+                lines.AddWord(word, width);
+                min = Math.Max(min, path + width);
             }
 
             // CSS Text 3 §5.1: the edge of an element inside a word is no place to break a line
