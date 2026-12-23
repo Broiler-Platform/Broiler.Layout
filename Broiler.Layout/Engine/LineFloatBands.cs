@@ -29,6 +29,13 @@ internal sealed class LineFloatBands
 {
     private static readonly LineFloatBands EmptyBands = new([]);
 
+    /// <summary>
+    /// How far a float may reach into a line, in pixels, and still not be beside it. A box keeps its place
+    /// in single precision and a line in double: of 18.4px lines, the first ends at 18.4px, and a float on
+    /// the second starts at 18.3999996px. The first was taken to be beside that float, and broke too early.
+    /// </summary>
+    private const double Tolerance = 0.01;
+
     private readonly List<CssBox> _floats;
 
     private LineFloatBands(List<CssBox> floats, bool anyAbove = false)
@@ -155,15 +162,15 @@ internal sealed class LineFloatBands
     }
 
     /// <summary>
-    /// Whether a float's margin box shares any of the vertical slice <c>[top, top + height)</c>.
-    /// A zero-height line still occupies its own y, so an empty slice is treated as a hairline —
-    /// otherwise a line whose height is not known yet would see no float at all.
+    /// Whether a float's margin box shares any of the vertical slice <c>[top, top + height)</c>, by more
+    /// than the <see cref="Tolerance"/>. A zero-height line still occupies its own y, so an empty slice is
+    /// treated as a hairline — otherwise a line whose height is not known yet would see no float at all.
     /// </summary>
     private static bool Overlaps(CssBox floatBox, double top, double height)
     {
         double floatTop = floatBox.Location.Y - floatBox.ActualMarginTop;
         double floatBottom = floatBox.ActualBottom + floatBox.ActualMarginBottom;
 
-        return floatTop < top + Math.Max(height, 0.01) && floatBottom > top;
+        return floatTop < top + Math.Max(height - Tolerance, Tolerance) && floatBottom > top + Tolerance;
     }
 }

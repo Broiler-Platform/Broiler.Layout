@@ -34,6 +34,34 @@ internal static class MarkupBoxes
     /// <summary>The words in <paramref name="box"/>, in document order.</summary>
     internal static IEnumerable<CssRect> WordsIn(CssBox box) => InDocumentOrder(box).SelectMany(b => b.Words);
 
+    /// <summary>
+    /// Where the words of <paramref name="markup"/> start and end on each line, in a block as wide as <paramref name="width"/>:
+    /// <c>228-300 | 0-72</c>, in pixels from the left of the block, to a tenth. The page is laid out twice, and fails if it
+    /// does not come out the same.
+    /// </summary>
+    internal static string Lines(string markup, string width)
+    {
+        var page = new LayoutTestPage(width);
+        Add(page.Block, markup);
+
+        page.Layout();
+        string lines = LinesIn(page.Block);
+
+        page.Layout();
+        Assert.Equal(lines, LinesIn(page.Block));
+        return lines;
+    }
+
+    private static string LinesIn(CssBox block)
+    {
+        string FromLeft(double x) => LayoutTestPage.Rounded(x - block.ClientLeft);
+
+        return string.Join(" | ", WordsIn(block)
+            .Where(word => !word.IsSpaces && !word.IsLineBreak)
+            .GroupBy(word => word.Line)
+            .Select(line => $"{FromLeft(line.Min(word => word.Left))}-{FromLeft(line.Max(word => word.Right))}"));
+    }
+
     private static IEnumerable<CssBox> InDocumentOrder(CssBox box) => box.Boxes.SelectMany(InDocumentOrder).Prepend(box);
 
     private static void AddNodes(CssBox parent, XElement element)
