@@ -25,6 +25,9 @@ public sealed class PercentageMinWidthTests
 {
     private static readonly Uri BaseUrl = new("file:///percentage-min-width.html");
 
+    /// <summary>A link or a span that is positioned, which is a block then (CSS 2.1 §9.7), but still reads <c>inline</c>.</summary>
+    private const string Link = "display:inline;position:absolute;";
+
     /// <summary>Boxes as wide as their content: the styles of each box and of those in it, down to the one around the element.</summary>
     private static readonly string[][] ContentSized =
     [
@@ -37,6 +40,7 @@ public sealed class PercentageMinWidthTests
         ["display:table", "display:table-row", "display:table-cell"],
         ["float:left", ""],
         ["display:grid;justify-items:center", ""],
+        [Link],
     ];
 
     /// <summary>The size of the element, and how wide the box around it is.</summary>
@@ -75,6 +79,45 @@ public sealed class PercentageMinWidthTests
     }
 
     /// <summary>
+    /// In a positioned link, the limits of the element are percentages of the width of the link, whether that has one or is as
+    /// wide as its content, and with another inline element in between as well. They were ones of the width of the block around
+    /// the link: in a link 200px wide in a block of 400px, <c>min-width: 82%</c> made the element 328px wide.
+    /// </summary>
+    [Theory]
+    [InlineData("width:200px", "min-width:82%", 164, 82, 200)]
+    [InlineData("width:200px", "min-width:50%;max-width:60px", 100, 50, 200)]
+    [InlineData("width:200px", "max-width:25%", 50, 25, 200)]
+    [InlineData("left:0;right:100px", "min-width:82%", 246, 123, 300)]
+    [InlineData("right:0", "min-width:150%", 150, 75, 100)]
+    public void In_A_Positioned_Link_It_Is_One_Of_The_Width_Of_The_Link(
+        string link, string style, double width, double height, double around)
+    {
+        foreach (string element in new[] { "img", "canvas" })
+        {
+            Assert.All(Lay(element, ["position:relative", Link + link], style), size => Assert.Equal((width, height, around), size));
+            Assert.All(Lay(element, ["position:relative", Link + link, "display:inline"], style),
+                size => Assert.Equal((width, height), (size.Width, size.Height)));
+        }
+    }
+
+    /// <summary>
+    /// So the element stays in a card that has the link at its right. The link was as wide as the element should be, and the
+    /// element was 82% of the card, and stuck out of that by 228px.
+    /// </summary>
+    [Theory]
+    [InlineData("img")]
+    [InlineData("canvas")]
+    public void In_A_Link_At_The_Right_Of_A_Card_It_Stays_In_The_Card(string element)
+    {
+        var page = new LayoutTestPage("400px");
+        var card = LayoutTestPage.Styled(page.Block, "position:relative");
+        var box = Add(LayoutTestPage.Styled(card, Link + "right:0;top:0"), element, "min-width:82%");
+        page.Layout();
+
+        Assert.Equal((300, 400), (Math.Round(BorderBox(box).Left, 1), Math.Round(BorderBox(box).Right, 1)));
+    }
+
+    /// <summary>
     /// A page scrolls as far as the image on it reaches, 1536px on one of 1024px, which goes by what it is laid out as and not
     /// by what it counts for in a box around it.
     /// </summary>
@@ -92,7 +135,7 @@ public sealed class PercentageMinWidthTests
     /// The size of an <paramref name="element"/> in <paramref name="boxes"/> in a block 400px wide, and the width of the last of
     /// them, in each of three layouts.
     /// </summary>
-    private static List<(double, double, double)> Lay(string element, string[] boxes, string style)
+    private static List<(double Width, double Height, double Around)> Lay(string element, string[] boxes, string style)
     {
         var page = new LayoutTestPage("400px");
         var parent = boxes.Aggregate(page.Block, LayoutTestPage.Styled);
@@ -101,13 +144,13 @@ public sealed class PercentageMinWidthTests
         FlexGridItemBlockification.Generate(page.Root);
         BlockLevelImageHorizontalTests.WrapBlockLevelImages(page.Root);
 
-        var sizes = new List<(double, double, double)>();
+        var sizes = new List<(double Width, double Height, double Around)>();
         for (int layout = 1; layout <= 3; layout++)
         {
             page.Layout();
 
-            // An image on a line has its size in its rectangle there, and is drawn as large as its word.
-            var border = box.Bounds is { Width: 0, Height: 0 } ? box.Rectangles.Values.Single() : box.Bounds;
+            // An image is drawn as large as its word.
+            var border = BorderBox(box);
             if (element == "img")
                 Assert.Equal(border.Width - box.ActualPaddingLeft - box.ActualPaddingRight, box.Words[0].Width, 1);
 
@@ -116,6 +159,10 @@ public sealed class PercentageMinWidthTests
 
         return sizes;
     }
+
+    /// <summary>The border box of an element. An image on a line has it in its rectangle there.</summary>
+    private static RectangleF BorderBox(CssBox box) =>
+        box.Bounds is { Width: 0, Height: 0 } ? box.Rectangles.Values.Single() : box.Bounds;
 
     /// <summary>A box for an element of 100px by 50px, as Broiler.HTML makes it.</summary>
     private static CssBox Add(CssBox parent, string element, string style)

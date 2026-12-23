@@ -236,8 +236,31 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (IsTurnedInItsContainingBlock())
             return TryGetPercentageBlockSizeBasis(out basis) || TryGetLineLengthInAnAutoHeight(out basis);
 
-        basis = PercentageSizeBasisWidth();
+        basis = PositionedInlineAround()?.AvailableWidth ?? PercentageSizeBasisWidth();
         return basis > 0;
+    }
+
+    /// <summary>
+    /// The positioned inline element that is the containing block of this box, or null where another box is.
+    /// </summary>
+    /// <remarks>
+    /// Being positioned makes it a block (CSS2.1 §9.7), and it is laid out as one, but its <c>display</c> still reads
+    /// <c>inline</c>, and <see cref="ContainingBlock"/> passes over it. An image with <c>min-width: 82%</c> in a link at the
+    /// right of a 400px card was 82% of the card, while the link was as wide as the image is without: it stuck out of the
+    /// card by 228px.
+    /// </remarks>
+    private CssBox? PositionedInlineAround()
+    {
+        if (CssBoxHelper.IsOutOfFlowPositioned(this))
+            return null;
+
+        for (var box = ParentBox; box is { Display: CssConstants.Inline }; box = box.ParentBox)
+        {
+            if (CssBoxHelper.IsOutOfFlowPositioned(box))
+                return box;
+        }
+
+        return null;
     }
 
     /// <summary>
