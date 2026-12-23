@@ -1223,68 +1223,34 @@ internal static class CssLayoutEngine
 
     /// <summary>
     /// The flow has just begun <paramref name="next"/> with content in <paramref name="inner"/>:
-    /// moves the inline boxes around that content that opened at the end of
-    /// <paramref name="line"/>, after all it holds, to <paramref name="next"/>, with the empty inline
-    /// boxes in them, and returns where on <paramref name="next"/> the content goes after them. Null,
-    /// and nothing moves, when they hold no empty inline box, nor a box out of the flow, whose place is
-    /// moved by <see cref="InlineStaticPositions.Carry"/>.
+    /// moves the inline boxes that go along (<see cref="CssLineBox.StartOfNextLine"/>) there from the end of
+    /// <paramref name="line"/>, with the empty ones among them, and returns where on <paramref name="next"/>
+    /// the content goes after them. Null, and nothing moves, when only the content goes to the next line. The
+    /// boxes out of the flow are moved by <see cref="InlineStaticPositions.Carry"/>.
     /// </summary>
     /// <remarks>
-    /// <para>
-    /// CSS Text 3 §5: the line breaks at the soft wrap opportunity the white space ending it gives,
-    /// and an inline box opening after that begins the next line with the content it holds. The
-    /// flow opened it at the end of the line before, which was harmless while it held nothing there,
-    /// but an empty inline box it starts with stayed there, and the box took that in: a link holding
+    /// The flow opened them at the end of the line before, which was harmless while they held nothing there,
+    /// but an empty inline box that one starts with stayed there, and the box took that in: a link holding
     /// an empty span and "link", wrapped after "aaaa bbbb", reached back to the end of the first
     /// line, where a padded link painted a sliver of its padding and border, script found it across
     /// both lines and clicks on the first line's words landed on it, and a right-aligned first line
-    /// was aligned with the span as its end. Browsers put the link on the next line whole.
-    /// </para>
-    /// <para>
-    /// White space inside such a box before the content follows the white space before the box and
-    /// collapses (§4.1.1), or begins the next line and is removed (§4.1.3); a box that opened with no
-    /// white space before it and white space after it has the line break inside it, and stays where
-    /// it is. Browsers also leave the boxes where they are when the line's content and the white
-    /// space after it already fill the line.
-    /// </para>
+    /// was aligned with the span as its end. Browsers put the link on the next line whole. The padding of one
+    /// with its text in another element, as <c>&lt;a&gt;&lt;b&gt;link&lt;/b&gt;&lt;/a&gt;</c>, was not on
+    /// either line, and "link" at the very start of the second.
     /// </remarks>
     private static double? CarryOpenedInlineBoxes(
         CssBox blockbox, CssBox inner, CssLineBox line, CssLineBox next,
         double curx, double lineRight, double nextLeft, double nextTop)
     {
-        if (line.EmptyInlineBoxes.Count + line.OutOfFlowBoxes.Count == 0 || IsInAbsposSubtree(inner, blockbox))
+        if (IsInAbsposSubtree(inner, blockbox) || line.StartOfNextLine(inner, lineRight) is not { } start)
             return null;
 
-        // The outermost of the boxes around the content that opened after the line's last content.
-        int outer = -1;
+        double shift = nextLeft - start.X;
+        int firstEmpty = start.FirstOpening < line.Openings.Count
+            ? line.Openings[start.FirstOpening].EmptyBefore
+            : line.EmptyInlineBoxes.Count;
 
-        for (int i = line.Openings.Count - 1; i >= 0 && line.Openings[i].ContentBefore == line.ContentCount; i--)
-        {
-            var opening = line.Openings[i];
-
-            if (opening.Box != inner && !IsInside(inner, opening.Box))
-                continue;
-
-            if (opening.SpaceBefore == null && line.TrailingSpace != null)
-                break;
-
-            outer = i;
-        }
-
-        if (outer < 0)
-            return null;
-
-        var first = line.Openings[outer];
-
-        bool holdsBox = line.EmptyInlineBoxes.Count > first.EmptyBefore
-            || line.OutOfFlowBoxes.Exists(box => box.OpeningsBefore > outer);
-
-        if (!holdsBox || first.X > lineRight)
-            return null;
-
-        double shift = nextLeft - first.X;
-
-        for (int i = first.EmptyBefore; i < line.EmptyInlineBoxes.Count; i++)
+        for (int i = firstEmpty; i < line.EmptyInlineBoxes.Count; i++)
         {
             var empty = line.EmptyInlineBoxes[i];
             double x = empty.Box.Location.X + shift;
@@ -1292,9 +1258,9 @@ internal static class CssLayoutEngine
             next.EmptyInlineBoxes.Add(new EmptyInlineBox(empty.Box, SpaceBefore: null, ContentBefore: 0, x));
         }
 
-        line.EmptyInlineBoxes.RemoveRange(first.EmptyBefore, line.EmptyInlineBoxes.Count - first.EmptyBefore);
+        line.EmptyInlineBoxes.RemoveRange(firstEmpty, line.EmptyInlineBoxes.Count - firstEmpty);
 
-        for (int i = outer; i < line.Openings.Count; i++)
+        for (int i = start.FirstOpening; i < line.Openings.Count; i++)
         {
             var box = line.Openings[i].Box;
 
