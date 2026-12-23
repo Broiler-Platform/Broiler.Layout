@@ -396,31 +396,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (IsTurnedInItsContainingBlock())
             return TryGetPercentageBlockSizeBasis(out basis) || TryGetLineLengthInAnAutoHeight(out basis);
 
-        basis = PositionedInlineAround()?.AvailableWidth ?? PercentageSizeBasisWidth();
+        basis = PercentageSizeBasisWidth();
         return basis > 0;
-    }
-
-    /// <summary>
-    /// The positioned inline element that is the containing block of this box, or null where another box is.
-    /// </summary>
-    /// <remarks>
-    /// Being positioned makes it a block (CSS2.1 §9.7), and it is laid out as one, but its <c>display</c> still reads
-    /// <c>inline</c>, and <see cref="ContainingBlock"/> passes over it. An image with <c>min-width: 82%</c> in a link at the
-    /// right of a 400px card was 82% of the card, while the link was as wide as the image is without: it stuck out of the
-    /// card by 228px.
-    /// </remarks>
-    private CssBox? PositionedInlineAround()
-    {
-        if (CssBoxHelper.IsOutOfFlowPositioned(this))
-            return null;
-
-        for (var box = ParentBox; box is { Display: CssConstants.Inline }; box = box.ParentBox)
-        {
-            if (CssBoxHelper.IsOutOfFlowPositioned(box))
-                return box;
-        }
-
-        return null;
     }
 
     /// <summary>
@@ -719,7 +696,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>
     /// The width a percentage <c>width</c>, <c>min-width</c> or <c>max-width</c> of this box refers to
     /// (CSS2.1 §10.1, §10.2): its containing block's content box, or the padding box a positioned box is
-    /// placed in. Not above 0 before the containing block has a width.
+    /// placed in. Not above 0 before the containing block has a width, and <see cref="double.NaN"/> where that is an
+    /// inline box that is not laid out yet (<see cref="IsStillToBeLaidOut"/>).
     /// </summary>
     /// <remarks>
     /// The limits of an image, and its width, took the border box: in a 400px block with 20px of
@@ -735,7 +713,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     internal double PercentageSizeBasisWidth()
     {
         if (Position is CssConstants.Absolute or CssConstants.Fixed)
-            return PositionedContainingBlockWidth();
+        {
+            // An icon before the text of a link would give way to nothing.
+            return Position == CssConstants.Absolute && IsStillToBeLaidOut(FindPositionedContainingBlock())
+                ? double.NaN
+                : PositionedContainingBlockWidth();
+        }
 
         if (IsInVerticalText)
             return ContainingBlock?.AvailableWidth ?? 0;
@@ -745,7 +728,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (block?.ParentBox?.Display is "grid" or "inline-grid")
             return block.GridAreaWidth ?? block.AvailableWidth;
 
-        return (block ?? this).BlockWithAWidth.AvailableWidth;
+        return (block ?? this).ContainingBlockWidth;
     }
 
     /// <summary>
@@ -788,7 +771,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         return IsIntrinsicSizingWidthKeyword(image.DeclaredWidth!)
             ? double.NaN
-            : ResolveSpecifiedWidthToBorderBox(ParseUsedWidth(image.DeclaredWidth, PositionedContainingBlockWidth()));
+            : ResolveSpecifiedWidthToBorderBox(ParseUsedWidth(image.DeclaredWidth, PercentageSizeBasisWidth()));
     }
 
     /// <summary>

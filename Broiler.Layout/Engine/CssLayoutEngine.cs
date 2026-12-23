@@ -2787,6 +2787,31 @@ internal static class CssLayoutEngine
         || parent.Display is "flex" or "inline-flex" or "grid" or "inline-grid";
 
     /// <summary>
+    /// Whether <paramref name="box"/> is a block that <see cref="FlowBox"/> goes through, as it is in an inline box or in another
+    /// such block. What is in it is on the lines of the block around then, and it has no width of its own.
+    /// </summary>
+    internal static bool LinesGoThrough(CssBox box)
+    {
+        if (box.ParentBox is not { } parent || box.Float != CssConstants.None || FlowsAsInlineBlock(box, parent))
+            return false;
+
+        if (!CssBoxHelper.IsOutOfFlowPositioned(box))
+        {
+            if (box.Display == CssConstants.Inline)
+                return false;
+
+            if (parent.Display == CssConstants.Inline)
+                return true;
+        }
+
+        // What is positioned in inline boxes alone is laid out by itself after the lines (LaysOutOutOfFlowBoxAfterLines).
+        while (parent is { Display: CssConstants.Inline, ParentBox: not null } && !CssBoxHelper.IsOutOfFlowPositioned(parent))
+            parent = parent.ParentBox;
+
+        return parent.AvailableWidth <= 0 && LinesGoThrough(parent);
+    }
+
+    /// <summary>
     /// Moves each box <see cref="FlowInlineBlock"/> placed on <paramref name="line"/> by its
     /// relative offset, with its rectangle on the line.
     /// </summary>

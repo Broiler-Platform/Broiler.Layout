@@ -154,7 +154,7 @@ internal sealed class CssLayoutEngineTable
     /// </remarks>
     internal static double GetPaddingBoxWidth(CssBox box)
     {
-        double width = box.WidthOfTable ?? box.Size.Width;
+        double width = box.WidthForWhatIsInIt;
 
         if (box.Display == CssConstants.TableRow || AnonymousTableBoxes.IsRowGroup(box.Display))
         {
@@ -1677,12 +1677,6 @@ internal sealed class CssLayoutEngineTable
         return _columnWidths[columnIndex] > GetColumnMinWidths()[columnIndex];
     }
 
-    // A table box is always laid out inside its containing box, or on a line of the block around that, if it is inline: an
-    // inline box has no width, and a table in one was as narrow as what is in it can be.
-    private CssBox TableParent => _tableBox.ParentBox is { } parent
-        ? parent.Display == CssConstants.Inline ? _tableBox.BlockWithAWidth : parent
-        : throw new InvalidOperationException("Table box has no parent box.");
-
     /// <summary>
     /// What <paramref name="size"/>, the table's <c>width</c> or <c>max-width</c>, comes to, where it is
     /// a length or a percentage above 0, or a function that comes to one.
@@ -1704,7 +1698,7 @@ internal sealed class CssLayoutEngineTable
 
         width = _tableBox.ParseUsedWidth(size, CssBoxHelper.IsOutOfFlowPositioned(_tableBox)
             ? _tableBox.PositionedContainingBlockWidth()
-            : TableParent.AvailableWidth);
+            : _tableBox.ContainingBlockWidth);
         return isLength || width > 0;
     }
 
@@ -1734,7 +1728,7 @@ internal sealed class CssLayoutEngineTable
                 return _tableBox.RoomForPositionedBox();
 
             // Nor did the margins of any other table count, and it stuck out by them (§17.5.2.2).
-            double around = Math.Max(0, TableParent.AvailableWidth - _tableBox.ActualMarginLeft - _tableBox.ActualMarginRight);
+            double around = Math.Max(0, _tableBox.ContainingBlockWidth - _tableBox.ActualMarginLeft - _tableBox.ActualMarginRight);
             return _tableBox.WidthBesideFloats is double space ? Math.Min(around, space) : around;
         }
     }
@@ -1755,7 +1749,7 @@ internal sealed class CssLayoutEngineTable
             return double.PositiveInfinity;
 
         double around = GetWidthSum() - _columnWidths.Sum();
-        return _tableBox.WidthByContent(_tableBox.FrameMaxWidth, TableParent.AvailableWidth,
+        return _tableBox.WidthByContent(_tableBox.FrameMaxWidth, _tableBox.ContainingBlockWidth,
             around + GetColumnMinWidths().Sum(), around + GetAutoWidth(double.PositiveInfinity)) ?? double.PositiveInfinity;
     }
 

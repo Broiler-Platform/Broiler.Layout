@@ -43,13 +43,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // §17.4), so its in-flow children resolve their width and position
             // against the caption's content box — critical when the caption is
             // sized/rotated by its own writing mode (its children must inherit
-            // its inline size, not the viewport's).
+            // its inline size, not the viewport's). A positioned box is a
+            // block (CSS2.1 §9.7) that keeps `display: inline` here.
             while (!box.IsBlock
                    && !CssBoxHelper.IsAtomicInlineLevel(box.Display)
                    && box.Display != CssConstants.ListItem
                    && box.Display != CssConstants.Table
                    && box.Display != CssConstants.TableCell
                    && box.Display != CssConstants.TableCaption
+                   && !CssBoxHelper.IsOutOfFlowPositioned(box)
                    && box.ParentBox != null)
             {
                 box = box.ParentBox;
@@ -64,36 +66,36 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
-    /// The box that has the width of this one's containing block. That is <see cref="ContainingBlock"/>, but for two cases:
+    /// How wide the content box of this box's containing block is, where the box is in the flow.
     /// </summary>
-    /// <remarks>
-    /// A positioned box is a block (CSS2.1 §9.7), but it keeps <c>display: inline</c> here, and <see cref="ContainingBlock"/>
-    /// passes over it. And where the host leaves a block in an inline box, as it does in an inline-block, what is in it is
-    /// laid out on the line the inline box is on, and the block has no width: that of the block around the line counts.
-    /// </remarks>
-    internal CssBox BlockWithAWidth
+    internal double ContainingBlockWidth
     {
         get
         {
             var block = ContainingBlock;
+            return block.WidthForWhatIsInIt - block.ToBorderBoxWidth(0);
+        }
+    }
 
-            for (var box = ParentBox; box != null && box != block; box = box.ParentBox)
-            {
-                if (CssBoxHelper.IsOutOfFlowPositioned(box))
-                    return box;
-            }
+    /// <summary>
+    /// How wide this box is for what is in it, from border edge to border edge: as wide as it is, but for two cases.
+    /// </summary>
+    /// <remarks>
+    /// Where the host leaves a block in an inline box, as it does in an inline-block, the lines of the block around go through it
+    /// (<see cref="CssLayoutEngine.LinesGoThrough"/>), and it has no width. It counts with the one that it would have there, but
+    /// for one that goes by its content. A table has its width once its cells are laid out (<see cref="WidthOfTable"/>).
+    /// </remarks>
+    internal double WidthForWhatIsInIt
+    {
+        get
+        {
+            if (AvailableWidth > 0 || !CssLayoutEngine.LinesGoThrough(this))
+                return WidthOfTable ?? Size.Width;
 
-            for (var box = block; box.Size.Width == 0 && box.ParentBox is { } parent; box = parent)
-            {
-                if (parent.Display == CssConstants.Inline && box.Display != CssConstants.Inline
-                    && !CssBoxHelper.IsAtomicInlineLevel(box.Display)
-                    && box.Float == CssConstants.None && !CssBoxHelper.IsOutOfFlowPositioned(box))
-                {
-                    block = parent = parent.ContainingBlock;
-                }
-            }
+            double room = CssBoxHelper.IsOutOfFlowPositioned(this) ? PositionedContainingBlockWidth() : ContainingBlockWidth;
+            double width = IsSizeConstraintLength(Width) ? ResolveSpecifiedWidthToBorderBox(ParseUsedWidth(Width, room)) : RoomIn(room);
 
-            return block;
+            return HasLimitsByContent ? width : HoldToWidthLimits(width, room);
         }
     }
 
@@ -777,7 +779,48 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// (not inline-block/inline-table etc.) whose containing-block extent
     /// must be computed from its line-box rectangles per CSS2.1 §10.1.
     /// </summary>
-    private static bool IsInlineContainingBlock(CssBox cb) => cb.Display == CssConstants.Inline;
+    /// <remarks>
+    /// A positioned one keeps its <c>display</c> here, but is a block (§9.7) with a size of its own.
+    /// </remarks>
+    private static bool IsInlineContainingBlock(CssBox cb) =>
+        cb.Display == CssConstants.Inline && !CssBoxHelper.IsOutOfFlowPositioned(cb);
+
+    /// <summary>
+    /// Whether <paramref name="cb"/> is an inline box with a part on a line that is not laid out yet, so that nothing says how wide
+    /// it is. The host breaks an inline box around a block, also around one that is positioned against it, and what comes after the
+    /// block is laid out after it.
+    /// </summary>
+    private static bool IsStillToBeLaidOut(CssBox cb)
+    {
+        if (!IsInlineContainingBlock(cb))
+            return false;
+
+        foreach (var part in cb.SplitFragments ?? [cb])
+        {
+            if (part.Rectangles.Count == 0 && HasContentForALine(part))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether <paramref name="box"/> has a word in it, or a box that a line holds whole, and that is in the flow.</summary>
+    private static bool HasContentForALine(CssBox box)
+    {
+        if (box.Words.Count > 0)
+            return true;
+
+        foreach (var child in box.Boxes)
+        {
+            if (child.Display != CssConstants.None && child.Float == CssConstants.None && !CssBoxHelper.IsOutOfFlowPositioned(child)
+                && (CssBoxHelper.IsAtomicInlineLevel(child.Display) || HasContentForALine(child)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// Returns true when <see cref="Height"/> is a percentage that resolves

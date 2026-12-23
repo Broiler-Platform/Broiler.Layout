@@ -376,8 +376,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // block's, and for an absolutely positioned one it is not the inset constraint equation
         // either (`right` is what gives way). The min/max pass inside settles both axes together,
         // and ResolveUsedBlockHeight reads the block one back.
-        if (TryResolveReplacedBorderBoxSize(
-            this is CssBoxImage { FillsItsBlock: true } ? WidthBasis() : width, out double replacedWidth, out _))
+        if (TryResolveReplacedBorderBoxSize(WidthBasis(), out double replacedWidth, out _))
         {
             width = replacedWidth;
         }
