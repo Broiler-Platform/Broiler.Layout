@@ -151,7 +151,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>
     /// CSS2.1 §10.1: For absolutely positioned elements, the containing
     /// block is the padding-box of the nearest ancestor with a computed
-    /// position of <c>absolute</c>, <c>relative</c>, or <c>fixed</c>.
+    /// position of <c>absolute</c>, <c>relative</c>, <c>fixed</c> or
+    /// <c>sticky</c> (<see cref="IsPositioned"/>).
     /// Falls back to <see cref="ContainingBlock"/> if none is found.
     /// Also checks <see cref="SplitPositionedAncestor"/> which links back
     /// to positioned inlines that were restructured by the block-inside-
@@ -172,7 +173,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         var box = ParentBox;
         while (box != null)
         {
-            if (box.Position is CssConstants.Relative or CssConstants.Absolute or CssConstants.Fixed || box.ParentBox == null)
+            if (box.IsPositioned || box.ParentBox == null)
                 return box;
 
             // Native anchor mode (P5.8d.2b transform/contain CB expansion): a box that
@@ -196,8 +197,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // If the block-inside-inline correction split a positioned inline
             // and hoisted this branch out, SplitPositionedAncestor links back
             // to the original positioned inline ancestor.
-            if (box.SplitPositionedAncestor is { } spa
-                && spa.Position is CssConstants.Relative or CssConstants.Absolute or CssConstants.Fixed)
+            if (box.SplitPositionedAncestor is { IsPositioned: true } spa)
                 return spa;
 
             box = box.ParentBox;
@@ -205,6 +205,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         return ContainingBlock;
     }
+
+    /// <summary>
+    /// Whether the <c>position</c> of this box makes it the containing block of the absolutely positioned boxes in it,
+    /// which every one but <c>static</c> does (CSS Positioned Layout 3 §2.1).
+    /// </summary>
+    private bool IsPositioned =>
+        Position is CssConstants.Relative or CssConstants.Absolute or CssConstants.Fixed or Sticky;
 
     private bool IsInitialContainingBlock(CssBox cb) => cb.ParentBox == null && LayoutEnvironment != null;
 
@@ -806,7 +813,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private bool PlacesAbsposByItsHeight =>
         ParentBox is not null
-        && (Position is CssConstants.Relative or CssConstants.Absolute or CssConstants.Fixed
+        && (IsPositioned
             || IsNestedViewportRoot
             || NativeAnchorPlacement.Enabled && EstablishesNonPositionAbsPosContainingBlock());
 
@@ -836,7 +843,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 continue;
             }
 
-            if (child.Position is CssConstants.Relative or CssConstants.Fixed)
+            if (child.IsPositioned)
                 continue;
 
             CollectAbsposPlacedAgainstAnotherHeight(child, ref stale);

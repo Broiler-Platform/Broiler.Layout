@@ -833,8 +833,7 @@ internal partial class CssBox
     /// </remarks>
     private (double Left, double Top, double Right, double Bottom) AreaOfOnlyItem(CssBox child)
     {
-        bool isContainingBlock = child.Position == CssConstants.Absolute
-            && Position is CssConstants.Relative or CssConstants.Absolute or CssConstants.Fixed;
+        bool isContainingBlock = child.Position == CssConstants.Absolute && IsPositioned;
 
         if (!isContainingBlock)
             return (ClientLeft, ClientTop, ClientRight, ClientBottom);

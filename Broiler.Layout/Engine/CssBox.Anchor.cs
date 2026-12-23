@@ -12,18 +12,41 @@ namespace Broiler.Layout.Engine;
 /// boxes using the geometry primitives promoted in P5.4–P5.7.
 /// </summary>
 /// <remarks>
-/// Gated by <see cref="NativeAnchorPlacement.Enabled"/> (default off), so this is
-/// inert until the P5.8d cutover. The pass handles <c>position-area</c> with an explicit
-/// <c>position-anchor</c> and a registered anchor. For a childless, content-box box with
-/// no percentage box properties it also applies the grid-derived used <b>size</b>
-/// (fill-the-cell / explicit / percentage width+height — the P5.8d.2b sizing expansion);
-/// every other box keeps the reposition-only behaviour (its already-laid-out size is
-/// kept). <c>box-sizing: border-box</c>, percentage margin/padding/inset box props,
-/// inline-CB promotion, scrolling, <c>anchor()</c> insets and position-try are still out
-/// of scope and stay on the bridge path until later P5.8d expansions.
+/// <para>
+/// Gated by <see cref="NativeAnchorPlacement.Enabled"/> (default off). What is here gives a box the <b>size</b> that it has
+/// by its anchors: the one that fills its <c>position-area</c>, a length or a percentage of that, or an <c>anchor-size()</c>.
+/// It does so for a box without content. Every other one keeps the size that it was laid out with, since what is in it
+/// would have to be laid out again.
+/// </para>
+/// <para>
+/// <b>Where it is</b> is for <see cref="AnchoredPlace"/> to say: by <c>position-area</c>, by the <c>anchor()</c> of its insets
+/// and by <c>anchor-center</c>, with its own style or with one of its <c>position-try-fallbacks</c>. It says so for a page
+/// that is scrolled as well, which a host does without another layout.
+/// </para>
 /// </remarks>
 partial class CssBox
 {
+    /// <summary>The attribute by which a host marks each element of a shadow tree with which one that is.</summary>
+    private const string ShadowScopeAttr = "data-broiler-shadow-scope";
+
+    /// <summary>What the names begin with that a host gives the buttons of popovers. Each of them is there once on a page.</summary>
+    internal const string ImplicitAnchorPrefix = "--broiler-implicit-anchor-";
+
+    /// <summary>
+    /// The name of an anchor as this box has or means it. In a shadow tree that is another one than the same outside of it, or
+    /// in another such tree: each menu that is a component of its own goes to its own button.
+    /// </summary>
+    private string ScopedAnchorName(string name)
+    {
+        var element = this;
+        while (element is { HtmlTag: null, ParentBox: { } parent })
+            element = parent;
+
+        return element.GetAttribute(ShadowScopeAttr) is { Length: > 0 } tree && !name.StartsWith(ImplicitAnchorPrefix, StringComparison.Ordinal)
+            ? name + " " + tree
+            : name;
+    }
+
     /// <summary>
     /// Entry point for the anchor-placement post-pass, invoked from
     /// <c>PerformLayout</c> at the document root when the flag is on.
@@ -31,9 +54,9 @@ partial class CssBox
     internal static void RunNativeAnchorPlacement(CssBox root)
     {
         var registry = BuildAnchorRegistry(root);
+        ApplyNativeAnchorPlacement(root, registry);
         if (registry.Count == 0)
             return;
-        ApplyNativeAnchorPlacement(root, registry);
         // position-visibility (P5.8d.2b): hide anchor-positioned targets whose anchor is not
         // visible. Runs after placement so the anchor's final (scroll-shifted) geometry is known.
         ResolvePositionVisibility(root, registry);
@@ -52,14 +75,15 @@ partial class CssBox
 
     private static void CollectAnchors(CssBox box, AnchorRegistry registry)
     {
-        var name = box.AnchorName;
-        if (!string.IsNullOrEmpty(name) && name != "none")
+        var names = box.AnchorName;
+        if (!string.IsNullOrEmpty(names) && names != "none")
         {
-            var b = box.Bounds;
+            var b = box.OwnBorderBox() ?? box.Bounds;
             // The anchor box itself is the scope token: a query binds to the candidate in
             // its own containing block when several elements share a name (see
-            // ResolveScopedAnchorTarget). Registration order is tree/document order.
-            registry.Register(name, new AnchorRect(b.X, b.Y, b.Width, b.Height), box);
+            // AnchoredPlace.Find). Registration order is tree/document order.
+            foreach (var name in names.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                registry.Register(box.ScopedAnchorName(name), new AnchorRect(b.X, b.Y, b.Width, b.Height), box);
         }
 
         foreach (var child in box.Boxes)
@@ -81,87 +105,188 @@ partial class CssBox
 
     private static void ApplyNativeAnchorPlacement(CssBox box, AnchorRegistry registry)
     {
-        if (box.PositionArea != "none" && box.TryResolvePositionAreaTarget(registry, out var target, out var cell))
-        {
-            // Percentage box props (margin/padding/inset resolved against the cell): the
-            // box's margin box stretches to fill the inset-modified containing block, so
-            // its geometry is derived differently — handle it in its own path (which also
-            // writes the resolved px padding so the content-box background paints right).
-            if (box.CanApplyNativeAnchorSize() && box.HasPercentBoxProps())
-            {
-                box.ApplyPercentBoxPropsPlacement(target, cell);
-                foreach (var pchild in box.Boxes)
-                    ApplyNativeAnchorPlacement(pchild, registry);
-                return;
-            }
-
-            // Apply the used SIZE first (P5.8d.2b sizing slices) for the boxes the engine
-            // can size without re-flowing a subtree: a childless box (no in-flow children
-            // or words). For such a box the grid-derived used size fills the cell / honours
-            // an explicit or percentage length exactly as the baked bridge path does;
-            // setting its border box repaints correctly with no children to re-flow. Every
-            // other box keeps the reposition-only behaviour (its already-laid-out size is
-            // preserved).
-            if (box.CanApplyNativeAnchorSize())
-            {
-                // The box's own padding + border, read font-free (px + the CSS
-                // thin/medium/thick keyword map, style:none → 0 — matching the bridge's
-                // ResolveBorderWidth and avoiding the layout font the Actual* getters
-                // resolve; percentage padding is excluded by the gate).
-                double padBorderW =
-                    box.NativeBorderPx(box.BorderLeftWidth, box.BorderLeftStyle)
-                    + box.NativePaddingPx(box.PaddingLeft) + box.NativePaddingPx(box.PaddingRight)
-                    + box.NativeBorderPx(box.BorderRightWidth, box.BorderRightStyle);
-                double padBorderH =
-                    box.NativeBorderPx(box.BorderTopWidth, box.BorderTopStyle)
-                    + box.NativePaddingPx(box.PaddingTop) + box.NativePaddingPx(box.PaddingBottom)
-                    + box.NativeBorderPx(box.BorderBottomWidth, box.BorderBottomStyle);
-
-                // box-sizing: content-box (default) — target.Width/Height are the content
-                // size, so the border box adds padding+border. box-sizing: border-box —
-                // target.Width/Height already ARE the (cell-clamped/filled) border box, so
-                // use them directly, clamped to at least padding+border so the content box
-                // stays non-negative (mirrors the bridge's BorderBoxToContentSize + re-add).
-                bool borderBox = string.Equals(box.BoxSizing, "border-box", StringComparison.OrdinalIgnoreCase);
-                double borderBoxW = borderBox
-                    ? System.Math.Max(target.Width, padBorderW)
-                    : target.Width + padBorderW;
-                double borderBoxH = borderBox
-                    ? System.Math.Max(target.Height, padBorderH)
-                    : target.Height + padBorderH;
-                box.Size = new System.Drawing.SizeF((float)borderBoxW, (float)borderBoxH);
-            }
-
-            // Reposition the box (and its subtree) so its border-box origin lands at the
-            // grid-resolved position.
-            box.OffsetLeft(target.Left - box.Location.X);
-            box.OffsetTop(target.Top - box.Location.Y);
-        }
-        else if (box.PositionArea == "none")
-        {
-            // anchor-size() sizing (P5.8d.2b anchor-size() expansion): size a childless box
-            // to the anchor's width/height first, so any anchor()-inset placement that
-            // follows repositions against the resolved size.
-            box.TryApplyNativeAnchorSizing(registry);
-            // anchor()/anchor-size() inset placement (P5.8d.2b anchor()-insets expansion):
-            // a box positioned by anchor() functions in its left/right/top/bottom rather
-            // than position-area.
-            box.TryApplyAnchorInsetPlacement(registry);
-            // align-self/justify-self: anchor-center (P5.8d.2b anchor-center expansion): centre
-            // the box on its anchor in the block/inline axis (a box with position-anchor but no
-            // position-area).
-            box.TryApplyAnchorCenter(registry);
-        }
-
-        // position-try fallback (P5.8d.2b position-try expansion): after the base placement
-        // above, if the box's base overflows its containing block, replace it with the first
-        // @position-try fallback that fits. Reads the rule bodies from the out-of-band channel
-        // (NativeAnchorPlacement.PositionTryRules); a no-op when the box has no position-try or
-        // no rules are available.
-        box.TryApplyPositionTryFallback(registry);
+        box.Anchored = null;
+        box._isPlacedByAnchors = false;
+        box._ownAnchorInUse = null;
+        if (box.Position is CssConstants.Absolute or CssConstants.Fixed && box.AsksForAnchors())
+            box.PlaceByAnchors(registry);
 
         foreach (var child in box.Boxes)
             ApplyNativeAnchorPlacement(child, registry);
+    }
+
+    // Whether anchors have placed this box in this layout.
+    private bool _isPlacedByAnchors;
+
+    // The box that its position-anchor names, if it is placed by that.
+    private CssBox? _ownAnchorInUse;
+
+    /// <summary>
+    /// Whether the style of this box has anything to do with anchors. If there are none on the page, what it says for that
+    /// holds: the <c>8px</c> of an <c>anchor(--menu bottom, 8px)</c>.
+    /// </summary>
+    private bool AsksForAnchors() => PositionArea != "none"
+        || InsetHasAnchor(Top) || InsetHasAnchor(Bottom) || InsetHasAnchor(Left) || InsetHasAnchor(Right)
+        || HasAnchorSize(Width) || HasAnchorSize(Height)
+        || AlignSelf == "anchor-center" || JustifySelf == "anchor-center"
+        || PositionTryFallbackList() is not null;
+
+    /// <summary>Puts this box where its anchors have it on a page that is not scrolled, when they have a say in that.</summary>
+    private void PlaceByAnchors(AnchorRegistry registry)
+    {
+        var place = new AnchoredPlace(this, registry);
+        SizeByAnchors(registry);
+        if (place.HasSay)
+        {
+            var at = place.LaidOut;
+            if (at.Size != Size)
+                Size = at.Size;
+            OffsetLeft(at.X - Location.X);
+            OffsetTop(at.Y - Location.Y);
+            _isPlacedByAnchors = true;
+            _ownAnchorInUse = place.GoesByOwnAnchor ? place.Anchor : null;
+            if (place.IsInWindow || (Position == CssConstants.Absolute && !IsInFrame()))
+                Anchored = place;
+        }
+
+        bool IsInFrame()
+        {
+            var box = ParentBox;
+            while (box is { IsNestedViewportRoot: false })
+                box = box.ParentBox;
+            return box is not null;
+        }
+    }
+
+    /// <summary>What contains a box that anchors place.</summary>
+    /// <param name="GoesOnAcross">Whether it can be scrolled on to the side, so that the box can stick out there.</param>
+    /// <param name="GoesOnBelow">The same for further down.</param>
+    /// <param name="Grid">The grid, when it is a part of one: a box that is too large for that is kept in the whole of it.</param>
+    private readonly record struct AnchoredContainer(
+        double Left, double Top, double Width, double Height, bool GoesOnAcross = false, bool GoesOnBelow = false,
+        (double Left, double Top, double Width, double Height)? Grid = null);
+
+    /// <summary>
+    /// What this box is placed in by its anchors. It is the window for one that is fixed in that, and else the padding box of
+    /// <paramref name="container"/>, which goes along with what is in it when that is scrolled. One with an anchor of its own
+    /// has all of what the container scrolls over: a menu that goes with the page has room below a button at the end of the
+    /// window.
+    /// </summary>
+    /// <remarks>
+    /// As Chromium has it, measured. A page or a box goes to the end of what is in the flow or floats in it, with the margins.
+    /// What sticks out from that does not count, nor does anything that is absolutely positioned.
+    /// </remarks>
+    /// <param name="hasAnchor">Whether there is a box that its <c>position-anchor</c> names.</param>
+    private AnchoredContainer GetContainerByAnchor(CssBox container, bool hasAnchor)
+    {
+        bool isPage = IsInitialContainingBlock(container) || container.IsNestedViewportRoot;
+        if (Position == CssConstants.Fixed && LayoutEnvironment is not null)
+        {
+            var window = FixedPositioningViewport();
+            var (pageRight, pageBottom) = isPage ? container.FlowEnd(0, 0) : (0, 0);
+            return new AnchoredContainer(
+                window.X, window.Y, window.Width, window.Height, pageRight > window.Right + 0.5, pageBottom > window.Bottom + 0.5);
+        }
+
+        GetAbsoluteContainingBlockPaddingBox(container, out double left, out double top, out double width, out double height);
+        (double, double, double, double)? grid = null;
+        if (AbsposGridLines is not null && ReferenceEquals(container, ParentBox))
+        {
+            GetPaddingBoxAsContainingBlock(container, out double gridLeft, out double gridTop, out double gridWidth, out double gridHeight);
+            grid = (gridLeft, gridTop, gridWidth, gridHeight);
+        }
+
+        if (!isPage && !container.Scrolls())
+            return new AnchoredContainer(left, top, width, height, Grid: grid);
+
+        left -= ParseScrollOffset(container.GetAttribute(ScrollLeftAttr));
+        top -= ParseScrollOffset(container.GetAttribute(ScrollTopAttr));
+        if (hasAnchor && grid is null)
+        {
+            var (right, bottom) = isPage ? container.FlowEnd(0, 0) : container.FlowEnd(container.ActualPaddingRight, container.ActualPaddingBottom);
+            (width, height) = (System.Math.Max(width, right - left), System.Math.Max(height, bottom - top));
+        }
+
+        return new AnchoredContainer(left, top, width, height, GoesOnAcross: true, GoesOnBelow: true, grid);
+    }
+
+    /// <summary>Where the end is of what is in the flow of this box or floats in it, with its margins and the padding after it.</summary>
+    private (double Right, double Bottom) FlowEnd(double paddingRight, double paddingBottom)
+    {
+        double right = double.NegativeInfinity, bottom = double.NegativeInfinity;
+        foreach (var child in Boxes)
+        {
+            if (child.Display == CssConstants.None || child.Position is CssConstants.Absolute or CssConstants.Fixed || child.OwnBorderBox() is not { } box)
+                continue;
+
+            var (across, down) = child.RelativePositionOffset();
+            right = System.Math.Max(right, box.Right - across + child.ActualMarginRight + paddingRight);
+            bottom = System.Math.Max(bottom, box.Bottom - down + child.ActualMarginBottom + paddingBottom);
+        }
+
+        return (right, bottom);
+    }
+
+    /// <summary>
+    /// Gives a childless box (no in-flow children or words) the used size that it has by its anchors (P5.8d.2b sizing
+    /// slices). For such a box the grid-derived used size fills the cell / honours an explicit or percentage length exactly
+    /// as the baked bridge path does; setting its border box repaints correctly with no children to re-flow. Every other box
+    /// keeps its already-laid-out size.
+    /// </summary>
+    private void SizeByAnchors(AnchorRegistry registry)
+    {
+        if (!CanApplyNativeAnchorSize())
+            return;
+
+        if (PositionArea == "none")
+        {
+            TryApplyNativeAnchorSizing(registry);
+            return;
+        }
+
+        if (!TryResolvePositionAreaTarget(registry, out var target, out var cell))
+            return;
+
+        // Percentage box props (margin/padding/inset resolved against the cell): the
+        // box's margin box stretches to fill the inset-modified containing block, so
+        // its geometry is derived differently.
+        if (HasPercentBoxProps())
+        {
+            SizeByPercentBoxProps(target, cell);
+            return;
+        }
+
+        // The box's own padding + border, read font-free (px + the CSS
+        // thin/medium/thick keyword map, style:none → 0 — matching the bridge's
+        // ResolveBorderWidth and avoiding the layout font the Actual* getters
+        // resolve; percentage padding is excluded by the gate).
+        double padBorderW =
+            NativeBorderPx(BorderLeftWidth, BorderLeftStyle)
+            + NativePaddingPx(PaddingLeft) + NativePaddingPx(PaddingRight)
+            + NativeBorderPx(BorderRightWidth, BorderRightStyle);
+        double padBorderH =
+            NativeBorderPx(BorderTopWidth, BorderTopStyle)
+            + NativePaddingPx(PaddingTop) + NativePaddingPx(PaddingBottom)
+            + NativeBorderPx(BorderBottomWidth, BorderBottomStyle);
+
+        // A length is what it says, also in a cell that has no room for it (Chromium, measured).
+        // Its anchor may well be below the window that the page is laid out in, and the cell under
+        // it have no height before the page is scrolled there.
+        double width = ParseSizeComponent(Width).explicitPx is > 0 and { } w ? w : target.Width;
+        double height = ParseSizeComponent(Height).explicitPx is > 0 and { } h ? h : target.Height;
+
+        // box-sizing: content-box (default) — this is the content size, so the border box
+        // adds padding+border. box-sizing: border-box — it already IS the border box, so
+        // use it directly, clamped to at least padding+border so the content box
+        // stays non-negative (mirrors the bridge's BorderBoxToContentSize + re-add).
+        bool borderBox = string.Equals(BoxSizing, "border-box", StringComparison.OrdinalIgnoreCase);
+        double borderBoxW = borderBox
+            ? System.Math.Max(width, padBorderW)
+            : width + padBorderW;
+        double borderBoxH = borderBox
+            ? System.Math.Max(height, padBorderH)
+            : height + padBorderH;
+        Size = new System.Drawing.SizeF((float)borderBoxW, (float)borderBoxH);
     }
 
     /// <summary>
@@ -186,24 +311,23 @@ partial class CssBox
         || HasPercent(Top) || HasPercent(Right) || HasPercent(Bottom) || HasPercent(Left);
 
     /// <summary>
-    /// Places a childless <c>position-area</c> box whose margin/padding/inset carry
+    /// Sizes a childless <c>position-area</c> box whose margin/padding/inset carry
     /// percentages (<see cref="HasPercentBoxProps"/>). Mirrors the bridge's
     /// <c>hasPercentBoxProps</c> branch: percentage margins and padding resolve against the
     /// cell inline size, the element's margin box stretches to fill the inset-modified
     /// containing block (IMCB), and the content size is the IMCB minus margin+border+padding
     /// (<see cref="PositionAreaGrid.ContentSizeFillingImcb"/>). The resolved padding is
     /// written back as px so the content-box background paints at the right place; the
-    /// border box is set from the content size + padding + border, positioned so the margin
-    /// box's origin sits at the IMCB origin.
+    /// border box is set from the content size + padding + border.
     /// </summary>
-    private void ApplyPercentBoxPropsPlacement(PositionAreaBox target, PositionAreaCell cell)
+    private void SizeByPercentBoxProps(PositionAreaBox target, PositionAreaCell cell)
     {
         // CSS Writing Modes §7.4: percentage margins and padding resolve against the
         // INLINE size of the containing block. The containing block here is the
         // position-area cell in the containing block's writing mode, so the inline size is
         // the cell width for a horizontal CB and the cell HEIGHT for a vertical one.
         // (Insets keep resolving against their own physical axis — done in ResolveInset.)
-        var cbBox = FindPositionedContainingBlock();
+        var cbBox = FindContainerByAnchor();
         double inlineSize = cbBox != null && IsVerticalWritingMode(cbBox.WritingMode)
             ? cell.Height
             : cell.Width;
@@ -235,15 +359,10 @@ partial class CssBox
         PaddingTop = pT.ToString(px) + "px"; PaddingRight = pR.ToString(px) + "px";
         PaddingBottom = pB.ToString(px) + "px"; PaddingLeft = pL.ToString(px) + "px";
 
-        // Border box = content + padding + border; margin box origin sits at the IMCB origin.
+        // Border box = content + padding + border.
         double borderBoxW = contentW + pL + pR + bL + bR;
         double borderBoxH = contentH + pT + pB + bT + bB;
         Size = new System.Drawing.SizeF((float)borderBoxW, (float)borderBoxH);
-
-        double borderBoxLeft = target.ImcbLeft + mL;
-        double borderBoxTop = target.ImcbTop + mT;
-        OffsetLeft(borderBoxLeft - Location.X);
-        OffsetTop(borderBoxTop - Location.Y);
     }
 
     /// <summary>Resolves a margin/padding component against the cell inline size:
@@ -316,17 +435,18 @@ partial class CssBox
         var anchorName = PositionAnchor;
         if (string.IsNullOrEmpty(anchorName) || anchorName == "auto")
             return false; // MVP requires an explicit position-anchor.
+        anchorName = ScopedAnchorName(anchorName);
 
-        // Containing-block padding box, in document coordinates.
-        var cb = FindPositionedContainingBlock();
-        GetAbsoluteContainingBlockPaddingBox(cb, out double cbX, out double cbY, out double cbW, out double cbH);
-
-        var parsed = PositionAreaValue.Parse(area);
         // Scope resolution: when several elements share this anchor-name, bind to the
         // candidate inside the query's own containing block (the anchor box a descendant of
         // `cb`), mirroring the bridge's ResolveAnchorForElement; unique names are unaffected.
-        var resolved = registry.ResolvePositionAreaCell(anchorName, parsed, cbX, cbY, cbW, cbH,
-            inScope: scope => scope is CssBox src && IsBoxDescendantOf(src, cb));
+        var cb = FindContainerByAnchor();
+        Func<object?, bool> inScope = scope => scope is CssBox src && IsBoxDescendantOf(src, cb);
+        var container = GetContainerByAnchor(cb, hasAnchor: registry.ResolveScope<CssBox>(anchorName, inScope) is not null);
+
+        var parsed = PositionAreaValue.Parse(area);
+        var resolved = registry.ResolvePositionAreaCell(
+            anchorName, parsed, container.Left, container.Top, container.Width, container.Height, inScope);
         if (resolved is not { } c)
             return false; // Anchor not registered.
         cell = c;
@@ -433,7 +553,7 @@ partial class CssBox
         if (!wAnchor && !hAnchor)
             return false;
 
-        var cb = FindPositionedContainingBlock();
+        var cb = FindContainerByAnchor();
         Func<object?, bool> inScope = scope => scope is CssBox src && IsBoxDescendantOf(src, cb);
 
         double? contentW = wAnchor ? ResolveAnchorSizeComponent(Width, registry, inScope) : null;
@@ -477,7 +597,7 @@ partial class CssBox
             string name = string.IsNullOrEmpty(r.Name) ? (PositionAnchor ?? string.Empty) : r.Name!;
             if (string.IsNullOrEmpty(name) || name == "auto")
                 return "0px";
-            var size = registry.ResolveAnchorSize(name, r.Dimension, inScope);
+            var size = registry.ResolveAnchorSize(ScopedAnchorName(name), r.Dimension, inScope);
             return size is double s ? s.ToString(System.Globalization.CultureInfo.InvariantCulture) + "px" : "0px";
         });
         var len = new CssLength(rewritten);
@@ -497,174 +617,6 @@ partial class CssBox
         && !value.Contains("anchor-size(", System.StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Places a box positioned by <c>anchor()</c> functions in its physical insets
-    /// (<c>left</c>/<c>right</c>/<c>top</c>/<c>bottom</c>) — the engine equivalent of the
-    /// bridge's <c>ResolveAnchorFunctions</c> pre-bake (P5.8d.2b anchor()-insets expansion).
-    /// MVP: reposition-only (the box's already-laid-out size is kept), at most one inset per
-    /// axis (opposing-inset sizing stays on the bridge path). For each present inset it
-    /// resolves the anchor() reference to a CB-frame inset value via the promoted
-    /// <see cref="AnchorGeometry.ResolveEdge"/> (mirroring the bridge exactly), converts it to
-    /// the box's document-absolute margin edge, and offsets the border box there. Returns
-    /// <c>false</c> (leaves the box put) when it is not an anchor()-inset box or its anchor is
-    /// unregistered.
-    /// </summary>
-    internal bool TryApplyAnchorInsetPlacement(AnchorRegistry registry)
-    {
-        if (Position != CssConstants.Absolute && Position != CssConstants.Fixed)
-            return false;
-        bool anchorLeft = InsetHasAnchor(Left), anchorRight = InsetHasAnchor(Right);
-        bool anchorTop = InsetHasAnchor(Top), anchorBottom = InsetHasAnchor(Bottom);
-        if (!anchorLeft && !anchorRight && !anchorTop && !anchorBottom)
-            return false;
-
-        var cb = FindPositionedContainingBlock();
-        GetAbsoluteContainingBlockPaddingBox(cb, out double cbX, out double cbY, out double cbW, out double cbH);
-        // Scope resolution mirrors the position-area path: bind a shared anchor-name to the
-        // candidate inside the query's own containing block.
-        Func<object?, bool> inScope = scope => scope is CssBox src && IsBoxDescendantOf(src, cb);
-
-        double? leftInset = ResolveInsetMaybeAnchor(Left, AnchorInsetProperty.Left, registry, inScope, cbX, cbY, cbW, cbH);
-        double? rightInset = ResolveInsetMaybeAnchor(Right, AnchorInsetProperty.Right, registry, inScope, cbX, cbY, cbW, cbH);
-        double? topInset = ResolveInsetMaybeAnchor(Top, AnchorInsetProperty.Top, registry, inScope, cbX, cbY, cbW, cbH);
-        double? bottomInset = ResolveInsetMaybeAnchor(Bottom, AnchorInsetProperty.Bottom, registry, inScope, cbX, cbY, cbW, cbH);
-
-        // MVP requires an anchor-resolved inset to have succeeded on the anchored axis.
-        if (anchorLeft && leftInset is null) return false;
-        if (anchorRight && rightInset is null) return false;
-        if (anchorTop && topInset is null) return false;
-        if (anchorBottom && bottomInset is null) return false;
-
-        double bw = Size.Width, bh = Size.Height;
-
-        // Opposing-inset sizing (P5.8d.2b): both insets present on an axis + an auto length +
-        // a childless box → the used size is determined by the two insets (CSS 2.1 §10.3.7 /
-        // §10.6.4: the border box fills the inset-modified containing block minus margins).
-        // Childless-only so no subtree needs a re-flow; an explicit length keeps its size
-        // (the reposition-only branch below positions by the start inset). Grow from the
-        // resolved size before positioning.
-        bool childless = Boxes.Count == 0 && Words.Count == 0;
-        if (childless && leftInset is double li && rightInset is double ri && IsAutoLength(Width))
-            bw = System.Math.Max(0, cbW - li - ri - ActualMarginLeft - ActualMarginRight);
-        if (childless && topInset is double ti && bottomInset is double bi && IsAutoLength(Height))
-            bh = System.Math.Max(0, cbH - ti - bi - ActualMarginTop - ActualMarginBottom);
-        if (bw != Size.Width || bh != Size.Height)
-            Size = new System.Drawing.SizeF((float)bw, (float)bh);
-
-        // Horizontal: the inset is measured from the CB padding edge to the box's MARGIN
-        // edge; add/subtract the used margin to reach the border box. When only one inset is
-        // present the laid-out (or opposing-inset-resolved) size is kept. Prefer left; else right.
-        double? borderLeft = null;
-        if (leftInset is double L)
-            borderLeft = cbX + L + ActualMarginLeft;
-        else if (rightInset is double R)
-            borderLeft = cbX + cbW - R - ActualMarginRight - bw;
-
-        double? borderTop = null;
-        if (topInset is double T)
-            borderTop = cbY + T + ActualMarginTop;
-        else if (bottomInset is double B)
-            borderTop = cbY + cbH - B - ActualMarginBottom - bh;
-
-        if (borderLeft is double bl)
-            OffsetLeft((float)(bl - Location.X));
-        if (borderTop is double bt)
-            OffsetTop((float)(bt - Location.Y));
-        return borderLeft != null || borderTop != null;
-    }
-
-    /// <summary>
-    /// Resolves one physical inset that may contain an <c>anchor()</c> function to a CB-frame
-    /// length (px). A plain length/percentage resolves normally; an <c>anchor()</c> reference
-    /// resolves against the named anchor's document-absolute rect (converted to the CB frame)
-    /// via <see cref="AnchorGeometry.ResolveEdge"/> — the same math the bridge bakes. Returns
-    /// <c>null</c> for <c>auto</c>/absent/unparseable/unregistered, or a value the reposition
-    /// MVP does not model (e.g. a <c>calc()</c> the rewrite leaves non-numeric).
-    /// </summary>
-    private double? ResolveInsetMaybeAnchor(
-        string? value, AnchorInsetProperty property, AnchorRegistry registry,
-        Func<object?, bool> inScope, double cbX, double cbY, double cbW, double cbH)
-    {
-        if (string.IsNullOrEmpty(value) || value == CssConstants.Auto)
-            return null;
-
-        double basis = property is AnchorInsetProperty.Left or AnchorInsetProperty.Right ? cbW : cbH;
-
-        if (!InsetHasAnchor(value))
-        {
-            var plain = new CssLength(value);
-            if (plain.HasError) return null;
-            if (plain.IsPercentage) return basis * plain.Number;
-            return plain.Unit == CssUnit.Px ? plain.Number : null;
-        }
-
-        // Rewrite each anchor() reference to a px string against the resolved anchor rect,
-        // then parse the (now numeric) result. The default anchor is the box's
-        // position-anchor when the function names none.
-        string rewritten = AnchorFunction.Rewrite(value, r =>
-        {
-            string name = string.IsNullOrEmpty(r.Name) ? (PositionAnchor ?? string.Empty) : r.Name!;
-            if (string.IsNullOrEmpty(name) || name == "auto" ||
-                !registry.TryResolveRect(name, inScope, out var a))
-                return r.Fallback ?? "0px";
-
-            double v = AnchorGeometry.ResolveEdge(
-                a.Left - cbX, a.Top - cbY, a.Right - cbX, a.Bottom - cbY,
-                r.Side, 0, 0, property, cbW, cbH);
-            return v.ToString(System.Globalization.CultureInfo.InvariantCulture) + "px";
-        });
-
-        var len = new CssLength(rewritten);
-        if (len.HasError) return null;
-        if (len.IsPercentage) return basis * len.Number;
-        return len.Unit == CssUnit.Px ? len.Number : null;
-    }
-
-    /// <summary>
-    /// Centres a box on its anchor per <c>align-self: anchor-center</c> (block axis) /
-    /// <c>justify-self: anchor-center</c> (inline axis) — the engine equivalent of the bridge's
-    /// <c>ResolveAnchorCenter</c> (P5.8d.2b anchor-center expansion). Applies only to an
-    /// absolutely/fixed-positioned box with <c>position-anchor</c> and no <c>position-area</c>
-    /// (position-area does its own alignment). Repositions the centred axis so the box's centre
-    /// aligns with the anchor's centre; the other axis keeps its laid-out position. The anchor rect
-    /// is the same registered (scroll-shifted) geometry the placement passes use, so the centring is
-    /// scroll-correct. Returns <c>false</c> when it is not an anchor-center box or the anchor is
-    /// unregistered.
-    /// </summary>
-    internal bool TryApplyAnchorCenter(AnchorRegistry registry)
-    {
-        if (Position != CssConstants.Absolute && Position != CssConstants.Fixed)
-            return false;
-        if (PositionArea != "none")
-            return false;
-        var anchorName = PositionAnchor;
-        if (string.IsNullOrEmpty(anchorName) || anchorName == "auto")
-            return false;
-        bool alignCenter = string.Equals(AlignSelf, "anchor-center", StringComparison.OrdinalIgnoreCase);
-        bool justifyCenter = string.Equals(JustifySelf, "anchor-center", StringComparison.OrdinalIgnoreCase);
-        if (!alignCenter && !justifyCenter)
-            return false;
-
-        var cb = FindPositionedContainingBlock();
-        Func<object?, bool> inScope = scope => scope is CssBox src && IsBoxDescendantOf(src, cb);
-        if (!registry.TryResolveRect(anchorName, inScope, out var a))
-            return false;
-
-        // align-self centres in the block axis (Y for horizontal writing modes), justify-self in
-        // the inline axis (X). The non-centred axis keeps its laid-out position.
-        if (alignCenter)
-        {
-            double centredTop = (a.Top + a.Bottom) / 2 - Size.Height / 2.0;
-            OffsetTop((float)(centredTop - Location.Y));
-        }
-        if (justifyCenter)
-        {
-            double centredLeft = (a.Left + a.Right) / 2 - Size.Width / 2.0;
-            OffsetLeft((float)(centredLeft - Location.X));
-        }
-        return true;
-    }
-
-    /// <summary>
     /// The fallback-name list a position-try box carries — <c>position-try-fallbacks</c>
     /// when set, else the <c>position-try</c> shorthand (mirrors the bridge's
     /// <c>position-try-fallbacks ?? position-try</c>). <c>null</c> when neither is set
@@ -677,174 +629,5 @@ partial class CssBox
         if (!string.IsNullOrWhiteSpace(PositionTry) && PositionTry != "normal")
             return PositionTry;
         return null;
-    }
-
-    /// <summary>
-    /// Native <c>@position-try</c> fallback selection (P5.8d.2b position-try expansion) — the
-    /// engine equivalent of the bridge's <c>TryApplyFallback</c>. Runs after the base
-    /// placement: if the box's base overflows its containing block, it walks the box's
-    /// <c>position-try-fallbacks</c> list and applies the first <c>@position-try</c> rule
-    /// whose resolved position/size fits the containing block. The rule bodies come from the
-    /// out-of-band <see cref="NativeAnchorPlacement.PositionTryRules"/> channel (a stylesheet
-    /// at-rule never reaches the cascaded box properties). Reposition + (childless) resize,
-    /// matching the bridge; a no-op when the box has no position-try, no rules are available,
-    /// or the base already fits. Returns <c>false</c> in those no-op cases, <c>true</c> when a
-    /// fallback was applied.
-    /// </summary>
-    internal bool TryApplyPositionTryFallback(AnchorRegistry registry)
-    {
-        if (Position != CssConstants.Absolute && Position != CssConstants.Fixed)
-            return false;
-        var fallbackList = PositionTryFallbackList();
-        if (fallbackList is null)
-            return false;
-        var rules = NativeAnchorPlacement.PositionTryRules;
-        if (rules is null || rules.Count == 0)
-            return false;
-
-        var cb = FindPositionedContainingBlock();
-        GetAbsoluteContainingBlockPaddingBox(cb, out double cbX, out double cbY, out double cbW, out double cbH);
-        Func<object?, bool> inScope = scope => scope is CssBox src && IsBoxDescendantOf(src, cb);
-
-        // Base placement geometry, in the containing-block frame. baseLeft/baseTop are the
-        // already-placed used position; baseRight/baseBottom are the box's numeric right/bottom
-        // insets (px only, else 0 — an anchor()/auto inset is already reflected in the used
-        // position). Mirrors the bridge's IMCB computation (cb − left − right per axis).
-        double baseLeft = Bounds.X - cbX;
-        double baseTop = Bounds.Y - cbY;
-        double baseWidth = Bounds.Width;
-        double baseHeight = Bounds.Height;
-        double baseRight = ParsePxOnly(Right) ?? 0;
-        double baseBottom = ParsePxOnly(Bottom) ?? 0;
-        double imcbWidth = cbW - baseLeft - baseRight;
-        double imcbHeight = cbH - baseTop - baseBottom;
-
-        if (!AnchorGeometry.Overflows(baseLeft, baseTop, baseWidth, baseHeight, cbW, cbH, imcbWidth, imcbHeight))
-            return false; // Base fits — no fallback needed.
-
-        foreach (var name in PositionTryRule.ParseFallbackList(fallbackList))
-        {
-            if (!rules.TryGetValue(name, out var tryProps))
-                continue;
-
-            // Overlay the fallback's declarations on the box's own position/size CSS.
-            var merged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["left"] = Left ?? "auto",
-                ["right"] = Right ?? "auto",
-                ["top"] = Top ?? "auto",
-                ["bottom"] = Bottom ?? "auto",
-                ["width"] = Width ?? "auto",
-                ["height"] = Height ?? "auto",
-            };
-            foreach (var kv in tryProps)
-                merged[kv.Key] = kv.Value;
-
-            // inset: auto resets any inset the fallback didn't itself set, so the base
-            // insets don't leak through (mirrors the bridge).
-            if (merged.TryGetValue("inset", out var insetVal) && insetVal.Trim() == "auto")
-            {
-                foreach (var side in new[] { "left", "right", "top", "bottom" })
-                    if (!tryProps.ContainsKey(side))
-                        merged[side] = "auto";
-            }
-
-            // Resolve explicit width/height first so left-from-right / top-from-bottom use the
-            // right element size; else keep the base used size.
-            double tryWidth = baseWidth, tryHeight = baseHeight;
-            if (merged.TryGetValue("width", out var wv) && ParsePxOnly(wv) is double pw) tryWidth = pw;
-            if (merged.TryGetValue("height", out var hv) && ParsePxOnly(hv) is double ph) tryHeight = ph;
-
-            double tryLeft = 0, tryTop = 0;
-            if (IsPresentInset(merged, "left", out var lv))
-                tryLeft = ResolveTryEdge(lv, AnchorInsetProperty.Left, registry, inScope, cbX, cbY, cbW, cbH) ?? 0;
-            if (IsPresentInset(merged, "right", out var rv) &&
-                ResolveTryEdge(rv, AnchorInsetProperty.Right, registry, inScope, cbX, cbY, cbW, cbH) is double rightPx)
-            {
-                if (!IsPresentInset(merged, "left", out _))
-                    tryLeft = cbW - rightPx - tryWidth;   // no left → left from right + width
-                else
-                    tryWidth = cbW - tryLeft - rightPx;   // both → width from the two insets
-            }
-            if (IsPresentInset(merged, "top", out var tv))
-                tryTop = ResolveTryEdge(tv, AnchorInsetProperty.Top, registry, inScope, cbX, cbY, cbW, cbH) ?? 0;
-            if (IsPresentInset(merged, "bottom", out var bv) &&
-                ResolveTryEdge(bv, AnchorInsetProperty.Bottom, registry, inScope, cbX, cbY, cbW, cbH) is double bottomPx)
-            {
-                if (!IsPresentInset(merged, "top", out _))
-                    tryTop = cbH - bottomPx - tryHeight;
-                else
-                    tryHeight = cbH - tryTop - bottomPx;
-            }
-
-            if (!AnchorGeometry.Fits(tryLeft, tryTop, tryWidth, tryHeight, cbW, cbH))
-                continue;
-
-            // Apply: reposition to the CB-frame candidate, and resize a childless box (a
-            // childful box keeps its laid-out size — a re-flow would be needed).
-            if (Boxes.Count == 0 && Words.Count == 0 &&
-                (tryWidth != Size.Width || tryHeight != Size.Height))
-                Size = new System.Drawing.SizeF((float)tryWidth, (float)tryHeight);
-            OffsetLeft((float)(cbX + tryLeft - Location.X));
-            OffsetTop((float)(cbY + tryTop - Location.Y));
-            return true;
-        }
-
-        return false;
-    }
-
-    /// <summary>Whether a merged inset entry is present and not <c>auto</c>.</summary>
-    private static bool IsPresentInset(Dictionary<string, string> merged, string key, out string value)
-    {
-        value = merged.GetValueOrDefault(key) ?? "auto";
-        return !string.IsNullOrWhiteSpace(value) && value.Trim() != "auto";
-    }
-
-    /// <summary>
-    /// Resolves one <c>@position-try</c> inset declaration (a plain length/percentage or an
-    /// <c>anchor()</c> reference) to a containing-block-frame length (px). Mirrors the base
-    /// anchor()-inset resolution (<see cref="ResolveInsetMaybeAnchor"/>): the anchor rect is
-    /// taken document-absolute and converted to the CB frame, with no scroll adjustment (the
-    /// fallback path, like the bridge's, uses none). Returns <c>null</c> for
-    /// unparseable/unregistered.
-    /// </summary>
-    private double? ResolveTryEdge(
-        string? value, AnchorInsetProperty property, AnchorRegistry registry,
-        Func<object?, bool> inScope, double cbX, double cbY, double cbW, double cbH)
-    {
-        if (string.IsNullOrEmpty(value) || value == CssConstants.Auto)
-            return null;
-        double basis = property is AnchorInsetProperty.Left or AnchorInsetProperty.Right ? cbW : cbH;
-
-        if (!value.Contains("anchor(", System.StringComparison.OrdinalIgnoreCase))
-            return AsCbLength(new CssLength(value), basis);
-
-        string rewritten = AnchorFunction.Rewrite(value, r =>
-        {
-            string name = string.IsNullOrEmpty(r.Name) ? (PositionAnchor ?? string.Empty) : r.Name!;
-            if (string.IsNullOrEmpty(name) || name == "auto" ||
-                !registry.TryResolveRect(name, inScope, out var a))
-                return r.Fallback ?? "0px";
-            double v = AnchorGeometry.ResolveEdge(
-                a.Left - cbX, a.Top - cbY, a.Right - cbX, a.Bottom - cbY,
-                r.Side, 0, 0, property, cbW, cbH);
-            return v.ToString(System.Globalization.CultureInfo.InvariantCulture) + "px";
-        });
-
-        return AsCbLength(new CssLength(rewritten), basis);
-    }
-
-    /// <summary>
-    /// Projects a parsed <c>@position-try</c> inset length onto a containing-block-frame px value:
-    /// a percentage of <paramref name="basis"/>, a <c>px</c> length, or <c>0</c> in any unit
-    /// (a unitless/zero length is zero — <c>CssLength</c> parses bare <c>0</c> with
-    /// <see cref="CssUnit.None"/>, and <c>right: 0</c> is common in fallback rules). Any other
-    /// unit (em/vw/… with no font/viewport context here) or a parse error yields <c>null</c>.
-    /// </summary>
-    private static double? AsCbLength(CssLength len, double basis)
-    {
-        if (len.HasError) return null;
-        if (len.IsPercentage) return basis * len.Number;
-        return len.Unit == CssUnit.Px || len.Number == 0 ? len.Number : null;
     }
 }

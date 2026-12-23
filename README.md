@@ -39,13 +39,14 @@ set in `Broiler.Layout.csproj` is authoritative):
 |---|---|
 | `Broiler.HTML.Dom` | Parses, serializes, and visits renderer box trees. |
 | `Broiler.HTML` | Implements selection, hit-testing, and context-menu interaction over laid-out boxes. |
-| `Broiler.HTML.Orchestration` | Projects computed style, invokes layout, and builds paint fragments. |
+| `Broiler.HTML.Orchestration` | Projects computed style, invokes layout, and builds paint fragments. Moves what sticks to the window, or goes with an anchor, while it paints a scrolled page. |
 | `Broiler.DevConsole` | Converts the internal tree into renderer-independent diagnostic snapshots. |
 | `Broiler.Cli.Tests` | Characterizes renderer integration and internal box state during the preview compatibility window. |
 | `Broiler.DevConsole.Tests` | Characterizes diagnostic snapshots with constructed boxes. |
 | `Broiler.Layout.Tests` | Exercises the internal layout kernel directly. |
 | `Broiler.Wpt` | Enables scoped native anchor placement around final WPT renders. |
-| `Broiler.HtmlBridge.Dom` | Supplies the visual-viewport scale around geometry snapshots. |
+| `Broiler.HtmlBridge.Dom` | Supplies the visual-viewport scale around geometry snapshots. Finds what is under a press on a scrolled page by the same rules as it is painted by. |
+| `Broiler.HtmlBridge.Tests` | Checks that with constructed boxes. |
 
 Facade and application assemblies must consume owned projections instead of traversing
 the internal tree. In particular, `Broiler.HTML.Image` delegates canvas-background

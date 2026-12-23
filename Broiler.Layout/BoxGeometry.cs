@@ -23,6 +23,18 @@ public readonly record struct BoxGeometry(
     RectangleF ContentBox)
 {
     /// <summary>
+    /// What the box goes by when it sticks to the window of the page, or null when it does not. These rectangles are where
+    /// that has it on a page that is not scrolled.
+    /// </summary>
+    internal Engine.StickyRange? SticksToWindow { get; init; }
+
+    /// <summary>
+    /// Where its anchors have the box, in the window or on the page, also when that is scrolled, or null when none has a say in
+    /// that. It holds until the page is laid out anew.
+    /// </summary>
+    internal Engine.CssBox.AnchoredPlace? Anchored { get; init; }
+
+    /// <summary>
     /// The three box-model levels of an <em>inline</em> box, whose border box has been rebuilt from
     /// the union of its per-line rectangles because a <c>display: inline</c> box lays out as one
     /// rectangle per line rather than as a single box.

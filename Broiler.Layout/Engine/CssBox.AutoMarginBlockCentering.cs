@@ -33,6 +33,10 @@ partial class CssBox
         if (Position != CssConstants.Absolute && Position != CssConstants.Fixed)
             return;
 
+        // Between an anchor and an edge it has been centred already.
+        if (_isPlacedByAnchors)
+            return;
+
         // A definite (explicit length/percentage) height was already centred pre-sizing; only a content /
         // intrinsic-keyword block size needs this post-pass. A `height:auto` box with both insets fills
         // its containing block (§10.6.4 — no leftover space), so the offset below resolves to 0.

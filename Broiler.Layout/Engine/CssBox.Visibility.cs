@@ -39,24 +39,27 @@ partial class CssBox
 
     private void ApplyPositionVisibility(AnchorRegistry registry)
     {
-        var posAnchor = PositionAnchor;
-        bool hasAnchor = !string.IsNullOrEmpty(posAnchor) && posAnchor != "auto";
-        bool hasArea = !string.IsNullOrEmpty(PositionArea) && PositionArea != "none";
+        string posAnchor = PositionAnchor ?? string.Empty;
+        bool hasAnchor = posAnchor.StartsWith("--", StringComparison.Ordinal);
 
-        // "normal" is the unset sentinel; an unset position-visibility on a position-area +
-        // position-anchor target takes the implicit anchors-visible (position-visibility-initial),
-        // while an explicit "always" never hides (position-visibility-remove-anchors-visible).
+        // "normal" is the unset sentinel; an unset position-visibility takes the implicit anchors-visible
+        // (position-visibility-initial), while an explicit "always" never hides
+        // (position-visibility-remove-anchors-visible). Chromium hides a target so when it goes by the anchor
+        // that its position-anchor names, by position-area, anchor-center or an anchor() of an inset, and not
+        // when it has nothing to do with that one, or when there is no such anchor (measured).
         string posVis = PositionVisibility;
-        if (posVis == "normal" && hasAnchor && hasArea)
-            posVis = "anchors-visible";
-
-        if (string.Equals(posVis, "anchors-visible", StringComparison.OrdinalIgnoreCase))
+        if (posVis == "normal")
+        {
+            if (_ownAnchorInUse is { } own && !IsAnchorVisibleFor(own))
+                PositionHidden = true;
+        }
+        else if (string.Equals(posVis, "anchors-visible", StringComparison.OrdinalIgnoreCase))
         {
             if (!hasAnchor)
                 return;
-            var cb = FindPositionedContainingBlock();
+            var cb = FindContainerByAnchor();
             Func<object?, bool> inScope = scope => scope is CssBox src && IsBoxDescendantOf(src, cb);
-            var anchorBox = registry.ResolveScope<CssBox>(posAnchor, inScope);
+            var anchorBox = registry.ResolveScope<CssBox>(ScopedAnchorName(posAnchor), inScope);
             if (anchorBox == null || !IsAnchorVisibleFor(anchorBox))
                 PositionHidden = true;
         }
@@ -105,7 +108,7 @@ partial class CssBox
         // reflected in a box's Bounds, so this marker is more reliable than a geometry read).
         bool anchorScrollClipped = AnchorIsScrollClipped(anchorBox);
 
-        for (var el = anchorBox.ParentBox; el != null; el = el.ParentBox)
+        for (var el = AroundInLayout(anchorBox); el != null; el = AroundInLayout(el))
         {
             if (!el.IsScrollClipContainer())
                 continue;
@@ -120,6 +123,14 @@ partial class CssBox
                 return false;
         }
         return true;
+
+        // What is absolutely positioned is cut off by what contains it, and not by a box between the two.
+        static CssBox? AroundInLayout(CssBox box) => box.Position switch
+        {
+            CssConstants.Fixed => null,
+            CssConstants.Absolute when box.FindPositionedContainingBlock() is var container && container != box => container,
+            _ => box.ParentBox,
+        };
     }
 
     /// <summary>
@@ -129,12 +140,14 @@ partial class CssBox
     /// </summary>
     private CssBox FindVisibilityContainingBlock()
     {
+        if (Position == CssConstants.Fixed)
+            return FindContainerByAnchor();
+
         for (var b = ParentBox; b != null; b = b.ParentBox)
         {
             if (b.ParentBox == null)
                 return b;
-            bool positioned = b.Position is CssConstants.Relative or CssConstants.Absolute or CssConstants.Fixed;
-            if (positioned && !b.IsAnchorInducedCb())
+            if (b.IsPositioned && !b.IsAnchorInducedCb())
                 return b;
         }
         return ContainingBlock;
@@ -191,7 +204,7 @@ partial class CssBox
     /// </summary>
     private bool HasValidAnchor(AnchorRegistry registry, string posAnchor, bool hasAnchor)
     {
-        if (hasAnchor && registry.Contains(posAnchor))
+        if (hasAnchor && registry.Contains(ScopedAnchorName(posAnchor)))
             return true;
         foreach (var value in new[] { Left, Right, Top, Bottom, Width, Height })
         {
@@ -200,7 +213,7 @@ partial class CssBox
             if (AnchorFunction.TryGetFirst(value, out var reference))
             {
                 string name = string.IsNullOrEmpty(reference.Name) ? posAnchor : reference.Name!;
-                if (!string.IsNullOrEmpty(name) && name != "auto" && registry.Contains(name))
+                if (!string.IsNullOrEmpty(name) && name != "auto" && registry.Contains(ScopedAnchorName(name)))
                     return true;
             }
         }

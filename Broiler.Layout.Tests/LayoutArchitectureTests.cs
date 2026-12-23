@@ -48,8 +48,10 @@ public sealed class LayoutArchitectureTests
                 "Broiler.HTML.Image",
                 "Broiler.HTML.Orchestration",
                 // The bridge writes the Phase 5 visual-viewport channel
-                // (NativeAnchorPlacement.VisualViewportScale) around the shared geometry snapshot.
+                // (NativeAnchorPlacement.VisualViewportScale) around the shared geometry snapshot, and reads
+                // where boxes are on a scrolled page (StickyRange, CssBox.AnchoredPlace).
                 "Broiler.HtmlBridge.Dom",
+                "Broiler.HtmlBridge.Tests",
                 "Broiler.Layout.Tests",
                 // The stage profiler drives internal knobs the render path exposes to no one else
                 // — CssStyleRecalc's thread budget for --style-scaling, and the same for the

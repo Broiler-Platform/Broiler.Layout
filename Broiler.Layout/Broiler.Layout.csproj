@@ -31,8 +31,12 @@
     <!-- The script bridge sets NativeAnchorPlacement.VisualViewportScale around the
          geometry snapshot (behind DomBridge.NativeVisualViewport) so the extracted
          BoxGeometry carries the document-root pinch-zoom scale natively instead of the
-         DOM zoom bake (Phase 5 LayoutSnapshot endgame, blocker (b) — visual-viewport). -->
+         DOM zoom bake (Phase 5 LayoutSnapshot endgame, blocker (b) — visual-viewport). It also goes
+         by StickyRange and CssBox.AnchoredPlace for where a box is on a page that its host has scrolled. -->
     <InternalsVisibleTo Include="Broiler.HtmlBridge.Dom" />
+    <!-- Lays out boxes that stick to the window, or that an anchor places in it, to check that a press on a
+         scrolled page goes to where these say that they are drawn. -->
+    <InternalsVisibleTo Include="Broiler.HtmlBridge.Tests" />
   </ItemGroup>
 
   <!-- Versions are pinned in Directory.Packages.props. -->

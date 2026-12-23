@@ -12,7 +12,7 @@ namespace Broiler.Layout.Tests;
 /// block. The pass reads the box's post-scroll <see cref="CssBox.Bounds"/> (the scroll
 /// post-pass has already shifted the container content by then), so these synthetic trees
 /// place the sticky box at its post-scroll position directly and assert the resulting offset —
-/// exactly the geometry <c>ComputeStickyShift</c> sees at runtime.
+/// exactly the geometry the pass sees at runtime.
 /// </summary>
 public sealed class NativeStickyPlacementTests
 {
@@ -124,6 +124,28 @@ public sealed class NativeStickyPlacementTests
         Assert.Equal(10, sticky.Location.Y, 3);
     }
 
+    /// <summary>
+    /// The box keeps its margins from the edges of its block, but an auto one is nothing to keep: a box at the end of a block of
+    /// 500px sticks to the edge of what its scroll container shows of that (WPT css-position/sticky/position-sticky-margins-003).
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("auto", 0f)]
+    [InlineData("30px", 30f)]
+    public void Margin_KeepsBoxFromTheEdge_UnlessItIsAuto(string margin, float expected)
+    {
+        var page = new LayoutTestPage("1024px");
+        var scroller = LayoutTestPage.Styled(page.Block, "overflow:hidden;width:100px;height:100px");
+        var block = LayoutTestPage.Styled(scroller, "width:500px");
+        var sticky = LayoutTestPage.Styled(block, $"position:sticky;right:0;width:100px;height:100px;margin-left:{margin}");
+        page.Layout();
+        if (margin != "auto")
+            sticky.OffsetLeft(370);
+
+        CssBox.RunStickyPositioning(page.Root);
+
+        Assert.Equal(expected, sticky.Location.X);
+    }
+
     [Fact(Timeout = 600000)]
     public void Clamp_KeepsBoxWithinContainingBlock()
     {
@@ -186,15 +208,24 @@ public sealed class NativeStickyPlacementTests
         Assert.Equal(-50, sticky.Location.Y, 3);
     }
 
-    [Theory]
-    [InlineData("10px", 100.0, 10.0)]
-    [InlineData("25%", 200.0, 50.0)]
-    [InlineData("auto", 100.0, 0.0)]
-    [InlineData("", 100.0, 0.0)]
-    [InlineData("1em", 100.0, 0.0)] // non-px/percent → 0 (first-increment px/percent scope)
-    public void ParseStickyInset_PxOrPercentAgainstScrollport(string value, double basis, double expected)
+    [Theory(Timeout = 600000)]
+    [InlineData("10px", 10.0)]
+    [InlineData("25%", 50.0)]
+    [InlineData("1.5em", 32.0)] // of a font of 16pt, which are 21.33px
+    [InlineData("calc(10% + 5px)", 25.0)]
+    [InlineData("-5px", -5.0)]
+    [InlineData("auto", -50.0)] // it does not stick
+    [InlineData("", -50.0)]
+    public void TopInset_CountsInAnyUnit_AgainstTheScrollport(string value, double expected)
     {
-        Assert.Equal(expected, CssBox.ParseStickyInset(value, basis), 3);
+        // Scrollport 0..200, the box 50px above it.
+        var root = Fixture(out var sticky, new PointF(0, -50), new SizeF(50, 30),
+            new PointF(0, -350), new SizeF(200, 1000));
+        sticky.Top = value;
+
+        Run(root);
+
+        Assert.Equal(expected, sticky.Location.Y, 3);
     }
 
     // Minimal layout environment for the synthetic box trees (resolves a fixed-size font so
