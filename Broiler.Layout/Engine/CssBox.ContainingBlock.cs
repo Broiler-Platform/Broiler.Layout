@@ -303,9 +303,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// sub-viewport); otherwise it is the top-level viewport at the origin
     /// (<c>0,0</c> + <see cref="ILayoutEnvironment.ViewportSize"/>) — byte-identical to
     /// the previous behaviour for every box in the top-level document. The sub-viewport
-    /// origin is the root's <em>pre-translate</em> content origin; the later
-    /// <see cref="LayoutSubdocument"/> translate composes the whole subtree (fixed box
-    /// included) onto the frame's content origin, so the fixed box lands at
+    /// origin is the root's content origin, which is the frame's, so the fixed box lands at
     /// <c>frameContentOrigin + inset</c>.
     /// </summary>
     private RectangleF FixedPositioningViewport()
@@ -340,9 +338,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (!box.IsNestedViewportRoot)
                 continue;
 
-            // Origin tracks the live Location (composed onto the frame content origin by
-            // the LayoutSubdocument translate); size comes from the pinned
-            // NestedViewportSize because the box's used Size is transiently 0 while its
+            // Origin is the live Location, at the frame's content origin; size comes from the
+            // pinned NestedViewportSize because the box's used Size is transiently 0 while its
             // own subtree lays out.
             double left = box.Location.X + box.ActualBorderLeftWidth + box.ActualPaddingLeft;
             double top = box.Location.Y + box.ActualBorderTopWidth + box.ActualPaddingTop;
@@ -410,10 +407,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // RF-BRIDGE-1b Track 3.2: a nested browsing context's sub-viewport acts as the
         // initial containing block for its subtree — an abspos descendant with no
-        // positioned ancestor resolves against the frame content box. Use the box's own
-        // (pre-translate) content box: its used Size is the sub-viewport, and its
-        // Location is composed onto the frame's content origin by the later
-        // LayoutSubdocument translate, exactly as the abspos static position is.
+        // positioned ancestor resolves against the frame content box, where the box stands.
         if (cb.IsNestedViewportRoot)
         {
             cbPadLeft = cb.Location.X + cb.ActualBorderLeftWidth + cb.ActualPaddingLeft;
@@ -453,8 +447,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if ((cbPadWidth <= 0 || cb._awaitsItsHeight)
                 && cb.Height != CssConstants.Auto && !string.IsNullOrEmpty(cb.Height) && !cb.Height.Contains('%'))
             {
+                // The box's height in this frame, and so the one that its padding across the page goes with.
                 double cssPhysicalWidth = cb.ParseUsedHeight(cb.Height, 0);
-                double candidate = cb.ResolveSpecifiedWidthToBorderBox(cssPhysicalWidth)
+                double candidate = cb.ResolveSpecifiedHeightToBorderBox(cssPhysicalWidth)
                     - cb.ActualBorderLeftWidth - cb.ActualBorderRightWidth;
                 if (candidate > cbPadWidth)
                     cbPadWidth = candidate;

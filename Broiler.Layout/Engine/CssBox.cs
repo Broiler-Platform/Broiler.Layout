@@ -29,8 +29,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <see cref="Size"/> is transiently 0 while its own subtree lays out
     /// (block heights resolve bottom-up, after out-of-flow descendants are placed),
     /// so a fixed descendant reading <c>Size.Height</c> for its viewport basis would
-    /// see 0. The origin still tracks the live <see cref="Location"/> so the
-    /// LayoutSubdocument translate composes it onto the frame content origin.
+    /// see 0. The origin is the live <see cref="Location"/>, the frame content origin.
     /// </summary>
     internal SizeF NestedViewportSize;
 
@@ -657,8 +656,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private static void LayoutSubdocument(CssBox frame, CssBox subdocRoot, ILayoutEnvironment g)
     {
-        double contentLeft = frame.Location.X + frame.ActualBorderLeftWidth + frame.ActualPaddingLeft;
-        double contentTop = frame.Location.Y + frame.ActualBorderTopWidth + frame.ActualPaddingTop;
         double contentWidth = frame.Size.Width
             - frame.ActualBorderLeftWidth - frame.ActualBorderRightWidth
             - frame.ActualPaddingLeft - frame.ActualPaddingRight;
@@ -683,49 +680,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // resolution).
         subdocRoot.Width = subdocRoot.StatedWidth(contentWidth).ToString(System.Globalization.CultureInfo.InvariantCulture) + "px";
         subdocRoot.Height = subdocRoot.StatedHeight(contentHeight).ToString(System.Globalization.CultureInfo.InvariantCulture) + "px";
-        subdocRoot.Size = new SizeF((float)contentWidth, (float)contentHeight);
-        subdocRoot.Location = new PointF((float)contentLeft, (float)contentTop);
-        subdocRoot.ActualBottom = contentTop;
 
         subdocRoot.PerformLayoutImp(g);
-
-        // PerformLayoutImp resolves the subtree relative to the containing block's flow,
-        // which need not coincide with the frame content-box origin set above. Translate
-        // the whole subtree so its origin lands exactly at the content box.
-        double dx = contentLeft - subdocRoot.Location.X;
-        double dy = contentTop - subdocRoot.Location.Y;
-        if (dx != 0 || dy != 0)
-            TranslateSubtree(subdocRoot, dx, dy);
-    }
-
-    private static void TranslateSubtree(CssBox box, double dx, double dy)
-    {
-        box.Location = new PointF((float)(box.Location.X + dx), (float)(box.Location.Y + dy));
-        box.ActualBottom += dy;
-
-        foreach (var line in box.LineBoxes)
-        {
-            var keys = new List<CssBox>(line.Rectangles.Keys);
-            foreach (var key in keys)
-            {
-                var r = line.Rectangles[key];
-                line.Rectangles[key] = new RectangleF((float)(r.X + dx), (float)(r.Y + dy), r.Width, r.Height);
-            }
-            foreach (var word in line.Words)
-            {
-                word.Left += dx;
-                word.Top += dy;
-            }
-        }
-
-        foreach (var word in box.Words)
-        {
-            word.Left += dx;
-            word.Top += dy;
-        }
-
-        foreach (var child in box.Boxes)
-            TranslateSubtree(child, dx, dy);
     }
 
     public void SetBeforeBox(CssBox before)

@@ -12,13 +12,41 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     private bool UsesBorderBoxSizing =>
         BoxSizing != null && BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// The border-box width that <paramref name="cssWidth"/> gives this box as its <c>width</c>,
+    /// <c>min-width</c> or <c>max-width</c>, whichever box its <c>box-sizing</c> has that measure.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// CSS Sizing 3 §3.3: under <c>border-box</c> the border and padding are in it already, and what they
+    /// leave of it is the content box's, but never less than nothing. So the box is as wide as its border
+    /// and padding at the least. It was as wide as it was told to be, and as tall: on a page with
+    /// <c>* { box-sizing: border-box }</c>, the usual arrow, 10px borders around <c>width: 0; height: 0</c>,
+    /// was 0px by 0px and not drawn, where browsers make it 20px by 20px.
+    /// </para>
+    /// <para>
+    /// Not so a table. It is as wide as its cells need at the least, whatever width it is given, and its own
+    /// layout finds out how wide that is, with half of its borders where they collapse. Nor a box whose sizes
+    /// alone are turned (<see cref="HasOnlyItsSizesTurned"/>).
+    /// </para>
+    /// </remarks>
     internal double ResolveSpecifiedWidthToBorderBox(double cssWidth)
     {
-        if (!UsesBorderBoxSizing)
-            cssWidth += ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth;
+        double edges = ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth;
 
-        return Math.Max(0, cssWidth);
+        if (!UsesBorderBoxSizing)
+            return edges + Math.Max(0, cssWidth);
+
+        bool isTable = Display is CssConstants.Table or CssConstants.InlineTable;
+        return Math.Max(isTable || HasOnlyItsSizesTurned() ? 0 : edges, cssWidth);
     }
+
+    /// <summary>
+    /// Whether this box gives its height as its width, and its width as its height, but has its borders and
+    /// padding where they are on the page: a box with vertical text outside of the frame it is laid out in, as
+    /// an inline-block is on its line. Its borders are not those of the size then, and no floor for it.
+    /// </summary>
+    private bool HasOnlyItsSizesTurned() => HasVerticalLines() && !InVerticalFrameLayout;
 
     /// <summary>
     /// What to state as this box's <c>width</c> for a layout that is to make it <paramref name="usedWidth"/> wide.
@@ -76,12 +104,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     internal static bool IsIntrinsicSizingHeightKeyword(string value) =>
         IsIntrinsicSizingWidthKeyword(value);
 
-    private double ResolveSpecifiedHeightToBorderBox(double cssHeight)
+    /// <summary>
+    /// The border-box height that <paramref name="cssHeight"/> gives this box as its <c>height</c>,
+    /// <c>min-height</c> or <c>max-height</c>: its border and padding at the least, as
+    /// <see cref="ResolveSpecifiedWidthToBorderBox"/> has it for the width.
+    /// </summary>
+    internal double ResolveSpecifiedHeightToBorderBox(double cssHeight)
     {
-        if (!UsesBorderBoxSizing)
-            cssHeight += ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
+        double edges = ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
 
-        return Math.Max(0, cssHeight);
+        if (!UsesBorderBoxSizing)
+            return edges + Math.Max(0, cssHeight);
+
+        return Math.Max(HasOnlyItsSizesTurned() ? 0 : edges, cssHeight);
     }
 
     /// <summary>The inverse of <see cref="ResolveSpecifiedHeightToBorderBox"/>: the content-box
