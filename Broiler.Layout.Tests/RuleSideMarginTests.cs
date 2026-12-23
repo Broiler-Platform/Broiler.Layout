@@ -44,6 +44,29 @@ public sealed class RuleSideMarginTests
     }
 
     /// <summary>
+    /// In a block 100px wide with <c>zoom: 2</c>, the rule is twice as wide, too, its border with it, and in the
+    /// middle of the 200px. Its <c>width</c> was not zoomed.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void Its_Width_Is_Zoomed_As_A_Blocks_Is()
+    {
+        NativeZoom.Enabled = true;
+        try
+        {
+            var page = new LayoutTestPage("1000px");
+            var block = Styled(page.Block, "zoom:2;width:100px");
+            var rule = Rule(block, "width:50px;margin:0 auto");
+            page.Layout();
+
+            Assert.Equal((48, 104), Place(block, rule));
+        }
+        finally
+        {
+            NativeZoom.Enabled = false;
+        }
+    }
+
+    /// <summary>
     /// A page of no given width is laid out in unbounded space first, to find the width of its content, and a
     /// rule adds none to it. Passes before, too.
     /// </summary>

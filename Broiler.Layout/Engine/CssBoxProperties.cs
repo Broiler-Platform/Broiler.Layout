@@ -182,8 +182,9 @@ internal abstract partial class CssBoxProperties
     private ILayoutFont? _actualFont;
 
     /// <summary>
-    /// What <c>smaller</c> and <c>larger</c> make of the keyword in <see cref="_fontSize"/>: 1/1.2 for the former in
-    /// <c>medium</c> text.
+    /// How many times the size of the keyword in <see cref="_fontSize"/> this one is. It is 1, but for what is
+    /// <c>smaller</c> or <c>larger</c> than a keyword: that is a multiple of <c>medium</c>, 1/1.2 of it for the former in
+    /// <c>medium</c> text (<see cref="SetFontSize"/>).
     /// </summary>
     private double _fontSizeScale = 1;
 
@@ -1157,7 +1158,7 @@ internal abstract partial class CssBoxProperties
                 return CssConstants.FontSize;
 
             double size = KeywordFontSizePoints(_fontSize) is { } keywordSize
-                ? keywordSize * _fontSizeScale * MonospaceKeywordScale
+                ? keywordSize * _fontSizeScale
                 : ResolveFontSize(_fontSize, _fontSizeBasis);
 
             // CSS 2.1 §15.4: font-size: 0 results in a zero-size em box.
@@ -1168,34 +1169,53 @@ internal abstract partial class CssBoxProperties
     }
 
     /// <summary>
-    /// The size, in points, an absolute-size keyword gives text of the default family, or
-    /// <c>null</c> for anything else.
-    /// </summary>
-    private static double? KeywordFontSizePoints(string fontSize) => fontSize switch
-    {
-        CssConstants.Medium => CssConstants.FontSize,
-        CssConstants.XXSmall => CssConstants.FontSize - 4,
-        CssConstants.XSmall => CssConstants.FontSize - 3,
-        CssConstants.Small => CssConstants.FontSize - 2,
-        CssConstants.Large => CssConstants.FontSize + 2,
-        CssConstants.XLarge => CssConstants.FontSize + 3,
-        CssConstants.XXLarge => CssConstants.FontSize + 4,
-        _ => null,
-    };
-
-    /// <summary>
-    /// What a font-size keyword's size is scaled by for this box's family: 13/16 when its only
-    /// family is the generic <c>monospace</c>, and 1 otherwise.
+    /// The size, in points, that an absolute-size keyword stands for in this box's font family, or <c>null</c> for
+    /// anything else.
     /// </summary>
     /// <remarks>
-    /// CSS Fonts 4 §2.5 lets <c>medium</c> differ per generic family, and browsers make it 13px for
-    /// monospace where it is 16px for other text, so <c>code</c>, <c>kbd</c>, <c>samp</c> and
-    /// <c>tt</c> in 16px text are 13px; a keyword size reaches them through inheritance, which copies
-    /// the keyword. Chromium does this for the single generic family alone, which is why pages write
-    /// <c>monospace, monospace</c> to opt out, and not for a size given as a length.
+    /// CSS Fonts 4 §2.5 leaves the sizes to browsers, and lets them differ per generic family. These are Chromium's. It
+    /// makes <c>medium</c> 13px for monospace where it is 16px for other text, so <c>code</c>, <c>kbd</c>, <c>samp</c> and
+    /// <c>tt</c> in 16px text are 13px; a keyword size reaches them through inheritance, which copies the keyword. That is
+    /// no fixed ratio: <c>small</c> is 12px there and not 10.6px, and 10px in quirks mode. Chromium does this for the
+    /// single generic family alone, which is why pages write <c>monospace, monospace</c> to opt out, and not for a size
+    /// given as a length.
+    /// <para>
+    /// The style engine in Broiler.CSS resolves lengths in <c>em</c> by the same table (<c>KeywordFontSizes</c> in
+    /// <c>CssStyleEngine</c>). A size that changes here has to change there.
+    /// </para>
     /// </remarks>
-    private double MonospaceKeywordScale =>
-        string.Equals(FontFamily?.Trim(), CssConstants.Monospace, StringComparison.OrdinalIgnoreCase) ? 13.0 / 16.0 : 1.0;
+    private double? KeywordFontSizePoints(string fontSize)
+    {
+        (double Px, double MonospacePx, double QuirksMonospacePx)? sizes = fontSize switch
+        {
+            CssConstants.XXSmall => (9, 9, 9),
+            CssConstants.XSmall => (10, 10, 9),
+            CssConstants.Small => (13, 12, 10),
+            CssConstants.Medium => (16, 13, 13),
+            CssConstants.Large => (18, 16, 16),
+            CssConstants.XLarge => (24, 20, 20),
+            CssConstants.XXLarge => (32, 26, 26),
+            XXXLarge => (48, 39, 40),
+            _ => null,
+        };
+
+        if (sizes is not { } size)
+            return null;
+
+        double px = size.Px;
+        if (string.Equals(FontFamily?.Trim(), CssConstants.Monospace, StringComparison.OrdinalIgnoreCase))
+        {
+            // To know the mode takes a walk to the root, so it is asked for only where it makes a difference.
+            px = size.MonospacePx != size.QuirksMonospacePx && this is CssBox { DocumentQuirksMode: true }
+                ? size.QuirksMonospacePx
+                : size.MonospacePx;
+        }
+
+        return px * CssMetrics.PxToPt;
+    }
+
+    /// <summary>The one absolute-size keyword that <see cref="CssConstants"/> does not have.</summary>
+    private const string XXXLarge = "xxx-large";
 
     /// <summary>
     /// <c>font-size: math</c> (MathML Core §the-math-script-level-property, CSS Fonts 4).
@@ -1825,7 +1845,7 @@ internal abstract partial class CssBoxProperties
 
     /// <summary>
     /// The computed font size: an absolute length, or a keyword like <c>medium</c>, which stays one because its size
-    /// goes by the font family of each box that inherits it (<see cref="MonospaceKeywordScale"/>).
+    /// goes by the font family of each box that inherits it (<see cref="KeywordFontSizePoints"/>).
     /// </summary>
     /// <remarks>
     /// A size that is relative to the parent's, like <c>smaller</c>, <c>80%</c> or <c>calc(1em + 2px)</c>, is resolved
@@ -1856,6 +1876,21 @@ internal abstract partial class CssBoxProperties
         }
     }
 
+    /// <summary>
+    /// <see cref="FontSize"/> for painting, which resolves some lengths in <c>em</c> by itself and cannot know what a
+    /// keyword stands for in the font family of the box. It gets the length instead. Only <c>medium</c> stays, and only
+    /// where that is 16px, as it is initially.
+    /// </summary>
+    internal string FontSizeForPainting
+    {
+        get
+        {
+            double? keywordSize = KeywordFontSizePoints(_fontSize);
+            bool isInitial = _fontSize == CssConstants.Medium && keywordSize == CssConstants.FontSize;
+            return keywordSize is null || isInitial ? FontSize : FormatPoints(ComputedFontSizePoints);
+        }
+    }
+
     private void SetFontSize(string value)
     {
         var parent = GetParent();
@@ -1870,12 +1905,16 @@ internal abstract partial class CssBoxProperties
         _fontSizeScale = 1;
         _fontSizeBasis = null;
 
-        // In text sized by a keyword, these stay with it, as its size goes by the font family of each box.
+        // In text sized by a keyword, what these come to goes by the font family of each box as well, but not as that
+        // keyword does: browsers take 13/16 of it where the family changes to monospace, and 16/13 where it changes back.
+        // Those are the sizes of `medium`, so it is kept as a multiple of that.
         if (value is CssConstants.Smaller or CssConstants.Larger
-            && (parent is null || KeywordFontSizePoints(parent._fontSize) is not null))
+            && (parent is null || parent.KeywordFontSizePoints(parent._fontSize) is not null))
         {
-            _fontSize = parent?._fontSize ?? CssConstants.Medium;
-            _fontSizeScale = ScaleFontSize(value, parent?._fontSizeScale ?? 1);
+            _fontSize = CssConstants.Medium;
+            _fontSizeScale = ScaleFontSize(value, parent is null
+                ? 1
+                : parent.ComputedFontSizePoints / parent.KeywordFontSizePoints(CssConstants.Medium)!.Value);
             return;
         }
 
@@ -3073,6 +3112,18 @@ internal abstract partial class CssBoxProperties
         }
         return ApplyZoomToLength(value, CssLengthParser.ParseLength(value, basis, emHeight), percentAgainstContainingBlock);
     }
+
+    /// <summary>
+    /// Resolves a <c>width</c>, <c>min-width</c> or <c>max-width</c> of this box where the table layout sizes it, a
+    /// line holds it, or a box around it is measured by its content.
+    /// </summary>
+    /// <remarks>
+    /// The <c>zoom</c> of this box scales its lengths, as in <see cref="ParseUsedLength"/>, but not a percentage, which
+    /// browsers take of the width it refers to as it is. These widths went without the zoom: in a table with
+    /// <c>zoom: 2</c>, a cell with <c>width: 20px</c> was 20px wide, where browsers make it 40px wide.
+    /// </remarks>
+    internal double ParseUsedWidth(string? width, double basis) =>
+        ParseUsedLength(width, basis, percentAgainstContainingBlock: false);
 
     /// <summary>
     /// True when a length must be parsed under the CSS length parser's element-<c>zoom</c> scope
