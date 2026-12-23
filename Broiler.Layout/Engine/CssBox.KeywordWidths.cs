@@ -124,13 +124,12 @@ internal partial class CssBox
         if (this is CssBoxImage { Words: [CssRectImage { PixelDensity: > 0 and var density }] })
             natural = new SizeF((float)(natural.Width / density), (float)(natural.Height / density));
 
-        double ratio = TryParseAspectRatio(AspectRatio, out double preferred) && preferred > 0
-            ? preferred
-            : natural.Width / natural.Height;
+        bool declaresRatio = TryParseAspectRatio(AspectRatio, out double ratio) && ratio > 0;
         double? height = TryResolveSpecifiedReplacedContentHeight(out double stated) ? stated : null;
         var heightBounds = ToContentBoxBounds(ResolveBlockSizeBounds(), ToBorderBoxHeight(0));
 
-        borderBoxWidth = ToBorderBoxWidth(ReplacedWidthByItself(natural.Width, natural.Height, height, ratio, heightBounds));
+        borderBoxWidth = ToBorderBoxWidth(ReplacedWidthByItself(natural.Width, natural.Height, height,
+            declaresRatio ? ratio : natural.Width / natural.Height, declaresRatio ? EdgesInDeclaredRatio() : default, heightBounds));
         return true;
     }
 
@@ -139,12 +138,12 @@ internal partial class CssBox
     /// its <paramref name="statedHeight"/> gives it by its <paramref name="ratio"/>, with the height held to its limits.
     /// </summary>
     private static double ReplacedWidthByItself(
-        double naturalWidth, double naturalHeight, double? statedHeight, double ratio, ReplacedBoxSizing.Bounds heightBounds)
+        double naturalWidth, double naturalHeight, double? statedHeight, double ratio, (double Width, double Height) edgesInRatio,
+        ReplacedBoxSizing.Bounds heightBounds)
     {
-        double height = statedHeight ?? naturalHeight;
-        double width = statedHeight is not null && ratio > 0 ? height * ratio : naturalWidth;
+        double width = naturalWidth, height = statedHeight ?? naturalHeight;
 
-        ReplacedBoxSizing.ApplyMinMax(ref width, ref height, widthIsAuto: true, heightIsAuto: statedHeight is null, ratio,
+        ReplacedBoxSizing.Resolve(ref width, ref height, widthIsAuto: true, heightIsAuto: statedHeight is null, ratio, edgesInRatio,
             ReplacedBoxSizing.Bounds.Unconstrained, heightBounds);
 
         return width;
@@ -160,14 +159,14 @@ internal partial class CssBox
     /// </remarks>
     internal ReplacedBoxSizing.Bounds WithLimitsByContent(
         ReplacedBoxSizing.Bounds bounds, double naturalWidth, double naturalHeight, double? statedHeight, double ratio,
-        ReplacedBoxSizing.Bounds heightBounds)
+        (double Width, double Height) edgesInRatio, ReplacedBoxSizing.Bounds heightBounds)
     {
         bool holdsMin = IsIntrinsicSizingWidthKeyword(MinWidth), holdsMax = IsIntrinsicSizingWidthKeyword(MaxWidth);
 
         if (!holdsMin && !holdsMax)
             return bounds;
 
-        double width = ReplacedWidthByItself(naturalWidth, naturalHeight, statedHeight, ratio, heightBounds);
+        double width = ReplacedWidthByItself(naturalWidth, naturalHeight, statedHeight, ratio, edgesInRatio, heightBounds);
         return new ReplacedBoxSizing.Bounds(holdsMin ? width : bounds.Min, holdsMax ? width : bounds.Max);
     }
 }

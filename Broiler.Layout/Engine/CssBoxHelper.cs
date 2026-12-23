@@ -417,8 +417,9 @@ internal static class CssBoxHelper
             // calculate the min and max for all the words in the box
             foreach (CssRect word in box.Words)
             {
-                lines.AddWord(word);
-                min = Math.Max(min, path + word.Width);
+                double width = box is CssBoxImage image ? image.ContributedWidth : word.Width;
+                lines.AddWord(word, width);
+                min = Math.Max(min, path + width);
             }
 
             // CSS Text 3 §5.1: the edge of an element inside a word is no place to break a line

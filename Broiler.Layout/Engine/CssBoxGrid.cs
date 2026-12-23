@@ -1807,8 +1807,9 @@ internal partial class CssBox
 
         double em = GetEmHeight();
         double gap = ResolveGridGap(ColumnGap, 0, em);
+        double columnsSize = AutoRepeatInlineLimit(out bool isMinimumWidth);
         double rowsSize = ComputeAutoRepeatBlockSize(out bool isMinimum);
-        var colSpecs = ParseTrackListMaybeAutoRepeat(GridTemplateColumns, em, AutoRepeatInlineLimit(), gap, out var colRepeat);
+        var colSpecs = ParseTrackListMaybeAutoRepeat(GridTemplateColumns, em, columnsSize, gap, out var colRepeat, isMinimumWidth);
         var rowSpecs = ParseTrackListMaybeAutoRepeat(
             GridTemplateRows, em, rowsSize, ResolveGridGap(RowGap, rowsSize, em), out var rowRepeat, isMinimum);
         bool isImplicit = colSpecs == null || rowSpecs == null;
@@ -1859,16 +1860,26 @@ internal partial class CssBox
 
     /// <summary>
     /// The width that an <c>auto-fill</c> or <c>auto-fit</c> of this grid's columns fills while the grid is as wide as its
-    /// content: that of its <c>max-width</c> (<see cref="CssBoxProperties.FrameMaxWidth"/>) if it has a length for one
-    /// (CSS Grid §7.2.3.1), or 0 for one repetition.
+    /// content (CSS Grid §7.2.3.2): that of its <c>max-width</c> (<see cref="CssBoxProperties.FrameMaxWidth"/>) if it has a
+    /// length for one, or else that of its <c>min-width</c> (<see cref="CssBoxProperties.FrameMinWidth"/>), which they reach
+    /// (<paramref name="isMinimum"/>), or 0 for one repetition.
     /// </summary>
-    private double AutoRepeatInlineLimit()
+    /// <remarks>
+    /// The minimum did not count: a float with <c>min-width: 250px</c> and <c>repeat(auto-fill, 100px)</c> was 250px wide with
+    /// two columns, where browsers give it three, and 300px.
+    /// </remarks>
+    private double AutoRepeatInlineLimit(out bool isMinimum)
     {
-        if (!IsSizeConstraintLength(FrameMaxWidth) || FrameMaxWidth.Contains('%'))
+        isMinimum = false;
+
+        if (IsSizeConstraintLength(FrameMaxWidth) && !FrameMaxWidth.Contains('%'))
+            return ResolveSpecifiedWidthToContentBox(ResolveMaxWidthLength(0));
+
+        if (!IsSizeConstraintLength(FrameMinWidth) || FrameMinWidth.Contains('%'))
             return 0;
 
-        return Math.Max(0, ResolveSpecifiedWidthToBorderBox(ResolveMaxWidthLength(0))
-            - ActualPaddingLeft - ActualPaddingRight - ActualBorderLeftWidth - ActualBorderRightWidth);
+        isMinimum = true;
+        return ResolveSpecifiedWidthToContentBox(ResolveMinWidthLength(0));
     }
 
     /// <summary>
