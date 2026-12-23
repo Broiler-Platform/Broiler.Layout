@@ -29,9 +29,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// layout finds out how wide that is, with half of its borders where they collapse. Nor a box whose sizes
     /// alone are turned (<see cref="HasOnlyItsSizesTurned"/>).
     /// </para>
+    /// <para>
+    /// The anonymous block around a block-level image can have the image's width (<see cref="FillingImage"/>). That
+    /// measures the box the image's <c>box-sizing</c> names, and the block is as wide as the image's border box. It has no
+    /// padding, borders or <c>box-sizing</c> itself, and was as wide as the width alone: in 400px, an image with
+    /// <c>margin: 0 auto; padding: 10px; width: 100px</c> stuck out of it by 20px and started at 150px, where browsers
+    /// start it at 140px.
+    /// </para>
     /// </remarks>
     internal double ResolveSpecifiedWidthToBorderBox(double cssWidth)
     {
+        if (FillingImage is { } image)
+            return image.ResolveSpecifiedWidthToBorderBox(cssWidth);
+
         double edges = ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth;
 
         if (!UsesBorderBoxSizing)
@@ -62,6 +72,54 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// without the zoom, as <see cref="StatedWidth"/>.
     /// </summary>
     internal double StatedHeight(double usedHeight) => usedHeight / EffectiveZoom;
+
+    /// <summary>
+    /// What to state as this box's <c>width</c> for a layout that is to make its border box
+    /// <paramref name="borderBoxWidth"/> wide: the inverse of <see cref="ResolveSpecifiedWidthToBorderBox"/>, without the
+    /// zoom, as <see cref="StatedWidth"/>.
+    /// </summary>
+    internal double StatedWidthOfBorderBox(double borderBoxWidth)
+    {
+        if (FillingImage is { } image)
+            return image.StatedWidthOfBorderBox(borderBoxWidth);
+
+        return StatedWidth(Math.Max(0, UsesBorderBoxSizing
+            ? borderBoxWidth
+            : borderBoxWidth - ActualPaddingLeft - ActualPaddingRight - ActualBorderLeftWidth - ActualBorderRightWidth));
+    }
+
+    /// <summary>
+    /// The image that fills this box, if this is the anonymous block around a block-level image
+    /// (<see cref="CssLayoutEngine.WrappedImageOf"/>) and has the width of that; otherwise null.
+    /// </summary>
+    /// <remarks>
+    /// The box fix-up hands it the width of an image with an <c>auto</c> side margin, the limits of the width and both side
+    /// margins, and gives the image <c>width: 100%</c>. Nothing else gives an anonymous block a margin, so an <c>auto</c> one
+    /// tells. A positioned image is a percentage of another box, and vertical text, which is laid out on its side, has the
+    /// two sizes of the image mixed up by then.
+    /// </remarks>
+    private CssBoxImage? FillingImage =>
+        CssLayoutEngine.WrappedImageOf(this) is { } image
+        && (IsSpecifiedMarginLeftAuto || IsSpecifiedMarginRightAuto)
+        && !IsVerticalWritingMode(WritingMode)
+        && image.Position is not (CssConstants.Absolute or CssConstants.Fixed)
+            ? image
+            : null;
+
+    /// <summary>Whether this is an image that fills the anonymous block around it (<see cref="FillingImage"/>).</summary>
+    private bool FillsItsWrapper => this is CssBoxImage && ParentBox?.FillingImage == this;
+
+    /// <summary>
+    /// Whether this image adds nothing to the least width of a box around it that is being measured: with a percentage for its
+    /// <c>max-width</c>, it can be as narrow as that box makes it (CSS Sizing 3 §5.2.2).
+    /// </summary>
+    /// <remarks>
+    /// Browsers have it so for every image, and layout only for one that fills the block around it
+    /// (<see cref="FillingImage"/>). With <c>width: fit-content; max-width: 100%</c>, a 600px image is measured by its natural
+    /// width there, and would make a flex item with room for 300px as wide as that.
+    /// </remarks>
+    internal bool GivesWayToItsContainer =>
+        FillsItsWrapper && ParentBox!.MaxWidth.Contains('%') && ParentBox.IsInsideContentMeasurement();
 
     /// <inheritdoc/>
     /// <remarks>
@@ -278,9 +336,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>The same for the width: the content-box width that a specified <c>width</c> names.</summary>
+    /// <remarks>
+    /// An image fills the anonymous block around it (<see cref="FillingImage"/>) from border edge to border edge, whatever its
+    /// <c>box-sizing</c>.
+    /// </remarks>
     internal double ResolveSpecifiedWidthToContentBox(double cssWidth)
     {
-        if (UsesBorderBoxSizing)
+        if (UsesBorderBoxSizing || FillsItsWrapper)
             cssWidth -= ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth;
 
         return Math.Max(0, cssWidth);
@@ -393,6 +455,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// as the box finds it: for a grid item, the width of its area, and <see cref="double.NaN"/> before it has one.</param>
     internal ReplacedBoxSizing.Bounds ResolveInlineSizeBounds(double? percentBasis = null)
     {
+        // The limits of an image are those of the block it fills, which is held to them unless it is as wide as its content.
+        if (FillsItsWrapper)
+        {
+            return IsIntrinsicSizingWidthKeyword(ParentBox!.Width)
+                ? ParentBox.ResolveInlineSizeBounds(percentBasis)
+                : ReplacedBoxSizing.Bounds.Unconstrained;
+        }
+
         // CSS Sizing 3 §5.1: an inline-axis percentage resolves against a containing block width
         // that is not known yet whenever this box is being measured to *decide* that width — a
         // shrink-to-fit float, an inline-block, a table cell. Such a percentage takes the
@@ -599,11 +669,17 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// box then takes its inline axis from its natural size, or from the block axis through its
     /// ratio.
     /// </summary>
+    /// <remarks>
+    /// Where the anonymous block that an image fills (<see cref="FillingImage"/>) is as wide as its content, there is nothing
+    /// to fill, and the image has no width, as with the keyword itself.
+    /// </remarks>
     internal bool TryResolveSpecifiedReplacedContentWidth(double availableInlineSize, out double contentWidth)
     {
         contentWidth = 0;
 
-        if (Width == CssConstants.Auto || string.IsNullOrEmpty(Width) || IsIntrinsicSizingWidthKeyword(Width)
+        string width = FillsItsWrapper ? ParentBox!.Width : Width;
+
+        if (width == CssConstants.Auto || string.IsNullOrEmpty(width) || IsIntrinsicSizingWidthKeyword(width)
             || StretchesWidth && availableInlineSize <= 0)
             return false;
 
@@ -1116,6 +1192,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if (HasMinOrMaxContentWidth(out bool isMax))
         {
+            // An image that can be as narrow as the box around it goes up to its width there, as under `auto`.
+            if (FillingImage is { GivesWayToItsContainer: true })
+                return false;
+
             GetContentMinMaxWidth(out double min, out double max);
             _contentWidths = (min, max);
             borderBoxWidth = isMax ? max : min;

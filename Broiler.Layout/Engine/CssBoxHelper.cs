@@ -183,7 +183,7 @@ internal static class CssBoxHelper
         // <script>, <title> — were measured, and their source text set the min/max-content width of
         // any shrink-to-fit ancestor. A <div style="display:inline-block"> holding one <li> and a
         // stylesheet measured 861px wide instead of 65px.
-        if (box.Display == CssConstants.None)
+        if (box.Display == CssConstants.None || box.GivesWayToItsContainer)
             return;
 
         if (box.Words.Count > 0)
@@ -378,7 +378,17 @@ internal static class CssBoxHelper
         else if (box.Words.Count > 0)
         {
             foreach (CssRect word in box.Words)
-                lines.AddWord(word, box is CssBoxImage image ? image.ContributedWidth : word.Width);
+            {
+                double width = word.Width, least = width;
+
+                if (box is CssBoxImage image)
+                {
+                    width = image.ContributedWidth;
+                    least = image.GivesWayToItsContainer ? 0 : width;
+                }
+
+                lines.AddWord(word, least, width);
+            }
         }
         else if (box.TryGetFlexRowIntrinsicContentWidths(out double flexMin, out double flexMax))
         {

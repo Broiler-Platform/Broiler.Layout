@@ -63,10 +63,10 @@ internal sealed class ContentLines
     internal bool HoldsOnlyFloats => !_holdsContent && _lastFloat != CssConstants.None;
 
     /// <summary>
-    /// Puts <paramref name="word"/> on the line, <paramref name="width"/> wide, with the white space before and after it, or
-    /// ends the line.
+    /// Puts <paramref name="word"/> on the line, <paramref name="width"/> wide, or <paramref name="least"/> in the piece that
+    /// cannot be broken, with the white space before and after it, or ends the line. Only an image can be narrower there.
     /// </summary>
-    internal void AddWord(CssRect word, double width)
+    internal void AddWord(CssRect word, double least, double width)
     {
         if (word.IsLineBreak)
         {
@@ -80,7 +80,7 @@ internal sealed class ContentLines
         if (LineJustification.IsPreservedSpace(word))
             AddKeptSpace(word.OwnerBox, width);
         else
-            AddContent(width, width, word, word.OwnerBox);
+            AddContent(least, width, word, word.OwnerBox);
 
         if (word.HasSpaceAfter)
             AddSpace(word.OwnerBox, word.OwnerBox.ActualWordSpacing);
