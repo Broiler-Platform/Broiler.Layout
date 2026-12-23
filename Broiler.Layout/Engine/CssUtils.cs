@@ -229,8 +229,12 @@ internal static partial class CssUtils
             return;
         }
 
+        // A function has spaces of its own: split at those, `0 0 calc(50% - 10px)` had `calc(50%` for its basis, which
+        // is no length, and the item was as narrow as its longest word.
+        v = string.Join(' ', v.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
         string? grow = null, shrink = null, basis = null;
-        foreach (var token in v.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        foreach (var token in CssSyntax.SplitTopLevel(v, ' '))
         {
             bool isNumber = double.TryParse(
                 token, System.Globalization.NumberStyles.Float,
