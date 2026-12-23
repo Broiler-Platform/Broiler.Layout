@@ -10,16 +10,9 @@ internal static partial class CssUtils
 {
     private static readonly Regex LengthAttrFunctionPattern = LengthAttrRegex();
 
-    public static double WhiteSpace(ILayoutEnvironment g, CssBoxProperties box)
-    {
-        double w = g.GetWhitespaceWidth(box.ActualFont);
-
-        if (!(string.IsNullOrEmpty(box.WordSpacing) || box.WordSpacing == CssConstants.Normal))
-            // word-spacing is a used length: scale by the box's zoom (inert while NativeZoom is off).
-            w += box.ApplyZoomToLength(box.WordSpacing, CssLengthParser.ParseLength(box.WordSpacing, 0, box.GetEmHeight(), true));
-
-        return w;
-    }
+    /// <summary>How wide a space in the text of <paramref name="box"/> is, with its <c>word-spacing</c>.</summary>
+    public static double WhiteSpace(ILayoutEnvironment g, CssBoxProperties box) =>
+        g.GetWhitespaceWidth(box.ActualFont) + box.UsedWordSpacing();
 
     public static string? GetPropertyValue(CssBox cssBox, string propName)
     {
@@ -162,6 +155,7 @@ internal static partial class CssUtils
             "align-self" => cssBox.AlignSelf,
             "unicode-bidi" => cssBox.UnicodeBidi,
             "writing-mode" => cssBox.WritingMode,
+            "text-orientation" => cssBox.TextOrientation,
             "column-count" => cssBox.ColumnCount,
             "column-width" => cssBox.ColumnWidth,
             "column-fill" => cssBox.ColumnFill,
@@ -446,6 +440,9 @@ internal static partial class CssUtils
                 break;
             case "writing-mode":
                 cssBox.WritingMode = value;
+                break;
+            case "text-orientation":
+                cssBox.TextOrientation = value;
                 break;
             case "column-count":
                 cssBox.ColumnCount = value;

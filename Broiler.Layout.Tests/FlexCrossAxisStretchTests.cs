@@ -127,6 +127,53 @@ public sealed class FlexCrossAxisStretchTests
         Assert.Equal(60, short_.Size.Height, 1);
     }
 
+    // Half of a 200px block is as definite as 100px: a 10px item centred in such a row is 45px down, and
+    // one without a height fills it. A percentage came to nothing in a block with a height of its own,
+    // which it had not been laid out in yet, and the row aligned its items as if it were as tall as they
+    // are. It is one of the height the block ends up with, by its min-height or max-height, too.
+    [Theory]
+    [InlineData("height:200px", "height:100px")]
+    [InlineData("height:200px", "height:50%")]
+    [InlineData("height:200px", "height:50%;padding-top:20px;box-sizing:border-box")]
+    [InlineData("height:150px;min-height:200px", "height:50%")]
+    [InlineData("height:300px;max-height:200px", "height:50%")]
+    public void A_Percentage_Height_Is_Definite_Too(string block, string height)
+    {
+        var page = new LayoutTestPage("800px");
+        var row = LayoutTestPage.Styled(LayoutTestPage.Styled(page.Block, block), $"display:flex;align-items:center;{height}");
+        var centred = LayoutTestPage.Styled(row, "width:10px;height:10px");
+        var stretched = LayoutTestPage.Styled(row, "width:10px;align-self:stretch");
+
+        page.Layout();
+
+        double inside = 100 - row.ActualPaddingTop;
+        Assert.Equal(100, row.Size.Height, 1);
+        Assert.Equal((inside - 10) / 2, centred.Location.Y - row.ClientTop, 1);
+        Assert.Equal(inside, stretched.Size.Height, 1);
+    }
+
+    // CSS2.1 §17.5.3: a table is as tall as its rows at least, 50px here, and overflows a line that is
+    // shorter. It was cut to the line, with its rows running out of it.
+    [Theory]
+    [InlineData("height:10px", false, 50)]
+    [InlineData("height:10px", true, 50)]
+    [InlineData("height:100px", false, 100)]
+    [InlineData("height:100px", true, 100)]
+    public void A_Table_Is_As_Tall_As_Its_Rows_At_Least(string height, bool inARowInTheRow, double expected)
+    {
+        var page = new LayoutTestPage("800px");
+        var row = LayoutTestPage.Styled(page.Block, $"display:flex;{height}");
+        if (inARowInTheRow)
+            row = LayoutTestPage.Styled(row, "display:flex");
+        var table = LayoutTestPage.Styled(row, "display:table");
+        var cell = LayoutTestPage.Styled(LayoutTestPage.Styled(table, "display:table-row"), "display:table-cell");
+        LayoutTestPage.Styled(cell, "width:20px;height:50px");
+
+        page.Layout();
+
+        Assert.Equal(expected, table.Size.Height, 1);
+    }
+
     // ---- the shorthands the direction and the flex factors arrive through ----
 
     // `flex-flow` is the only way many documents state their direction, and a container whose

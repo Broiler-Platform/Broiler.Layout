@@ -271,7 +271,7 @@ public sealed class BlockLevelImageHorizontalTests
     /// margin and a declared width hands both to the wrapper and fills it; one a column flex container
     /// will stretch is given <c>width: 100%</c> of the wrapper.
     /// </summary>
-    private static void WrapBlockLevelImages(CssBox box)
+    internal static void WrapBlockLevelImages(CssBox box)
     {
         for (int i = box.Boxes.Count - 1; i >= 0; i--)
         {

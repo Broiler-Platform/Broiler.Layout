@@ -33,8 +33,8 @@ public sealed class MathFontSizeTests
     {
         // The failure this guards is not that `math` fails to scale — it is that the length parser
         // read it as 0, the zero clamp made it 0.001pt, and every relative size under it resolved
-        // against *that*. A `larger` child is the cheapest probe: it is parent + 2, so it reports
-        // what the subtree actually inherited.
+        // against *that*. A `larger` child is the cheapest probe: it is 1.2 times its parent, so it
+        // reports what the subtree actually inherited.
         // (Equivalence to `1em` itself is what the reftest asserts, in pixels — its reference is
         // the same document with `math` written as `1em`.)
         var root = Box(null, "40px");
@@ -42,7 +42,7 @@ public sealed class MathFontSizeTests
         var nested = Box(math, "larger");
 
         Assert.Equal(root.ComputedFontSizePoints, math.ComputedFontSizePoints, 3);
-        Assert.Equal(root.ComputedFontSizePoints + 2, nested.ComputedFontSizePoints, 3);
+        Assert.Equal(root.ComputedFontSizePoints * 1.2, nested.ComputedFontSizePoints, 3);
     }
 
     [Fact(Timeout = 600000)]

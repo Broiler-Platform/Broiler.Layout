@@ -53,6 +53,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     public void ParseToWords()
     {
         _unwrappedWords = null;
+        _unturnedWords = null;
         Words.Clear();
 
         // CSS2.1 §4.3.8: UAs should not render characters from the Unicode
@@ -420,6 +421,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     internal virtual void MeasureWordsSize(ILayoutEnvironment g)
     {
+        RestoreUnturnedWords();
         if (_wordsSizeMeasured)
             return;
 
@@ -430,14 +432,22 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if (Words.Count > 0)
         {
+            bool isVertical = HasVerticalLines();
             foreach (var boxWord in Words)
-            {
-                boxWord.Width = boxWord.Text is { } text && text != "\n" ? g.MeasureText(ActualFont, text).Width : 0;
-                boxWord.Height = ActualFont.Height;
-            }
+                MeasureWord(g, boxWord, isVertical);
         }
 
+        AddWordSpacingToKeptSpaces();
         _wordsSizeMeasured = true;
+    }
+
+    /// <summary>Measures a word as it is laid out: as wide as it is long in a vertical line, which is turned afterwards.</summary>
+    private void MeasureWord(ILayoutEnvironment g, CssRect word, bool isVertical)
+    {
+        word.Height = ActualFont.Height;
+        word.Width = word.Text is not { } text || text == "\n" ? 0
+            : isVertical && word is CssRectWord whole ? VerticalText.Cut(g, whole)
+            : g.MeasureText(ActualFont, text).Width;
     }
 
     /// <summary>
@@ -463,6 +473,24 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             foreach (var child in box.Boxes)
                 stack.Push(child);
+        }
+    }
+
+    /// <summary>
+    /// Adds the <c>word-spacing</c> to the spaces that are words themselves: those that <c>pre</c> and <c>pre-wrap</c>
+    /// keep, and no-break ones between other spaces. The rest have it by <see cref="CssRect.ActualWordSpacing"/>.
+    /// </summary>
+    /// <remarks>It goes for spaces and no-break spaces, but not for those of a fixed width (CSS Text 4 §8.1).</remarks>
+    private void AddWordSpacingToKeptSpaces()
+    {
+        double spacing = UsedWordSpacing();
+        if (spacing == 0)
+            return;
+
+        foreach (var word in Words)
+        {
+            if (word.IsSpaces && word.Text is { } text)
+                word.Width += spacing * (text.AsSpan().Count(' ') + text.AsSpan().Count('\u00A0'));
         }
     }
 

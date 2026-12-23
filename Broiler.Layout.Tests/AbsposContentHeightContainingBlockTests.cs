@@ -127,6 +127,31 @@ public sealed class AbsposContentHeightContainingBlockTests
         Assert.Equal(80, box.Size.Height, 1);
     }
 
+    /// <summary>
+    /// So it is, and at its foot with <c>bottom: 0</c> and a height of 10px, in a containing block that is
+    /// on a line. An inline-block and an inline grid container did not lay it out again once they had
+    /// their height, and it was as tall as nothing, or stood 10px above its containing block.
+    /// </summary>
+    [Theory]
+    [InlineData("inline-block")]
+    [InlineData("inline-flex")]
+    [InlineData("inline-grid")]
+    public void A_Containing_Block_On_A_Line_Sizes_It_Too(string display)
+    {
+        var (root, tall) = Build(b => b.Top = b.Bottom = "0", wrapped: true, display: display);
+        root.PerformLayout(root.LayoutEnvironment);
+
+        var containing = tall.ParentBox!.ParentBox!;
+        Assert.Equal(80, containing.Size.Height, 1);
+        Assert.Equal(80, tall.Size.Height, 1);
+
+        (root, var low) = Build(b => (b.Bottom, b.Height) = ("0", "10px"), wrapped: true, display: display);
+        root.PerformLayout(root.LayoutEnvironment);
+
+        containing = low.ParentBox!.ParentBox!;
+        Assert.Equal(70, low.Location.Y - containing.Location.Y, 1);
+    }
+
     /// <summary>A control, which passes before and after: in a containing block 80px tall by its own height, the box is 80px tall.</summary>
     [Fact]
     public void Control_A_Containing_Block_With_A_Height()
@@ -141,9 +166,11 @@ public sealed class AbsposContentHeightContainingBlockTests
     /// In a 200px block with <c>position: relative</c> and the given height, auto when none is given,
     /// after an 80px tall block, an empty 20px wide box with <c>position: absolute; left: 0</c>, styled
     /// by <paramref name="style"/> -- inside a block with no position of its own when
-    /// <paramref name="wrapped"/>. Returns the root and the box.
+    /// <paramref name="wrapped"/>. The first is a block unless <paramref name="display"/> says otherwise,
+    /// and stacks its children. Returns the root and the box.
     /// </summary>
-    private static (CssBox Root, CssBox Box) Build(Action<CssBox> style, string? containingHeight = null, bool wrapped = false)
+    private static (CssBox Root, CssBox Box) Build(
+        Action<CssBox> style, string? containingHeight = null, bool wrapped = false, string display = "block")
     {
         var root = new CssBox(null, new HtmlTag("html", false, null), BaseUrl)
         {
@@ -156,7 +183,8 @@ public sealed class AbsposContentHeightContainingBlockTests
         var body = new CssBox(root, new HtmlTag("body", false, null), BaseUrl) { Display = "block" };
         var containing = new CssBox(body, new HtmlTag("div", false, null), BaseUrl)
         {
-            Display = "block",
+            Display = display,
+            FlexDirection = "column",
             Position = "relative",
             Width = "200px",
             Height = containingHeight ?? CssConstants.Auto,

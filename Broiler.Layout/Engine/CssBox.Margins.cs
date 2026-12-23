@@ -528,9 +528,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // external spacing.  Note this does NOT depend on whether this box is
         // its own parent's last child, nor on this box's own bottom margin.
         bool autoHeight = Height == CssConstants.Auto || string.IsNullOrEmpty(Height)
-            || (Height.Contains('%')
-                && (ContainingBlock == null || ContainingBlock.Height == CssConstants.Auto
-                    || string.IsNullOrEmpty(ContainingBlock.Height)));
+            || (Height.Contains('%') && (ContainingBlock == null || ContainingBlock.HasAutoHeight));
 
         bool collapseThrough = lastInFlowChild != null
             // CSS2.1 §8.3.1: the margins of a box that establishes a new block formatting context

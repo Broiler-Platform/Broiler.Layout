@@ -19,6 +19,12 @@ internal sealed class CssLayoutEngineTable
     private readonly List<CssBox> _columns = [];
     private readonly List<CssBox> _allRows = [];
 
+    // The header group's rows, which come before all others.
+    private int _headerRowCount;
+
+    // How many rows a cell spans that says more than one (see CountSpannedRows).
+    private readonly Dictionary<CssBox, int> _rowSpans = [];
+
     // CSS2.1 §17.4.1: table-caption boxes are laid out as block boxes above
     // (caption-side:top, the default) or below the table box, spanning the
     // table's width. Broiler previously dropped them entirely, so caption text
@@ -49,39 +55,47 @@ internal sealed class CssLayoutEngineTable
 
     private CssLayoutEngineTable(CssBox tableBox) => _tableBox = tableBox;
 
-    public static double GetTableSpacing(CssBox tableBox)
+    /// <summary>
+    /// The border spacing <paramref name="box"/> has in it, which the width of its content is measured
+    /// with (CSS 2.1 §17.6.1): a table on both sides of its columns, and a row between its cells.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A cell spanning columns covers what lies between them, so each row has what its own cells need.
+    /// Chromium measures a table without cells with the spacing on both sides as well.
+    /// </para>
+    /// <para>
+    /// The table had it all, for as many cells as its longest row has, and looked for the rows of a row
+    /// group among its own children. So it found none in a table with a <c>&lt;tbody&gt;</c>, as every one
+    /// in HTML has: with the default <c>border-spacing: 2px</c>, a cell, a float or an inline-block around
+    /// a table of five columns was 10px too narrow, and the table ran over its edge.
+    /// </para>
+    /// </remarks>
+    internal static double GetSpacingInside(CssBox box)
     {
-        int count = 0;
-        int columns = 0;
+        if (box.Display is CssConstants.Table or CssConstants.InlineTable)
+            return 2 * GetHorizontalSpacing(box);
 
-        foreach (var box in tableBox.Boxes)
+        if (box.Display != CssConstants.TableRow)
+            return 0;
+
+        CssBox? table = box.ParentBox;
+        if (table?.Display is CssConstants.TableRowGroup or CssConstants.TableHeaderGroup or CssConstants.TableFooterGroup)
+            table = table.ParentBox;
+
+        if (table is not { Display: CssConstants.Table or CssConstants.InlineTable })
+            return 0;
+
+        // Not the room that a cell spanning rows takes in the rows below it, which has a box from the
+        // second layout on: the width of that cell does not count here either.
+        int cells = 0;
+        foreach (CssBox child in box.Boxes)
         {
-            if (box.Display == CssConstants.TableColumn)
-            {
-                columns += GetSpan(box);
-            }
-            else if (box.Display == CssConstants.TableRowGroup)
-            {
-                foreach (CssBox cr in tableBox.Boxes)
-                {
-                    count++;
-                    if (cr.Display == CssConstants.TableRow)
-                        columns = Math.Max(columns, cr.Boxes.Count);
-                }
-            }
-            else if (box.Display == CssConstants.TableRow)
-            {
-                count++;
-                columns = Math.Max(columns, box.Boxes.Count);
-            }
-
-            // limit the amount of rows to process for performance
-            if (count > 30)
-                break;
+            if (child.Display == CssConstants.TableCell)
+                cells++;
         }
 
-        // +1 columns because padding is between the cell and table borders
-        return (columns + 1) * GetHorizontalSpacing(tableBox);
+        return Math.Max(cells - 1, 0) * GetHorizontalSpacing(table);
     }
 
     /// <summary>
@@ -98,7 +112,7 @@ internal sealed class CssLayoutEngineTable
         }
 
         var table = new CssLayoutEngineTable(tableBox);
-        table.AssignBoxKinds(tableBox.BaseUrl);
+        table.AssignBoxKinds();
         table.InsertEmptyBoxes(tableBox.BaseUrl);
         table.ResolveCollapsedBorders();
     }
@@ -127,7 +141,7 @@ internal sealed class CssLayoutEngineTable
         MeasureWords(_tableBox, g);
 
         // get the table boxes into the proper fields
-        AssignBoxKinds(baseUrl);
+        AssignBoxKinds();
 
         // Insert EmptyBoxes for vertical cell spanning.
         InsertEmptyBoxes(baseUrl);
@@ -169,14 +183,12 @@ internal sealed class CssLayoutEngineTable
         LayoutCells(g);
     }
 
-    private void AssignBoxKinds(Uri baseUrl)
+    /// <summary>
+    /// Sorts the boxes in the table: its rows, its captions and its column elements. The rows and cells it
+    /// lacked are there, since <see cref="AnonymousTableBoxes.GenerateMissingChildren"/>.
+    /// </summary>
+    private void AssignBoxKinds()
     {
-        // CSS2.1 §17.2.1: Generate anonymous table-row boxes for table-cell
-        // children that are direct children of the table without an
-        // intermediate table-row wrapper.
-        GenerateAnonymousTableRows(baseUrl);
-        GenerateAnonymousRowsInRowGroups(baseUrl);
-
         foreach (var box in _tableBox.Boxes)
         {
             switch (box.Display)
@@ -190,21 +202,20 @@ internal sealed class CssLayoutEngineTable
                     break;
 
                 case CssConstants.TableRowGroup:
-                    foreach (CssBox childBox in box.Boxes)
-                        if (childBox.Display == CssConstants.TableRow)
-                            _bodyrows.Add(childBox);
+                    _bodyrows.AddRange(RowsIn(box));
                     break;
                 
+                // CSS 2.1 §17.2: only the first header group and the first footer group are one.
                 case CssConstants.TableHeaderGroup:
                     if (_headerBox != null)
-                        _bodyrows.Add(box);
+                        _bodyrows.AddRange(RowsIn(box));
                     else
                         _headerBox = box;
                     break;
                 
                 case CssConstants.TableFooterGroup:
                     if (_footerBox != null)
-                        _bodyrows.Add(box);
+                        _bodyrows.AddRange(RowsIn(box));
                     else
                         _footerBox = box;
                     break;
@@ -231,239 +242,44 @@ internal sealed class CssLayoutEngineTable
         }
 
         if (_headerBox != null)
-            _allRows.AddRange(_headerBox.Boxes);
+            _allRows.AddRange(RowsIn(_headerBox));
 
+        _headerRowCount = _allRows.Count;
         _allRows.AddRange(_bodyrows);
 
         if (_footerBox != null)
-            _allRows.AddRange(_footerBox.Boxes);
+            _allRows.AddRange(RowsIn(_footerBox));
 
-        // CSS2.1 §17.2.1: within each row, a child that is not a table-cell (a
-        // block, inline, etc.) is wrapped — together with its consecutive
-        // non-cell siblings — in an anonymous table-cell box. GenerateAnonymousTableRows
-        // only wraps non-cell children of the *table*; a non-cell child of an
-        // explicit <div style="display:table-row"> was left uncelled and never laid
-        // out (WPT css-sizing/table-child-percentage-height-with-border-box).
-        foreach (var row in _allRows)
-            WrapRowNonCellChildrenInAnonymousCells(row, baseUrl);
+        CountSpannedRows();
+
+        static IEnumerable<CssBox> RowsIn(CssBox group) =>
+            group.Boxes.Where(static child => child.Display == CssConstants.TableRow);
     }
 
     /// <summary>
-    /// CSS2.1 §17.2.1: wraps each run of consecutive non-<c>table-cell</c> children of
-    /// <paramref name="row"/> in a single anonymous <c>table-cell</c> box, preserving
-    /// child order. A no-op when every child is already a table-cell.
+    /// Whether <paramref name="box"/>, which is in a row, takes columns there: a cell does, and so does
+    /// the room that one spanning rows takes in the rows below it. What is not displayed is in the row as
+    /// well, and takes none.
     /// </summary>
-    private void WrapRowNonCellChildrenInAnonymousCells(CssBox row, Uri baseUrl)
-    {
-        bool needsWrapping = false;
-        foreach (var child in row.Boxes)
-        {
-            if (child.Display != CssConstants.TableCell)
-            {
-                needsWrapping = true;
-                break;
-            }
-        }
-
-        if (!needsWrapping)
-            return;
-
-        var children = new List<CssBox>(row.Boxes);
-        row.Boxes.Clear();
-
-        List<CssBox>? pendingNonCell = null;
-
-        void FlushAnonymousCell()
-        {
-            if (pendingNonCell == null)
-                return;
-
-            // The CssBox(parent, tag) constructor appends the new cell to row.Boxes,
-            // keeping it in order after any real cells already re-added.
-            var anonCell = new CssBox(row, null, baseUrl) { Display = CssConstants.TableCell };
-            foreach (var child in pendingNonCell)
-                child.ParentBox = anonCell;
-            pendingNonCell = null;
-        }
-
-        foreach (var child in children)
-        {
-            if (child.Display == CssConstants.TableCell)
-            {
-                FlushAnonymousCell();
-                row.Boxes.Add(child);
-            }
-            else
-            {
-                pendingNonCell ??= [];
-                pendingNonCell.Add(child);
-            }
-        }
-
-        FlushAnonymousCell();
-    }
+    private static bool TakesColumns(CssBox box) => box.Display == CssConstants.TableCell || box is CssSpacingBox;
 
     /// <summary>
-    /// CSS2.1 §17.2.1: Generate anonymous table-row boxes for children of a
-    /// table element that are not proper table sub-elements (table-row,
-    /// table-row-group, table-header-group, table-footer-group, table-caption,
-    /// table-column, or table-column-group).  All consecutive non-row children
-    /// are wrapped together in a single anonymous table-row.  Within each
-    /// anonymous row, children that are not table-cell are additionally wrapped
-    /// in anonymous table-cell boxes.
+    /// Finds how many rows each cell spans: no more than are left of its row group. A hidden row is none,
+    /// so a cell may well say more, as in a group of which only the first row is displayed.
     /// </summary>
-    private void GenerateAnonymousTableRows(Uri baseUrl)
+    private void CountSpannedRows()
     {
-        bool needsWrapping = false;
-        
-        foreach (var box in _tableBox.Boxes)
+        int left = 0;
+
+        for (int i = _allRows.Count - 1; i >= 0; i--)
         {
-            if (!IsProperTableChild(box.Display))
+            bool isLast = i == _allRows.Count - 1 || _allRows[i + 1].ParentBox != _allRows[i].ParentBox;
+            left = isLast ? 1 : left + 1;
+
+            foreach (CssBox cell in _allRows[i].Boxes)
             {
-                needsWrapping = true;
-                break;
-            }
-        }
-
-        if (!needsWrapping)
-            return;
-
-        // Collect children and group consecutive non-row children into
-        // anonymous table-row wrappers.
-        var children = new List<CssBox>(_tableBox.Boxes);
-        _tableBox.Boxes.Clear();
-
-        List<CssBox>? pendingNonRow = null;
-
-        foreach (var child in children)
-        {
-            if (IsProperTableChild(child.Display))
-            {
-                if (pendingNonRow != null)
-                {
-                    FlushAnonymousRow(pendingNonRow, baseUrl);
-                    pendingNonRow = null;
-                }
-
-                _tableBox.Boxes.Add(child);
-            }
-            else
-            {
-                pendingNonRow ??= [];
-                pendingNonRow.Add(child);
-            }
-        }
-
-        if (pendingNonRow != null)
-            FlushAnonymousRow(pendingNonRow, baseUrl);
-    }
-
-    /// <summary>
-    /// Returns true if the display value is a proper direct child of a table
-    /// element per CSS2.1 §17.2.1 (table-row, row-group, caption, column, etc.).
-    /// </summary>
-    private static bool IsProperTableChild(string display)
-    {
-        return display == CssConstants.TableRow
-            || display == CssConstants.TableRowGroup
-            || display == CssConstants.TableHeaderGroup
-            || display == CssConstants.TableFooterGroup
-            || display == CssConstants.TableCaption
-            || display == CssConstants.TableColumn
-            || display == CssConstants.TableColumnGroup;
-    }
-
-    /// <summary>
-    /// Creates an anonymous table-row box, re-parents the given children into
-    /// it, and appends the row to the table.  Children that are not table-cell
-    /// are additionally wrapped in anonymous table-cell boxes (CSS2.1 §17.2.1).
-    /// </summary>
-    /// <summary>
-    /// CSS2.1 §17.2.1, the same rule <see cref="GenerateAnonymousTableRows"/> applies one level
-    /// up: a row group may contain only rows, so a run of non-row children has to be wrapped in
-    /// an anonymous <c>table-row</c> (and, inside it, anonymous cells).
-    /// <para>Without this the collection loop below — which takes a row group's children only when
-    /// their display is <c>table-row</c> — silently dropped every other child, so it never laid
-    /// out and never painted, and its height did not reach the table. WPT
-    /// css/css-page/monolithic-overflow-011-print puts a 350vh block straight inside a
-    /// <c>table-row-group</c>: the block vanished and the table collapsed to its text line.</para>
-    /// </summary>
-    private void GenerateAnonymousRowsInRowGroups(Uri baseUrl)
-    {
-        foreach (var group in _tableBox.Boxes)
-        {
-            if (group.Display != CssConstants.TableRowGroup
-                && group.Display != CssConstants.TableHeaderGroup
-                && group.Display != CssConstants.TableFooterGroup)
-                continue;
-
-            bool needsWrapping = false;
-            foreach (var child in group.Boxes)
-            {
-                if (child.Display != CssConstants.TableRow)
-                {
-                    needsWrapping = true;
-                    break;
-                }
-            }
-
-            if (!needsWrapping)
-                continue;
-
-            var children = new List<CssBox>(group.Boxes);
-            group.Boxes.Clear();
-
-            List<CssBox>? pendingNonRow = null;
-
-            foreach (var child in children)
-            {
-                if (child.Display == CssConstants.TableRow)
-                {
-                    if (pendingNonRow != null)
-                    {
-                        FlushAnonymousRow(pendingNonRow, baseUrl, group);
-                        pendingNonRow = null;
-                    }
-
-                    group.Boxes.Add(child);
-                }
-                else
-                {
-                    pendingNonRow ??= [];
-                    pendingNonRow.Add(child);
-                }
-            }
-
-            if (pendingNonRow != null)
-                FlushAnonymousRow(pendingNonRow, baseUrl, group);
-        }
-    }
-
-    private void FlushAnonymousRow(List<CssBox> children, Uri baseUrl) =>
-        FlushAnonymousRow(children, baseUrl, _tableBox);
-
-    private void FlushAnonymousRow(List<CssBox> children, Uri baseUrl, CssBox container)
-    {
-        // Create the anonymous row. The CssBox(parent, tag) constructor
-        // automatically adds the new box to parent.Boxes.
-        var anonRow = new CssBox(container, null, baseUrl) { Display = CssConstants.TableRow };
-        
-        foreach (var child in children)
-        {
-            if (child.Display == CssConstants.TableCell)
-            {
-                // Already a table-cell — re-parent into the anonymous row.
-                // Using the ParentBox setter updates _parentBox and adds
-                // the child to anonRow.Boxes.
-                child.ParentBox = anonRow;
-            }
-            else
-            {
-                // CSS2.1 §17.2.1: Wrap non-cell children in an anonymous
-                // table-cell box.  The CssBox constructor automatically adds
-                // the anonymous cell to anonRow.Boxes.
-                var anonCell = new CssBox(anonRow, null, baseUrl) { Display = CssConstants.TableCell };
-                child.ParentBox = anonCell;
+                if (cell.Display == CssConstants.TableCell && HtmlTableSpans.GetRowSpan(cell) is var rows and > 1)
+                    _rowSpans[cell] = Math.Min(rows, left);
             }
         }
     }
@@ -486,21 +302,24 @@ internal sealed class CssLayoutEngineTable
 
                 for (int i = currow + 1; i < currow + rowspan; i++)
                 {
-                    if (rows.Count <= i)
-                        continue;
-
                     int colcount = 0;
-                    for (int j = 0; j < rows[i].Boxes.Count; j++)
+                    int j = 0;
+                    for (; j < rows[i].Boxes.Count; j++)
                     {
+                        if (!TakesColumns(rows[i].Boxes[j]))
+                            continue;
+
                         if (colcount == realcol)
-                        {
-                            rows[i].Boxes.Insert(colcount, new CssSpacingBox(_tableBox, ref cell, currow, baseUrl));
                             break;
-                        }
 
                         colcount++;
                         realcol -= GetColSpan(rows[i].Boxes[j]) - 1;
                     }
+
+                    // At the end, if the row has no cell in that column: the last row it spans grows
+                    // to the height of the cell where it finds this box.
+                    if (colcount <= realcol)
+                        rows[i].Boxes.Insert(j, new CssSpacingBox(_tableBox, cell, _headerRowCount + currow + rowspan - 1, baseUrl));
                 }
             }
 
@@ -553,6 +372,9 @@ internal sealed class CssLayoutEngineTable
 
             foreach (CssBox cell in row.Boxes)
             {
+                if (!TakesColumns(cell))
+                    continue;
+
                 int colspan = GetColSpan(cell);
 
                 if (cell.Display == CssConstants.TableCell)
@@ -575,7 +397,10 @@ internal sealed class CssLayoutEngineTable
         int count = 0;
         
         foreach (CssBox cell in row.Boxes)
-            count += GetColSpan(cell);
+        {
+            if (TakesColumns(cell))
+                count += GetColSpan(cell);
+        }
         
         return count;
     }
@@ -595,14 +420,13 @@ internal sealed class CssLayoutEngineTable
         if (string.IsNullOrEmpty(width) || width == CssConstants.Auto)
             return (double.NaN, double.NaN);
 
-        double em = box.GetEmHeight();
-        double length = CssLengthParser.ParseLength(width, 1, em);
+        double length = box.ParseUsedWidth(width, 1);
         if (!(length > 0))
             return (double.NaN, double.NaN);
 
         if (width.Contains('%'))
         {
-            bool mixed = width.Contains('(') && Math.Abs(CssLengthParser.ParseLength(width, 1000, em) - 1000 * length) > 0.01;
+            bool mixed = width.Contains('(') && Math.Abs(box.ParseUsedWidth(width, 1000) - 1000 * length) > 0.01;
             return (double.NaN, mixed ? double.NaN : length);
         }
 
@@ -674,6 +498,9 @@ internal sealed class CssLayoutEngineTable
 
             foreach (var cell in _allRows[0].Boxes)
             {
+                if (!TakesColumns(cell))
+                    continue;
+
                 int span = GetColSpan(cell);
                 double width = cell.Display == CssConstants.TableCell ? SpecifiedWidth(cell, availCellSpace) : 0;
 
@@ -725,7 +552,7 @@ internal sealed class CssLayoutEngineTable
         if (string.IsNullOrEmpty(box.Width) || box.Width == CssConstants.Auto)
             return 0;
 
-        double width = CssLengthParser.ParseLength(box.Width, availCellSpace, box.GetEmHeight());
+        double width = box.ParseUsedWidth(box.Width, availCellSpace);
         return double.IsNaN(width) ? 0 : width;
     }
 
@@ -944,12 +771,13 @@ internal sealed class CssLayoutEngineTable
         // table's right edge by it: with `border-spacing: 4px` and one column, 8px.
         //
         // A table with no columns has no spacing either, and is as wide as its border and padding,
-        // its own width, or its captions need, whichever is the widest.
+        // its own width, or its captions need, whichever is the widest. Its own is found as that of a
+        // table with columns: it may be a percentage, which made it 0px wide, and `max-width` limits it.
         double captionWidth = _columnCount > 0
             ? GetWidthSum()
             : Math.Max(Math.Max(
                 _tableBox.ActualBorderLeftWidth + _tableBox.ActualPaddingLeft + _tableBox.ActualPaddingRight + _tableBox.ActualBorderRightWidth,
-                _tableBox.ActualWidth), _captionMinWidth);
+                TryGetTableWidth(_tableBox.Width, out _) ? Math.Min(GetAvailableTableWidth(), GetMaxTableWidth()) : 0), _captionMinWidth);
         double topCaptionHeight = LayoutTopCaptions(g, captionWidth);
 
         // CSS2.1 §17.6.1: border spacing lies between the cells, and between them and the
@@ -998,6 +826,9 @@ internal sealed class CssLayoutEngineTable
             for (int j = 0; j < row.Boxes.Count; j++)
             {
                 CssBox cell = row.Boxes[j];
+                if (!TakesColumns(cell))
+                    continue;
+
                 if (curCol >= _columnWidths.Length)
                     break;
 
@@ -1007,7 +838,11 @@ internal sealed class CssLayoutEngineTable
 
                 cell.Location = new PointF((float)curx, (float)cury);
                 cell.Size = new SizeF((float)width, 0f);
-                cell.PerformLayout(g); //That will automatically set the bottom of the cell
+
+                // The room below a cell spanning rows has nothing in it to lay out. Doing it all the same
+                // put it below the box before it in the table, and the next cell in the row beside that.
+                if (cell is not CssSpacingBox)
+                    cell.PerformLayout(g); //That will automatically set the bottom of the cell
 
                 //Alter max bottom only if row is cell's row + cell's rowspan - 1
                 if (cell is CssSpacingBox sb)
@@ -1036,6 +871,9 @@ internal sealed class CssLayoutEngineTable
 
             foreach (CssBox cell in row.Boxes)
             {
+                if (!TakesColumns(cell))
+                    continue;
+
                 CssSpacingBox? spacer = cell as CssSpacingBox;
 
                 if (spacer == null && GetRowSpan(cell) == 1)
@@ -1159,7 +997,7 @@ internal sealed class CssLayoutEngineTable
         bool pinWidth = string.IsNullOrEmpty(savedWidth) || savedWidth == CssConstants.Auto || caption.StretchesWidth;
 
         if (pinWidth)
-            caption.Width = contentWidth.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "px";
+            caption.Width = caption.StatedWidth(contentWidth).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "px";
 
         double targetX = x + caption.ActualMarginLeft;
         double targetY = y + caption.ActualMarginTop;
@@ -1266,7 +1104,6 @@ internal sealed class CssLayoutEngineTable
         // `height: 100%` table in it stayed as short as their content; for a `height: 50%` one 50px
         // tall it is 25px, and they came to 25px.
         double cbHeight = _tableBox.TryGetPercentageBlockSizeBasis(out double basis) ? basis : 0;
-        double em = _tableBox.GetEmHeight();
 
         double target = naturalBottom;
 
@@ -1276,7 +1113,7 @@ internal sealed class CssLayoutEngineTable
         // bottom border/spacing is added by the caller).
         if (!string.IsNullOrEmpty(_tableBox.Height) && _tableBox.Height != CssConstants.Auto)
         {
-            double specHeight = CssLengthParser.ParseLength(_tableBox.Height, cbHeight, em);
+            double specHeight = _tableBox.ParseUsedHeight(_tableBox.Height, cbHeight);
             if (!double.IsNaN(specHeight) && specHeight > 0)
             {
                 double specBottom = _tableBox.Location.Y + specHeight
@@ -1295,7 +1132,7 @@ internal sealed class CssLayoutEngineTable
         // table has a tall min-height (WPT table-grid-item-dynamic-002).
         if (!string.IsNullOrEmpty(_tableBox.MinHeight) && _tableBox.MinHeight != "0")
         {
-            double minH = CssLengthParser.ParseLength(_tableBox.MinHeight, cbHeight, em);
+            double minH = _tableBox.ParseUsedHeight(_tableBox.MinHeight, cbHeight);
             if (!double.IsNaN(minH) && minH > 0)
             {
                 double minBottom = rowAreaTop + minH
@@ -1317,6 +1154,9 @@ internal sealed class CssLayoutEngineTable
         {
             foreach (var cell in row.Boxes)
             {
+                if (!TakesColumns(cell))
+                    continue;
+
                 if (cell is CssSpacingBox || GetRowSpan(cell) != 1)
                 {
                     // Spanned cells: just shift; their height is governed by the
@@ -1369,7 +1209,7 @@ internal sealed class CssLayoutEngineTable
 
         string savedHeight = cell.SpecifiedHeight;
         var savedLocation = cell.Location;
-        cell.Height = cssHeight.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "px";
+        cell.Height = cell.StatedHeight(cssHeight).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "px";
         cell.PerformLayout(g);
         // Keep the finalized cell geometry; only the children needed re-resolution.
         cell.Height = savedHeight;
@@ -1665,7 +1505,8 @@ internal sealed class CssLayoutEngineTable
             if (b.Equals(cell))
                 break;
 
-            i += GetColSpan(b);
+            if (TakesColumns(b))
+                i += GetColSpan(b);
         }
 
         return i;
@@ -1694,7 +1535,7 @@ internal sealed class CssLayoutEngineTable
 
     private static int GetColSpan(CssBox b) => HtmlTableSpans.GetColSpan(b);
 
-    private static int GetRowSpan(CssBox b) => HtmlTableSpans.GetRowSpan(b);
+    private int GetRowSpan(CssBox b) => _rowSpans.GetValueOrDefault(b, 1);
 
     /// <summary>
     /// CSS2.1 §17.5.3: the explicit <c>height</c> of a table row is a minimum.
@@ -1710,7 +1551,7 @@ internal sealed class CssLayoutEngineTable
             || h.EndsWith('%'))
             return 0;
 
-        double v = CssLengthParser.ParseLength(h, 0, row.GetEmHeight());
+        double v = row.ParseUsedHeight(h, 0);
         return double.IsNaN(v) || v < 0 ? 0 : v;
     }
 
@@ -1808,7 +1649,7 @@ internal sealed class CssLayoutEngineTable
         if (!isLength && size?.Contains('(') != true)
             return false;
 
-        width = CssLengthParser.ParseLength(size, TableParent.AvailableWidth, _tableBox.GetEmHeight());
+        width = _tableBox.ParseUsedWidth(size, TableParent.AvailableWidth);
         return isLength || width > 0;
     }
 
@@ -1917,6 +1758,9 @@ internal sealed class CssLayoutEngineTable
         {
             foreach (CssBox cell in row.Boxes)
             {
+                if (!TakesColumns(cell))
+                    continue;
+
                 int first = GetCellRealColumnIndex(row, cell);
                 int last = Math.Min(first + GetColSpan(cell), count) - 1;
 

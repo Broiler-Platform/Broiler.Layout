@@ -84,8 +84,7 @@ public static class LayoutWorkTrace
 
         /// <summary>
         /// Boxes visited by the recursive helpers those calls run
-        /// (<c>GetMinimumWidth_LongestWord</c>, <c>GetMinMaxSumWords</c>, and
-        /// <c>ComputeShrinkToFitWidth</c>'s child loop). Against
+        /// (<c>GetMinimumWidth_LongestWord</c> and <c>GetMinMaxSumWords</c>). Against
         /// <see cref="BoxesLaidOut"/> this is the ratio that says whether intrinsic sizing is
         /// linear in the tree or quadratic in it.
         /// </summary>

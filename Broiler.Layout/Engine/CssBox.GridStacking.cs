@@ -146,7 +146,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         int rowCount = Math.Max(rowSpecs.Count, rowStart + rowSpan);
         GridTrackSpec implicitRow = ParseSingleImplicitSpec(GridAutoRows, em);
-        bool rowDefinite = TryGetDefiniteContentHeight(em, out double definiteHeight);
+        bool rowDefinite = TryGetDefiniteContentHeight(out double definiteHeight);
         double rowBasis = rowDefinite ? definiteHeight : 0;
         double rowGap = ResolveGridGap(RowGap, rowBasis, em);
 
@@ -263,7 +263,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     // layout (not just the table algorithm) so the §10.7 min-height
                     // clamp still applies — a bare table-engine call would drop the
                     // table's min-height and collapse it to content height.
-                    child.Width = targetWidth.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "px";
+                    child.Width = child.StatedWidth(targetWidth).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "px";
                     child.PerformLayout(child.LayoutEnvironment);
                     child.Width = savedWidth;
 

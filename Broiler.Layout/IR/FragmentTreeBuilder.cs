@@ -294,9 +294,10 @@ internal static class FragmentTreeBuilder
                 // (HTML §4.8.4.3) — the same size layout sized the box from — so a `2x` candidate
                 // is drawn at half its decoded pixels rather than overflowing the box it was
                 // deliberately sized to fit. The density is 1 for every image without a srcset.
-                double density = box is CssBoxImage { Words: [CssRectImage word, ..] } && word.PixelDensity > 0
+                // The zoom counts against it, as it does there (CssLayoutEngine.MeasureImageSize).
+                double density = (box is CssBoxImage { Words: [CssRectImage word, ..] } && word.PixelDensity > 0
                     ? word.PixelDensity
-                    : 1.0;
+                    : 1.0) / box.EffectiveZoom;
 
                 if (intrinsics.HasIntrinsicSize)
                 {
@@ -444,40 +445,7 @@ internal static class FragmentTreeBuilder
         {
             var ownerStyle = ownerStyles.Of(word.OwnerBox);
 
-            // PROTOTYPE Stage 2 (BROILER_VERTICAL_FLOW): in a vertical writing
-            // mode, text-orientation:mixed rotates the run 90° clockwise.  The
-            // layout transform already stacked glyphs down the column; rotating
-            // each glyph completes the sideways orientation. sideways-lr is the
-            // exception: its glyphs face the other way (90° counter-clockwise),
-            // matching its bottom→top inline flow (CSS Writing Modes 4 §5.1).
-            float glyphRotation = 0f;
-            if (VerticalFlowPrototype.Enabled
-                && CssBoxProperties.IsVerticalWritingMode(word.OwnerBox.WritingMode))
-            {
-                glyphRotation = string.Equals(word.OwnerBox.WritingMode?.Trim(), "sideways-lr",
-                    StringComparison.OrdinalIgnoreCase)
-                    ? -90f
-                    : 90f;
-            }
-
-            var inlineFragment = new InlineFragment
-            {
-                X = (float)word.Left,
-                Y = (float)word.Top,
-                Width = (float)word.Width,
-                Height = (float)word.Height,
-                Text = word.IsSpaces
-                    ? (word.OwnerBox.WhiteSpace is CssConstants.Pre or CssConstants.PreWrap
-                        ? word.Text   // CSS2.1 §16.6: preserve space sequences in pre/pre-wrap
-                        : " ")
-                    : word.Text,
-                Style = ownerStyle,
-                GlyphRotationDeg = glyphRotation,
-                FontHandle = word.OwnerBox.ActualFont,
-                Selected = word.Selected,
-                SelectedStartOffset = word.SelectedStartOffset,
-                SelectedEndOffset = word.SelectedEndOffset,
-            };
+            InlineFragment inlineFragment = BuildInlineFragment(word, ownerStyle);
 
             if (IsOutOfFlowPositioned(word.OwnerBox, lineBox.OwnerBox))
             {
@@ -519,37 +487,53 @@ internal static class FragmentTreeBuilder
         };
     }
 
+    private static InlineFragment BuildInlineFragment(CssRect word, ComputedStyle style) => new()
+    {
+        X = (float)word.Left,
+        Y = (float)word.Top,
+        Width = (float)word.Width,
+        Height = (float)word.Height,
+        Text = word.IsSpaces
+            ? (word.OwnerBox.WhiteSpace is CssConstants.Pre or CssConstants.PreWrap
+                ? word.Text   // CSS2.1 §16.6: preserve space sequences in pre/pre-wrap
+                : " ")
+            : word.Text,
+        Style = style,
+        IsVertical = word.Vertical is not null,
+        GlyphRotationDeg = word.Vertical?.RotationDeg ?? 0f,
+        GlyphOffset = word.Vertical?.GlyphOffset ?? PointF.Empty,
+        FontHandle = word.OwnerBox.ActualFont,
+        Selected = word.Selected,
+        SelectedStartOffset = word.SelectedStartOffset,
+        SelectedEndOffset = word.SelectedEndOffset,
+    };
+
     /// <summary>
-    /// Builds a one-inline line fragment for a generated list-item marker glyph.
-    /// The marker box carries a single word positioned in absolute layout
-    /// coordinates (to the left of the principal box), styled by inheritance from
-    /// the list item; emit it exactly like a normal inline word so PaintWalker
-    /// draws the bullet / number.
+    /// Builds a line fragment for a generated list-item marker. The marker box carries a word
+    /// positioned in absolute layout coordinates (to the left of the principal box, or above it
+    /// where the lines are vertical), styled by inheritance from the list item; emit it exactly
+    /// like a normal inline word so PaintWalker draws the bullet / number.
     /// </summary>
     private static LineFragment? BuildListMarkerLineFragment(CssBox markerBox)
     {
-        var word = markerBox.Words[0];
         var markerStyle = ComputedStyleBuilder.FromBox(markerBox);
+        RectangleF bounds = markerBox.Words[0].Rectangle;
+        var inlines = new List<InlineFragment>(markerBox.Words.Count);
 
-        var inline = new InlineFragment
+        foreach (CssRect word in markerBox.Words)
         {
-            X = (float)word.Left,
-            Y = (float)word.Top,
-            Width = (float)word.Width,
-            Height = (float)word.Height,
-            Text = word.Text,
-            Style = markerStyle,
-            FontHandle = markerBox.ActualFont,
-        };
+            bounds = RectangleF.Union(bounds, word.Rectangle);
+            inlines.Add(BuildInlineFragment(word, markerStyle));
+        }
 
         return new LineFragment
         {
-            X = (float)word.Left,
-            Y = (float)word.Top,
-            Width = (float)word.Width,
-            Height = (float)word.Height,
+            X = bounds.X,
+            Y = bounds.Y,
+            Width = bounds.Width,
+            Height = bounds.Height,
             Baseline = 0,
-            Inlines = [inline],
+            Inlines = inlines,
         };
     }
 
