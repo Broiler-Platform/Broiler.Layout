@@ -853,6 +853,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (Top is null or CssConstants.Auto || Bottom is null or CssConstants.Auto)
             return false;
 
+        // Aligned between the two, it is as tall as its content.
+        if (AlignsBetweenBlockInsets())
+            return false;
+
         double cbHeight;
 
         if (Position == CssConstants.Fixed && LayoutEnvironment != null)
