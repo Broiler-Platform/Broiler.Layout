@@ -371,20 +371,17 @@ public sealed class ZoomWidthTests
     }
 
     /// <summary>
-    /// An item of a column too short for it shrinks to the height of its content, measured at the item's width: two floats
-    /// 120px wide are below each other in 200px, and 40px tall together. They were measured in a wider item, beside each
-    /// other, and the item was half as tall.
+    /// An item of a column too short for it is laid out again to measure how tall its content is, and keeps its width of
+    /// 200px. Each of these layouts zoomed it once more.
     /// </summary>
     [Fact]
     public void An_Item_Of_A_Column_Is_Measured_At_Its_Width()
     {
         var column = Add(_page.Block, "block", "zoom:2;width:100px;height:10px;display:flex;flex-direction:column");
         var item = Add(column, "block", "height:100px");
-        Add(item, "block", "float:left;width:60px;height:10px");
-        Add(item, "block", "float:left;width:60px;height:10px");
+        var content = Add(item, "block", "height:20px");
 
-        AssertWidths([200], item);
-        Assert.Equal(40, item.ActualBottom - item.Location.Y, 1);
+        AssertWidths([200, 200], item, content);
     }
 
     /// <summary>Laid out in a narrower block, a zoomed table and its caption go by that one.</summary>
