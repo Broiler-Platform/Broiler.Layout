@@ -2052,30 +2052,6 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
-    /// Whether <paramref name="box"/>, or a flex item it is in, is an item its column flex
-    /// container will lay out again at its stretched width, so that this layout of the box is a
-    /// first one the stretch redoes.
-    /// </summary>
-    /// <remarks>
-    /// Inside such an item as well as for the item itself, the column passes wait for the layout
-    /// that counts. They stretch the items of the container they run for, and each stretch lays an
-    /// item out again; run in a first layout too, they doubled the work at every stretched level of
-    /// a nest, 65 layouts for twelve levels aligned in turn <c>flex-start</c> and <c>stretch</c>,
-    /// and eight times as many for every six more. The stretch sets the item's width while it lays
-    /// it out again, so in that layout the item no longer reads as one to stretch.
-    /// </remarks>
-    private static bool IsLaidOutAgainByAStretch(CssBox box)
-    {
-        for (var item = box; item.ParentBox is { } container; item = container)
-        {
-            if (container.WillStretchColumnItem(item))
-                return true;
-        }
-
-        return false;
-    }
-
-    /// <summary>
     /// CSS 2.1 §10.3.9 / §10.6.6: Lay out an inline-block box as a
     /// block internally, then place it atomically in the inline flow.
     /// The inline-block establishes a new block formatting context for
@@ -2088,10 +2064,14 @@ internal static class CssLayoutEngine
         ref CssLineBox line, ref double curx, ref double cury,
         ref double maxRight, ref double maxbottom)
     {
+        b.IsFlowedWithItsContainer = b.ParentBox != blockbox;
+
         // An item with vertical text in a column without is sized and laid out by the column.
         if (b.ParentBox!.LayOutVerticalColumnItem(
             g, b, left: curx - b.ActualBorderLeftWidth - b.ActualPaddingLeft, top: cury + b.ActualMarginTop))
         {
+            b.IsFlowedWithItsContainer = false;
+
             line.Rectangles[b] = new RectangleF(b.Location.X, b.Location.Y,
                 b.Size.Width, (float)(b.ActualBottom - b.Location.Y));
             line.ReportContent(b);
@@ -2259,7 +2239,7 @@ internal static class CssLayoutEngine
         b.Location = new PointF((float)ibBorderLeft, (float)(cury + b.ActualMarginTop));
         b.Size = new SizeF((float)ibBoxWidth, 0);
         b.ActualBottom = b.Location.Y;
-        b.WaitsForItsColumn = b.ParentBox!.FlexesBeforeLayout(b);
+        b.WaitsForItsColumn = !b.IsFlowedWithItsContainer && blockbox.FlexesBeforeLayout(b);
         b.LaidOutAtItsHeight = b.Display is "flex" or "inline-flex" && !b.HeightPercentageResolvesToAuto();
 
         if (!isReplaced)
@@ -2374,7 +2354,7 @@ internal static class CssLayoutEngine
             // `center`, one with a width or an `auto` margin of its own, and one in a grid, which
             // stretches an item without laying it out again. Those had no row gaps, no flexing,
             // no alignment of their items and no `column-reverse`.
-            if (b.IsColumnFlexContainer() && (b.Display == "inline-flex" || !IsLaidOutAgainByAStretch(b)))
+            if (b.IsColumnFlexContainer() && (b.Display == "inline-flex" || !b.IsLaidOutAgainByAStretch()))
                 b.FinishFlexColumnLayout(g);
         }
         else if (b.Boxes.Count > 0)
@@ -2431,6 +2411,8 @@ internal static class CssLayoutEngine
 
             b.ActualBottom = childMaxBottom + b.ActualPaddingBottom + b.ActualBorderBottomWidth;
         }
+
+        b.IsFlowedWithItsContainer = false;
 
         // --- Compute height ---
         double ibHeight;

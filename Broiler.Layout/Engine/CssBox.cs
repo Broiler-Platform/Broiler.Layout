@@ -508,10 +508,20 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private static long LayoutPass => _layoutPass;
 
+    /// <summary>
+    /// The box that the layout in progress on this thread is of: the root of a page, or that of the document in a
+    /// frame, which is laid out by itself once the page is (<see cref="LayoutSubdocument"/>). No box around it is
+    /// laid out again after.
+    /// </summary>
+    [ThreadStatic] private static CssBox? _layoutRoot;
+
     public void PerformLayout(ILayoutEnvironment g)
     {
         if (_layoutDepth++ == 0)
+        {
             _layoutPass = Interlocked.Increment(ref _layoutPasses);
+            _layoutRoot = this;
+        }
 
         try
         {
@@ -623,7 +633,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
         finally
         {
-            _layoutDepth--;
+            if (--_layoutDepth == 0)
+                _layoutRoot = null;
         }
     }
 
@@ -678,7 +689,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         subdocRoot.Width = subdocRoot.StatedWidth(contentWidth).ToString(System.Globalization.CultureInfo.InvariantCulture) + "px";
         subdocRoot.Height = subdocRoot.StatedHeight(contentHeight).ToString(System.Globalization.CultureInfo.InvariantCulture) + "px";
 
-        subdocRoot.PerformLayoutImp(g);
+        var pageRoot = _layoutRoot;
+        _layoutRoot = subdocRoot;
+        try
+        {
+            subdocRoot.PerformLayoutImp(g);
+        }
+        finally
+        {
+            _layoutRoot = pageRoot;
+        }
     }
 
     public void SetBeforeBox(CssBox before)
