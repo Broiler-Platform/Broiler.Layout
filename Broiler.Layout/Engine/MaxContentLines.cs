@@ -17,9 +17,10 @@ internal sealed class MaxContentLines
     // Where the line starts: the margins, border and padding, on both sides, of the blocks it is in.
     private double _start;
 
-    // _start and what is on the line in the flow, and how much of that is collapsible white space at its end.
+    // _start and what is on the line in the flow, and how much of that is collapsible white space at its end: null for
+    // none, since `word-spacing` can make white space 0 wide, or less, and more of it still collapses after that.
     private double _width;
-    private double _trailingSpace;
+    private double? _trailingSpace;
 
     // Whether a word or a box placed whole is on the line. Where neither is, white space is removed.
     private bool _holdsContent;
@@ -60,18 +61,19 @@ internal sealed class MaxContentLines
     /// <remarks>
     /// CSS Text 3 §4.1.1 and §4.1.3: collapsible white space is removed at the start and at the end of a line, and after
     /// other collapsible white space, also where the edge of an element, a float or a positioned box lies between the two.
-    /// Under <c>break-spaces</c> all of it stays, and is content as a word is.
+    /// <see cref="CssLineBox.AddCollapsibleSpace"/> lays it out the same way. White space that <c>white-space</c> keeps
+    /// all stays, and is content as a word is.
     /// </remarks>
     internal void AddSpace(CssBox box, double width)
     {
         if (_endsBeforeContent)
             EndLine();
 
-        if (box.WhiteSpace == "break-spaces")
+        if (!CssLayoutEngine.CollapsesSpaces(box))
         {
             AddBox(width);
         }
-        else if (_holdsContent && _trailingSpace == 0 && !double.IsNaN(width))
+        else if (_holdsContent && _trailingSpace == null && !double.IsNaN(width))
         {
             Add(width);
             _trailingSpace = width;
@@ -82,7 +84,7 @@ internal sealed class MaxContentLines
     internal void AddBox(double width)
     {
         Add(width);
-        _trailingSpace = 0;
+        _trailingSpace = null;
         _holdsContent = true;
     }
 
@@ -179,9 +181,10 @@ internal sealed class MaxContentLines
     {
         double floats = Math.Max(_clearedFloats, _leftFloats + _rightFloats);
 
-        _widest = Math.Max(_widest, Math.Max(_start, _width - _trailingSpace) + floats);
+        _widest = Math.Max(_widest, Math.Max(_start, _width - (_trailingSpace ?? 0)) + floats);
         _width = _start;
-        _trailingSpace = _leftFloats = _rightFloats = _clearedFloats = 0;
+        _trailingSpace = null;
+        _leftFloats = _rightFloats = _clearedFloats = 0;
         _lastFloat = CssConstants.None;
         _holdsContent = _endsBeforeContent = false;
     }

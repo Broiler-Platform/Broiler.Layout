@@ -110,12 +110,28 @@ public sealed class CollapsibleSpaceTests
         Assert.Equal(16, after.Words[0].Left - page.Block.Location.X);
     }
 
-    /// <summary>Of two spaces with different widths, the first is the one that stays.</summary>
+    /// <summary>
+    /// Of two spaces with different widths, the first is the one that stays, on the line and in the
+    /// width of a box around it, also where that space is 0px wide or less and the other is not.
+    /// </summary>
     [Theory]
-    [InlineData("<i style='word-spacing:1.25rem'>a </i> b", "a@0 b@36")]
-    [InlineData("a <i style='word-spacing:1.25rem'> b</i>", "a@0 b@16")]
-    public void The_First_Space_Stays(string markup, string expected) =>
+    [InlineData("<i style='word-spacing:1.25rem'>a </i> b", "a@0 b@36", 44)]
+    [InlineData("a <i style='word-spacing:1.25rem'> b</i>", "a@0 b@16", 24)]
+    [InlineData("<i style='word-spacing:-0.5rem'>a </i> b", "a@0 b@8", 16)]
+    [InlineData("<i style='word-spacing:-0.5rem'>a </i> <u></u> b", "a@0 b@8", 16)]
+    [InlineData("<i style='word-spacing:-0.625rem'>a </i> b", "a@0 b@6", 14)]
+    [InlineData("a <i style='word-spacing:-0.5rem'> b</i>", "a@0 b@16", 24)]
+    public void The_First_Space_Stays(string markup, string expected, double width)
+    {
         Assert.Equal(expected, Words(Layout("width:200px", markup)));
+
+        foreach (string style in (string[])["display:inline-block", "float:left"])
+        {
+            var box = Layout(style, markup);
+            Assert.Equal(expected, Words(box));
+            Assert.Equal(width, box.Size.Width);
+        }
+    }
 
     /// <summary>
     /// With a <c>word-spacing</c> of -8px a space is 0px wide, and with one of -10px, -2px. It is a

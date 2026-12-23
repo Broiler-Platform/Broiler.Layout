@@ -529,12 +529,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // runs, causing the entire shrink-to-fit result to be NaN.
             EnsureDescendantWordsMeasured(g);
 
-            // Compute preferred width by independently measuring each
-            // direct child and taking the maximum.  This correctly
-            // treats each block/float child as its own "line" and avoids
-            // the additive accumulation in GetMinMaxSumWords where a
-            // float's width would incorrectly sum with a preceding
-            // block child's width.
+            // The preferred width is the widest line of the content where nothing wraps.
             double preferred = ComputeShrinkToFitWidth();
 
             // §10.3.7's available width is what solving for `width` leaves with the auto inset at
