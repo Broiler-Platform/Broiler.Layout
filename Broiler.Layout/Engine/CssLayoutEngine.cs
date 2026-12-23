@@ -189,26 +189,23 @@ internal static class CssLayoutEngine
                 // alone.
                 hasStatedWidth = true;
             }
-            else if (image != null)
+            else
             {
-                imageWord.Width = imageWord.ImageRectangle == RectangleF.Empty
-                    ? image.Value.Width
-                    : imageWord.ImageRectangle.Width / density;
-
                 // CSS2.1 §10.3.2: when width is auto the used value is the
                 // intrinsic width.  Do NOT clamp to the containing block —
                 // inline replaced elements are allowed to overflow their
                 // container.  Authors use max-width:100% to opt into clamping.
-            }
-            else if (sizeContained)
-            {
-                imageWord.Width = imageWord.OwnerBox.ContainedIntrinsicContentWidth;
-            }
-            else
-            {
-                imageWord.Width = hasImageTagHeight ? tagHeightPx / 1.14f : 20 * zoom;
+                imageWord.Width = NaturalWidth();
             }
         }
+
+        // The width of the image itself, or what stands in for it.
+        double NaturalWidth() =>
+            image is { } bitmap
+                ? imageWord.ImageRectangle == RectangleF.Empty ? bitmap.Width : imageWord.ImageRectangle.Width / density
+            : sizeContained ? imageWord.OwnerBox.ContainedIntrinsicContentWidth
+            : hasImageTagHeight ? tagHeightPx / 1.14f
+            : 20 * zoom;
 
         // A percentage height is a stated height too, on exactly the footing the percentage *width*
         // branch above puts one: it resolves against the nearest ancestor that states a definite
@@ -293,13 +290,18 @@ internal static class CssLayoutEngine
         double usedHeight = imageWord.Height;
         var box = imageWord.OwnerBox;
 
+        var heightBounds = box.ToContentBoxBounds(box.ResolveBlockSizeBounds(),
+            box.ActualPaddingTop + box.ActualPaddingBottom + box.ActualBorderTopWidth + box.ActualBorderBottomWidth);
+
         ReplacedBoxSizing.ApplyMinMax(
             ref usedWidth, ref usedHeight,
             widthIsAuto: !hasStatedWidth, heightIsAuto: !hasStatedHeight, usedRatio,
-            box.ToContentBoxBounds(box.ResolveInlineSizeBounds(),
-                box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderLeftWidth + box.ActualBorderRightWidth),
-            box.ToContentBoxBounds(box.ResolveBlockSizeBounds(),
-                box.ActualPaddingTop + box.ActualPaddingBottom + box.ActualBorderTopWidth + box.ActualBorderBottomWidth));
+            box.WithLimitsByContent(
+                box.ToContentBoxBounds(box.ResolveInlineSizeBounds(),
+                    box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderLeftWidth + box.ActualBorderRightWidth),
+                NaturalWidth(), usedRatio > 0 ? NaturalWidth() / usedRatio : usedHeight,
+                hasStatedHeight ? usedHeight : null, usedRatio, heightBounds),
+            heightBounds);
 
         imageWord.Width = usedWidth;
         imageWord.Height = usedHeight;
@@ -2129,9 +2131,14 @@ internal static class CssLayoutEngine
 
         // The content width that a `width`, `min-width` or `max-width` of the box comes to.
         double ContentWidthOf(string size) =>
-            Math.Max(0, b.ResolveSpecifiedWidthToBorderBox(b.ParseUsedWidth(size, containerWidth))
+            Math.Max(0, (b.TryGetWidthByContent(size, containerWidth - b.ActualMarginLeft - b.ActualMarginRight, out double byContent)
+                    ? byContent
+                    : b.ResolveSpecifiedWidthToBorderBox(b.ParseUsedWidth(size, containerWidth)))
                 - b.ActualBorderLeftWidth - b.ActualBorderRightWidth
                 - b.ActualPaddingLeft - b.ActualPaddingRight);
+
+        if (!isReplaced && b.HasWidthByContent)
+            MeasureDescendantWords(g, b);
 
         if (isReplaced)
         {

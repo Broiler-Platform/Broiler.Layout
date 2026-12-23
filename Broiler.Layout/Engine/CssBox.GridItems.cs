@@ -471,7 +471,7 @@ internal partial class CssBox
                 : HoldToStretch(item.Size.Width, filled, item.SpecifiedMinWidth, item.SpecifiedMaxWidth);
         }
 
-        string width = item.SpecifiedWidth;
+        string width = WithoutPrefix(item.SpecifiedWidth);
         double used;
 
         // A column can be 0px wide, as in `0fr 1fr`. A grid that is has its items as wide as they need.
@@ -495,8 +495,7 @@ internal partial class CssBox
                 item.ParseLengthWithLineHeight(item.Width, areaWidth, percentAgainstContainingBlock: true));
         }
 
-        if (!IsIntrinsicSizingWidthKeyword(item.MinWidth) && !IsIntrinsicSizingWidthKeyword(item.MaxWidth))
-            used = item.HoldToWidthLimits(used, areaWidth);
+        used = item.HoldToWidthLimits(used, areaWidth);
 
         return Math.Max(HoldToStretch(used, filled, item.SpecifiedMinWidth, item.SpecifiedMaxWidth),
             item.ActualPaddingLeft + item.ActualPaddingRight + item.ActualBorderLeftWidth + item.ActualBorderRightWidth);
@@ -600,13 +599,18 @@ internal partial class CssBox
     /// The minimum of a grid in the box has the lines of its items in it already (<see cref="MeasureItem"/>), as
     /// far as its columns go by them. In a column of 40px, a line of 152px does not make the box wider.
     /// </remarks>
-    private static double WidestUnwrappedLine(CssBox box)
+    /// <param name="byContentAlone">Whether the <c>width</c> and the <c>max-width</c> of <paramref name="box"/>
+    /// itself are passed over.</param>
+    private static double WidestUnwrappedLine(CssBox box, bool byContentAlone = false)
     {
         double widest = 0;
 
         if (box.WhiteSpace == CssConstants.NoWrap && HoldsOnlyText(box))
         {
-            box.GetMinMaxWidth(out _, out widest);
+            if (byContentAlone)
+                box.GetContentMinMaxWidth(out _, out widest);
+            else
+                box.GetMinMaxWidth(out _, out widest);
         }
         else
         {
@@ -626,7 +630,7 @@ internal partial class CssBox
                 widest += box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderLeftWidth + box.ActualBorderRightWidth;
         }
 
-        return IsGiven(box.SpecifiedMaxWidth)
+        return !byContentAlone && IsGiven(box.SpecifiedMaxWidth)
             ? Math.Min(widest, box.ResolveSpecifiedWidthToBorderBox(box.ResolveMaxWidthLength(0)))
             : widest;
 

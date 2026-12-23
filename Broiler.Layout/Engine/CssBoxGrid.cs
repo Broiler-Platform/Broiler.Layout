@@ -647,16 +647,12 @@ internal partial class CssBox
 
         if (w == "min-content")
             max = min;
-        else if (w == "max-content")
+
+        item.HoldContributionsTo(item.MaxWidth, IsPercentageWidth(item.MinWidth) ? "0" : item.MinWidth, ref min, ref max);
+
+        // Not before that, as a limit can be the narrowest width of the content, which this gives up.
+        if (w == "max-content")
             min = max;
-
-        double most = IsLength(item.MaxWidth)
-            ? item.ResolveSpecifiedWidthToBorderBox(item.ResolveMaxWidthLength(0)) : double.PositiveInfinity;
-        double least = IsLength(item.MinWidth)
-            ? item.ResolveSpecifiedWidthToBorderBox(item.ResolveMinWidthLength(0)) : 0;
-
-        min = Math.Max(least, Math.Min(min, most));
-        max = Math.Max(least, Math.Min(max, most));
 
         static bool IsLength(string size) => IsSizeConstraintLength(size) && !IsPercentageWidth(size);
     }
@@ -1227,8 +1223,9 @@ internal partial class CssBox
         string savedHeight = item.SpecifiedHeight;
         string minWidth = item.SpecifiedMinWidth, maxWidth = item.SpecifiedMaxWidth;
         string minHeight = item.SpecifiedMinHeight, maxHeight = item.SpecifiedMaxHeight;
-        bool hasPercentageLimits = item.IsLaidOutInItsGridArea
-            && (minWidth.Contains('%') || maxWidth.Contains('%') || minHeight.Contains('%') || maxHeight.Contains('%'));
+        bool goesByContent = item.HasWidthLimitByContent;
+        bool hasAreaLimits = item.IsLaidOutInItsGridArea
+            && (goesByContent || minWidth.Contains('%') || maxWidth.Contains('%') || minHeight.Contains('%') || maxHeight.Contains('%'));
 
         item.StateBorderBoxWidth(borderBoxWidth);
 
@@ -1243,10 +1240,10 @@ internal partial class CssBox
         }
 
         // Nor do its limits refer to the grid's size. The width, and a height that is given, are held to them.
-        if (hasPercentageLimits)
+        if (hasAreaLimits)
         {
-            if (minWidth.Contains('%')) item.MinWidth = "0";
-            if (maxWidth.Contains('%')) item.MaxWidth = "none";
+            if (goesByContent || minWidth.Contains('%')) item.MinWidth = "0";
+            if (goesByContent || maxWidth.Contains('%')) item.MaxWidth = "none";
             if (minHeight.Contains('%')) item.MinHeight = "0";
             if (maxHeight.Contains('%')) item.MaxHeight = "none";
         }
@@ -1266,7 +1263,7 @@ internal partial class CssBox
             item.Width = savedWidth;
             item.Height = savedHeight;
 
-            if (hasPercentageLimits)
+            if (hasAreaLimits)
             {
                 (item.MinWidth, item.MaxWidth) = (minWidth, maxWidth);
                 (item.MinHeight, item.MaxHeight) = (minHeight, maxHeight);

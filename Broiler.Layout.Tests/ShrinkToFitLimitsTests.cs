@@ -118,7 +118,7 @@ public sealed class ShrinkToFitLimitsTests
     /// <summary>
     /// The lines of vertical text go down the page, so the limits of its height hold their length, and those of its
     /// width don't. It was the other way round: <c>min-width: 200px</c> made such a box 220px tall. The last row is a
-    /// control, which passes before and after: a keyword is no length to hold them to.
+    /// control, which passes before and after: <c>max-content</c> is as long as they are.
     /// </summary>
     /// <remarks>
     /// Only the heights are compared, in a block 400px tall. The width of these boxes is still held to the limits of

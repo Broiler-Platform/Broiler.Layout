@@ -661,12 +661,12 @@ internal abstract partial class CssBoxProperties
     }
     public string MaxWidth
     {
-        get => ResolveStretch(SpecifiedMaxWidth, "none", isWidth: true);
+        get => ResolveWidthLimit(SpecifiedMaxWidth, "none");
         set { _maxWidth = value; _actualMaxWidth = double.NaN; }
     }
     public string MinWidth
     {
-        get => ResolveStretch(SpecifiedMinWidth, "0", isWidth: true);
+        get => ResolveWidthLimit(SpecifiedMinWidth, "0");
         set { _minWidth = value; _actualMinWidth = double.NaN; }
     }
 
@@ -701,7 +701,37 @@ internal abstract partial class CssBoxProperties
     /// </summary>
     /// <param name="initial">What the size is where a box can't stretch in it.</param>
     private protected string ResolveStretch(string size, string initial, bool isWidth) =>
-        IsStretch(size) ? StretchSize(size, initial, isWidth) : size;
+        IsStretch(size) ? StretchSize(size, initial, isWidth) : WithoutPrefix(size);
+
+    /// <summary>
+    /// <paramref name="limit"/>, the <c>min-width</c> or the <c>max-width</c>, as layout reads it: as
+    /// <see cref="ResolveStretch"/> has it, but <paramref name="initial"/> for <c>max-content</c> and its like where
+    /// no width of the content is known (see <see cref="KnowsWidthOfContent"/>).
+    /// </summary>
+    private string ResolveWidthLimit(string limit, string initial)
+    {
+        if (limit == initial)
+            return limit;
+
+        limit = ResolveStretch(limit, initial, isWidth: true);
+        return CssBox.IsIntrinsicSizingWidthKeyword(limit) && !KnowsWidthOfContent() ? initial : limit;
+    }
+
+    /// <summary>
+    /// Whether layout can tell how wide the content of this box makes it. Overridden in <see cref="CssBox"/>, which has
+    /// the content.
+    /// </summary>
+    protected virtual bool KnowsWidthOfContent() => true;
+
+    /// <summary>
+    /// <c>max-content</c> for <c>-webkit-max-content</c>, its older name, which browsers take still, and so on for
+    /// <c>min-content</c> and <c>fit-content</c>. Any other size is returned as it is.
+    /// </summary>
+    private protected static string WithoutPrefix(string size) =>
+        size?.Length == 19 && size.StartsWith("-webkit-", StringComparison.OrdinalIgnoreCase)
+            && size.EndsWith("-content", StringComparison.OrdinalIgnoreCase)
+            ? size[8..]
+            : size!;
 
     /// <summary>
     /// Whether a size is <c>stretch</c> (CSS Sizing 3 §3.2), or <c>-webkit-fill-available</c>, its older
