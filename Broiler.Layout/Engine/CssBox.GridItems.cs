@@ -480,6 +480,9 @@ internal partial class CssBox
     /// </summary>
     private double ItemWidthInArea(CssBox item, double areaWidth)
     {
+        if (item.IsHorizontalTable)
+            return TableWidthInArea(item, areaWidth);
+
         double filled = areaWidth - item.ActualMarginLeft - item.ActualMarginRight;
 
         if (!item.IsSizedByItsGridArea)
@@ -531,6 +534,45 @@ internal partial class CssBox
 
         return Math.Max(HoldToStretch(item, used, filled, isWidth: true),
             item.ActualPaddingLeft + item.ActualPaddingRight + item.ActualBorderLeftWidth + item.ActualBorderRightWidth);
+    }
+
+    /// <summary>
+    /// The width of <paramref name="table"/>'s border box in an area <paramref name="areaWidth"/> wide: the one its own
+    /// <c>width</c> says, the area's where it stretches, or the one its columns fit in, held to its <c>min-width</c> and
+    /// <c>max-width</c>, and to what its columns need. A percentage is one of the area.
+    /// </summary>
+    /// <remarks>
+    /// A table is not laid out in its area as other items are (<see cref="IsLaidOutInItsGridArea"/>), but on the lines of the
+    /// grid first. Then it was as wide as its area, whatever its limits said, and with a percentage for its width, too: in a
+    /// 400px grid, 400px with <c>min-width: 440px</c>, with <c>max-width: 60px</c> and with <c>width: 50%</c>. One that has none
+    /// of them and does not stretch keeps the width of its first layout.
+    /// </remarks>
+    private double TableWidthInArea(CssBox table, double areaWidth)
+    {
+        double filled = areaWidth - table.ActualMarginLeft - table.ActualMarginRight;
+        string width = table.SpecifiedWidth;
+        double used;
+
+        if (IsSizeConstraintLength(width))
+        {
+            used = table.ResolveSpecifiedWidthToBorderBox(table.ParseUsedWidth(width, areaWidth));
+        }
+        else if (ItemFillsAreaWidth(table) && filled > 0)
+        {
+            used = filled;
+        }
+        else if (!table.HasWidthLimits)
+        {
+            return table.Size.Width;
+        }
+        else
+        {
+            var (least, greatest) = CssLayoutEngineTable.GetContentWidths(table, needsEnd: false);
+            used = table.WidthByContent(IsSizeByContent(width) ? width : "fit-content", areaWidth, least, greatest) ?? least;
+        }
+
+        used = table.HoldToWidthLimits(used, areaWidth, isOnALine: true);
+        return Math.Max(HoldToStretch(table, used, filled, isWidth: true), table.WidthForColumns());
     }
 
     /// <summary>

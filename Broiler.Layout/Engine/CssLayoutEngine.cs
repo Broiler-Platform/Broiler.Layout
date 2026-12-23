@@ -2285,6 +2285,8 @@ internal static class CssLayoutEngine
         if (!isReplaced)
             ibBoxWidth = b.HoldToWidthLimits(ibBoxWidth, containerWidth, isOnALine: true);
 
+        ibBoxWidth = b.WidenToColumns(g, ibBoxWidth);
+
         // --- Line wrap check ---
         // How wide vertical text is, only its layout tells: it is put on its line once it is turned, below.
         if (frame is null)

@@ -767,6 +767,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             Size = new SizeF((float)HoldToWidthLimits(width, basisWidth), Size.Height);
         }
 
+        Size = new SizeF((float)WidenToColumns(g, Size.Width), Size.Height);
+
         if (solvesSideMargins)
             SolveSideMargins(containingContentWidth, Size.Width);
     }
@@ -804,6 +806,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <param name="isOnALine">See <see cref="HoldToWidthLimits"/>.</param>
     private (double Least, double Most) BorderBoxWidthLimits(double containingWidth, bool isOnALine)
     {
+        // A grid and a flex row have held a table to them where they state its width, a grid by its area.
+        if (IsHorizontalTable && StatedSizes.Width is not (null or CssConstants.Auto)
+            && ParentBox is { } container && (container.Display is "grid" or "inline-grid" || container.IsRowFlexContainer()))
+        {
+            return (0, double.PositiveInfinity);
+        }
+
         string min = FrameMinWidth, max = FrameMaxWidth;
 
         if ((IsTurnedInItsContainingBlock() || IsGridItemWithVerticalText()) && !TryGetWidthLimitBasis(out containingWidth))
@@ -815,17 +824,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         double least = 0, most = double.PositiveInfinity;
 
-        if (min != "0" && !string.IsNullOrEmpty(min) && !TryGetWidthByContent(min, containingWidth, out least))
+        if (min != "0" && !string.IsNullOrEmpty(min) && !TryGetWidthLimitByContent(min, containingWidth, isMinimum: true, out least))
         {
             least = ResolveSpecifiedWidthToBorderBox(
                 isOnALine ? ParseUsedWidth(min, containingWidth) : ResolveMinWidthLength(containingWidth));
         }
 
-        if (max != "none" && !string.IsNullOrEmpty(max) && !TryGetWidthByContent(max, containingWidth, out most))
+        if (max != "none" && !string.IsNullOrEmpty(max) && !TryGetWidthLimitByContent(max, containingWidth, isMinimum: false, out most))
         {
+            double length = isOnALine ? ParseUsedWidth(max, containingWidth) : ResolveMaxWidthLength(containingWidth);
+
             // Any other keyword is no maximum, as `auto`, which pages give all the same.
-            most = !IsSizeConstraintLength(max) ? double.PositiveInfinity : ResolveSpecifiedWidthToBorderBox(
-                isOnALine ? ParseUsedWidth(max, containingWidth) : ResolveMaxWidthLength(containingWidth));
+            most = !IsSizeConstraintLength(max) || IsNoLimitOfATable(max, length)
+                ? double.PositiveInfinity : ResolveSpecifiedWidthToBorderBox(length);
         }
 
         // Broiler.HTML's default style gives an <input>, a <select> and a <textarea> a minimum that browsers do not have,

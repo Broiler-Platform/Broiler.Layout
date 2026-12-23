@@ -13,15 +13,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         BoxSizing != null && BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Whether the <c>width</c> that makes this box's border box a given width is that width. The table algorithm takes a
-    /// table's for that whatever its <c>box-sizing</c> is: stated without them, the borders and the padding of a table that is
-    /// an item of a flex container or a grid came off its columns twice. The width of a table that is laid out on its side is
-    /// a height until it is turned.
-    /// </summary>
-    private bool StatesBorderBoxWidth =>
-        UsesBorderBoxSizing || Display is CssConstants.Table or CssConstants.InlineTable && !IsLaidOutOnItsSide;
-
-    /// <summary>
     /// The border-box width that <paramref name="cssWidth"/> gives this box as its <c>width</c>,
     /// <c>min-width</c> or <c>max-width</c>, whichever box its <c>box-sizing</c> has that measure.
     /// </summary>
@@ -108,7 +99,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (FillingImage is { } image)
             return image.StatedWidthOfBorderBox(borderBoxWidth);
 
-        return StatedWidth(Math.Max(0, StatesBorderBoxWidth
+        return StatedWidth(Math.Max(0, UsesBorderBoxSizing
             ? borderBoxWidth
             : borderBoxWidth - ActualPaddingLeft - ActualPaddingRight - ActualBorderLeftWidth - ActualBorderRightWidth));
     }
@@ -977,10 +968,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// Whether this box has a <c>min-width</c> or a <c>max-width</c> for <see cref="HoldContributions"/> to
-    /// hold it to. Those of a table are for the table algorithm, and an inline box takes none.
+    /// hold it to. An inline box takes none, and those of a table with vertical text hold its rows, not its columns.
     /// </summary>
     internal bool HasWidthLimits =>
-        (IsBlock || Display is CssConstants.ListItem or CssConstants.InlineBlock or "inline-flex" or "inline-grid")
+        (IsBlock || Display is CssConstants.ListItem or CssConstants.InlineBlock or "inline-flex" or "inline-grid"
+            || IsHorizontalTable)
         && (MaxWidthOnThePage is not (null or "" or "none") || MinWidthOnThePage is not (null or "" or "0" or CssConstants.Auto));
 
     /// <summary>
@@ -1002,6 +994,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <para>
     /// A box with vertical text in one without is measured by the length of its lines, which is its height, as only its
     /// layout tells how wide they make it. Whatever that comes to, it is within the limits of its width.
+    /// </para>
+    /// <para>
+    /// The limits of a table were left out, for the table algorithm to hold it to: a float around one with
+    /// <c>min-width: 200px</c> was as wide as what the cells hold, and the table ran out of it, where browsers make both
+    /// 200px wide. It is no narrower than its columns need, whatever they are (<see cref="WidthForColumns"/>).
     /// </para>
     /// </remarks>
     /// <param name="content">The min- and max-content widths of the box, where they are known.</param>
@@ -1050,19 +1047,24 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 maxSize = ContentSize.Max;
         }
 
-        double most = IsSizeConstraintLength(maxWidth) && !maxWidth.Contains('%')
+        double most = IsSizeConstraintLength(maxWidth) && !maxWidth.Contains('%') && !IsNoLimitOfATable(maxWidth, ResolveMaxWidthLength(0))
             ? ResolveSpecifiedWidthToBorderBox(ResolveMaxWidthLength(0)) : double.PositiveInfinity;
         double least = minWidth != "0" && IsSizeConstraintLength(minWidth) && !CssBoxHelper.IsFormControlWithDefaultMinWidth(this)
             ? ResolveSpecifiedWidthToBorderBox(ResolveMinWidthLength(0)) : double.NegativeInfinity;
 
-        min = Hold(min, fitContent: minContent);
-        max = Hold(max, fitContent: maxContent);
+        // A table that takes all the room there is does not need it.
+        double maxContentAtLeast = IsHorizontalTable && minSize == ContentSize.Max && maxContent >= CssLayoutEngineTable.AllTheRoom
+            ? CssLayoutEngineTable.GetContentWidths(this, needsEnd: true).Greatest : maxContent;
+
+        double columns = WidthForColumns();
+        min = Math.Max(Hold(min, fitContent: minContent), columns);
+        max = Math.Max(Hold(max, fitContent: maxContent), columns);
 
         double Hold(double width, double fitContent) => Math.Max(
-            Math.Min(width, WidthOf(maxSize, fitContent) ?? most),
-            WidthOf(minSize, fitContent) ?? least);
+            Math.Min(width, WidthOf(maxSize, maxContent, fitContent) ?? most),
+            WidthOf(minSize, maxContentAtLeast, fitContent) ?? least);
 
-        double? WidthOf(ContentSize? size, double fitContent) => size switch
+        double? WidthOf(ContentSize? size, double maxContent, double fitContent) => size switch
         {
             ContentSize.Min => minContent,
             ContentSize.Max => maxContent,
@@ -1070,6 +1072,120 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             _ => null,
         };
     }
+
+    /// <summary>
+    /// The least and the greatest width of this table's border box by its <c>min-width</c> and <c>max-width</c>
+    /// in a containing block <paramref name="containingWidth"/> wide (see <see cref="BorderBoxWidthLimits"/>).
+    /// </summary>
+    /// <remarks>
+    /// Beside floats, <c>stretch</c> and <c>fit-content</c> are within the room that they leave, as the width of the table is.
+    /// </remarks>
+    internal (double Least, double Most) TableWidthLimits(double containingWidth)
+    {
+        var (least, most) = BorderBoxWidthLimits(containingWidth, isOnALine: true);
+
+        if (WidthBesideFloats is double room)
+        {
+            least = GoesByTheRoom(SpecifiedMinWidth) ? Math.Min(least, room) : least;
+            most = GoesByTheRoom(SpecifiedMaxWidth) ? Math.Min(most, room) : most;
+        }
+
+        return (least, most);
+
+        static bool GoesByTheRoom(string limit) => IsStretch(limit) || ContentSizeOf(limit) == ContentSize.Fit;
+    }
+
+    /// <summary>
+    /// The border-box width that <paramref name="limit"/>, the <c>min-width</c> or the <c>max-width</c> of this box, holds it
+    /// to where it is laid out, if that goes by the content, as <c>max-content</c> does; <see langword="false"/> for any other.
+    /// </summary>
+    /// <remarks>
+    /// In its own layout, a table goes by its columns otherwise than for a box around it that measures it (see
+    /// <see cref="CssLayoutEngineTable.GetContentWidths"/>). Chromium goes by that measurement for a positioned one.
+    /// </remarks>
+    private bool TryGetWidthLimitByContent(string limit, double containingWidth, bool isMinimum, out double borderBoxWidth)
+    {
+        bool needsEnd = isMinimum && ContentSizeOf(limit) == ContentSize.Max;
+
+        if (!IsHorizontalTable || !IsSizeByContent(limit) || !needsEnd && CssBoxHelper.IsOutOfFlowPositioned(this))
+            return TryGetWidthByContent(limit, containingWidth, out borderBoxWidth);
+
+        EnsureDescendantWordsMeasured(LayoutEnvironment);
+        var (least, greatest) = CssLayoutEngineTable.GetContentWidths(this, needsEnd);
+        borderBoxWidth = WidthByContent(limit, containingWidth, least, greatest) ?? 0;
+        return true;
+    }
+
+    /// <summary>
+    /// Whether this is a table, and <paramref name="maximum"/> a function for its <c>max-width</c> that comes to nothing. The
+    /// table takes that for none, as it does for its <c>width</c>: a function that the style engine cannot read, as
+    /// <c>clamp()</c>, comes to nothing here.
+    /// </summary>
+    private bool IsNoLimitOfATable(string maximum, double length) =>
+        Display is CssConstants.Table or CssConstants.InlineTable && maximum.Contains('(') && !(length > 0);
+
+    /// <summary>
+    /// Whether this box is a table that declares a fixed layout: <c>table-layout: fixed</c> and a width of its own (CSS 2.1
+    /// §17.5.2.1). What that comes to is not known before the width around the table is.
+    /// </summary>
+    /// <remarks>
+    /// While a flex or a grid container lays out a table without a width, it states the one that it has found for
+    /// it. That turned the fixed layout on: in a 400px row, a table with <c>table-layout: fixed; flex: 1</c>
+    /// gave cells of 30px and 50px 200px each, where browsers give them 150px and 250px. In browsers, <c>min-content</c> and
+    /// <c>fit-content</c> are widths for it, too. Here they are only where the container has stated what they come to.
+    /// </remarks>
+    internal bool HasFixedTableLayout =>
+        Display is CssConstants.Table or CssConstants.InlineTable
+        && string.Equals(TableLayout, "fixed", StringComparison.OrdinalIgnoreCase)
+        && (CssLayoutEngineTable.IsTableWidth(OwnWidth) || IsStretch(OwnWidth)
+            || ContentSizeOf(OwnWidth) is ContentSize.Min or ContentSize.Fit && CssLayoutEngineTable.IsTableWidth(Width));
+
+    /// <summary>Whether this is a table with horizontal text, whose columns are beside one another.</summary>
+    private bool IsHorizontalTable =>
+        Display is CssConstants.Table or CssConstants.InlineTable && !IsVerticalWritingMode(WritingMode);
+
+    /// <summary>
+    /// The width that the columns of this box need where it is a table, from border edge to border edge: it is
+    /// never narrower, whatever its <c>width</c> and its limits (CSS Tables 3). 0 for any other box, and for a table
+    /// with vertical text, whose columns lie one below another.
+    /// </summary>
+    private double WidthForColumns() => IsHorizontalTable ? LeastTableWidth() : 0;
+
+    /// <summary>
+    /// <paramref name="borderBoxWidth"/>, that this box is given, or what its columns need where it is a table
+    /// and that is more: a table is never narrower, whatever its <c>width</c> and its limits (CSS Tables 3).
+    /// </summary>
+    /// <remarks>
+    /// The table algorithm sees to that, but a box is placed before it runs. A right float with
+    /// <c>max-width: 60px</c> around 80px of columns began 60px from its block's right edge, and ran 20px
+    /// past it.
+    /// </remarks>
+    internal double WidenToColumns(ILayoutEnvironment g, double borderBoxWidth)
+    {
+        // With neither a width nor a max-width, it is as wide as its content, and so are its columns.
+        if (Display is not (CssConstants.Table or CssConstants.InlineTable)
+            || !IsSizeConstraintLength(Width) && FrameMaxWidth is null or "" or "none")
+        {
+            return borderBoxWidth;
+        }
+
+        EnsureDescendantWordsMeasured(g);
+        return Math.Max(borderBoxWidth, LeastTableWidth());
+    }
+
+    /// <summary>
+    /// How narrow this table is at the least (see <see cref="CssLayoutEngineTable.GetLeastWidth"/>), which is
+    /// measured once in a layout: each table around it asks for it again.
+    /// </summary>
+    private double LeastTableWidth()
+    {
+        if (_leastTableWidth is not { } known || known.LayoutPass != LayoutPass)
+            _leastTableWidth = known = (LayoutPass, CssLayoutEngineTable.GetLeastWidth(this));
+
+        return known.Width;
+    }
+
+    private (long LayoutPass, double Width)? _leastTableWidth;
 
     /// <summary>
     /// Holds <paramref name="borderBoxWidth"/>, the least or the greatest width that this table cell asks of its columns, to its
@@ -1323,6 +1439,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// take. The layout of an atomic inline-level box and of a table does not know the line height for
     /// <c>lh</c>, nor how wide a "0" is for <c>ch</c>.
     /// </para>
+    /// <para>
+    /// A table takes what its columns need at the least. A float around one with <c>width: 20px</c> and 80px
+    /// of cells was 20px wide, and the table ran out of it.
+    /// </para>
     /// </remarks>
     internal bool TryGetWidthForContentMeasurement(out double borderBoxWidth)
     {
@@ -1345,7 +1465,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             ? ParseUsedWidth(Width, basis)
             : ParseLengthWithLineHeight(Width, basis);
 
-        borderBoxWidth = ResolveSpecifiedWidthToBorderBox(width);
+        borderBoxWidth = Math.Max(ResolveSpecifiedWidthToBorderBox(width), WidthForColumns());
         return true;
     }
 
