@@ -45,6 +45,49 @@ partial class CssBox
     }
 
     /// <summary>
+    /// The box that this one goes with: the one around it, or for one that is out of the flow what contains it. There is none
+    /// for the root, nor for what is fixed in the window of its document.
+    /// </summary>
+    private CssBox? GoesWith()
+    {
+        if (Position is not (CssConstants.Fixed or CssConstants.Absolute))
+            return ParentBox;
+
+        var container = FindContainerByAnchor();
+        return container == this || (IsFixed && container.IsWindowOfDocument) ? null : container;
+    }
+
+    private bool IsWindowOfDocument => ParentBox is null || IsNestedViewportRoot;
+
+    /// <summary>
+    /// The nearest box that scrolls this one. It is the root of its document for the window that shows that, and null for what
+    /// is fixed there.
+    /// </summary>
+    private CssBox? ScrolledBy()
+    {
+        var box = GoesWith();
+        while (box is { IsWindowOfDocument: false } && !box.Scrolls())
+            box = box.GoesWith();
+        return box;
+    }
+
+    /// <summary>
+    /// How far this box is from where the flow has it in <paramref name="container"/>, in this layout: what is in a scrolled box
+    /// is moved in that, and held there when it sticks.
+    /// </summary>
+    private SizeF FromFlowIn(CssBox container)
+    {
+        var moved = _stuckBy;
+        for (var box = GoesWith(); box is not null && box != container; box = box.GoesWith())
+        {
+            moved += box._stuckBy;
+            moved -= new SizeF((float)ParseScrollOffset(box.GetAttribute(ScrollLeftAttr)), (float)ParseScrollOffset(box.GetAttribute(ScrollTopAttr)));
+        }
+
+        return moved;
+    }
+
+    /// <summary>
     /// Where anchors place a box: next to them, inside of what contains it (CSS Anchor Positioning 1). The layout asks for the
     /// place on a page that is not scrolled, and whoever draws the page for the one wherever the window is then.
     /// </summary>
@@ -58,6 +101,11 @@ partial class CssBox
     /// <b>One that is on the page goes with that</b>, and is taken along by its anchor when that goes another way: the menu of a
     /// button in a header that sticks. It is placed anew only when it changes sides, and has all of the page for room
     /// (<see cref="GetContainerByAnchor"/>). An anchor that is fixed in the window does not take it along (all measured).
+    /// </para>
+    /// <para>
+    /// <b>Only its <c>position-anchor</c> takes a box along</b>, on the axes that one has a say on which goes the same way: this
+    /// itself, or another one that is scrolled by the same box. Any other counts for where the flow has it, whatever is
+    /// scrolled or sticks, and so a box goes with none of them if it has no <c>position-anchor</c> (measured).
     /// </para>
     /// <para>
     /// <b>One of the <c>position-try-fallbacks</c> is used until the box does not fit there any more.</b> Then the first one that
@@ -92,6 +140,10 @@ partial class CssBox
 
         // For a box on the page, how far its anchor had gone when it changed sides last.
         private SizeF? _anchorWas;
+
+        // Of the anchors that do not go as its own one, how far each is from where the flow has it. It is null for one that
+        // does. This is asked for with every frame that is drawn.
+        private readonly Dictionary<CssBox, SizeF?> _others = [];
 
         /// <summary>What contains the box, and how far its anchor has gone in that from where it was laid out.</summary>
         private readonly record struct Frame(AnchoredContainer Container, SizeF Moved = default)
@@ -142,7 +194,16 @@ partial class CssBox
         /// Whether an anchor has any say in where the box is, or one of several ways is to be chosen. If not, it is where its
         /// insets have it.
         /// </summary>
-        public bool HasSay => HasOptions || HasArea(default) || GoesByAnchor(default, vertical: false) || GoesByAnchor(default, vertical: true);
+        public bool HasSay
+        {
+            get
+            {
+                bool hasSay = HasOptions || HasArea(default) || AlignmentOf(default, vertical: false) == AnchorCenter || AlignmentOf(default, vertical: true) == AnchorCenter;
+                for (int side = PositionOption.Top; side <= PositionOption.Left && !hasSay; side++)
+                    hasSay = InsetHasAnchor(DeclaredInset(default, side));
+                return hasSay;
+            }
+        }
 
         /// <summary>
         /// Whether the box is not to be shown while its anchor is out of sight, in a box that scrolls that and not the box itself
@@ -195,11 +256,11 @@ partial class CssBox
         /// it, stays there when the page is scrolled back, for as long as there is room.
         /// </summary>
         /// <inheritdoc cref="MoveIn"/>
-        public void ScrollTo(PointF window, SizeF anchorMoved)
+        public void ScrollTo(PointF window, SizeF anchorMoved, SizeF anchorDrawnAt = default)
         {
             // One that was on another side already is laid out there, but may only fit where the page is now.
             int option = OptionIn(FrameAt(window, anchorMoved));
-            if (option != OptionInUse || (_anchorWas is null && HasOptions && !Fits(_laidOutIn, option)))
+            if (option != OptionInUse || (_anchorWas is null && HasOptions && !Fits(_laidOutIn with { Moved = anchorDrawnAt }, option)))
                 _anchorWas = anchorMoved;
             OptionInUse = option;
         }
@@ -210,20 +271,31 @@ partial class CssBox
         /// How far its anchor has gone from where that has been laid out: on the page, or, for a box that is on the page itself,
         /// besides what takes both of them along.
         /// </param>
-        public SizeF MoveIn(PointF window, SizeF anchorMoved)
+        /// <param name="anchorDrawnAt">
+        /// How far of that it had gone when the page was laid out to be drawn, if this is not the layout for that: the anchor can
+        /// be in a box that is scrolled there. A box on the page has been placed next to it then, and goes along since.
+        /// </param>
+        public SizeF MoveIn(PointF window, SizeF anchorMoved, SizeF anchorDrawnAt = default)
         {
             if (!IsInWindow && Anchor is null)
                 return SizeF.Empty;
 
-            // A box on the page has gone along with its anchor since it was placed.
             var frame = FrameAt(window, anchorMoved);
             int option = OptionIn(frame);
-            var along = IsInWindow || option != OptionInUse ? default : anchorMoved - (_anchorWas ?? default);
+            var along = IsInWindow || option != OptionInUse ? default : anchorMoved - (_anchorWas ?? anchorDrawnAt);
             var (then, now) = (_laidOut ??= PlaceIn(_laidOutIn, OptionIn(_laidOutIn)), PlaceIn(frame with { Moved = anchorMoved - along }, option));
             return new SizeF(
-                (float)(now.Left - then.Left) + (GoesByAnchor(_options[option], vertical: false) ? along.Width : 0),
-                (float)(now.Top - then.Top) + (GoesByAnchor(_options[option], vertical: true) ? along.Height : 0));
+                (float)(now.Left - then.Left) + (GoesWithAnchor(_options[option], vertical: false) ? along.Width : 0),
+                (float)(now.Top - then.Top) + (GoesWithAnchor(_options[option], vertical: true) ? along.Height : 0));
         }
+
+        /// <summary>
+        /// How large the border box is on an axis when two insets have it between them, for whoever lays out what is in it: a
+        /// menu can be as wide as its button. It is null when they do not.
+        /// </summary>
+        /// <inheritdoc cref="MoveIn"/>
+        public double? SizeBetweenInsets(PointF window, SizeF anchorMoved, bool vertical) =>
+            OnAxis(FrameAt(window, anchorMoved), _options[OptionInUse], vertical).Between;
 
         private Frame FrameAt(PointF window, SizeF anchorMoved) => new(
             IsInWindow ? _laidOutIn.Container with { Left = window.X, Top = window.Y } : _laidOutIn.Container, anchorMoved);
@@ -251,8 +323,11 @@ partial class CssBox
             return (across.Start, down.Start, across.Size, down.Size);
         }
 
-        /// <summary>Where the border box starts on an axis, how large it is there, and whether it fits with its margins.</summary>
-        private (double Start, double Size, bool Fits) OnAxis(in Frame frame, in PositionOption option, bool vertical)
+        /// <summary>
+        /// Where the border box starts on an axis, how large it is there, whether it fits with its margins, and how large it would
+        /// be to fill what is between its insets, if they have it between them.
+        /// </summary>
+        private (double Start, double Size, bool Fits, double? Between) OnAxis(in Frame frame, in PositionOption option, bool vertical)
         {
             var around = frame.On(vertical);
             var (first, last) = vertical ? (PositionOption.Top, PositionOption.Bottom) : (PositionOption.Left, PositionOption.Right);
@@ -282,7 +357,8 @@ partial class CssBox
             var room = new Stretch(around.Start + (fromFirst ?? 0), around.End - (fromLast ?? 0));
             string alignment = AlignmentOf(option, vertical);
             double before = MarginOf(option, first, frame.Container.Width), after = MarginOf(option, last, frame.Container.Width);
-            double size = SizeOf(option, vertical, room.Length - before - after, isStretched: span is null && isBetweenInsets && alignment is "normal" or "stretch");
+            double? between = span is null && isBetweenInsets && alignment is "normal" or "stretch" ? Math.Max(0, room.Length - before - after) : null;
+            double size = SizeOf(option, vertical, between);
             double outer = before + size + after, free = room.Length - outer;
             bool fits = free > -Least;
 
@@ -342,10 +418,10 @@ partial class CssBox
             {
                 // With no inset it stays where it would be without this.
                 double inContainer = (vertical ? _laidOutAt.Y : _laidOutAt.X) - _laidOutIn.On(vertical).Start;
-                return (around.Start + inContainer, size, fits);
+                return (around.Start + inContainer, size, fits, null);
             }
 
-            return (start + before, size, fits);
+            return (start + before, size, fits, between);
 
             double Aligned() => room.Start + ResolveAbsposSelfAlignment(
                 alignment, room.Start, room.Length, limits.Start, limits.Length, outer,
@@ -454,7 +530,7 @@ partial class CssBox
         /// How large the box is. That is as it was laid out when it has content, which would have to be laid out again. Without
         /// any it is as large as a fallback says, or as the insets leave room for.
         /// </summary>
-        private double SizeOf(in PositionOption option, bool vertical, double room, bool isStretched)
+        private double SizeOf(in PositionOption option, bool vertical, double? between)
         {
             double laidOut = vertical ? _box.Size.Height : _box.Size.Width;
             if (!_box.CanApplyNativeAnchorSize())
@@ -463,31 +539,56 @@ partial class CssBox
             if (option.Of(vertical ? "height" : "width", null) is { } declared && ParsePxOnly(declared) is { } size)
                 return size;
 
-            return isStretched && IsAutoLength(vertical ? _box.Height : _box.Width) ? Math.Max(0, room) : laidOut;
+            return between is { } room && IsAutoLength(vertical ? _box.Height : _box.Width) ? room : laidOut;
         }
 
         private string? AreaOf(in PositionOption option) => option.Area ?? option.Of("position-area", _box.PositionArea);
 
         private bool HasArea(in PositionOption option) => Anchor is not null && AreaOf(option) is { Length: > 0 } and not "none";
 
-        /// <summary>Whether an anchor has a say in where the box is on an axis.</summary>
-        private bool GoesByAnchor(in PositionOption option, bool vertical) => HasArea(option) || AlignmentOf(option, vertical) == AnchorCenter
-            || InsetHasAnchor(DeclaredInset(option, vertical ? PositionOption.Top : PositionOption.Left))
-            || InsetHasAnchor(DeclaredInset(option, vertical ? PositionOption.Bottom : PositionOption.Right));
+        /// <summary>Whether the box goes along with its own anchor on an axis.</summary>
+        private bool GoesWithAnchor(in PositionOption option, bool vertical) => HasArea(option) || AlignmentOf(option, vertical) == AnchorCenter
+            || GoesWithAnchor(DeclaredInset(option, vertical ? PositionOption.Top : PositionOption.Left))
+            || GoesWithAnchor(DeclaredInset(option, vertical ? PositionOption.Bottom : PositionOption.Right));
 
-        private bool ScrollsAsAnchor(CssBox other) => other == Anchor || (Anchor is not null && other.IsFixed == Anchor.IsFixed);
+        private bool GoesWithAnchor(string? inset)
+        {
+            bool goes = false;
+            if (InsetHasAnchor(inset))
+            {
+                AnchorFunction.Rewrite(inset!, reference =>
+                {
+                    goes |= Find(reference.Name ?? _box.PositionAnchor) is { } anchor && FromFlow(anchor) is null;
+                    return "0px";
+                });
+            }
+
+            return goes;
+        }
 
         /// <summary>
-        /// Where an anchor is on an axis. One that does not go with the <c>position-anchor</c> counts for where it is on a page
-        /// that is not scrolled, by what contains the box (measured).
+        /// How far an anchor is in this layout from where the flow has it in what contains the box, or null for one that goes the
+        /// way of its own anchor.
         /// </summary>
+        private SizeF? FromFlow(CssBox anchor)
+        {
+            if (anchor == Anchor)
+                return null;
+            if (_others.TryGetValue(anchor, out var known))
+                return known;
+
+            bool goesAlong = Anchor is not null && Anchor.ScrolledBy() == anchor.ScrolledBy();
+            return _others[anchor] = goesAlong ? null : anchor.FromFlowIn(_container);
+        }
+
+        /// <summary>Where an anchor is on an axis, for a box that is contained by <paramref name="frame"/>.</summary>
         private Stretch? StretchOf(CssBox anchor, in Frame frame, bool vertical)
         {
             if (anchor.OwnBorderBox() is not { } box)
                 return null;
 
-            var moved = ScrollsAsAnchor(anchor) ? frame.Moved
-                : new SizeF((float)(frame.Container.Left - _laidOutIn.Container.Left), (float)(frame.Container.Top - _laidOutIn.Container.Top));
+            var moved = FromFlow(anchor) is not { } fromFlow ? frame.Moved
+                : new SizeF((float)(frame.Container.Left - _laidOutIn.Container.Left), (float)(frame.Container.Top - _laidOutIn.Container.Top)) - fromFlow;
             return vertical ? new Stretch(box.Top + moved.Height, box.Bottom + moved.Height) : new Stretch(box.Left + moved.Width, box.Right + moved.Width);
         }
 

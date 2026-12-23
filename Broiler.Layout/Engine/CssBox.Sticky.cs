@@ -32,6 +32,9 @@ partial class CssBox
     /// </summary>
     internal StickyRange? SticksToWindow { get; private set; }
 
+    // How far this layout has the box from where the flow has it.
+    private SizeF _stuckBy;
+
     /// <summary>
     /// Entry point for the sticky post-pass, invoked from <c>PerformLayout</c> at the
     /// document root when the flag is on.
@@ -41,6 +44,7 @@ partial class CssBox
     private static void ApplyStickyPositioning(CssBox box)
     {
         box.SticksToWindow = null;
+        box._stuckBy = default;
         if (string.Equals(box.Position, Sticky, StringComparison.OrdinalIgnoreCase))
             box.Stick();
 
@@ -82,6 +86,7 @@ partial class CssBox
         if (shift.Width != 0)
             OffsetLeft(shift.Width);
 
+        _stuckBy = shift;
         if (scroller is null && !IsInFixedBox())
             SticksToWindow = range with { LaidOutBy = shift };
 
