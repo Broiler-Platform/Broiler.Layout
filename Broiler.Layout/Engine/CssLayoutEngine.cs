@@ -1933,7 +1933,8 @@ internal static class CssLayoutEngine
             EndLine(g, line, blockbox, ref maxbottom);
 
         // handle height setting
-        if (takesSize && maxbottom - startY < box.ActualHeight)
+        // The block whose lines these are gets its height once they are laid out, and none of them goes by it.
+        if (takesSize && box != blockbox && maxbottom - startY < box.ActualHeight)
             maxbottom += box.ActualHeight - (maxbottom - startY);
 
         // handle width setting
