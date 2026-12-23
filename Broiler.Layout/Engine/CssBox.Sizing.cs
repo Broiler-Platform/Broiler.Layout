@@ -566,17 +566,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (TryGetContainedIntrinsicWidth(out minWidth, out maxWidth))
             return;
 
-        double min = 0f;
-        double maxSum = 0f;
-        double paddingSum = 0f;
-        double marginSum = 0f;
-
-        CssBoxHelper.GetMinMaxSumWords(this, ref min, ref maxSum, ref paddingSum, ref marginSum, suppressExplicitWidthFor: this);
-
         // The walk counts border and padding where they lie, on each line and each word's path.
-        maxWidth = maxSum;
+        CssBoxHelper.GetMinMaxSumWords(this, out double min, out maxWidth, suppressExplicitWidthFor: this);
         minWidth = min < 90999 ? min : 0;
-        maxWidth -= CssBoxHelper.EdgeWhitespaceSpacing(this);
         if (maxWidth < minWidth)
             maxWidth = minWidth;
     }
@@ -607,46 +599,28 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return;
         }
 
-        double min = 0f;
-        double maxSum = 0f;
-        double paddingSum = 0f;
-        double marginSum = 0f;
-
-        CssBoxHelper.GetMinMaxSumWords(this, ref min, ref maxSum, ref paddingSum, ref marginSum);
-
         // The walk counts border and padding where they lie, on each line and each word's path.
-        maxWidth = maxSum;
+        CssBoxHelper.GetMinMaxSumWords(this, out double min, out maxWidth);
         minWidth = min < 90999 ? min : 0;
 
-        // CSS Text 3 §4.1.1 (phase II): a collapsible space sequence at the
-        // start of the first line / end of the last line of a formatting
-        // context is removed and contributes no width.  Broiler models a
-        // collapsed space as word-spacing carried on the neighbouring word
-        // (HasSpaceBefore / HasSpaceAfter); GetMinMaxSumWords leaves out the
-        // space that starts a line, but counts the space after every word, so
-        // the trailing space-after of the box's last word inflates the
-        // preferred width by one space.  This is the box's own
-        // formatting-context edge (GetMinMaxWidth is only queried for
-        // shrink-to-fit roots — table cells, floats, inline-blocks,
-        // abspos), and the paint path already drops that edge space, so
-        // the width must match.  Subtracting it makes a whitespace-padded
-        // table cell (e.g. <td> Cell </td>) shrink to the same width as the
-        // tight cell, so adjacent cells abut as in a real <table>
+        // It leaves out the white space at the edges of each line (CSS Text 3 §4.1.3), so a table
+        // cell whose text has white space around it, as <td> Cell </td>, is as wide as one whose
+        // text has none, and adjacent cells abut as in a real <table>
         // (CSS2 tables/table-anonymous-objects-*).
-        maxWidth -= CssBoxHelper.EdgeWhitespaceSpacing(this);
         if (maxWidth < minWidth)
             maxWidth = minWidth;
     }
 
     /// <summary>
-    /// CSS2.1 §10.3.7: Computes the shrink-to-fit width for an auto-width
-    /// absolutely positioned element by independently measuring each direct
-    /// child's total width and returning the maximum.
-    /// Each block or float child is its own "line"; the preferred width is
-    /// the widest line.  This avoids the incorrect accumulation that occurs
-    /// when <see cref="CssBoxHelper.GetMinMaxSumWords"/> sums float widths
-    /// with preceding block widths.
+    /// The preferred width of CSS2.1 §10.3.5 and §10.3.7, which a float, an absolutely positioned box or
+    /// a box with a content-based <c>width</c> shrinks to fit: the max-content width of its content box.
     /// </summary>
+    /// <remarks>
+    /// Each child used to be measured by itself, as if it began a line, and only floats and atomic
+    /// inline-level boxes were added up: a float holding "aa bb " and a <c>&lt;b&gt;</c> with "cc" was as
+    /// wide as "aa bb", and "cc" went to a second line, where browsers make it as wide as all of it.
+    /// The walk that measures an inline-block measures these boxes too now.
+    /// </remarks>
     private double ComputeShrinkToFitWidth()
     {
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.IntrinsicCalls);
@@ -660,80 +634,66 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (TryComputeGridIntrinsicContentWidth(useMax: true, out double gridMaxContent))
             return gridMaxContent;
 
-        // CSS Flexbox §9.9.1: a row flex container's items sit side by side, so they add up. The
-        // walk below takes each blockified item for a line of its own, and the widest one.
-        if (TryGetFlexRowIntrinsicContentWidths(out _, out double flexMaxContent))
-            return flexMaxContent;
+        CssBoxHelper.GetMinMaxSumWords(this, out _, out double maxWidth, suppressExplicitWidthFor: this);
 
-        double maxLineWidth = 0;
-        // Running width of a horizontal run of adjacent floated children. At
-        // max-content the container is under no width constraint, so a run of
-        // float:left/right children lays out side by side and their widths ADD;
-        // a non-floated (block) child ends the run and starts its own line.
-        double floatRunWidth = 0;
+        return Math.Max(0, maxWidth - ActualBorderLeftWidth - ActualBorderRightWidth - ActualPaddingLeft - ActualPaddingRight);
+    }
 
-        foreach (var child in Boxes)
+    /// <summary>
+    /// How wide the <c>width</c> of this box makes it, from border edge to border edge, to a box around it
+    /// that is measured by its content. <see langword="false"/> where the box is as wide as its content on
+    /// one line there: under <c>auto</c>, <c>max-content</c>, <c>fit-content</c> and a percentage.
+    /// </summary>
+    /// <remarks>
+    /// CSS Sizing 3 §5.2.1: a percentage is one of the width being measured, so it is treated as
+    /// <c>auto</c>. Without this a <c>width: 100%</c> child resolves against the containing block and
+    /// reports the full available width, ballooning a float/inline-block/abspos shrink-to-fit to the
+    /// container (e.g. a float wrapping a <c>width: 100%</c> block, or an auto-fill grid item sized
+    /// 100%, pinned to the viewport not its content).
+    /// <para>
+    /// The length is resolved as it is when the box is laid out, so that the box has the room it will
+    /// take. The layout of an atomic inline-level box and of a table does not know the root's font size
+    /// for <c>rem</c>.
+    /// </para>
+    /// </remarks>
+    internal bool TryGetWidthForContentMeasurement(out double borderBoxWidth)
+    {
+        borderBoxWidth = 0;
+
+        if (string.Equals(Width, "min-content", StringComparison.OrdinalIgnoreCase))
         {
-            // See CssBoxHelper.GetMinMaxSumWords: an absolutely or fixed positioned child is out of
-            // flow and takes no room on any line, and a display: none one generates no box at all
-            // (CSS 2.1 §9.2.4). Its own width was taken all the same, so a hidden block 300px wide
-            // made a float around it 300px wide.
-            if (CssBoxHelper.IsOutOfFlowPositioned(child) || child.Display == CssConstants.None)
-                continue;
-
-            double childWidth;
-
-            if (child.Width != CssConstants.Auto && !string.IsNullOrEmpty(child.Width)
-                && !IsPercentageWidth(child.Width))
-            {
-                // Explicit (definite) width: use declared width + borders/padding
-                double containingBlockWidth = Size.Width > 0 && !double.IsNaN(Size.Width) ? Size.Width : 0;
-                childWidth = child.ParseLengthWithLineHeight(child.Width, containingBlockWidth)
-                           + child.ActualBorderLeftWidth + child.ActualBorderRightWidth
-                           + child.ActualPaddingLeft + child.ActualPaddingRight;
-            }
-            else
-            {
-                // Auto- or percentage-width child: compute its intrinsic
-                // preferred width. CSS Sizing 3 §5.1: a child's percentage width
-                // resolves against the size we are *computing*, so it is treated
-                // as auto for the container's max-content — otherwise a
-                // width:100% child resolves against the container's current
-                // (available) width and balloons the shrink-to-fit result to the
-                // full container (e.g. a float or auto-fill grid item sized 100%
-                // pins the float to the viewport instead of its content).
-                // Guard against NaN from unmeasured words in deeply nested
-                // inline elements (e.g. Acid2 .eyes → #eyes-a → <object>).
-                child.GetMinMaxWidth(out _, out double childMax);
-                childWidth = double.IsNaN(childMax) ? 0 : childMax;
-            }
-
-            childWidth = child.HoldContribution(childWidth) + child.ActualMarginLeft + child.ActualMarginRight;
-            if (double.IsNaN(childWidth))
-                continue;
-
-            // CSS Sizing 3 §5: the max-content width of a container is the widest
-            // of its lines with no wrapping. Inline-level content stays on the line
-            // and accumulates — adjacent floats (WPT floats-143: a <ul> of two
-            // float:left <li> would otherwise shrink to one child's width and wrap
-            // the second below the first) and **atomic inline-level boxes**
-            // (inline-block / inline-table / inline-flex / inline-grid), which sit
-            // side by side, so two 40px inline-blocks contribute 80, not 40. Only a
-            // block-level child ends the run and starts its own line.
-            if (child.Float != CssConstants.None
-                || CssBoxHelper.IsAtomicInlineLevel(child.Display))
-            {
-                floatRunWidth += childWidth;
-                maxLineWidth = Math.Max(maxLineWidth, floatRunWidth);
-            }
-            else
-            {
-                floatRunWidth = 0;
-                maxLineWidth = Math.Max(maxLineWidth, childWidth);
-            }
+            GetContentMinMaxWidth(out borderBoxWidth, out _);
+            return true;
         }
 
-        return maxLineWidth;
+        if (!IsSizeConstraintLength(Width) || IsPercentageWidth(Width))
+            return false;
+
+        double basis = ContainingBlock?.Size.Width ?? 0;
+        double width = Float == CssConstants.None && (CssBoxHelper.IsAtomicInlineLevel(Display) || Display == CssConstants.Table)
+            ? ParseUsedWidth(Width, basis)
+            : ParseLengthWithLineHeight(Width, basis);
+
+        borderBoxWidth = ResolveSpecifiedWidthToBorderBox(width);
+        return true;
+    }
+
+    /// <summary>
+    /// The min- and max-content widths of this box's content box where they do not depend on what is in it:
+    /// under size containment, which measures a box as if it were empty (CSS Containment 2 §3.2), and for a
+    /// grid whose tracks all have a fixed width.
+    /// </summary>
+    internal bool TryGetContentIndependentWidths(out double minContent, out double maxContent)
+    {
+        if (AppliesSizeContainment)
+        {
+            minContent = maxContent = ContainedIntrinsicContentWidth;
+            return true;
+        }
+
+        maxContent = 0;
+        return TryComputeGridIntrinsicContentWidth(useMax: false, out minContent)
+            && TryComputeGridIntrinsicContentWidth(useMax: true, out maxContent);
     }
 
     // ─────────────────────── CSS Sizing 4: aspect-ratio ───────────────────────
@@ -1125,93 +1085,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// 60px word came out 960px wide in a 1000px page, where browsers make it 60px wide.
     /// </remarks>
     internal static bool IsPercentageWidth(string? width) => width is not null && width.Contains('%');
-
-    /// <summary>
-    /// CSS Sizing 3 §5: Resolves an intrinsic-keyword width to a used
-    /// border-box width.  <c>min-content</c> uses the largest child
-    /// min-content contribution, <c>max-content</c> the largest max-content
-    /// contribution, and <c>fit-content</c> clamps the max-content size into
-    /// the available space (but never below min-content).
-    /// </summary>
-    private double ResolveIntrinsicWidth(ILayoutEnvironment g, string keyword, double availableContentWidth)
-    {
-        EnsureDescendantWordsMeasured(g);
-
-        double available = availableContentWidth - ActualMarginLeft - ActualMarginRight;
-        double content;
-        
-        if (string.Equals(keyword, "min-content", StringComparison.OrdinalIgnoreCase))
-        {
-            content = ComputeIntrinsicInlineSize(useMin: true);
-        }
-        else if (string.Equals(keyword, "max-content", StringComparison.OrdinalIgnoreCase))
-        {
-            content = ComputeIntrinsicInlineSize(useMin: false);
-        }
-        else // fit-content
-        {
-            double max = ComputeIntrinsicInlineSize(useMin: false);
-            double min = ComputeIntrinsicInlineSize(useMin: true);
-
-            content = Math.Min(Math.Max(min, available), max);
-        }
-
-        if (double.IsNaN(content) || content < 0)
-            content = 0;
-
-        return ResolveSpecifiedWidthToBorderBox(content);
-    }
-
-    /// <summary>
-    /// Computes the intrinsic inline size (content width) as the widest direct
-    /// child contribution.  Each block/float child forms its own line, so the
-    /// container's intrinsic size is the maximum child width rather than the
-    /// sum.  When <paramref name="useMin"/> is set, auto-width children
-    /// contribute their min-content width; otherwise their max-content width.
-    /// </summary>
-    private double ComputeIntrinsicInlineSize(bool useMin)
-    {
-        using var measuring = MeasureContent();
-
-        // CSS Flexbox §9.9.1: a row flex container's items sit side by side, so they add up,
-        // where the loop below takes each blockified item for a line of its own.
-        if (TryGetFlexRowIntrinsicContentWidths(out double flexMinContent, out double flexMaxContent))
-            return useMin ? flexMinContent : flexMaxContent;
-
-        double maxLineWidth = 0;
-
-        foreach (var child in Boxes)
-        {
-            // See ComputeShrinkToFitWidth: a positioned child is out of flow, and a display: none
-            // one generates no box.
-            if (CssBoxHelper.IsOutOfFlowPositioned(child) || child.Display == CssConstants.None)
-                continue;
-
-            double childWidth;
-
-            if (child.Width != CssConstants.Auto && !string.IsNullOrEmpty(child.Width)
-                && !IsIntrinsicWidthKeyword(child.Width))
-            {
-                double containingBlockWidth = Size.Width > 0 && !double.IsNaN(Size.Width) ? Size.Width : 0;
-                childWidth = child.ParseLengthWithLineHeight(child.Width, containingBlockWidth)
-                           + child.ActualBorderLeftWidth + child.ActualBorderRightWidth
-                           + child.ActualPaddingLeft + child.ActualPaddingRight;
-            }
-            else
-            {
-                child.GetMinMaxWidth(out double childMin, out double childMax);
-                double intrinsic = useMin ? childMin : childMax;
-                childWidth = double.IsNaN(intrinsic) ? 0 : intrinsic;
-            }
-
-            childWidth += child.ActualMarginLeft + child.ActualMarginRight;
-
-            if (!double.IsNaN(childWidth))
-                maxLineWidth = Math.Max(maxLineWidth, childWidth);
-        }
-
-        return maxLineWidth;
-    }
 
     /// <summary>
     /// Computes the shrink-to-fit content width of this box: the maximum

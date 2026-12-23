@@ -54,7 +54,7 @@ internal partial class CssBox
     /// </remarks>
     private static bool AppliesSizeContainmentKeyword(string value)
     {
-        if (string.IsNullOrWhiteSpace(value))
+        if (string.IsNullOrWhiteSpace(value) || value == CssConstants.None)
             return false;
 
         foreach (var token in value.Split((char[]?)null, System.StringSplitOptions.RemoveEmptyEntries))
