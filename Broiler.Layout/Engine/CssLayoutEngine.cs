@@ -1246,8 +1246,8 @@ internal static class CssLayoutEngine
     /// moves the inline boxes around that content that opened at the end of
     /// <paramref name="line"/>, after all it holds, to <paramref name="next"/>, with the empty inline
     /// boxes in them, and returns where on <paramref name="next"/> the content goes after them. Null,
-    /// and nothing moves, when they hold no empty inline box, nor a box out of the flow, whose place is
-    /// moved by <see cref="InlineStaticPositions.Carry"/>.
+    /// and nothing moves, when none opened there or they stay. The place of a box out of the flow in
+    /// them is moved by <see cref="InlineStaticPositions.Carry"/>.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -1261,18 +1261,25 @@ internal static class CssLayoutEngine
     /// was aligned with the span as its end. Browsers put the link on the next line whole.
     /// </para>
     /// <para>
+    /// The margin, border and padding that each of these boxes begins with go along, whatever it holds.
+    /// Of boxes around text only the innermost had its own on the next line, and around an inline-block
+    /// none did: a wrapped link with <c>padding: 0 8px</c> around a span holding "tag" had "tag" at the
+    /// start of the line, where browsers have it 8px along.
+    /// </para>
+    /// <para>
     /// White space inside such a box before the content follows the white space before the box and
     /// collapses (§4.1.1), or begins the next line and is removed (§4.1.3); a box that opened with no
     /// white space before it and white space after it has the line break inside it, and stays where
     /// it is. Browsers also leave the boxes where they are when the line's content and the white
-    /// space after it already fill the line.
+    /// space after it already fill the line and something that takes no room follows in them: an empty
+    /// inline box, a box out of the flow, or a text of nothing but white space.
     /// </para>
     /// </remarks>
     private static double? CarryOpenedInlineBoxes(
         CssBox blockbox, CssBox inner, CssLineBox line, CssLineBox next,
         double curx, double lineRight, double nextLeft, double nextTop)
     {
-        if (line.EmptyInlineBoxes.Count + line.OutOfFlowBoxes.Count == 0 || IsInAbsposSubtree(inner, blockbox))
+        if (IsInAbsposSubtree(inner, blockbox))
             return null;
 
         // The outermost of the boxes around the content that opened after the line's last content.
@@ -1296,11 +1303,13 @@ internal static class CssLayoutEngine
 
         var first = line.Openings[outer];
 
-        bool holdsBox = line.EmptyInlineBoxes.Count > first.EmptyBefore
-            || line.OutOfFlowBoxes.Exists(box => box.OpeningsBefore > outer);
-
-        if (!holdsBox || first.X > lineRight)
+        if (first.X > lineRight
+            && (line.EmptyInlineBoxes.Count > first.EmptyBefore
+                || line.OutOfFlowBoxes.Exists(box => box.OpeningsBefore > outer)
+                || line.Openings.FindIndex(outer, opening => SoftWrapOpportunities.IsCollapsedSpace(opening.Box)) >= 0))
+        {
             return null;
+        }
 
         double shift = nextLeft - first.X;
 
@@ -1690,6 +1699,7 @@ internal static class CssLayoutEngine
                             curx += line.EdgesBefore(box);
 
                         line = NextLine(blockbox, line, maxbottom, nextLineLeft, cury);
+                        lineBeforeWrap.IsWrapped = !word.IsLineBreak;
 
                         if (word.IsImage || word.Equals(b.FirstWord))
                             curx += leftspacing;
@@ -2251,6 +2261,7 @@ internal static class CssLayoutEngine
                     double nextLineLeft = BandLeftAt(blockbox, cury, lineHeight, startx);
                     curx = nextLineLeft + leftspacing;
                     line = NextLine(blockbox, line, maxbottom, nextLineLeft, cury);
+                    lineBeforeWrap.IsWrapped = true;
 
                     if (b.ParentBox is { } parent
                         && CarryOpenedInlineBoxes(blockbox, parent, lineBeforeWrap, line, curxBeforeWrap, lineRight, nextLineLeft, cury) is double carried)
@@ -5011,13 +5022,17 @@ internal static class CssLayoutEngine
         if (line.Justification is not { } justification)
             return;
 
-        // The line ends with the last thing on it but the spaces that hang past its end.
+        // The spaces at the end of the line are not stretched. Where it wraps they hang past it, and what
+        // they take up is room for the rest (LastWordForAlignment); anywhere else they stay on it.
         var items = justification.Items;
         int last = items.Count - 1;
         double hanging = 0;
 
         for (; last >= 0 && LineJustification.IsPreservedSpace(items[last].Word); last--)
-            hanging += items[last].Word!.Width;
+        {
+            if (line.IsWrapped)
+                hanging += items[last].Word!.Width;
+        }
 
         if (last < 0 || items[last].Opportunities == 0)
             return;
@@ -5141,13 +5156,13 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
-    /// Where the room ends that <paramref name="box"/>, an empty inline box, takes along
-    /// <paramref name="line"/>: after its content, its right padding, border and margin, and after
-    /// those the ones of each inline box around it that it closes, as the flow closed them there.
+    /// The room that the inline boxes take that <paramref name="box"/>, an empty inline box or one placed on
+    /// <paramref name="line"/> whole, is the last thing in: their right padding, border and margin, as the
+    /// flow closed them after it.
     /// </summary>
-    private static double EmptyInlineBoxEnd(CssLineBox line, CssBox box)
+    private static double EdgesClosedAfter(CssLineBox line, CssBox box)
     {
-        double end = box.Location.X + ClosingEdges(line, box);
+        double edges = 0;
 
         for (var child = box; child.ParentBox is { Display: CssConstants.Inline } parent && parent != line.OwnerBox;
              child = parent)
@@ -5155,10 +5170,10 @@ internal static class CssLayoutEngine
             if (parent.LastHostingLineBox != line || LastInFlowChild(parent) != child)
                 break;
 
-            end += ClosingEdges(line, parent);
+            edges += ClosingEdges(line, parent);
         }
 
-        return end;
+        return edges;
     }
 
     /// <summary>
@@ -5196,9 +5211,9 @@ internal static class CssLayoutEngine
 
     /// <summary>
     /// Where what is on <paramref name="line"/> ends, for aligning it: the rightmost of its last word
-    /// with the right padding, border and margin of each box it ends, and the right margin edge of
-    /// each box placed on the line whole. A right-to-left line is not mirrored yet, and ends with the
-    /// left ones there.
+    /// (<see cref="LastWordForAlignment"/>) and the right margin edge of each box placed on the line
+    /// whole, each with the right padding, border and margin of the boxes it ends. A right-to-left line
+    /// is not mirrored yet, and ends with the left ones there.
     /// </summary>
     /// <remarks>
     /// CSS 2.1 §16.2 aligns the line's inline-level boxes within the line box, each with its margins,
@@ -5209,8 +5224,29 @@ internal static class CssLayoutEngine
     /// whose margin box is 2px wider than its centred line was moved 0.5px along it, where browsers
     /// start it at the line's start.
     /// </remarks>
-    private static double AlignedContentRight(CssLineBox line) =>
-        AlignedContentRight(line, line.Words.Count > 0 ? line.Words[^1] : null);
+    private static double AlignedContentRight(CssLineBox line) => AlignedContentRight(line, LastWordForAlignment(line));
+
+    /// <summary>
+    /// The last word on <paramref name="line"/> that counts for where the line ends, if any does.
+    /// </summary>
+    /// <remarks>
+    /// Where the line wraps, the spaces at its end that <c>pre-wrap</c> keeps hang past it (CSS Text 3 §4.1.3).
+    /// They do not on the last line, nor before a forced break. With them, a centred "aa bb  " on a 60px line
+    /// of 8px characters started 2px along, where browsers have it 10px along. Nor does a word of a box out of
+    /// the flow count, as that of an absolutely positioned image: after one, a line was not aligned at all.
+    /// </remarks>
+    private static CssRect? LastWordForAlignment(CssLineBox line)
+    {
+        for (int i = line.Words.Count - 1; i >= 0; i--)
+        {
+            var word = line.Words[i];
+
+            if (!(line.IsWrapped && LineJustification.IsPreservedSpace(word)) && !IsInAbsposSubtree(word.OwnerBox, line.OwnerBox))
+                return word;
+        }
+
+        return null;
+    }
 
     private static double AlignedContentRight(CssLineBox line, CssRect? lastWord)
     {
@@ -5241,11 +5277,11 @@ internal static class CssLayoutEngine
             if (box.IsInlineNonReplaced && box.LastHostingLineBox != line)
                 margin = 0;
 
-            contentRight = Math.Max(contentRight, rect.Right + margin);
+            contentRight = Math.Max(contentRight, rect.Right + margin + EdgesClosedAfter(line, box));
         }
 
         // An empty inline box that ends the line ends it with its right padding, border and margin,
-        // and those of the inline boxes it closes (EmptyInlineBoxEnd), as the flow placed them,
+        // and those of the inline boxes it closes (EdgesClosedAfter), as the flow placed them,
         // without the white space before it that the end of the line removes
         // (SettleEmptyInlineBoxes). They were left out, and the box, which has a rectangle of its own
         // once the line is placed (PlaceEmptyInlineBoxes), was drawn past the end of a right-aligned
@@ -5258,7 +5294,7 @@ internal static class CssLayoutEngine
         // 160px in and drew the link to 210px, past the line's end, where browsers put "def" 150px
         // in and end the link at 200px.
         foreach (var empty in line.EmptyInlineBoxes)
-            contentRight = Math.Max(contentRight, EmptyInlineBoxEnd(line, empty.Box));
+            contentRight = Math.Max(contentRight, empty.Box.Location.X + ClosingEdges(line, empty.Box) + EdgesClosedAfter(line, empty.Box));
 
         return contentRight;
     }

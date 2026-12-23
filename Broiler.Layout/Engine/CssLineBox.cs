@@ -88,6 +88,12 @@ internal sealed class CssLineBox
     internal double FlowLeft { get; set; }
 
     /// <summary>
+    /// Whether the line ends because what comes next did not fit on it, and not at a forced break or with
+    /// its block.
+    /// </summary>
+    internal bool IsWrapped { get; set; }
+
+    /// <summary>
     /// The margin, border and padding of <paramref name="box"/> on the side the flow comes to first on the
     /// line: the left, and on a line that runs from right to left the right (CSS 2.1 §8.6).
     /// </summary>
@@ -326,8 +332,14 @@ internal sealed class CssLineBox
         // and 139px tall, where it is 96px tall at the top of its line. The inline boxes around it
         // got their rectangles from its lines too; CssLayoutEngine.BubbleAtomicInlineRectangles
         // gives them theirs on the line it sits on.
+        //
+        // It holds their margins, too (CSS 2.1 §9.4.2, see UpdateRectangleAlongLine).
         if (box.ParentBox != null && box.ParentBox.IsInline && box.ParentBox != OwnerBox)
-            UpdateRectangle(box.ParentBox, x, contentTop, r, contentBottom);
+        {
+            UpdateRectangle(box.ParentBox,
+                hasLeft ? x - OuterMargin(box.ActualMarginLeft) : x, contentTop,
+                hasRight ? r + OuterMargin(box.ActualMarginRight) : r, contentBottom);
+        }
     }
 
     /// <summary>

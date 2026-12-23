@@ -722,7 +722,7 @@ internal static class SoftWrapOpportunities
         box.HtmlTag?.Name.Equals("wbr", StringComparison.OrdinalIgnoreCase) == true;
 
     /// <summary>A text box that held only white space, collapsed to the space between its neighbours.</summary>
-    private static bool IsCollapsedSpace(CssBox box) =>
+    internal static bool IsCollapsedSpace(CssBox box) =>
         box.Boxes.Count == 0 && box.HtmlTag == null && !box.Text.IsEmpty && box.Text.Span.IsWhiteSpace();
 
     /// <summary>
