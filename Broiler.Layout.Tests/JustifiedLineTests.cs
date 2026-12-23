@@ -196,7 +196,8 @@ public sealed class JustifiedLineTests
 
     /// <summary>
     /// An empty box with 2px of padding on each side keeps to the word it is next to, and its 4px are not
-    /// for the spaces to share. Between two spaces, which collapse, it is on the side of the word after it.
+    /// for the spaces to share. Between two spaces, which collapse, it is on the side of the word after it. In the
+    /// last, it goes to the next line with the element it starts.
     /// </summary>
     [Theory]
     [InlineData("aa * bb cc dd eeee ff", "0 32.8 61.5 90.2 119 | 0", 28.8)]
@@ -205,6 +206,7 @@ public sealed class JustifiedLineTests
     [InlineData("aaa*bb cc dd eeee ff", "0 28 58.3 88.7 119 | 0", 24)]
     [InlineData("aa bb cc dd eeeee * fff", "0 26.7 53.5 80.2 107 | 0", 147)]
     [InlineData("* aa bb cc dd eeeee ff", "4 30.7 57.5 84.2 111 | 0", 0)]
+    [InlineData("aa bb cc dd eeee <b style='padding-left:5px'>*ffffffff</b> gg hh iii", "0 29.7 59.5 89.2 119 | 9 96 135 | 0", 5)]
     public void An_Empty_Box_Keeps_To_Its_Word(string content, string lefts, double left)
     {
         var block = new InlineTestBlock(content.Replace("*", "<u style='padding-left:2px;padding-right:2px'/>"), Justify);
@@ -335,9 +337,10 @@ public sealed class JustifiedLineTests
         AssertLefts(lefts, content, Justify + style + "text-align-last:justify");
 
     /// <summary>
-    /// Each space that <c>pre-wrap</c> or <c>pre</c> keeps takes a share, at the start of a line too. Those
-    /// at the end of one hang past it and take none. They took the room at the end of the line, and the
-    /// words of the first were 24, 48, 72 and 96px along, as if they were not justified.
+    /// Each space that <c>pre-wrap</c>, <c>pre</c> or <c>break-spaces</c> keeps takes a share. With the first two
+    /// so does one at the start of a line, and those at its end hang past it and take none. They took the room at
+    /// the end of the line, and the words of the first were 24, 48, 72 and 96px along, as if they were not
+    /// justified.
     /// </summary>
     [Theory]
     [InlineData("aa bb cc dd eeeeee ff", "white-space:pre-wrap", "0 25.7 51.5 77.2 103 | 0")]
@@ -345,6 +348,8 @@ public sealed class JustifiedLineTests
     [InlineData("  aa bb cc dd eeee ff", "white-space:pre-wrap", "18.3 43.5 68.6 93.8 119 | 0")]
     [InlineData("aa bb cc dd eeee    ff", "white-space:pre-wrap", "0 29.7 59.5 89.2 119 | 0")]
     [InlineData("aa <b style='white-space:pre'>bb  cc</b> dd eeee ff", "", "0 27 65 92 119 | 0")]
+    [InlineData("aa<b style='white-space:break-spaces'> bb cc</b> dd eeeeee ff", "", "0 25.7 51.5 77.2 103 | 0")]
+    [InlineData("aa <b style='white-space:break-spaces'>bb<i/> <i>cc</i></b> dd eeeeee ff", "", "0 25.7 51.5 77.2 103 | 0")]
     [InlineData("aa bb <b style='word-spacing:5px'>cc dd</b> eee fffffff", "white-space:pre-wrap", "0 30.5 61 96.5 127 | 0")]
     [InlineData("aa bb <b style='word-spacing:-4px'>cc dd</b> eee fffffff", "white-space:pre-wrap", "0 32.7 65.5 94.2 127 | 0")]
     [InlineData("אא בב גג דד ההה   וווו", "white-space:pre-wrap;direction:rtl", "135 103.2 71.5 39.7 0 | 119")]
