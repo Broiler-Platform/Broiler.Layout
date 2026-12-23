@@ -12,7 +12,7 @@ namespace Broiler.Layout.Tests;
 /// </summary>
 /// <remarks>
 /// Each was 16px plus or minus a few points, and 13/16 of that in monospace: <c>xx-large</c> was 21.3px instead of 32px.
-/// <c>xxx-large</c> had no size, so its text was invisible.
+/// <c>xxx-large</c> had no size, so its text was invisible, and so was that of <c>-webkit-xxx-large</c>, the older name of it.
 /// </remarks>
 public sealed class KeywordFontSizeTests
 {
@@ -30,6 +30,7 @@ public sealed class KeywordFontSizeTests
     [InlineData("xx-large", 32, 26, 26)]
     [InlineData("xxx-large", 48, 39, 40)]
     [InlineData(" XXX-Large ", 48, 39, 40)]
+    [InlineData("-webkit-xxx-large", 48, 39, 40)]
     public void A_Keyword_Has_The_Size_It_Has_In_Browsers(
         string keyword, double pixels, double monospacePixels, double quirksMonospacePixels)
     {
@@ -123,6 +124,7 @@ public sealed class KeywordFontSizeTests
     [InlineData("large", "serif", "13.5pt")]
     [InlineData("large", "monospace", "12.0pt")] // 16px as well, but not by the name of large
     [InlineData("xxx-large", "serif", "36.0pt")]
+    [InlineData("-webkit-xxx-large", "serif", "36.0pt")]
     [InlineData("20px", "monospace", "20.0px")]
     public void Painting_Has_The_Size_As_A_Length(string size, string family, string expected) =>
         Assert.Equal(expected, ComputedStyleBuilder.FromBox(Html(size, family)).FontSize);
