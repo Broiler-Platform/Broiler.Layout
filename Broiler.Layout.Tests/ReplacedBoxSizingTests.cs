@@ -77,14 +77,6 @@ public sealed class ReplacedBoxSizingTests
         Assert.Equal((400d, 200d), Constrain(40, 20, ratio: 2, minHeight: 200));
     }
 
-    // `width: 0; min-width: 100px`: the stated axis is clamped, and the auto one follows it.
-    [Fact(Timeout = 600000)]
-    public void A_Stated_Zero_Under_A_Minimum_Pulls_The_Auto_Axis_Up()
-    {
-        Assert.Equal((100d, 50d), Constrain(0, 0, ratio: 2, minWidth: 100, widthIsAuto: false));
-        Assert.Equal((100d, 50d), Constrain(0, 0, ratio: 2, minHeight: 50, heightIsAuto: false));
-    }
-
     // With no axis stated, the table would divide by the size.
     [Fact(Timeout = 600000)]
     public void No_Size_At_All_Is_Clamped_Per_Axis()
@@ -182,6 +174,15 @@ public sealed class ReplacedBoxSizingTests
     {
         Assert.Equal((100d, 50d), Constrain(1000, 500, ratio: 2, maxWidth: 100, widthIsAuto: false));
         Assert.Equal((120d, 60d), Constrain(90, 45, ratio: 2, minWidth: 120, maxWidth: 60, widthIsAuto: false));
+    }
+
+    // A stated size of nothing is raised like any other, and the auto one follows it. That was left at nothing.
+    [Fact(Timeout = 600000)]
+    public void Raising_A_Stated_Size_Of_Nothing_Re_Derives_The_Auto_One()
+    {
+        Assert.Equal((80d, 40d), Constrain(0, 0, ratio: 2, minWidth: 80, widthIsAuto: false));
+        Assert.Equal((80d, 40d), Constrain(0, 0, ratio: 2, minHeight: 40, heightIsAuto: false));
+        Assert.Equal((80d, 30d), Constrain(0, 0, ratio: 2, minWidth: 80, maxHeight: 30, widthIsAuto: false));
     }
 
     [Fact(Timeout = 600000)]
