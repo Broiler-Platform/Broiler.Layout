@@ -661,19 +661,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             borderBoxWidth = preferred;
         }
 
-        return Math.Max(LeastFlexItemBorderBoxWidth(child), borderBoxWidth);
+        return Math.Max(child.ToBorderBoxWidth(0), borderBoxWidth);
     }
 
     /// <summary>
     /// The least border-box width of an item of a row: that of its border and padding, around a content box
-    /// of no width.
+    /// of no width, or that of a table around its cells at their narrowest.
     /// </summary>
-    /// <remarks>
-    /// Not so a table: one given no width at all keeps the width of its cells, which its own layout gives
-    /// it.
-    /// </remarks>
     private static double LeastFlexItemBorderBoxWidth(CssBox child) =>
-        child.Display == CssConstants.Table ? 0 : child.ToBorderBoxWidth(0);
+        child.IsTable ? CssLayoutEngineTable.GetLeastWidth(child) : child.ToBorderBoxWidth(0);
 
     /// <summary>
     /// CSS Flexbox §4.5 <em>specified size suggestion</em>: the item's own <c>width</c> as a
@@ -1161,7 +1157,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // Stacking the items has left the column as tall as they are, and a percentage height is read from
         // there for what refers to it (TryGetPercentageBlockSizeBasis): an item with `max-height: 30%`,
         // laid out again in a column with `height: 50%`, was held to 30% of the stack.
-        if (Height.Contains('%') && TryGetDefiniteMainAxisContentHeight() is { } mainSize)
+        // Not so in a block with lines, which comes this way, too: a table cell with a percentage height is as
+        // tall as its lines at the least.
+        if (IsColumnFlexContainer() && Height.Contains('%') && TryGetDefiniteMainAxisContentHeight() is { } mainSize)
             Size = new SizeF(Size.Width, (float)ToBorderBoxHeight(mainSize));
 
         if (!PerformFlexColumnLineLayout(g))
@@ -1638,7 +1636,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>
     /// <see cref="ClampFlexColumnItemBorderBoxHeight"/> over an <em>outer</em> height, since that
     /// is the currency §9.7 distributes free space in. That leaves the content no less than nothing, and
-    /// a table no less than its rows take (CSS2.1 §17.5.3), or the <c>max-height</c> it is laid out within.
+    /// a table no less than its rows take (CSS2.1 §17.5.3).
     /// </summary>
     private static double ClampFlexColumnItemOuterHeight(
         ILayoutEnvironment g, CssBox child, double outerHeight, double? percentageBase,
@@ -1652,7 +1650,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (child.Display is CssConstants.Table or CssConstants.InlineTable)
         {
             contentHeight ??= MeasureFlexColumnItemContentBorderBoxHeight(g, child);
-            least += child.ClampToContentHeightBounds(Math.Max(0, contentHeight.Value - least));
+            least = Math.Max(least, contentHeight.Value);
         }
 
         return Math.Max(least, borderBoxHeight) + marginHeight;
@@ -2085,10 +2083,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         child.Width = FormatCssPx(child.StatedWidth(Math.Max(0, cssWidth)));
         child.Height = CssConstants.Auto;
+        child._declaredHeight = savedHeight;
         child._columnItemLayout = ColumnItemLayout.Measure;
         child._isMeasuredForItsColumn = !IsIntrinsicSizingHeightKeyword(savedHeight);
         child.PerformLayout(g);
         child._isMeasuredForItsColumn = false;
+        child._declaredHeight = null;
         child._columnItemLayout = ColumnItemLayout.Stack;
         child.Width = savedWidth;
         child.Height = savedHeight;
@@ -2663,9 +2663,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double? heightBeforeItsLimits = child.HeightBeforeItsLimits;
 
         child._flexedHeightIsDefinite = borderBoxHeight is not null ? heightIsDefinite : null;
+        child._declaredHeight = borderBoxHeight is not null ? savedHeight : null;
         child.PerformLayout(g);
         child._columnItemLayout = ColumnItemLayout.Stack;
         child._flexedHeightIsDefinite = null;
+        child._declaredHeight = null;
 
         if (borderBoxWidth is not null)
             child.Width = savedWidth;
@@ -3409,6 +3411,21 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </para>
     /// </remarks>
     private bool? _flexedHeightIsDefinite;
+
+    /// <summary>
+    /// Whether a column is laying this item out at the height it has flexed it to. That is the height of all of it:
+    /// of a table, the captions are in it, which are not in the table's own <c>height</c>.
+    /// </summary>
+    internal bool HasFlexedHeight => _flexedHeightIsDefinite is not null;
+
+    // What this item of a column declares for its height while the column states another one; otherwise null.
+    private string? _declaredHeight;
+
+    /// <summary>
+    /// Whether this box declares a <c>height</c> other than <c>auto</c>, be it a percentage of nothing, also while a
+    /// column measures it without that or lays it out at the height that it has flexed it to.
+    /// </summary>
+    internal bool DeclaresHeight => (_declaredHeight ?? Height) is not (null or "" or CssConstants.Auto);
 
     /// <summary>
     /// The height of this box's border box in its last layout before its <c>min-height</c> and

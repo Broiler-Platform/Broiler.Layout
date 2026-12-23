@@ -251,12 +251,31 @@ internal static class CssBoxHelper
 
         foreach (var b in startBox.Boxes)
         {
-            currentMaxBottom = Math.Max(currentMaxBottom, b.ActualBottom + b.ActualMarginBottom);
+            if (b.Display == CssConstants.None)
+                continue;
+
+            if (HasPlaceOfItsOwn(b))
+                currentMaxBottom = Math.Max(currentMaxBottom, b.ActualBottom + b.ActualMarginBottom);
+
             currentMaxBottom = Math.Max(currentMaxBottom, GetMaximumBottom(b, currentMaxBottom));
         }
 
         return currentMaxBottom;
     }
+
+    /// <summary>
+    /// Whether a layout gives <paramref name="box"/> a place. It gives none to an inline box, which is where its words
+    /// are, or to the rows, row groups and columns of a table, which are where its cells are.
+    /// </summary>
+    /// <remarks>
+    /// What moves the boxes around such a box moves it, too, and no layout takes it back. The rows of a table were part of
+    /// how far down the content of a cell goes: laid out again in a 100px cell with <c>vertical-align: bottom</c>, a 10px
+    /// table came to 10px from the top of the cell, and not of its bottom.
+    /// </remarks>
+    private static bool HasPlaceOfItsOwn(CssBox box) =>
+        (!box.IsInlineNonReplaced || box.IsReplaced)
+        && box.Display is not (CssConstants.TableRow or CssConstants.TableRowGroup or CssConstants.TableHeaderGroup
+            or CssConstants.TableFooterGroup or CssConstants.TableColumn or CssConstants.TableColumnGroup);
 
     /// <summary>An atomic inline-level box (inline-block / inline-table /
     /// inline-flex / inline-grid): inline-level, so it shares a line with siblings
@@ -366,10 +385,7 @@ internal static class CssBoxHelper
         // come off again below, once the box is done, so its siblings do not carry them.
         //
         // A table in the collapsing border model and its cells take halves of the borders they
-        // share, resolved when the table is laid out; one measured before that is resolved here.
-        if (box.Display is CssConstants.Table or CssConstants.InlineTable)
-            CssLayoutEngineTable.EnsureCollapsedBorders(box);
-
+        // share, resolved before anything is measured (see AnonymousBlockBoxes.Generate).
         double edges = box.ActualBorderLeftWidth + box.ActualBorderRightWidth + box.ActualPaddingRight + box.ActualPaddingLeft
             + CssLayoutEngineTable.GetSpacingInside(box);
 

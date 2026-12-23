@@ -736,9 +736,11 @@ internal static class CssLayoutEngine
         // An intrinsic-sizing keyword (min-/max-/fit-content) is not an explicit height: the content height
         // is its used value. Taken for one, it dropped the strut and -- in a scroll container, which the
         // clamp below holds to its explicit height -- the content too: a popover (overflow: auto;
-        // height: fit-content) was as tall as its padding and border.
+        // height: fit-content) was as tall as its padding and border. Nor is that of a table cell one, which is a
+        // minimum (CSS 2.1 §17.5.3).
         bool hasExplicitHeight = blockBox.Height != null && blockBox.Height != CssConstants.Auto
-            && !CssBox.IsIntrinsicSizingHeightKeyword(blockBox.Height);
+            && !CssBox.IsIntrinsicSizingHeightKeyword(blockBox.Height)
+            && blockBox.Display != CssConstants.TableCell;
         bool hasInlineContent = false;
         foreach (var lb in blockBox.LineBoxes)
         {
@@ -2196,6 +2198,14 @@ internal static class CssLayoutEngine
             + b.ActualBorderLeftWidth + b.ActualBorderRightWidth
             + b.ActualPaddingLeft + b.ActualPaddingRight;
 
+        // CSS 2.1 §17.5.2: a table sizes itself further down, and is as wide as its cells need then, whatever
+        // width it has. It takes that much room on the line.
+        if (b.IsTable)
+        {
+            MeasureDescendantWords(g, b);
+            ibBoxWidth = Math.Max(ibBoxWidth, CssLayoutEngineTable.GetLeastWidth(b));
+        }
+
         // --- Line wrap check ---
         // Total inline extent: margin-left + box-width + margin-right.
         // curx already includes leftspacing (margin+border+padding), so the
@@ -2455,6 +2465,7 @@ internal static class CssLayoutEngine
         }
 
         // --- Compute height ---
+        double contentHeight = b.ActualBottom - b.Location.Y;
         double ibHeight;
         bool heightIsPercent = !string.IsNullOrEmpty(b.Height) && b.Height.Contains('%');
 
@@ -2538,6 +2549,11 @@ internal static class CssLayoutEngine
                     b.ResolveSpecifiedHeightToBorderBox(blockBounds.Max))
                 .Clamp(ibHeight);
         }
+
+        // CSS 2.1 §17.5.3: a table is as tall as its rows and captions at the least, whatever it is told to be
+        // (see CssBox.HoldTableToContentHeight).
+        if (b.IsTable)
+            ibHeight = Math.Max(ibHeight, contentHeight);
 
         b.ActualBottom = b.Location.Y + ibHeight;
         b.Size = new SizeF(b.Size.Width, (float)ibHeight);

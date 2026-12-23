@@ -300,7 +300,7 @@ public sealed class BorderBoxFloorTests
     /// <summary>
     /// Control, which passes before and after: a table that is given less width than its cells need is as wide
     /// as they need, not as its borders. Where they collapse, it has half of them, and the cells the other
-    /// half. The second layout finds them halved, and the first does not.
+    /// half, in the first layout as in the second.
     /// </summary>
     [Theory(Timeout = 600000)]
     [InlineData("", "width:0")]

@@ -53,6 +53,10 @@ internal sealed class CssLayoutEngineTable
     // holds nothing of its own, and takes no part in sharing widths out, as in browsers.
     private bool[] _cellStarts = [];
 
+    // The cells with something in them that has a percentage of their height, and how tall each was without
+    // (see LayOutCellForItsRow).
+    private readonly Dictionary<CssBox, double> _cellsWithPercentages = [];
+
     private CssLayoutEngineTable(CssBox tableBox) => _tableBox = tableBox;
 
     /// <summary>
@@ -100,8 +104,8 @@ internal sealed class CssLayoutEngineTable
 
     /// <summary>
     /// Resolves the collapsed borders of a table in the collapsing border model that has not been
-    /// laid out yet, so that its intrinsic widths count the halves of the borders its cells and it
-    /// take (see <see cref="ResolveCollapsedBorders"/>), not their own borders whole.
+    /// laid out yet, so that what is measured before that counts the halves of the borders its cells
+    /// and it take (see <see cref="ResolveCollapsedBorders"/>), not their own borders whole.
     /// </summary>
     internal static void EnsureCollapsedBorders(CssBox tableBox)
     {
@@ -111,10 +115,37 @@ internal sealed class CssLayoutEngineTable
             return;
         }
 
+        new CssLayoutEngineTable(tableBox).PrepareBoxes(tableBox.BaseUrl);
+    }
+
+    /// <summary>
+    /// How wide <paramref name="tableBox"/> is at the least, from border edge to border edge: as its columns are at
+    /// their narrowest, with the spacing between them, or as its captions need.
+    /// </summary>
+    /// <remarks>
+    /// CSS 2.1 §17.5.2: that is its width where its <c>width</c> is less, or where it is an item of a flex container
+    /// that has less room for it. It is found as the layout of the table finds it, column by column: of two rows, one
+    /// with a wide first cell and one with a wide second, neither is as wide as the table. With
+    /// <c>table-layout: fixed</c>, only the widths given to the columns count, and not what is in the cells.
+    /// </remarks>
+    internal static double GetLeastWidth(CssBox tableBox)
+    {
         var table = new CssLayoutEngineTable(tableBox);
-        table.AssignBoxKinds();
-        table.InsertEmptyBoxes(tableBox.BaseUrl);
-        table.ResolveCollapsedBorders();
+        table.PrepareBoxes(tableBox.BaseUrl);
+        table.CalculateCountAndWidth();
+
+        if (table.IsFixedLayout)
+            table.DetermineFixedColumnWidths(0);
+        else
+            table._columnWidths = table.GetColumnMinWidths();
+
+        // One without columns has the spacing on both sides in it all the same, as where its content is measured.
+        double least = table._columnCount > 0 ? table.GetWidthSum() : table.GetHorizontalEdges() + GetSpacingInside(tableBox);
+
+        foreach (var caption in table._captions)
+            least = Math.Max(least, GetCaptionMinContribution(caption));
+
+        return least;
     }
 
     public static void PerformLayout(ILayoutEnvironment g, CssBox tableBox, Uri baseUrl)
@@ -139,23 +170,7 @@ internal sealed class CssLayoutEngineTable
     private void Layout(ILayoutEnvironment g, Uri baseUrl)
     {
         MeasureWords(_tableBox, g);
-
-        // get the table boxes into the proper fields
-        AssignBoxKinds();
-
-        // Insert EmptyBoxes for vertical cell spanning.
-        InsertEmptyBoxes(baseUrl);
-
-        // CSS2.1 §17.6.2.1: resolve conflicting borders at each shared cell edge
-        // before sizing, so the used (winning) border widths drive cell layout.
-        ResolveCollapsedBorders();
-
-        // CSS 2.1 §17.6.2: in the collapsing border model a table has no padding. In the separated
-        // model it has, between its border and the spacing around its cells, and its `width` counts
-        // it as it counts the border. The padding was dropped in both: `padding: 10px` around an x
-        // left the table 8px wide and the x at its corner, where browsers make it 28px wide.
-        if (_tableBox.BorderCollapse == CssConstants.Collapse)
-            _tableBox.PaddingLeft = _tableBox.PaddingTop = _tableBox.PaddingRight = _tableBox.PaddingBottom = "0";
+        PrepareBoxes(baseUrl);
 
         // Determine Row and Column Count, and ColumnWidths
         var availCellSpace = CalculateCountAndWidth();
@@ -181,6 +196,29 @@ internal sealed class CssLayoutEngineTable
 
         //Actually layout cells!
         LayoutCells(g);
+    }
+
+    /// <summary>
+    /// Gets the rows, the cells and the borders of the table ready to be measured or laid out.
+    /// </summary>
+    private void PrepareBoxes(Uri baseUrl)
+    {
+        // get the table boxes into the proper fields
+        AssignBoxKinds();
+
+        // Insert EmptyBoxes for vertical cell spanning.
+        InsertEmptyBoxes(baseUrl);
+
+        // CSS2.1 §17.6.2.1: resolve conflicting borders at each shared cell edge
+        // before sizing, so the used (winning) border widths drive cell layout.
+        ResolveCollapsedBorders();
+
+        // CSS 2.1 §17.6.2: in the collapsing border model a table has no padding. In the separated
+        // model it has, between its border and the spacing around its cells, and its `width` counts
+        // it as it counts the border. The padding was dropped in both: `padding: 10px` around an x
+        // left the table 8px wide and the x at its corner, where browsers make it 28px wide.
+        if (_tableBox.BorderCollapse == CssConstants.Collapse)
+            _tableBox.PaddingLeft = _tableBox.PaddingTop = _tableBox.PaddingRight = _tableBox.PaddingBottom = "0";
     }
 
     /// <summary>
@@ -776,7 +814,7 @@ internal sealed class CssLayoutEngineTable
         double captionWidth = _columnCount > 0
             ? GetWidthSum()
             : Math.Max(Math.Max(
-                _tableBox.ActualBorderLeftWidth + _tableBox.ActualPaddingLeft + _tableBox.ActualPaddingRight + _tableBox.ActualBorderRightWidth,
+                GetHorizontalEdges(),
                 TryGetTableWidth(_tableBox.Width, out _) ? Math.Min(GetAvailableTableWidth(), GetMaxTableWidth()) : 0), _captionMinWidth);
         double topCaptionHeight = LayoutTopCaptions(g, captionWidth);
 
@@ -793,6 +831,12 @@ internal sealed class CssLayoutEngineTable
         double maxRight = startx;
         double maxBottom = 0f;
         int currentrow = 0;
+
+        // How much taller the rows are for cells that have a percentage of the table's height than for what is in
+        // them. In browsers such a percentage shares the height out, and never makes the table taller. It is taken
+        // of all of the height here, whatever the spacing and the other rows take, and the rows can go on past the
+        // table, which is not to grow with them.
+        double percentageGrowth = 0;
 
         // CSS2.1 §17.5.3: record each laid-out row's natural top/bottom so a
         // specified table height greater than the content height can be
@@ -822,6 +866,7 @@ internal sealed class CssLayoutEngineTable
             double curx = startx;
             int curCol = 0;
             bool breakPage = false;
+            double neededBottom = rowTop + GetSpecifiedRowHeight(row);
 
             for (int j = 0; j < row.Boxes.Count; j++)
             {
@@ -842,17 +887,22 @@ internal sealed class CssLayoutEngineTable
                 // The room below a cell spanning rows has nothing in it to lay out. Doing it all the same
                 // put it below the box before it in the table, and the next cell in the row beside that.
                 if (cell is not CssSpacingBox)
-                    cell.PerformLayout(g); //That will automatically set the bottom of the cell
+                    LayOutCellForItsRow(g, cell); //That will automatically set the bottom of the cell
 
                 //Alter max bottom only if row is cell's row + cell's rowspan - 1
                 if (cell is CssSpacingBox sb)
                 {
                     if (sb.EndRow == currentrow)
+                    {
                         maxBottom = Math.Max(maxBottom, sb.ExtendedBox.ActualBottom);
+                        neededBottom = Math.Max(neededBottom, sb.ExtendedBox.ActualBottom);
+                    }
                 }
                 else if (rowspan == 1)
                 {
                     maxBottom = Math.Max(maxBottom, cell.ActualBottom);
+                    neededBottom = Math.Max(neededBottom,
+                        CssBox.IsPercentage(cell.Height) ? cell.Location.Y + cell.LeastHeight : cell.ActualBottom);
                 }
 
                 maxRight = Math.Max(maxRight, cell.ActualRight);
@@ -917,6 +967,7 @@ internal sealed class CssLayoutEngineTable
             }
 
             rowBounds.Add((row, rowTop, maxBottom));
+            percentageGrowth += maxBottom - neededBottom;
             cury = maxBottom + verticalSpacing;
 
             currentrow++;
@@ -931,7 +982,13 @@ internal sealed class CssLayoutEngineTable
 
         // CSS2.1 §17.5.3: when the table's specified height exceeds the height
         // the rows naturally occupy, distribute the surplus over the rows.
-        maxBottom = DistributeExtraTableHeight(g, rowBounds, maxBottom, starty);
+        double specifiedBottom = GetSpecifiedRowsBottom(g, topCaptionHeight, captionWidth);
+        double leastBottom = maxBottom - percentageGrowth;
+        DistributeExtraTableHeight(g, rowBounds, specifiedBottom - maxBottom);
+        LayOutPercentagesOfCells(g);
+
+        // As tall as the table is told to be, and as its rows need at the least.
+        maxBottom = rowBounds.Count > 0 ? Math.Max(leastBottom, specifiedBottom) : maxBottom;
 
         // A table's `width` is the width of its border box, as the columns were sized above:
         // GetAvailableCellWidth takes the borders and the spacing off it. The table ends at the
@@ -964,6 +1021,8 @@ internal sealed class CssLayoutEngineTable
         _tableBox.Size = new SizeF(
             (float)(_tableBox.ActualRight - _tableBox.Location.X),
             (float)(_tableBox.ActualBottom - _tableBox.Location.Y));
+
+        _tableBox.LeastHeight = _tableBox.Size.Height - (maxBottom - leastBottom);
     }
 
     /// <summary>
@@ -1079,73 +1138,58 @@ internal sealed class CssLayoutEngineTable
     }
 
     /// <summary>
+    /// Where the rows end if they fill the height that the table is given: its <c>height</c>, within its
+    /// <c>max-height</c>, or its <c>min-height</c>, whichever is the greater. Above the first row where it is given none.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The box that has these is the one with the rows in it, and a caption lies outside of it (CSS2.1 §17.4). The
+    /// caption was taken for a part of the height, and a <c>max-height</c> held the table and not its rows, which went
+    /// on past it.
+    /// </para>
+    /// <para>
+    /// CSS 2.1 §10.5: a percentage resolves against the containing block's content height where
+    /// that is definite, and is auto otherwise, which leaves the rows as they are. It was read
+    /// from the containing block's ActualHeight, which resolves the containing block's own
+    /// declaration against the containing block's own size so far and keeps the result: for a
+    /// <c>display: inline-block; height: 100%</c> still being laid out that is 0px, and the rows of a
+    /// <c>height: 100%</c> table in it stayed as short as their content; for a <c>height: 50%</c> one 50px
+    /// tall it is 25px, and they came to 25px.
+    /// </para>
+    /// </remarks>
+    private double GetSpecifiedRowsBottom(ILayoutEnvironment g, double topCaptionHeight, double captionWidth)
+    {
+        double height = 0;
+
+        if (!string.IsNullOrEmpty(_tableBox.Height) && _tableBox.Height != CssConstants.Auto)
+            height = _tableBox.ParseUsedHeight(_tableBox.Height, _tableBox.TryGetPercentageBlockSizeBasis(out double basis) ? basis : 0);
+
+        // A column gives the table the height of all of it. How tall the captions below it are is known once they are
+        // laid out, wherever that is.
+        if (_tableBox.HasFlexedHeight)
+            height -= topCaptionHeight + LayoutBottomCaptions(g, captionWidth, 0);
+
+        height = _tableBox.ResolveBlockSizeBounds().Clamp(double.IsNaN(height) ? 0 : height);
+
+        return _tableBox.Location.Y + topCaptionHeight + _tableBox.ResolveSpecifiedHeightToBorderBox(height)
+            - _tableBox.ActualBorderBottomWidth - _tableBox.ActualPaddingBottom - GetVerticalSpacing();
+    }
+
+    /// <summary>
     /// CSS2.1 §17.5.3: "If the 'table' or 'inline-table' element's height is
     /// specified [and greater than the sum of the row heights], the row heights
     /// are increased so they sum to the specified height." Broiler sizes the
     /// table purely from content, so an explicit table height was ignored
     /// (every CSS2 tables reftest sets <c>height:2in</c>). Distribute the
-    /// surplus equally over the in-flow rows: shift each row down by the surplus
-    /// already added above it and grow its (non-row-spanning) cells. Returns the
-    /// updated <paramref name="naturalBottom"/>. No-op when the height is auto
+    /// <paramref name="surplus"/> equally over the in-flow rows: shift each row down by the surplus
+    /// already added above it and grow its (non-row-spanning) cells. No-op when the height is auto
     /// or the rows already exceed it, so auto-height tables are unchanged.
     /// </summary>
-    private double DistributeExtraTableHeight(
-        ILayoutEnvironment g, List<(CssBox Row, double Top, double Bottom)> rowBounds,
-        double naturalBottom, double rowAreaTop)
+    private void DistributeExtraTableHeight(
+        ILayoutEnvironment g, List<(CssBox Row, double Top, double Bottom)> rowBounds, double surplus)
     {
-        if (rowBounds.Count == 0)
-            return naturalBottom;
-
-        // CSS 2.1 §10.5: a percentage resolves against the containing block's content height where
-        // that is definite, and is auto otherwise, which leaves the rows as they are. It was read
-        // from the containing block's ActualHeight, which resolves the containing block's own
-        // declaration against the containing block's own size so far and keeps the result: for a
-        // `display: inline-block; height: 100%` still being laid out that is 0px, and the rows of a
-        // `height: 100%` table in it stayed as short as their content; for a `height: 50%` one 50px
-        // tall it is 25px, and they came to 25px.
-        double cbHeight = _tableBox.TryGetPercentageBlockSizeBasis(out double basis) ? basis : 0;
-
-        double target = naturalBottom;
-
-        // CSS2.1 §17.5.3: an explicit table 'height' greater than the content
-        // grows the rows. Target bottom for the row area = table top + specified
-        // content height (ClientTop already includes the top border/padding; the
-        // bottom border/spacing is added by the caller).
-        if (!string.IsNullOrEmpty(_tableBox.Height) && _tableBox.Height != CssConstants.Auto)
-        {
-            double specHeight = _tableBox.ParseUsedHeight(_tableBox.Height, cbHeight);
-            if (!double.IsNaN(specHeight) && specHeight > 0)
-            {
-                double specBottom = _tableBox.Location.Y + specHeight
-                    - _tableBox.ActualBorderBottomWidth - _tableBox.ActualPaddingBottom - GetVerticalSpacing();
-
-                if (specBottom > target)
-                    target = specBottom;
-            }
-        }
-
-        // CSS2.1 §17.5.3 / §10.7: a 'min-height' greater than the content grows
-        // the rows the same way. In the table wrapper model min-height applies to
-        // the inner table box (the rows), *not* the caption, so measure it from
-        // the row-area top (below any top caption) rather than the table origin —
-        // this is what vertically centres a `vertical-align:middle` cell whose
-        // table has a tall min-height (WPT table-grid-item-dynamic-002).
-        if (!string.IsNullOrEmpty(_tableBox.MinHeight) && _tableBox.MinHeight != "0")
-        {
-            double minH = _tableBox.ParseUsedHeight(_tableBox.MinHeight, cbHeight);
-            if (!double.IsNaN(minH) && minH > 0)
-            {
-                double minBottom = rowAreaTop + minH
-                    - _tableBox.ActualBorderTopWidth - _tableBox.ActualBorderBottomWidth;
-
-                if (minBottom > target)
-                    target = minBottom;
-            }
-        }
-
-        double surplus = target - naturalBottom;
-        if (surplus <= 0.5)
-            return naturalBottom;
+        if (surplus <= 0.5 || rowBounds.Count == 0)
+            return;
 
         double perRow = surplus / rowBounds.Count;
         double shift = 0;
@@ -1171,14 +1215,99 @@ internal sealed class CssLayoutEngineTable
                 cell.ActualBottom = newBottom;
                 cell.Size = new SizeF(cell.Size.Width, (float)(newBottom - cell.Location.Y));
 
-                ResolveCellPercentageHeightChildren(g, cell);
                 CssLayoutEngine.ApplyCellVerticalAlignment(g, cell);
             }
 
             shift += perRow;
         }
+    }
 
-        return naturalBottom + surplus;
+    /// <summary>
+    /// Lays <paramref name="cell"/> out for its row, which is as tall as what is in the cell, or as the <c>height</c>
+    /// of the cell where that is more.
+    /// </summary>
+    /// <remarks>
+    /// CSS Tables 3, <em>Row layout</em>, finds how tall that is without the cell's own height: a percentage of it is
+    /// <c>auto</c>, and nothing at all for a box that scrolls. The percentages resolve once the rows are as tall as they
+    /// get (<see cref="LayOutPercentagesOfCells"/>). They resolved against the height that the cell is given, though it is
+    /// a minimum: with <c>height: 1px</c> on a cell and <c>height: 100%</c> on what is in it, the usual way to have that
+    /// fill the cell, both were 1px tall.
+    /// </remarks>
+    private void LayOutCellForItsRow(ILayoutEnvironment g, CssBox cell)
+    {
+        if (!HasPercentageOfCell(cell))
+        {
+            cell.PerformLayout(g);
+            return;
+        }
+
+        var scrolling = new List<(CssBox Box, string Height)>();
+
+        if (_tableBox.DeclaresHeight || cell.ContentHeightFromLength() is not null)
+        {
+            foreach (var child in cell.Boxes)
+            {
+                if (CssBox.IsPercentage(child.Height) && child.ScrollsDown
+                    && child.Float == CssConstants.None && !CssBoxHelper.IsOutOfFlowPositioned(child)
+                    && !CssBoxHelper.IsAtomicInlineLevel(child.Display))
+                {
+                    scrolling.Add((child, child.SpecifiedHeight));
+                    child.Height = "0";
+                }
+            }
+        }
+
+        cell.HeightForReplacedContent = cell.ContentHeightFromLength();
+        cell.IsMeasuredForItsRow = true;
+        cell.PerformLayout(g);
+        cell.IsMeasuredForItsRow = false;
+        cell.HeightForReplacedContent = null;
+
+        foreach (var (box, height) in scrolling)
+            box.Height = height;
+
+        _cellsWithPercentages[cell] = cell.LeastHeight;
+    }
+
+    /// <summary>
+    /// Lays the cells out again that have something in them with a percentage of their height, now that this is
+    /// settled.
+    /// </summary>
+    /// <remarks>
+    /// Browsers resolve such a percentage where the cell has a <c>height</c>, or the table declares one and the cell is
+    /// taller than what is in it. In any other cell it is <c>auto</c>, as it is in a block with an auto height.
+    /// </remarks>
+    private void LayOutPercentagesOfCells(ILayoutEnvironment g)
+    {
+        if (_cellsWithPercentages.Count == 0 || IsLaidOutAgainWithItsCell())
+            return;
+
+        foreach (var (cell, contentHeight) in _cellsWithPercentages)
+        {
+            bool isStretched = cell.ActualBottom - cell.Location.Y > contentHeight + 0.01;
+
+            if (cell.ContentHeightFromLength() is null && !(_tableBox.DeclaresHeight && isStretched))
+                continue;
+
+            ResolveCellPercentageHeightChildren(g, cell);
+            CssLayoutEngine.ApplyCellVerticalAlignment(g, cell);
+        }
+    }
+
+    /// <summary>
+    /// Whether the table is in a cell that is laid out for its row now, and again for its percentages after that. The
+    /// table is laid out again then, too, and laying its own cells out twice both times would double the work at every
+    /// level of such tables in each other.
+    /// </summary>
+    private bool IsLaidOutAgainWithItsCell()
+    {
+        for (CssBox? box = _tableBox.ParentBox; box != null; box = box.ParentBox)
+        {
+            if (box.IsMeasuredForItsRow && box.ContentHeightFromLength() is not null)
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -1192,11 +1321,8 @@ internal sealed class CssLayoutEngineTable
     /// <c>height</c> is restored afterwards so a later full relayout pass re-derives it
     /// naturally rather than inheriting this pass's pixel value.
     /// </summary>
-    private void ResolveCellPercentageHeightChildren(ILayoutEnvironment g, CssBox cell)
+    private static void ResolveCellPercentageHeightChildren(ILayoutEnvironment g, CssBox cell)
     {
-        if (cell is CssSpacingBox || !CellHasPercentageHeightChild(cell))
-            return;
-
         double finalBorderBoxHeight = cell.ActualBottom - cell.Location.Y;
         if (finalBorderBoxHeight <= 0)
             return;
@@ -1209,28 +1335,34 @@ internal sealed class CssLayoutEngineTable
 
         string savedHeight = cell.SpecifiedHeight;
         var savedLocation = cell.Location;
+        cell.HeightForReplacedContent = cell.ContentHeightFromLength();
         cell.Height = cell.StatedHeight(cssHeight).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "px";
         cell.PerformLayout(g);
         // Keep the finalized cell geometry; only the children needed re-resolution.
+        cell.HeightForReplacedContent = null;
         cell.Height = savedHeight;
         cell.Location = savedLocation;
         cell.ActualBottom = savedLocation.Y + finalBorderBoxHeight;
         cell.Size = new SizeF(cell.Size.Width, (float)finalBorderBoxHeight);
     }
 
-    /// <summary>Whether <paramref name="cell"/> has an in-flow child whose <c>height</c>
-    /// is a percentage — the case that needs re-resolution once the cell height is final.</summary>
-    private static bool CellHasPercentageHeightChild(CssBox cell)
+    /// <summary>
+    /// Whether a box in the flow of <paramref name="cell"/> has a percentage of the cell's height for its own, or for
+    /// a limit of it. Such a percentage passes over the inline and the anonymous boxes that it is in.
+    /// </summary>
+    private static bool HasPercentageOfCell(CssBox cell)
     {
         foreach (var child in cell.Boxes)
         {
-            if (child.Position == CssConstants.Absolute || child.Position == CssConstants.Fixed)
+            if (child.Display == CssConstants.None || CssBoxHelper.IsOutOfFlowPositioned(child))
                 continue;
-            if (child.Display == CssConstants.None)
-                continue;
-            var h = child.Height;
-            if (!string.IsNullOrEmpty(h) && h.Contains('%'))
+
+            if (CssBox.IsPercentage(child.Height) || CssBox.IsPercentage(child.MinHeight)
+                || CssBox.IsPercentage(child.MaxHeight)
+                || (child.Display == CssConstants.Inline || child.HtmlTag is null) && HasPercentageOfCell(child))
+            {
                 return true;
+            }
         }
 
         return false;
@@ -1687,8 +1819,11 @@ internal sealed class CssLayoutEngineTable
         }
     }
 
-    private double GetAvailableCellWidth() => GetAvailableTableWidth() - GetHorizontalSpacing() * (_columnCount + 1) - _tableBox.ActualBorderLeftWidth - _tableBox.ActualBorderRightWidth
-        - _tableBox.ActualPaddingLeft - _tableBox.ActualPaddingRight;
+    private double GetAvailableCellWidth() => GetAvailableTableWidth() - GetHorizontalSpacing() * (_columnCount + 1) - GetHorizontalEdges();
+
+    /// <summary>What the table's own borders and padding take at its left and right.</summary>
+    private double GetHorizontalEdges() =>
+        _tableBox.ActualBorderLeftWidth + _tableBox.ActualBorderRightWidth + _tableBox.ActualPaddingLeft + _tableBox.ActualPaddingRight;
 
     private double GetWidthSum()
     {
@@ -1706,7 +1841,7 @@ internal sealed class CssLayoutEngineTable
         f += GetHorizontalSpacing() * (_columnWidths.Length + 1);
 
         //Take table borders and padding
-        f += _tableBox.ActualBorderLeftWidth + _tableBox.ActualBorderRightWidth + _tableBox.ActualPaddingLeft + _tableBox.ActualPaddingRight;
+        f += GetHorizontalEdges();
 
         return f;
     }

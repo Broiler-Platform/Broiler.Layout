@@ -29,7 +29,10 @@ namespace Broiler.Layout.Engine;
 /// </para>
 /// <para>
 /// On its way it gives each table the rows and cells it lacks. A cell made for what is loose in a
-/// table may need such blocks itself, so they are there when the pass gets to them.
+/// table may need such blocks itself, so they are there when the pass gets to them. And it resolves
+/// the borders of a table that collapses them, once the table has all of its cells: a container reads
+/// them before it lays the table out, and they were whole until then, and halved from the second
+/// layout on.
 /// </para>
 /// </remarks>
 internal static class AnonymousBlockBoxes
@@ -37,7 +40,8 @@ internal static class AnonymousBlockBoxes
     /// <summary>
     /// Wraps each run of inline-level children of every block container under
     /// <paramref name="root"/> that also holds a block-level child in an anonymous block, and completes
-    /// every table (see <see cref="AnonymousTableBoxes.GenerateMissingChildren"/>).
+    /// every table (see <see cref="AnonymousTableBoxes.GenerateMissingChildren"/>) and its borders
+    /// (see <see cref="CssLayoutEngineTable.EnsureCollapsedBorders"/>).
     /// </summary>
     internal static void Generate(CssBox root)
     {
@@ -45,7 +49,10 @@ internal static class AnonymousBlockBoxes
             return;
 
         if (root.Display is CssConstants.Table or CssConstants.InlineTable)
+        {
             AnonymousTableBoxes.GenerateMissingChildren(root);
+            CssLayoutEngineTable.EnsureCollapsedBorders(root);
+        }
 
         if (HoldsBlockAndInlineLevelBoxes(root))
             WrapInlineRuns(root);

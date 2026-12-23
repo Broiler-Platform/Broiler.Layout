@@ -661,10 +661,32 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>
     /// Whether this box's height is <c>auto</c>, so that a percentage of it has nothing to refer to
     /// (CSS 2.1 §10.5). It counts as that, too, while a column lays the box out at a height it has flexed
-    /// it to, where that is not definite (<see cref="_flexedHeightIsDefinite"/>).
+    /// it to, where that is not definite (<see cref="_flexedHeightIsDefinite"/>), and while a table finds out how
+    /// tall a cell has to be (<see cref="IsMeasuredForItsRow"/>).
     /// </summary>
     internal bool HasAutoHeight =>
-        string.IsNullOrEmpty(Height) || Height == CssConstants.Auto || _flexedHeightIsDefinite is false;
+        string.IsNullOrEmpty(Height) || Height == CssConstants.Auto || _flexedHeightIsDefinite is false || IsMeasuredForItsRow;
+
+    /// <summary>
+    /// Whether this table cell is being laid out for how tall what is in it makes its row. It has not got its height
+    /// by then, whatever its <c>height</c> is, and a percentage of it is <c>auto</c>.
+    /// </summary>
+    internal bool IsMeasuredForItsRow { get; set; }
+
+    /// <summary>
+    /// The content height that the <c>height</c> of this table cell comes to, a length, while its table lays the cell
+    /// out without that or at another; otherwise null. In browsers a percentage height of an image, or of another
+    /// replaced box, in the cell is one of this, however tall the cell gets.
+    /// </summary>
+    internal double? HeightForReplacedContent { get; set; }
+
+    /// <summary>
+    /// The content height that the <c>height</c> of this box comes to where that is a length, or null.
+    /// </summary>
+    internal double? ContentHeightFromLength() =>
+        IsSizeConstraintLength(Height) && !IsPercentage(Height)
+            ? ResolveSpecifiedHeightToContentBox(ParseUsedHeight(Height, 0))
+            : null;
 
     /// <summary>
     /// CSS2.1 §10.6.4: the used <em>content</em>-box height of an out-of-flow box whose
@@ -1023,6 +1045,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                 basis = LayoutEnvironment.ViewportSize.Height;
                 return basis > 0;
+            }
+
+            if (IsReplaced && cb.HeightForReplacedContent is { } ofReplaced)
+            {
+                basis = ofReplaced;
+                return true;
             }
 
             bool heightIsAuto = cb.HasIndefiniteHeight;

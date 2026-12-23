@@ -271,9 +271,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         ApplyFieldsetLegendPlacement();
 
         ApplyMultiColumnPostLayout();
+
+        double contentHeight = ActualBottom - Location.Y;
         ResolveUsedBlockHeight();
         ApplyMinMaxHeightConstraints();
         ApplyFloatExplicitHeight();
+        HoldTableToContentHeight(contentHeight);
         _awaitsItsHeight = false;
         LayOutAbsposAgainstResolvedHeight(g);
         AlignOutOfFlowGridChildren();
@@ -847,6 +850,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             // On a vertical page this is the height, as where a vertical box is in a horizontal one.
             solvesSideMargins &= held != filled && principalLineLength is null;
+        }
+
+        // CSS 2.1 §17.5.2: the layout of a table makes it as wide as its cells need, whatever width it has here,
+        // and it is placed before that.
+        if (IsTable)
+        {
+            EnsureDescendantWordsMeasured(g);
+            Size = new SizeF((float)Math.Max(Size.Width, CssLayoutEngineTable.GetLeastWidth(this)), Size.Height);
         }
 
         if (solvesSideMargins)
@@ -1748,6 +1759,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // height resolution.  This must run AFTER position assignment
         // (which resets Size.Height to 0 via ActualBottom = top) but
         // BEFORE child layout so descendants see the correct height.
+        //
+        // Not in a table cell, which is laid out for how tall what is in it is, and again once it has its height.
+        if (Display == CssConstants.TableCell)
+            return;
+
         if (Height != CssConstants.Auto && !string.IsNullOrEmpty(Height) && Height.Contains('%') && !HeightPercentageResolvesToAuto())
         {
             double cbHeight = PercentageHeightContainingBlockHeight();
@@ -2352,6 +2368,27 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 ActualBottom = Location.Y + borderBoxHeight;
             }
         }
+    }
+
+    /// <summary>
+    /// Makes a table at least as tall as its rows and captions, and a cell at least as tall as what is in it, which is
+    /// <paramref name="contentHeight"/>, whatever has been settled for its height (CSS 2.1 §17.5.3).
+    /// </summary>
+    /// <remarks>
+    /// The <c>height</c> of either is a minimum, and in browsers no <c>max-height</c>, no insets and no
+    /// <c>contain: size</c> make either shorter than that. They were as tall as they are told to be, like any other
+    /// box: a table with <c>height: 1px</c> around a 40px block was 1px tall, and what comes after it was drawn over it.
+    /// </remarks>
+    private void HoldTableToContentHeight(double contentHeight)
+    {
+        if (!IsTable && Display != CssConstants.TableCell)
+            return;
+
+        ActualBottom = Math.Max(ActualBottom, Location.Y + contentHeight);
+
+        // That of a table has its `height` in it by now, and its layout has told the two apart.
+        if (!IsTable)
+            LeastHeight = contentHeight;
     }
 
     /// <summary>

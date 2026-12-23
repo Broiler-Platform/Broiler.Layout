@@ -1085,6 +1085,14 @@ internal partial class CssBox
         double replacedDefiniteH = GridReplacedItemDefiniteBorderBoxHeight(item);
         double newHeight = replacedDefiniteH > 0 ? replacedDefiniteH : ItemHeightInArea(item, areaHeight);
 
+        // CSS 2.1 §17.5.2, §17.5.3: a table is as large as its cells need at the least, and runs out of an area that is
+        // smaller.
+        if (item.IsTable)
+        {
+            newWidth = Math.Max(newWidth, CssLayoutEngineTable.GetLeastWidth(item));
+            newHeight = Math.Max(newHeight, item.LeastHeight);
+        }
+
         // CSS Sizing 4 §4: an item whose inline axis is not stretched has an *auto* inline
         // size, so a preferred aspect ratio takes it from the block size the area just gave
         // it. Ordinary boxes only ever transfer width→height, because their auto width fills

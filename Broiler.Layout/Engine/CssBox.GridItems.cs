@@ -432,7 +432,8 @@ internal partial class CssBox
         return false;
     }
 
-    private static bool IsPercentage(string? size) => size != null && size.Contains('%');
+    /// <summary>Whether <paramref name="size"/> is a percentage, or a function of one.</summary>
+    internal static bool IsPercentage(string? size) => size != null && size.Contains('%');
 
     /// <summary>Whether <paramref name="size"/> is a length, and no keyword or percentage.</summary>
     private static bool IsGiven(string? size) =>

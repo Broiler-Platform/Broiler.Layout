@@ -37,8 +37,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (!UsesBorderBoxSizing)
             return edges + Math.Max(0, cssWidth);
 
-        bool isTable = Display is CssConstants.Table or CssConstants.InlineTable;
-        return Math.Max(isTable || HasOnlyItsSizesTurned() ? 0 : edges, cssWidth);
+        return Math.Max(IsTable || HasOnlyItsSizesTurned() ? 0 : edges, cssWidth);
     }
 
     /// <summary>
@@ -103,6 +102,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// min-/max-height clamp apply.</summary>
     internal static bool IsIntrinsicSizingHeightKeyword(string value) =>
         IsIntrinsicSizingWidthKeyword(value);
+
+    /// <summary>Whether this box is a table. An <c>inline-table</c> is one on a line.</summary>
+    internal bool IsTable => Display is CssConstants.Table or CssConstants.InlineTable;
+
+    /// <summary>
+    /// How tall this table or table cell is at the least, from border edge to border edge, as its last layout found:
+    /// as its rows and captions, or as what is in the cell. <see cref="CssLayoutEngineTable.GetLeastWidth"/> is that
+    /// for the width of a table.
+    /// </summary>
+    internal double LeastHeight { get; set; }
 
     /// <summary>
     /// The border-box height that <paramref name="cssHeight"/> gives this box as its <c>height</c>,
@@ -228,12 +237,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// CSS2.1 §10.7: this box's <c>min-height</c>/<c>max-height</c> as used lengths, in the frame
     /// <c>box-sizing</c> names (the caller converts). A percentage against an <em>indefinite</em>
     /// containing block takes the property's initial value — <c>0</c> for <c>min-height</c>,
-    /// <c>none</c> for <c>max-height</c> — so an unresolvable percentage never clamps anything.
+    /// <c>none</c> for <c>max-height</c> — so an unresolvable percentage never clamps anything. Nor does
+    /// either limit of a table cell, which browsers pass over (§10.7 leaves it undefined).
     /// </summary>
     /// <param name="percentBasis">What a percentage refers to where that is not the containing block's height
     /// as the box finds it: for a grid item, the height of its area.</param>
     internal ReplacedBoxSizing.Bounds ResolveBlockSizeBounds(double? percentBasis = null)
     {
+        if (Display == CssConstants.TableCell)
+            return ReplacedBoxSizing.Bounds.Unconstrained;
 
         double min = 0;
         if (IsSizeConstraintLength(MinHeight)
@@ -736,6 +748,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             : ParseLengthWithLineHeight(Width, basis);
 
         borderBoxWidth = ResolveSpecifiedWidthToBorderBox(width);
+
+        if (IsTable)
+            borderBoxWidth = Math.Max(borderBoxWidth, CssLayoutEngineTable.GetLeastWidth(this));
+
         return true;
     }
 
@@ -1144,6 +1160,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// 60px word came out 960px wide in a 1000px page, where browsers make it 60px wide.
     /// </remarks>
     internal static bool IsPercentageWidth(string? width) => width is not null && width.Contains('%');
+
+    /// <summary>
+    /// Whether this box scrolls down to what is too tall for it: whether its <c>overflow</c>, or the second value of it
+    /// where it has two, is <c>auto</c> or <c>scroll</c>.
+    /// </summary>
+    internal bool ScrollsDown => Overflow is not null
+        && (Overflow.EndsWith(CssConstants.Auto, StringComparison.OrdinalIgnoreCase)
+            || Overflow.EndsWith(CssConstants.Scroll, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Computes the shrink-to-fit content width of this box: the maximum
