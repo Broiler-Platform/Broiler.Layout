@@ -147,7 +147,8 @@ public sealed class TableRowHeightsTests
 
     /// <summary>
     /// Lays out a table with the row groups of <paramref name="groups"/> and, before the cell of the row that each of
-    /// <paramref name="spans"/> starts in, a cell that spans that many rows, or all of them for 0.
+    /// <paramref name="spans"/> starts in, a cell that spans that many rows, or all of them for 0. The rows have to be where
+    /// their cells are, too (<see cref="CssBox.RowBounds"/>).
     /// </summary>
     private static void AssertRows(string places, string table, string groups, params (int Row, int Rows, string Cell)[] spans)
     {
@@ -179,5 +180,12 @@ public sealed class TableRowHeightsTests
         var page = new TableTestPage($"<table style='display:table;border-spacing:0;width:300px;{table}'>{markup}</table>");
         Assert.Equal(places, page.Rows());
         Assert.Equal(page.Table.ActualBottom, page.Next.Location.Y, 1);
+
+        foreach (CssBox cell in page.Cells.Where(static cell => HtmlTableSpans.GetRowSpan(cell) == 1))
+        {
+            var bounds = Assert.NotNull(cell.ParentBox!.RowBounds);
+            Assert.Equal(cell.Location.Y, bounds.Top, 1);
+            Assert.Equal(cell.ActualBottom, bounds.Bottom, 1);
+        }
     }
 }

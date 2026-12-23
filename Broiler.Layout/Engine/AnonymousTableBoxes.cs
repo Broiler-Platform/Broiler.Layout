@@ -294,7 +294,7 @@ internal static class AnonymousTableBoxes
 
     private static bool NeedsParent(CssBox box) => box.Display != CssConstants.None && !IsIgnorableWhitespace(box);
 
-    private static bool IsRowGroup(string display) =>
+    internal static bool IsRowGroup(string display) =>
         display is CssConstants.TableRowGroup or CssConstants.TableHeaderGroup or CssConstants.TableFooterGroup;
 
     /// <summary>

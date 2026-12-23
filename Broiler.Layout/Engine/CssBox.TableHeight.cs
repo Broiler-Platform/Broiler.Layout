@@ -139,12 +139,11 @@ internal partial class CssBox
     /// </summary>
     private void LayOutAtItsRowsHeight(ILayoutEnvironment g, double height)
     {
-        var (location, size) = (Location, Size);
+        SizeF size = Size;
         double edges = ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
 
         // From where the row has it. The layout moves it from there again if it is positioned relatively.
-        var (dx, dy) = RelativePositionOffset();
-        Location = new PointF((float)(location.X - dx), (float)(location.Y - dy));
+        Location = PlacedAt;
         Size = new SizeF(size.Width, 0);
 
         HeightFromItsRow = FormatCssPx(StatedHeight(UsesBorderBoxSizing ? height : Math.Max(0, height - edges)));
@@ -152,7 +151,7 @@ internal partial class CssBox
         HeightFromItsRow = null;
 
         _heightForItsContent = ActualBottom - Location.Y;
-        (Location, Size) = (location, size);
+        Size = size;
     }
 
     /// <summary>

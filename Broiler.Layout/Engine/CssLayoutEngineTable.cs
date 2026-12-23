@@ -840,15 +840,15 @@ internal sealed class CssLayoutEngineTable
                 if (cell is CssSpacingBox sb)
                 {
                     if (sb.EndRow == currentrow)
-                        maxBottom = Math.Max(maxBottom, GetBottomInRow(sb.ExtendedBox));
+                        maxBottom = Math.Max(maxBottom, sb.ExtendedBox.PlacedBottom);
                 }
                 else if (rowspan == 1)
                 {
-                    rowBottom = Math.Max(rowBottom, GetBottomInRow(cell));
+                    rowBottom = Math.Max(rowBottom, cell.PlacedBottom);
                 }
 
-                // Without what a relative position moves the cell by, as for its bottom.
-                double right = cell.ActualRight - CssBoxHelper.GetRelativeOffsetX(cell);
+                // Where layout placed the cell, as for its bottom: a relative offset moves nothing around it.
+                double right = cell.PlacedAt.X + cell.Size.Width;
                 maxRight = Math.Max(maxRight, right);
                 curCol++;
                 curx = right + GetHorizontalSpacing();
@@ -870,7 +870,7 @@ internal sealed class CssLayoutEngineTable
                     continue;
 
                 // CSS2.1 §17.5.3: a cell is as tall as its row, so that its background fills it.
-                // One spanning rows gets its height when they all have theirs (PlaceRows).
+                // One spanning rows gets its height when they all have theirs (GiveRowsTheirHeights).
                 if (cell is not CssSpacingBox && GetRowSpan(cell) == 1)
                     SetBottomInRow(cell, maxBottom);
 
@@ -880,7 +880,7 @@ internal sealed class CssLayoutEngineTable
                     breakPage = cell.BreakPage();
                     if (breakPage)
                     {
-                        cury = cell.Location.Y;
+                        cury = cell.PlacedAt.Y;
                         break;
                     }
                 }
@@ -906,7 +906,7 @@ internal sealed class CssLayoutEngineTable
             currentrow++;
         }
 
-        maxBottom = PlaceRows(rows, maxBottom, starty, verticalSpacing);
+        maxBottom = GiveRowsTheirHeights(rows, maxBottom, starty, verticalSpacing);
 
         // Now that every cell is as tall as its row, or as the rows it spans, what depends on that follows.
         foreach (CssBox row in _allRows)
@@ -952,6 +952,37 @@ internal sealed class CssLayoutEngineTable
         _tableBox.Size = new SizeF(
             (float)(_tableBox.ActualRight - _tableBox.Location.X),
             (float)(_tableBox.ActualBottom - _tableBox.Location.Y));
+
+        PlaceRows(rows, startx, _tableBox.ClientRight - horizontalSpacing);
+    }
+
+    /// <summary>
+    /// Records where the rows and the row groups are (see <see cref="CssBox.RowBounds"/>), once that does not
+    /// change any more: all of them from <paramref name="left"/> to <paramref name="right"/>, and a group
+    /// from its first row to its last.
+    /// </summary>
+    private void PlaceRows(List<TableRow> rows, double left, double right)
+    {
+        foreach (var row in _allRows)
+            row.PlaceRows(null);
+
+        foreach (TableRow row in rows)
+            row.Box.PlaceRows(RectangleF.FromLTRB((float)left, (float)row.Top, (float)right, (float)row.Bottom));
+
+        foreach (var group in _tableBox.Boxes)
+        {
+            if (!AnonymousTableBoxes.IsRowGroup(group.Display))
+                continue;
+
+            RectangleF? around = null;
+            foreach (var row in group.Boxes)
+            {
+                if (row.RowBounds is { } bounds)
+                    around = around is { } others ? RectangleF.Union(others, bounds) : bounds;
+            }
+
+            group.PlaceRows(around);
+        }
     }
 
     /// <summary>
@@ -1077,7 +1108,7 @@ internal sealed class CssLayoutEngineTable
     /// it was without that height, 14px above its cell.
     /// </remarks>
     /// <param name="bottom">The bottom of the last row as it is laid out.</param>
-    private double PlaceRows(List<TableRow> rows, double bottom, double rowAreaTop, double verticalSpacing)
+    private double GiveRowsTheirHeights(List<TableRow> rows, double bottom, double rowAreaTop, double verticalSpacing)
     {
         // What the height of the table has in it besides the rows. Its captions are not in it (§17.4), so it is measured
         // from the top of the rows, below them. That centres a `vertical-align: middle` cell whose table has a tall
@@ -1138,13 +1169,12 @@ internal sealed class CssLayoutEngineTable
     }
 
     /// <summary>
-    /// The bottom of <paramref name="cell"/> where its row has it: <c>position: relative</c> moves a cell, but nothing
-    /// around it (CSS2.1 §9.4.3). With <c>top: 5px</c>, one made its row 5px taller.
+    /// Makes <paramref name="cell"/> as tall as it takes to end at <paramref name="bottom"/> where its row has it: a relative
+    /// offset moves a cell, but nothing around it (<see cref="CssBoxProperties.PlacedAt"/>). With <c>top: 5px</c>, one made
+    /// its row 5px taller.
     /// </summary>
-    private static double GetBottomInRow(CssBox cell) => cell.ActualBottom - CssBoxHelper.GetRelativeOffsetY(cell);
-
     private static void SetBottomInRow(CssBox cell, double bottom) =>
-        cell.ActualBottom = bottom + CssBoxHelper.GetRelativeOffsetY(cell);
+        cell.Size = new SizeF(cell.Size.Width, (float)(bottom - cell.PlacedAt.Y));
 
     /// <summary>
     /// The cells that span rows, those that span fewer first, each with the rows of those that are laid out, and whether the

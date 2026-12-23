@@ -748,19 +748,18 @@ internal static class CssBoxHelper
             // element below the float's full margin box.
             // CSS2.1 §10.5: Percentage heights resolve to auto when the
             // containing block's height is not explicitly specified —
-            // use ActualBottom (layout-computed) in that case, and for a
+            // use OuterBottom (layout-computed) in that case, and for a
             // table, whose rows may need more than its height.
             double bottom;
             bool hasExplicitHeight = box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height) && !box.IsTable;
 
             if (hasExplicitHeight && !box.HeightPercentageResolvesToAuto())
-                bottom = box.Location.Y + box.ActualHeight
+                bottom = box.PlacedAt.Y + box.ActualHeight
                     + box.ActualPaddingTop + box.ActualPaddingBottom
                     + box.ActualBorderTopWidth + box.ActualBorderBottomWidth
                     + box.ActualMarginBottom;
             else
-                bottom = box.ActualBottom
-                    + box.ActualMarginBottom;
+                bottom = box.OuterBottom;
 
             // One without a place is not there to clear, though the page's origin, where it stands,
             // is below a box above the page's top.
@@ -980,7 +979,7 @@ internal static class CssBoxHelper
                 return;
 
             Any = true;
-            LowestTop = Math.Max(LowestTop, floatBox.Location.Y - floatBox.ActualMarginTop);
+            LowestTop = Math.Max(LowestTop, floatBox.OuterTop);
             double limit = dropPassed ? LowestTop : below;
 
             if (Bottom(floatBox) <= limit)
@@ -997,7 +996,7 @@ internal static class CssBoxHelper
 
         private static void DropEndingAbove(List<CssBox> floats, double limit) => floats.RemoveAll(f => Bottom(f) <= limit);
 
-        private static double Bottom(CssBox f) => f.ActualBottom + Math.Max(0, f.ActualMarginBottom);
+        private static double Bottom(CssBox f) => f.PlacedBottom + Math.Max(0, f.ActualMarginBottom);
     }
 
     private static void CollectPrecedingFloats(CssBox box, ref FloatCollector result)

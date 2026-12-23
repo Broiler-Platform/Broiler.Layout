@@ -11,11 +11,11 @@ namespace Broiler.Layout.Tests;
 /// </summary>
 /// <remarks>
 /// They are what Broiler.HTML makes of it (its LayoutTreeBuilder), as far as these tests need: a <c>div</c> is a block and
-/// any other element an inline box, but for its <c>style</c>, in longhands; a <c>br</c> is a block, too; white space beside
-/// a block or a float is dropped; and a run of inline-level boxes beside a block is in an anonymous block, though not in an
+/// any other element an inline box, but for its <c>style</c>, in longhands; an <c>img</c> is an image if it has a
+/// <c>src</c>, which is not loaded unless it names a size, as <c>40x80</c>; a <c>br</c> is a block, too; white space beside a
+/// block or a float is dropped; and a run of inline-level boxes beside a block is in an anonymous block, though not in an
 /// inline-block. It does not take apart an inline box that holds a block or a <c>br</c>. The markup is XML, but a
-/// <c>&lt;br&gt;</c> and a <c>&lt;wbr&gt;</c> need no end. An <c>img</c> with a <c>src</c> is an image, of the size that
-/// names (see <see cref="LayoutTestPage"/>).
+/// <c>&lt;br&gt;</c> and a <c>&lt;wbr&gt;</c> need no end.
 /// </remarks>
 internal static class MarkupBoxes
 {
@@ -55,8 +55,9 @@ internal static class MarkupBoxes
             {
                 var attributes = child.Attributes().Where(a => a.Name != "style").ToDictionary(a => a.Name.LocalName, a => a.Value);
                 var tag = new HtmlTag(child.Name.LocalName, false, attributes.Count > 0 ? attributes : null);
-                var box = attributes.ContainsKey("src") ? CreateImage(parent, tag) : CssBoxHelper.CreateBox(parent, BaseUrl, tag);
-                box.Display = child.Name.LocalName is "div" or "br" ? CssConstants.Block : CssConstants.Inline;
+                var box = attributes.ContainsKey("src") ? new CssBoxImage(parent, tag, BaseUrl) : new CssBox(parent, tag, BaseUrl);
+                box.InheritStyle();
+                box.Display = tag.Name is "div" or "br" ? CssConstants.Block : CssConstants.Inline;
                 box.WordSpacing = parent.WordSpacing;
                 LayoutTestPage.Style(box, child.Attribute("style")?.Value ?? "");
 
@@ -71,13 +72,6 @@ internal static class MarkupBoxes
 
         if (parent.Display != CssConstants.InlineBlock)
             WrapInlineRuns(parent);
-    }
-
-    private static CssBoxImage CreateImage(CssBox parent, HtmlTag tag)
-    {
-        var image = new CssBoxImage(parent, tag, BaseUrl);
-        image.InheritStyle();
-        return image;
     }
 
     private static void DropWhiteSpaceBesideBlocks(CssBox parent)
