@@ -54,7 +54,7 @@ internal partial class CssBox
     /// </remarks>
     private static bool AppliesSizeContainmentKeyword(string value)
     {
-        if (string.IsNullOrWhiteSpace(value))
+        if (string.IsNullOrWhiteSpace(value) || value == CssConstants.None)
             return false;
 
         foreach (var token in value.Split((char[]?)null, System.StringSplitOptions.RemoveEmptyEntries))
@@ -140,7 +140,7 @@ internal partial class CssBox
             || value.Contains('%'))
             return 0;
 
-        double length = CssLengthParser.ParseLength(value, 0, GetEmHeight());
+        double length = ParseUsedLength(value, 0);
 
         return double.IsNaN(length) || double.IsInfinity(length) || length < 0 ? 0 : length;
     }

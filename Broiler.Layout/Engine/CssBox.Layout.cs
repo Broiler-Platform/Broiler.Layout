@@ -183,6 +183,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         _awaitsItsHeight = PlacesAbsposByItsHeight;
 
         ResetCollapsedMarginState();
+        HeightBeforeItsLimits = HeightBeforeItsRowsFlexed = null;
         WaitsForItsColumn = false;
         LaidOutAtItsHeight = IsFlexContainer() ? !HeightPercentageResolvesToAuto() : !HeightOnThePage.Contains('%');
 
@@ -378,19 +379,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             width = replacedWidth;
         }
-        else if (IsIntrinsicWidthKeyword(Width) && Float == CssConstants.None)
+        else if (IsIntrinsicWidthKeyword(Width))
         {
-            // CSS Sizing 3 §5: width resolves to an intrinsic size
-            // (min-content / max-content / fit-content). This also applies to an
-            // out-of-flow (absolutely/fixed positioned) box: an intrinsic-keyword width
+            // CSS Sizing 3 §5: such a width (min-content / max-content / fit-content) is settled
+            // below, from the content (IsIntrinsicSizingWidthKeyword). That goes for an
+            // out-of-flow (absolutely/fixed positioned) box too: an intrinsic-keyword width
             // shrink-wraps to content rather than filling the inset-modified containing
             // block, so a `dialog:modal { inset:0; width:fit-content; margin:auto }` box
             // sizes to its content and the auto margins then centre it (§10.3.7). For such a
             // box, fit-content clamps to the space its insets leave (the inset-modified
             // containing block), not the full containing block.
-            width = ResolveIntrinsicWidth(g, Width, contentSizedAvailable);
         }
-        else if (Width != CssConstants.Auto && !string.IsNullOrEmpty(Width) && !IsIntrinsicWidthKeyword(Width))
+        else if (Width != CssConstants.Auto && !string.IsNullOrEmpty(Width))
         {
             double containingWidth = width;
 
@@ -529,12 +529,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // runs, causing the entire shrink-to-fit result to be NaN.
             EnsureDescendantWordsMeasured(g);
 
-            // Compute preferred width by independently measuring each
-            // direct child and taking the maximum.  This correctly
-            // treats each block/float child as its own "line" and avoids
-            // the additive accumulation in GetMinMaxSumWords where a
-            // float's width would incorrectly sum with a preceding
-            // block child's width.
+            // The preferred width is the widest line of the content where nothing wraps.
             double preferred = ComputeShrinkToFitWidth();
 
             // §10.3.7's available width is what solving for `width` leaves with the auto inset at
@@ -721,8 +716,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             && IsVerticalWritingMode(WritingMode)
             && (ParentBox == null || !IsVerticalWritingMode(ParentBox.WritingMode))
             && principalLineLength is null
-            && ContainingBlock is { ParentBox: not null } orthoCb
-            && (string.IsNullOrEmpty(orthoCb.Height) || orthoCb.Height == CssConstants.Auto))
+            && ContainingBlock is { ParentBox: not null, HasAutoHeight: true })
         {
             // CSS Writing Modes 4 §7.3 (auto-sizing in orthogonal flows):
             // a box establishing an orthogonal flow — here a vertical
@@ -806,10 +800,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             double minContent = Math.Max(0, minContentBorderBox - ownPadBorder);
 
-            // Not `width`: by now that is the box's own border-box width as the keyword first
-            // resolved it, and fit-content taken against it again added the padding and the border a
-            // second time -- a popover of long text came out wider than the viewport by twice its
-            // padding and border, where Chromium wraps it at the viewport's edges.
+            // Not `width`, which still has a positioned box's insets in it, and which max-width and
+            // min-width have been applied to: a popover of long text wraps at the viewport's edges,
+            // with its padding and border inside them.
             double available = Math.Max(0, contentSizedAvailable - ActualMarginLeft - ActualMarginRight - ownPadBorder);
 
             double resolved = Width.StartsWith("min-content", StringComparison.OrdinalIgnoreCase)
@@ -2285,6 +2278,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // the anonymous block a block-inside-inline split leaves around a `display: block` <img>
         // and so treated its `max-height: 100%` as `none` (WPT
         // css-sizing/block-image-percentage-max-height-inside-inline).
+        HeightBeforeItsLimits = HeightBeforeItsRowsFlexed ?? ActualBottom - Location.Y;
+
         var bounds = ResolveBlockSizeBounds();
         if (bounds.IsUnconstrained)
             return;
@@ -3390,6 +3385,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (cb?.ParentBox == null || cb.HasDefiniteAspectRatioBlockHeight() || cb.TryGetInsetDerivedContentHeight(out _))
             return false;
 
-        return cb.Height == CssConstants.Auto || string.IsNullOrEmpty(cb.Height);
+        return cb.HasIndefiniteHeight;
     }
 }

@@ -453,7 +453,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if ((cbPadWidth <= 0 || cb._awaitsItsHeight)
                 && cb.Height != CssConstants.Auto && !string.IsNullOrEmpty(cb.Height) && !cb.Height.Contains('%'))
             {
-                double cssPhysicalWidth = CssLengthParser.ParseLength(cb.Height, 0, cb.GetEmHeight());
+                double cssPhysicalWidth = cb.ParseUsedHeight(cb.Height, 0);
                 double candidate = cb.ResolveSpecifiedWidthToBorderBox(cssPhysicalWidth)
                     - cb.ActualBorderLeftWidth - cb.ActualBorderRightWidth;
                 if (candidate > cbPadWidth)
@@ -478,7 +478,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             && cb.Height != CssConstants.Auto && !string.IsNullOrEmpty(cb.Height)
             && !cb.Height.Contains('%'))
         {
-            double cssHeight = CssLengthParser.ParseLength(cb.Height, 0, cb.GetEmHeight());
+            double cssHeight = cb.ParseUsedHeight(cb.Height, 0);
             double borderBoxHeight = cb.ResolveSpecifiedHeightToBorderBox(cssHeight);
             double candidate = borderBoxHeight - cb.ActualBorderTopWidth - cb.ActualBorderBottomWidth;
 
@@ -648,14 +648,28 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (ContainingBlock.TryGetInsetDerivedContentHeight(out _))
             return false;
 
-        // One with `height: max-content` is as tall as its content too, and one whose own percentage
-        // comes to auto has an auto height. The box was 0px tall in both: in a block with an auto
-        // height, one with `height: 100%` around another left the inner one without a height, where
-        // browsers make both as tall as what is in them.
-        return ContainingBlock.Height == CssConstants.Auto || string.IsNullOrEmpty(ContainingBlock.Height)
-            || IsIntrinsicSizingHeightKeyword(ContainingBlock.Height)
-            || ContainingBlock.HeightPercentageResolvesToAuto();
+        return ContainingBlock.HasIndefiniteHeight;
     }
+
+    /// <summary>
+    /// Whether this box's height is its content's, so that a percentage of it is <c>auto</c>.
+    /// </summary>
+    /// <remarks>
+    /// One with <c>height: max-content</c> is as tall as its content too, and one whose own percentage
+    /// comes to auto has an auto height. A box with a percentage height was 0px tall in both: in a block
+    /// with an auto height, one with <c>height: 100%</c> around another left the inner one without a
+    /// height, where browsers make both as tall as what is in them.
+    /// </remarks>
+    private bool HasIndefiniteHeight =>
+        HasAutoHeight || IsIntrinsicSizingHeightKeyword(Height) || HeightPercentageResolvesToAuto();
+
+    /// <summary>
+    /// Whether this box's height is <c>auto</c>, so that a percentage of it has nothing to refer to
+    /// (CSS 2.1 §10.5). It counts as that, too, while a column lays the box out at a height it has flexed
+    /// it to, where that is not definite (<see cref="_flexedHeightIsDefinite"/>).
+    /// </summary>
+    internal bool HasAutoHeight =>
+        string.IsNullOrEmpty(Height) || Height == CssConstants.Auto || _flexedHeightIsDefinite is false;
 
     /// <summary>
     /// CSS2.1 §10.6.4: the used <em>content</em>-box height of an out-of-flow box whose
@@ -778,7 +792,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return;
 
         foreach (var box in stale)
+        {
+            box._laidOutForTheHeightOf = this;
             box.PerformLayout(g);
+            box._laidOutForTheHeightOf = null;
+        }
     }
 
     /// <summary>
@@ -790,6 +808,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         && (Position is CssConstants.Relative or CssConstants.Absolute or CssConstants.Fixed
             || IsNestedViewportRoot
             || NativeAnchorPlacement.Enabled && EstablishesNonPositionAbsPosContainingBlock());
+
+    /// <summary>
+    /// While this absolutely positioned box is laid out again for the height of its containing block, that
+    /// block. The boxes between the two have been laid out by then, and are not again after it.
+    /// </summary>
+    private CssBox? _laidOutForTheHeightOf;
 
     private void CollectAbsposPlacedAgainstAnotherHeight(CssBox parent, ref List<CssBox>? stale)
     {
@@ -836,15 +860,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private double ClampInsetDerivedContentHeight(double contentHeight, double cbHeight)
     {
-        double em = GetEmHeight();
-
         double? ToContentHeight(string declaration)
         {
             if (string.IsNullOrEmpty(declaration) || declaration == CssConstants.Auto
                 || declaration.Equals("none", StringComparison.OrdinalIgnoreCase))
                 return null;
 
-            double length = CssLengthParser.ParseLength(declaration, cbHeight, em);
+            double length = ParseUsedHeight(declaration, cbHeight);
             return double.IsNaN(length) || double.IsInfinity(length)
                 ? null
                 : ResolveSpecifiedHeightToContentBox(length);
@@ -876,7 +898,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     internal bool TryGetAspectRatioBlockHeight(out double borderBoxHeight)
     {
         borderBoxHeight = 0;
-        return CanTransferAspectRatioToBlockHeight
+
+        // Whether there is a ratio comes first. A percentage height is asked what it comes to after that,
+        // which goes up the chain of its containing blocks, and asked here, too, in a box without one, it
+        // went up it twice from each: 3 seconds for nine rows and columns with `height: 100%` in each other.
+        return TryGetPreferredRatioForBlockTransfer(out _)
+            && CanTransferAspectRatioToBlockHeight
             && TryResolveAspectRatioBlockHeight(out borderBoxHeight);
     }
 
@@ -922,7 +949,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (flowCb != null && flowCb.Height != CssConstants.Auto && !string.IsNullOrEmpty(flowCb.Height)
             && !flowCb.Height.Contains('%'))
         {
-            double cssHeight = CssLengthParser.ParseLength(flowCb.Height, 0, flowCb.GetEmHeight());
+            double cssHeight = flowCb.ParseUsedHeight(flowCb.Height, 0);
 
             // §10.5 resolves the percentage against the containing block's *content* box.
             // Normalising the specified height to a border box instead added the containing
@@ -935,7 +962,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             //
             // And of the height it ends up with, by its min-height or max-height (§10.7): half of a
             // block with `height: 150px; min-height: 200px` is 100px, and was 75.
-            if (cssHeight > 0)
+            //
+            // No height is one, too, and not what is in the block, which overflows it: `top: 50%` in a block
+            // with `height: 0` is nothing.
+            if (cssHeight > 0 || IsSizeConstraintLength(flowCb.Height))
                 return flowCb.ClampToContentHeightBounds(flowCb.ResolveSpecifiedHeightToContentBox(cssHeight));
         }
 
@@ -1000,12 +1030,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 return basis > 0;
             }
 
-            bool heightIsAuto = cb.Height == CssConstants.Auto || string.IsNullOrEmpty(cb.Height);
+            bool heightIsAuto = cb.HasIndefiniteHeight;
 
             if (!heightIsAuto && !cb.Height.Contains('%'))
             {
-                double cssHeight = CssLengthParser.ParseLength(cb.Height, 0, cb.GetEmHeight());
-                if (cssHeight > 0)
+                double cssHeight = cb.ParseUsedHeight(cb.Height, 0);
+                if (cssHeight > 0 || IsSizeConstraintLength(cb.Height))
                 {
                     basis = cb.ClampToContentHeightBounds(cb.ResolveSpecifiedHeightToContentBox(cssHeight));
                     return true;
@@ -1015,11 +1045,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             }
 
             // CSS Sizing 4 §4: an auto block axis that the box's aspect ratio makes definite is a
-            // definite basis, the same exception HeightPercentageResolvesToAuto makes.
-            if (heightIsAuto && cb.HasDefiniteAspectRatioBlockHeight())
+            // definite basis, the same exception HeightPercentageResolvesToAuto makes. Within the
+            // box's own min-height and max-height, as above.
+            if (heightIsAuto && cb.TryGetAspectRatioBlockHeight(out basis))
             {
-                cb.TryGetAspectRatioBlockHeight(out basis);
-                return basis > 0;
+                basis = cb.ClampToContentHeightBounds(Math.Max(0, basis
+                    - cb.ActualPaddingTop - cb.ActualPaddingBottom
+                    - cb.ActualBorderTopWidth - cb.ActualBorderBottomWidth));
+                return true;
             }
 
             // CSS2.1 §10.6.4: so is an auto block axis an out-of-flow box's own top/bottom pair
