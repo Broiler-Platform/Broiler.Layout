@@ -109,8 +109,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private bool TryApplyStackingRowTracks(double cellLeft, double cellTop, double columnWidth)
     {
-        double em = GetEmHeight();
-        List<GridTrackSpec>? rowSpecs = ParseTrackList(GridTemplateRows, em);
+        List<GridTrackSpec>? rowSpecs = ParseTrackList(GridTemplateRows);
 
         if (rowSpecs == null || rowSpecs.Count == 0 || rowSpecs.Count > MaxGridLine)
             return false;
@@ -137,10 +136,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
 
         int rowCount = Math.Max(rowSpecs.Count, rowStart + rowSpan);
-        GridTrackSpec implicitRow = ParseSingleImplicitSpec(GridAutoRows, em);
+        GridTrackSpec implicitRow = ParseSingleImplicitSpec(GridAutoRows);
         bool rowDefinite = TryGetDefiniteBlockContentHeight(out double definiteHeight);
         double rowBasis = rowDefinite ? definiteHeight : 0;
-        double rowGap = ResolveGridGap(RowGap, rowBasis, em);
+        double rowGap = ResolveGridGap(RowGap, rowBasis);
 
         var rowItems = new List<AxisItem> { new(rowStart, rowSpan, contentH, contentH, contentH, contentH) };
         double[]? rowSizes = ResolveTrackSizes(rowSpecs, implicitRow, rowCount,
