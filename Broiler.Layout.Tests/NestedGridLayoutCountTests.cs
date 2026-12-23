@@ -141,6 +141,44 @@ public sealed class NestedGridLayoutCountTests
     }
 
     /// <summary>
+    /// Nor do tables and buttons that are laid out on the lines of their grid first and then in a narrower column,
+    /// where their text wraps: only the outermost is, with what is in it. Were each, eight levels of tables would take
+    /// 2,043 layouts for their 51 boxes.
+    /// </summary>
+    [Theory]
+    [InlineData("table", "")]
+    [InlineData("table", "justify-items:center")]
+    [InlineData("button", "")]
+    [InlineData("button", "justify-items:center")]
+    public void Tables_And_Buttons_That_Wrap_Do_Not_Double_The_Grids_In_Them(string kind, string style)
+    {
+        string text = string.Join(' ', Enumerable.Repeat("aaaa", 11));
+
+        foreach (int depth in (int[])[12, 24])
+        {
+            var page = new LayoutTestPage("400px");
+            var inner = page.Block;
+            int boxes = 3;
+
+            for (int i = 0; i < depth; i++)
+            {
+                var grid = Styled(inner, "display:grid;grid-template-columns:auto auto;grid-template-rows:auto auto;" + style);
+                Words(Styled(grid, ""), text);
+                inner = kind == "table"
+                    ? Styled(Styled(Styled(grid, "display:table"), "display:table-row"), "display:table-cell")
+                    : Tagged(grid, kind, "");
+                Words(Styled(inner, ""), text);
+                boxes += kind == "table" ? 6 : 4;
+            }
+
+            Words(Styled(inner, ""), "x");
+            long layouts = CountOn(page, LayoutWorkTrace.Counters.BoxesLaidOut);
+
+            Assert.True(layouts <= 2 * boxes, $"{layouts} layouts of {boxes} boxes at {depth} levels");
+        }
+    }
+
+    /// <summary>
     /// How many layouts a page takes, or how often it does what <paramref name="counter"/> counts, and with how
     /// many boxes, with <paramref name="depth"/> levels nested in one another, each of a box in each of
     /// <paramref name="level"/>'s styles in the one before it, and with a word in the innermost.
@@ -163,13 +201,19 @@ public sealed class NestedGridLayoutCountTests
         }
 
         Words(Styled(inner, ""), "x");
+        return (CountOn(page, counter), boxes);
+    }
+
+    /// <summary>How often laying out <paramref name="page"/> does what <paramref name="counter"/> counts.</summary>
+    private static long CountOn(LayoutTestPage page, string counter)
+    {
         LayoutWorkTrace.Enabled = true;
 
         try
         {
             LayoutWorkTrace.Reset();
             page.Layout();
-            return (LayoutWorkTrace.Counts()[counter], boxes);
+            return LayoutWorkTrace.Counts()[counter];
         }
         finally
         {

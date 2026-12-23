@@ -25,10 +25,12 @@ namespace Broiler.Layout.Engine;
 /// Intrinsic column sizing draws its content contributions from
 /// <see cref="GetMinMaxWidth"/> (a layout-independent measure); intrinsic row
 /// sizing lays each item out in its column first and uses the height it has there
-/// (see <see cref="IsLaidOutInItsGridArea"/>). Of an item that is measured on the grid's
-/// lines instead, a table or an image, it uses the height it had there, and declines
-/// (falls back to the approximation) when a narrowed column would have reflowed that,
-/// so it never sizes a row from a stale measurement. Negative grid lines
+/// (see <see cref="IsLaidOutInItsGridArea"/>). Of the items that are measured on the
+/// grid's lines instead, it lays a table or a button out again in its column (see
+/// <see cref="WrapsInItsGridArea"/>). Of any other, an image or a subgrid, it uses the
+/// height it had there, and declines (falls back to the approximation) when a narrowed
+/// column would have reflowed that, so it never sizes a row from a stale measurement.
+/// Negative grid lines
 /// (e.g. <c>grid-column: -2</c>) resolve against the explicit track count.
 /// Anything still out of scope (functions such as <c>calc()</c> in a track list, or
 /// <c>masonry</c>) makes the pass decline, confining the new behaviour to grids it
@@ -385,12 +387,14 @@ internal partial class CssBox
             double marginX = p.Item.ActualMarginLeft + p.Item.ActualMarginRight;
             // The item was measured at the container width; if its resolved column
             // area is narrower than that max-content width, its measured height is
-            // stale — decline any content-based row sizing rather than guess, and
-            // before any other item is laid out in its area, which the approximation
-            // would only do again. An empty box has nothing that could reflow.
+            // stale, unless it is laid out again there — decline any content-based row
+            // sizing rather than guess, and before any other item is laid out in its
+            // area, which the approximation would only do again. An empty box has nothing
+            // that could reflow.
             if (GridItemHeightFollowsItsWidth(p.Item)
                 && RowNeedsMeasuredHeight(rowSpecs, implicitRow, p.PlacedRow - explicitRowStart, p.RowSpan, rowDefinite)
-                && colWidth + 0.5 < maxW + marginX)
+                && colWidth + 0.5 < maxW + marginX
+                && (colWidth <= marginX || !WrapsInItsGridArea(p.Item)))
                 return false;
         }
 
@@ -682,12 +686,18 @@ internal partial class CssBox
     /// </summary>
     private static double GridItemMinimumWidth(CssBox item, double minContent, bool acrossFlexible)
     {
+        bool hasMinimum = item.IsMinWidthSpecified && !IsAutoSize(item.MinWidth);
+
+        // A table or a button over a flexible track and others asks for no more than any other item, but with a
+        // `min-width` it still counts by its content: several flexible tracks grow too far for one, as they are
+        // grown for the items in one of them first (ResolveTrackSizes).
         if (!item.IsSizedByItsGridArea && !item.IsCanvasItem(out _)
+                && !(acrossFlexible && !hasMinimum && IsTableOrButton(item))
             || !string.IsNullOrEmpty(item.Width) && item.Width != CssConstants.Auto && !IsPercentageWidth(item.Width)
             || IsIntrinsicSizingWidthKeyword(item.MinWidth))
             return minContent;
 
-        if (item.IsMinWidthSpecified && !string.IsNullOrEmpty(item.MinWidth) && item.MinWidth != CssConstants.Auto)
+        if (hasMinimum)
             return item.ResolveSpecifiedWidthToBorderBox(item.ResolveMinWidthLength(0));
 
         return acrossFlexible || ScrollsItsContent(item)
@@ -1185,12 +1195,24 @@ internal partial class CssBox
     /// the word; a child with <c>padding-top: 56.25%</c>, the intrinsic-ratio pattern of responsive
     /// embeds, had no height, and the row was sized without it. Laid out again at its area's width,
     /// the item's content takes the width it will have, and its height, which the rows are sized
-    /// from, is the one that width gives.
+    /// from, is the one that width gives. A table or a button that does not fill its area is as wide
+    /// as it was measured, and where that is wider than the area, as wide as the area or its longest
+    /// word.
     /// </remarks>
     private void RelayoutItemAtAreaWidth(CssBox item, double borderBoxWidth)
     {
         if (!ItemFillsAreaWidth(item))
-            borderBoxWidth = HoldToStretch(item.Size.Width, borderBoxWidth, item.SpecifiedMinWidth, item.SpecifiedMaxWidth);
+        {
+            double width = item.Size.Width;
+
+            if (width > borderBoxWidth && WrapsInItsGridArea(item))
+            {
+                MeasureItem(item, out double min, out _);
+                width = Math.Max(min, borderBoxWidth);
+            }
+
+            borderBoxWidth = HoldToStretch(width, borderBoxWidth, item.SpecifiedMinWidth, item.SpecifiedMaxWidth);
+        }
 
         if (borderBoxWidth <= 0 || item.Boxes.Count == 0
             || Math.Abs(borderBoxWidth - item.Size.Width) < 0.5
@@ -1199,6 +1221,45 @@ internal partial class CssBox
 
         RelayoutItem(item, borderBoxWidth, borderBoxHeight: null);
     }
+
+    /// <summary>
+    /// Whether <paramref name="item"/>, a table or a button that this grid measured on its lines, is laid out
+    /// again in its area before its height sizes the rows (<see cref="RelayoutItemAtAreaWidth"/>), so that its
+    /// text wraps there.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A long text in one cost the grid its columns as soon as they were narrower than the text on one line. In any
+    /// other item that is measured on the lines, it still does. A subgrid is laid out in the tracks of this grid, and
+    /// is as tall as it was measured until those have their sizes: in a narrower column, its text would run over the
+    /// item below it. The text of a field or a select box does not wrap, and vertical text wraps at the height of
+    /// the area.
+    /// </para>
+    /// <para>
+    /// Such an item is laid out twice, with what is in it. A grid in one lays its own out as often as before, or
+    /// each level of them would double the layouts of the innermost.
+    /// </para>
+    /// </remarks>
+    private bool WrapsInItsGridArea(CssBox item)
+    {
+        if (!IsTableOrButton(item)
+            || !(IsAutoSize(item.SpecifiedWidth) || IsStretch(item.SpecifiedWidth) || item.SpecifiedWidth == "100%")
+            || StartsWithSubgrid(item.GridTemplateColumns) || StartsWithSubgrid(item.GridTemplateRows)
+            || IsVerticalWritingMode(item.WritingMode))
+            return false;
+
+        for (var box = this; box.ParentBox is { } parent; box = parent)
+        {
+            if (parent.Display is "grid" or "inline-grid" && IsTableOrButton(box))
+                return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsTableOrButton(CssBox item) =>
+        item.Display is CssConstants.Table or CssConstants.InlineTable
+        || item.IsFormControl && !CssBoxHelper.IsFormControlWithDefaultMinWidth(item);
 
     /// <summary>
     /// <paramref name="size"/>, that of an item's border box, held to <paramref name="filled"/>, the one that
@@ -1281,9 +1342,12 @@ internal partial class CssBox
         item.RectanglesReset();
     }
 
-    /// <summary>States the <c>width</c> that makes this item's border box <paramref name="borderBoxWidth"/> wide.</summary>
+    /// <summary>
+    /// States the <c>width</c> that makes this item's border box <paramref name="borderBoxWidth"/> wide. Table layout
+    /// takes a width for that of the border box, whatever the table's <c>box-sizing</c> is.
+    /// </summary>
     private void StateBorderBoxWidth(double borderBoxWidth) =>
-        Width = FormatGridPx(StatedWidth(UsesBorderBoxSizing
+        Width = FormatGridPx(StatedWidth(UsesBorderBoxSizing || Display is CssConstants.Table or CssConstants.InlineTable
             ? borderBoxWidth
             : borderBoxWidth - ActualPaddingLeft - ActualPaddingRight - ActualBorderLeftWidth - ActualBorderRightWidth));
 
