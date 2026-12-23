@@ -55,6 +55,9 @@ internal sealed class OutOfFlowBox(CssBox box, CssLineBox line, double x, double
     /// <summary>How many inline boxes the flow had opened on the line (<see cref="CssLineBox.Openings"/>).</summary>
     internal int OpeningsBefore { get; } = line.Openings.Count;
 
+    /// <summary>Whether one of them opened after all the content and white space before the box.</summary>
+    internal bool FollowsOpening { get; } = line.Openings.Count > line.OpeningsBeforeBreak;
+
     /// <summary>Whether the box is on a line of its own, whose place the other content does not move.</summary>
     internal bool IsAlone { get; set; }
 }
@@ -105,12 +108,18 @@ internal static class InlineStaticPositions
     /// <paramref name="nextLeft"/>: takes along the boxes it came to after the point where the line broke.
     /// </summary>
     /// <remarks>
-    /// The line breaks after the white space at its end (CSS Text 3 §5). A box right after that stays, but
-    /// an inline box that opens there begins the next line, and what is in it goes along: the tooltip in
-    /// a link that wraps is at the start of the link. If the white space itself does not fit on the line,
-    /// what follows it does not stay, either. An inline box that has ended before the box stays itself, and
-    /// takes no room on the next line: after "aaaa " and a padded empty span the box stood as far into that
-    /// line as the span is wide, where browsers put it at the start.
+    /// <para>
+    /// The line breaks after the white space at its end (CSS Text 3 §5), also after what of it collapses. A
+    /// box right after that stays, but an inline box that opens there begins the next line, and what comes
+    /// after goes along: the tooltip in a link that wraps is at the start of the link. If the white space
+    /// itself does not fit on the line, what follows it does not stay, either.
+    /// </para>
+    /// <para>
+    /// On the next line the box is as far in as the inline boxes it is in that begin there. One that opened
+    /// past the end of the line does not (CssLayoutEngine.CarryOpenedInlineBoxes), nor does one that has
+    /// ended before the box: after "aaaa " and a padded empty span the box stood as far into that line as
+    /// the span is wide, where browsers put it at the start.
+    /// </para>
     /// </remarks>
     internal static void Carry(CssBox content, CssLineBox line, CssLineBox next, double lineRight, double nextLeft)
     {
@@ -125,7 +134,10 @@ internal static class InlineStaticPositions
             if (box.ContentBefore != line.ContentCount || (box.SpaceBefore == null && line.TrailingSpace != null))
                 break;
 
-            double? start = box.SpaceBefore != null && box.X > lineRight ? box.X : null;
+            if (!box.FollowsOpening && (box.SpaceBefore == null || box.X <= lineRight))
+                break;
+
+            double start = box.X;
 
             for (int j = box.OpeningsBefore - 1; j >= 0; j--)
             {
@@ -134,14 +146,12 @@ internal static class InlineStaticPositions
                 if (opening.ContentBefore != box.ContentBefore || opening.SpaceBefore != box.SpaceBefore)
                     break;
 
-                start = CssLayoutEngine.IsInside(box.Box, opening.Box) ? opening.X : start ?? box.X;
+                if (opening.X <= lineRight && CssLayoutEngine.IsInside(box.Box, opening.Box))
+                    start = opening.X;
             }
 
-            if (start is not double from)
-                break;
-
             line.OutOfFlowBoxes.RemoveAt(i);
-            next.OutOfFlowBoxes.Insert(0, new OutOfFlowBox(box.Box, next, nextLeft + box.X - from, next.FlowTop ?? box.LineTop));
+            next.OutOfFlowBoxes.Insert(0, new OutOfFlowBox(box.Box, next, nextLeft + box.X - start, next.FlowTop ?? box.LineTop));
         }
     }
 

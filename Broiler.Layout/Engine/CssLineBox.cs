@@ -45,6 +45,13 @@ internal sealed class CssLineBox
     internal double? TrailingSpace { get; set; }
 
     /// <summary>
+    /// How many inline boxes the flow had opened on the line (<see cref="Openings"/>) when it came to the
+    /// last word, box placed whole or collapsible space on it, one that collapses included. Where the line
+    /// breaks after that, a box opened since is not on it.
+    /// </summary>
+    internal int OpeningsBeforeBreak { get; private set; }
+
+    /// <summary>
     /// How many words and boxes placed whole the flow has put on the line, not counting the forced
     /// break that starts it.
     /// </summary>
@@ -73,6 +80,7 @@ internal sealed class CssLineBox
     {
         ContentCount++;
         TrailingSpace = trailingSpace;
+        OpeningsBeforeBreak = Openings.Count;
     }
 
     /// <summary>
@@ -98,7 +106,12 @@ internal sealed class CssLineBox
     /// </remarks>
     internal double AddCollapsibleSpace(double width)
     {
-        if (ContentCount == 0 || TrailingSpace != null)
+        if (ContentCount == 0)
+            return 0;
+
+        OpeningsBeforeBreak = Openings.Count;
+
+        if (TrailingSpace != null)
             return 0;
 
         TrailingSpace = width;
@@ -109,10 +122,11 @@ internal sealed class CssLineBox
     /// Takes the line back to what the flow had put on it before it laid out a box out of the flow
     /// there: its words, white space and inline boxes are no part of the line.
     /// </summary>
-    internal void RestoreFlowState(int contentCount, double? trailingSpace, int openings)
+    internal void RestoreFlowState(int contentCount, double? trailingSpace, int openings, int openingsBeforeBreak)
     {
         ContentCount = contentCount;
         TrailingSpace = trailingSpace;
+        OpeningsBeforeBreak = openingsBeforeBreak;
 
         if (Openings.Count > openings)
             Openings.RemoveRange(openings, Openings.Count - openings);

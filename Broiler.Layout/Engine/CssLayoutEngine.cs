@@ -1407,6 +1407,7 @@ internal static class CssLayoutEngine
             int childSaveContent = line.ContentCount;
             double? childSaveSpace = line.TrailingSpace;
             int childSaveOpenings = line.Openings.Count;
+            int childSaveOpeningsBeforeBreak = line.OpeningsBeforeBreak;
 
             double leftspacing = !isAbsposChild ? b.ActualMarginLeft + b.ActualBorderLeftWidth + b.ActualPaddingLeft : 0;
             double rightspacing = !isAbsposChild ? b.ActualMarginRight + b.ActualBorderRightWidth + b.ActualPaddingRight : 0;
@@ -1853,7 +1854,7 @@ internal static class CssLayoutEngine
                 // Nor do its words and white space count as the line's (see CssLineBox.TrailingSpace):
                 // text in a visually hidden span that ends in a space moved an icon after the span
                 // back over the word before it.
-                line.RestoreFlowState(childSaveContent, childSaveSpace, childSaveOpenings);
+                line.RestoreFlowState(childSaveContent, childSaveSpace, childSaveOpenings, childSaveOpeningsBeforeBreak);
             }
         }
 

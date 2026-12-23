@@ -113,6 +113,24 @@ public sealed class CollapsibleSpaceTests
     }
 
     /// <summary>
+    /// "aaaa " and a link with such a box and another positioned one before "bbbb", in a 50px block: the
+    /// second box goes to the next line with the link it is in, as it does without the first.
+    /// </summary>
+    [Fact]
+    public void A_Positioned_Box_Leaves_The_Boxes_That_Opened_As_They_Were()
+    {
+        var page = new LayoutTestPage("50px");
+        LayoutTestPage.Words(page.Block, "aaaa ");
+        var link = LayoutTestPage.Styled(page.Block, "display:inline");
+        LayoutTestPage.Words(link, "x").Position = CssConstants.Absolute;
+        var box = LayoutTestPage.Styled(link, "display:inline;position:absolute;width:6px;height:6px");
+        LayoutTestPage.Words(link, "bbbb");
+        page.Layout();
+
+        Assert.Equal((0, 16), (box.Location.X - page.Block.Location.X, box.Location.Y - page.Block.Location.Y));
+    }
+
+    /// <summary>
     /// Of two spaces with different widths, the first is the one that stays, on the line and in the
     /// width of a box around it, also where that space is 0px wide or less and the other is not.
     /// </summary>
@@ -201,14 +219,20 @@ public sealed class CollapsibleSpaceTests
     /// <summary>
     /// A positioned box with no insets is where the flow comes to it (CSS 2.1 §10.3.7), and the spaces
     /// around it take room there as they do without it: after the first of two, and before the one at the
-    /// end of a line. At a break it goes on with what follows, unless that starts with the space, however
-    /// wide, and as far in as the inline boxes it is in begin there. One that ended before it does not.
+    /// end of a line. At a break it stays after a space, however wide and though it collapses, if that is
+    /// on the line, and goes on with an inline box that opened since. Then it is as far in as the inline
+    /// boxes it is in begin there: not one that ended before it, nor one that opened past the line's end.
     /// </summary>
     [Theory]
     [InlineData("width:200px", $"aaaa {Positioned} bbbb", 40, 0)]
     [InlineData("width:200px;text-align:right", $"aaaa {Positioned} bbbb", 168, 0)]
     [InlineData("width:200px;text-align:right", $"aaaa <u> </u> {Positioned}", 200, 0)]
     [InlineData("width:40px", $"aaaa <a style='padding-left:3px'> {Positioned}bbbb</a>", 3, 16)]
+    [InlineData("width:36px", $"aaaa <a style='padding-left:3px'> {Positioned}bbbb</a>", 0, 16)]
+    [InlineData("width:50px", $"aaaa <a style='padding-left:3px'> {Positioned}bbbb</a>", 35, 0)]
+    [InlineData("width:50px", $"aaaa <a style='padding-left:3px'> <b>{Positioned}bbbb</b></a>", 3, 16)]
+    [InlineData("width:50px;word-spacing:-0.5rem", $"aaaa <a style='padding-left:3px'> {Positioned}bbbb</a>", 35, 0)]
+    [InlineData("width:50px", $"aaaa <u></u> {Positioned}bbbb", 32, 0)]
     [InlineData("width:40px", $"aaaa <u style='padding-left:6px'></u>{Positioned}bbbb", 0, 16)]
     [InlineData("width:40px", $"aaaa <u style='padding-left:6px'> </u>{Positioned}bbbb", 0, 16)]
     [InlineData("width:40px", $"aaaa<a style='padding-left:3px'>{Positioned} bbbb</a>", 35, 0)]
