@@ -173,6 +173,35 @@ public sealed class ZoomReplacedTests
         AssertSize(width, height, image);
     }
 
+    /// <summary>A column its row stretches places replaced boxes and a rule by their zoomed sizes, in the height that gives it.</summary>
+    [Theory]
+    [InlineData("height:100px")]
+    [InlineData("min-height:100px")]
+    [InlineData("height:100px;flex-wrap:wrap")]
+    [InlineData("")]
+    public void A_Column_Its_Row_Stretches_Places_Them_By_Their_Zoomed_Sizes(string row)
+    {
+        var parent = Add(_page.Block, "div", $"zoom:2;display:flex;{row}");
+        var column = Add(parent, "div", "width:100px;display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between");
+        CssBox[] boxes =
+        [
+            Add(column, "img"),
+            Add(column, "img", "width:20px;height:10px", natural: "8x8"),
+            Add(column, "canvas"),
+            Add(column, "hr", "width:50px;height:5px"),
+        ];
+
+        if (row.Length == 0)
+            Add(parent, "div", "width:10px;height:100px");
+
+        for (int layout = 1; layout <= 2; layout++)
+        {
+            Lay();
+            Assert.Equal([(40, 20), (40, 20), (40, 20), (100, 10)], boxes.Select(SizeOf));
+            Assert.Equal([0, 63.3, 126.7, 190], boxes.Select(box => Math.Round(Rectangle(box).Y - column.Location.Y, 1)));
+        }
+    }
+
     /// <summary>
     /// The box fix-up wraps a block-level image in an anonymous block and hands that the image's width, limits and side margins.
     /// The zoom of the image is in them as in its height, whether it is its own or that of the block around it: with

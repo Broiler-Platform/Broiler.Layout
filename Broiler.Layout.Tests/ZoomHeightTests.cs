@@ -207,6 +207,57 @@ public sealed class ZoomHeightTests
         Assert.Equal(140, sized.Location.Y - container.Location.Y, 1);
     }
 
+    /// <summary>
+    /// A column shares out the zoomed height its row stretches it to, and aligns its items in that, whether the row has it from the
+    /// start or only from what is in it. The row states it as the column's own, without the zoom.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(RowsAndColumns))]
+    public void A_Column_Shares_The_Zoomed_Height_Its_Row_Gives_It(string row, string column)
+    {
+        var (style, first, second, expected) = Columns[column];
+        var container = Add(_page.Block, $"zoom:2;display:flex;{row}");
+        var box = Add(container, $"width:100px;{Column}{style}");
+        CssBox[] items = [Add(box, first), Add(box, second)];
+
+        if (row.Length == 0)
+            Add(container, "width:10px;height:100px");
+
+        for (int layout = 1; layout <= 2; layout++)
+        {
+            LayWithNativeZoom();
+            Assert.Equal(expected, string.Join(' ', items.Select(item => $"{In(box, item).Y:0.#}+{In(box, item).Height:0.#}")));
+            Assert.Equal(CssConstants.Auto, box.Height);
+        }
+    }
+
+    public static TheoryData<string, string> RowsAndColumns
+    {
+        get
+        {
+            var data = new TheoryData<string, string>();
+
+            foreach (string row in new[] { "height:100px", "min-height:100px", "height:100px;flex-wrap:wrap", "" })
+            {
+                foreach (string column in Columns.Keys)
+                    data.Add(row, column);
+            }
+
+            return data;
+        }
+    }
+
+    private static readonly Dictionary<string, (string Style, string First, string Second, string Expected)> Columns = new()
+    {
+        ["an item grows"] = ("", "height:20px", "flex-grow:1", "0+40 40+160"),
+        ["a percentage"] = ("", "height:25%", "flex-grow:1", "0+50 50+150"),
+        ["space between"] = ("justify-content:space-between", "height:10px", "height:10px", "0+20 180+20"),
+        ["an auto margin"] = ("", "height:10px", "height:10px;margin-top:auto", "0+20 180+20"),
+        ["a limit"] = ("max-height:50px", "height:10px", "flex-grow:1", "0+20 20+80"),
+        ["edges"] = ("padding-top:5px;border-bottom-width:5px;border-bottom-style:solid", "height:20px", "flex-grow:1", "10+40 50+140"),
+        ["edges in its height"] = ("padding-top:5px;border-bottom-width:5px;border-bottom-style:solid;box-sizing:border-box", "height:20px", "flex-grow:1", "10+40 50+140"),
+    };
+
     /// <summary>The rows of a grid share its zoomed height, in fractions, in percentages, or for want of a size.</summary>
     [Theory]
     [InlineData("height:100px;grid-template-rows:1fr 3fr", 50, 150)]
@@ -333,13 +384,17 @@ public sealed class ZoomHeightTests
     {
         for (int layout = 1; layout <= 2; layout++)
         {
-            bool previous = NativeZoom.Enabled;
-            NativeZoom.Enabled = true;
-            try { _page.Layout(); }
-            finally { NativeZoom.Enabled = previous; }
-
+            LayWithNativeZoom();
             Assert.Equal(expected, Heights(boxes));
         }
+    }
+
+    private void LayWithNativeZoom()
+    {
+        bool previous = NativeZoom.Enabled;
+        NativeZoom.Enabled = true;
+        try { _page.Layout(); }
+        finally { NativeZoom.Enabled = previous; }
     }
 
     private static double[] Heights(params CssBox[] boxes) => [.. boxes.Select(box => Math.Round(box.ActualBottom - box.Location.Y, 1))];

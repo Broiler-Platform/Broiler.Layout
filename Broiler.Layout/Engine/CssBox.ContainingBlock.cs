@@ -754,7 +754,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// again.
     /// </para>
     /// </remarks>
-    private void LayOutAbsposAgainstResolvedHeight(ILayoutEnvironment g)
+    internal void LayOutAbsposAgainstResolvedHeight(ILayoutEnvironment g)
     {
         // The initial containing block's height is the viewport's, known from the start.
         if (ParentBox is null)
@@ -912,8 +912,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // containing block has neither, and because `box-sizing: border-box` — where the
             // specified height already *is* the border box — takes the no-op path through
             // both conversions.
+            //
+            // And of the height it ends up with, by its min-height or max-height (§10.7): half of a
+            // block with `height: 150px; min-height: 200px` is 100px, and was 75.
             if (cssHeight > 0)
-                return flowCb.ResolveSpecifiedHeightToContentBox(cssHeight);
+                return flowCb.ClampToContentHeightBounds(flowCb.ResolveSpecifiedHeightToContentBox(cssHeight));
         }
 
         // §10.6.4 again: the containing block is out of flow with an auto height that its own
@@ -984,7 +987,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 double cssHeight = cb.ParseUsedHeight(cb.Height, 0);
                 if (cssHeight > 0)
                 {
-                    basis = cb.ResolveSpecifiedHeightToContentBox(cssHeight);
+                    basis = cb.ClampToContentHeightBounds(cb.ResolveSpecifiedHeightToContentBox(cssHeight));
                     return true;
                 }
 
