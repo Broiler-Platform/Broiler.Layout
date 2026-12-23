@@ -442,7 +442,7 @@ internal sealed class CssLayoutEngineTable
         // width is its content box's, as any box's is, unless its box-sizing says
         // otherwise. It was taken for the border box: a cell 50px wide with 5px of
         // padding made a 50px column, where browsers make it 60px.
-        return (box.Display == CssConstants.TableCell ? box.ResolveSpecifiedWidthToBorderBox(length) : length, double.NaN);
+        return (box.Display == CssConstants.TableCell ? box.CapCellWidth(box.ResolveSpecifiedWidthToBorderBox(length)) : length, double.NaN);
     }
 
     /// <summary>
@@ -705,15 +705,16 @@ internal sealed class CssLayoutEngineTable
     private double HoldToWidthLimits(double tableWidth)
     {
         // A flex row has held its item to them already, and states the width that leaves it. With that, one whose own width is
-        // auto is laid out by the fixed algorithm if it has `table-layout: fixed`, which finds other widths of the content.
-        if (IsItemOfAFlexRow)
+        // auto is laid out by the fixed algorithm if it has `table-layout: fixed`, which finds other widths of the content. But
+        // this is the height of a table that is laid out on its side.
+        if (IsItemOfAFlexRow && !_tableBox.IsLaidOutOnItsSide)
             return tableWidth;
 
         double containingWidth = _tableBox.PercentageSizeBasisWidth();
-        var (max, min) = _tableBox.GetLimitsOfLaidOutWidth(ref containingWidth);
+        var (min, max) = _tableBox.GetFrameWidthLimits(ref containingWidth);
 
-        double most = GetWidthLimit(max, containingWidth, CssBox.IsStretch(_tableBox.SpecifiedMaxWidth)) ?? double.PositiveInfinity;
-        double least = GetWidthLimit(min, containingWidth, CssBox.IsStretch(_tableBox.SpecifiedMinWidth)) ?? 0;
+        double most = GetWidthLimit(max, containingWidth, _tableBox.StretchesMaxWidth) ?? double.PositiveInfinity;
+        double least = GetWidthLimit(min, containingWidth, _tableBox.StretchesMinWidth) ?? 0;
 
         return Math.Max(Math.Min(tableWidth, most), least);
     }
@@ -1152,9 +1153,9 @@ internal sealed class CssLayoutEngineTable
         // the row-area top (below any top caption) rather than the table origin —
         // this is what vertically centres a `vertical-align:middle` cell whose
         // table has a tall min-height (WPT table-grid-item-dynamic-002).
-        if (!string.IsNullOrEmpty(_tableBox.MinHeight) && _tableBox.MinHeight != "0")
+        if (!string.IsNullOrEmpty(_tableBox.FrameMinHeight) && _tableBox.FrameMinHeight != "0")
         {
-            double minH = _tableBox.ParseUsedHeight(_tableBox.MinHeight, cbHeight);
+            double minH = _tableBox.ParseUsedHeight(_tableBox.FrameMinHeight, cbHeight);
             if (!double.IsNaN(minH) && minH > 0)
             {
                 double minBottom = rowAreaTop + minH
@@ -1939,20 +1940,25 @@ internal sealed class CssLayoutEngineTable
     }
 
     /// <summary>
-    /// A cell's minimum content width, and its maximum, at least as wide.
+    /// A cell's minimum content width, and its maximum, at least as wide, both within its <c>min-width</c> and
+    /// <c>max-width</c> (see <see cref="CssBox.HoldCellWidth"/>).
     /// </summary>
     /// <remarks>
     /// The minimum is the min-content width, which <see cref="CssBox.GetMinMaxWidth"/> measures with
-    /// the widths of the blocks in the cell, or its longest word where that is wider.
-    /// <see cref="CssBox.GetMinimumWidth"/> is the longest word alone, so a block with a width of
-    /// its own counted for nothing on its own: a table with <c>width: 100px</c> stayed 100px wide
-    /// around a 400px block in a cell, and the block ran out of it.
+    /// the widths of the boxes in the cell. It was the width of the longest word, at first alone, and a
+    /// block with a width of its own counted for nothing: a table with <c>width: 100px</c> stayed 100px
+    /// wide around a 400px block in a cell, and the block ran out of it. Then it was that at the least,
+    /// and a cell was as wide as an 80px word that runs out of a 30px block, where browsers make it as
+    /// wide as the block. Beside a cell with a line that does not wrap, the table was too wide by that.
     /// </remarks>
     private static void MeasureCell(CssBox cell, out double min, out double max)
     {
         cell.GetMinMaxWidth(out double minContentWidth, out double maxContentWidth);
-        min = Math.Max(cell.GetMinimumWidth(), double.IsNaN(minContentWidth) ? 0 : minContentWidth);
+        min = double.IsNaN(minContentWidth) ? 0 : minContentWidth;
         max = Math.Max(min, double.IsNaN(maxContentWidth) ? 0 : maxContentWidth);
+
+        min = cell.HoldCellWidth(min);
+        max = cell.HoldCellWidth(max);
     }
 
     /// <summary>

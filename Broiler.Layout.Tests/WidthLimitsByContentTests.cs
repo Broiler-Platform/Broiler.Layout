@@ -77,12 +77,16 @@ public sealed class WidthLimitsByContentTests
         Assert.Equal("60x64", SizeOf(Lay("position:relative;height:100px", box + ";max-width:min-content")));
     }
 
-    /// <summary>The limits can have their flow-relative names, and the keywords a prefix, or capitals.</summary>
+    /// <summary>The sizes can have their flow-relative names, and the keywords a prefix, or capitals.</summary>
     [Theory]
     [InlineData("max-inline-size:max-content")]
     [InlineData("width:50px;min-inline-size:max-content")]
     [InlineData("max-width:-webkit-max-content")]
     [InlineData("width:50px;min-width:-webkit-fit-content")]
+    [InlineData("width:-webkit-max-content")]
+    [InlineData("float:left;width:-webkit-fit-content")]
+    [InlineData("display:inline-block;width:-webkit-max-content")]
+    [InlineData("inline-size:-webkit-max-content")]
     [InlineData("max-width:MAX-CONTENT")]
     public void The_Names_Can_Be_Others(string style) => Assert.Equal("164x16", SizeOf(Lay("", style)));
 
@@ -226,11 +230,12 @@ public sealed class WidthLimitsByContentTests
 
     /// <summary>
     /// A flex row that is measured counts <c>min-width: fit-content</c> as <c>min-content</c>, 60px, where the item has a
-    /// length for its width, as Chromium does. That leaves this one the 70px it is given.
+    /// length for its width and can't grow, as Chromium does. That leaves this one the 70px it is given.
     /// </summary>
     [Theory]
     [InlineData("width:50px;min-width:fit-content", 70)]
     [InlineData("width:10px;min-width:fit-content", 60)]
+    [InlineData("width:30px;flex-grow:1;min-width:fit-content", 164)]
     [InlineData("width:50px;min-width:max-content", 164)]
     [InlineData("width:300px;max-width:fit-content", 164)]
     public void So_Does_A_Flex_Row(string item, double width)
@@ -289,6 +294,7 @@ public sealed class WidthLimitsByContentTests
             ("height:400px", ""),
             ("height:400px", "float:left"),
             ("height:400px;position:relative", "position:absolute"),
+            ("height:400px", "display:inline-block"),
             ("height:400px;" + Vertical, ""),
             ("", ""),
         ];
@@ -301,16 +307,17 @@ public sealed class WidthLimitsByContentTests
     }
 
     /// <summary>
-    /// So they are for one on a line, but without padding, which it has on the wrong sides whatever its size.
+    /// On a line, too, <c>fit-content</c> has the height of the block for its room then, and not its width of 500px.
     /// </summary>
     [Theory]
-    [InlineData("max-height:min-content", "64x40")]
-    [InlineData("height:50px;min-height:max-content", "16x144")]
-    [InlineData("height:300px;max-height:max-content", "16x144")]
-    [InlineData("height:300px;max-width:max-content", "16x300")]
-    [InlineData("max-height:25%", "32x100")]
-    public void So_They_Are_On_A_Line(string style, string size) =>
-        Assert.Equal(size, SizeOf(Lay("height:400px", $"padding:0;writing-mode:vertical-rl;display:inline-block;{style}")));
+    [InlineData("100px", "height:fit-content", "32x100")]
+    [InlineData("400px", "height:fit-content", "16x164")]
+    [InlineData("100px", "height:min-content", "64x60")]
+    [InlineData("100px", "height:max-content", "16x164")]
+    [InlineData("100px", "height:50px;min-height:fit-content", "32x100")]
+    [InlineData("100px", "height:300px;max-height:fit-content", "32x100")]
+    public void The_Room_For_Vertical_Text_Is_The_Height_Of_The_Block(string height, string style, string size) =>
+        Assert.Equal(size, SizeOf(Lay($"height:{height}", $"padding:10px 0;writing-mode:vertical-rl;display:inline-block;{style}")));
 
     /// <summary>
     /// The minimum of an inline-block wins over its maximum, as that of any other box does. It did not, and the first was
@@ -354,7 +361,8 @@ public sealed class WidthLimitsByContentTests
     /// <summary>
     /// An image is as wide by its content as it is without a <c>width</c>: 40px, its natural width, or as wide as its
     /// ratio makes it by its height or the limits of that. Its box had the width it was given, or, centred, none at all.
-    /// The same goes for a canvas. The minimum wins here, too, which it did not.
+    /// The same goes for a canvas. The minimum wins here, too, which it did not. A ratio that is declared is one of the
+    /// border box under <c>border-box</c>, with the padding in it.
     /// </summary>
     [Theory]
     [InlineData("width:300px;max-width:max-content", "40x20")]
@@ -365,6 +373,9 @@ public sealed class WidthLimitsByContentTests
     [InlineData("width:300px;max-height:10px;max-width:max-content", "20x10")]
     [InlineData("width:300px;max-width:max-content;padding:0 10px", "60x20")]
     [InlineData("width:300px;max-width:max-content;padding:0 10px;box-sizing:border-box", "60x20")]
+    [InlineData("width:300px;max-width:max-content;padding:10px;box-sizing:border-box;aspect-ratio:1", "60x60")]
+    [InlineData("height:50px;width:300px;max-width:max-content;padding:10px;box-sizing:border-box;aspect-ratio:2", "100x50")]
+    [InlineData("width:300px;max-height:24px;max-width:max-content;padding:10px;box-sizing:border-box;aspect-ratio:2", "48x24")]
     [InlineData("max-width:10px;min-width:min-content", "40x20")]
     [InlineData("max-width:10px;min-width:90px", "90x45")]
     [InlineData("max-height:5px;min-height:40px", "80x40")]
@@ -395,6 +406,51 @@ public sealed class WidthLimitsByContentTests
             page.Layout();
 
             Assert.Equal($"canvas, {place}: {size}", $"canvas, {place}: {SizeOf(canvas)}");
+        }
+    }
+
+    /// <summary>
+    /// A frame, a video or an object has no natural size here. Its host gives it the 300px by 150px that browsers do, as its
+    /// <c>width</c> and <c>height</c>, and it keeps them, as in browsers. It was 0px wide, and so was a float around it.
+    /// </summary>
+    [Theory]
+    [InlineData("max-width:max-content")]
+    [InlineData("max-width:min-content")]
+    [InlineData("max-width:fit-content")]
+    [InlineData("min-width:max-content")]
+    public void A_Frame_Keeps_Its_Width(string limit)
+    {
+        foreach (string name in (string[])["iframe", "video", "object"])
+        {
+            foreach (string place in (string[])["display:block", "display:inline-block", "display:block;float:left"])
+            {
+                var page = new LayoutTestPage("500px");
+                var around = MarkupBoxes.Add(page.Block,
+                    $"<div style='float:left'><{name} style='{place};width:300px;height:150px;{limit}'></{name}></div>");
+                page.Layout();
+
+                Assert.Equal((name, place, 300, 300), (name, place, Width(around), Width(InnermostElement(around))));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Nor does what is in a text field say how wide that is. The default style has a minimum for it, 177px here with the
+    /// padding, and such a maximum makes it no narrower, as in browsers. On a line, it was 4px wide, as its padding.
+    /// </summary>
+    [Theory]
+    [InlineData("max-width:max-content")]
+    [InlineData("max-width:min-content")]
+    [InlineData("max-width:fit-content")]
+    public void A_Text_Field_Keeps_Its_Width(string limit)
+    {
+        foreach (string place in (string[])["display:inline-block", "display:block", "display:block;float:left"])
+        {
+            var page = new LayoutTestPage("500px");
+            var around = MarkupBoxes.Add(page.Block, $"<div><input style='{place};padding:2px;min-width:173px;{limit}'></input></div>");
+            page.Layout();
+
+            Assert.Equal((place, 177), (place, Width(InnermostElement(around))));
         }
     }
 

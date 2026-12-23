@@ -116,8 +116,8 @@ internal partial class CssBox
     /// <remarks>
     /// The rest are measured on the lines still. A box with nothing in it has nothing to lay out there, unless
     /// its height follows from its width. A table, a replaced box and a form control have sizes of their own, a
-    /// subgrid is laid out into the tracks of the grid around it, and a box with vertical text is laid out
-    /// turned by a right angle.
+    /// subgrid is laid out into the tracks of the grid around it, and a box with vertical text in a grid without
+    /// is laid out turned by a right angle.
     /// </remarks>
     internal bool IsLaidOutInItsGridArea =>
         (Boxes.Count > 0 || TryParseAspectRatio(AspectRatio, out _)) && Words.Count == 0
@@ -126,7 +126,8 @@ internal partial class CssBox
 
     /// <summary>
     /// Whether this is a grid item whose width and height follow from its declarations and its grid area
-    /// alone: a block-level box in the flow that is not a table, replaced, a form control or vertical.
+    /// alone: a block-level box in the flow that is not a table, replaced or a form control, and has vertical
+    /// text only if the grid has. Both are laid out on their sides then, as they would be with horizontal text.
     /// </summary>
     private bool IsSizedByItsGridArea =>
         ParentBox is { Display: "grid" or "inline-grid" } grid
@@ -134,7 +135,7 @@ internal partial class CssBox
         && Float == CssConstants.None
         && Position is not (CssConstants.Absolute or CssConstants.Fixed)
         && !IsReplaced && !IsFormControl
-        && !IsVerticalWritingMode(WritingMode) && !IsVerticalWritingMode(grid.WritingMode);
+        && IsVerticalWritingMode(WritingMode) == IsVerticalWritingMode(grid.WritingMode);
 
     /// <summary>
     /// Starts a layout of this grid's items: none has been laid out in it yet, and the words in them are
@@ -417,7 +418,8 @@ internal partial class CssBox
             if (child.Display == CssConstants.None || child.Position is CssConstants.Absolute or CssConstants.Fixed)
                 continue;
 
-            if (IsPercentage(child.Height) || IsPercentage(child.MinHeight) || IsPercentage(child.MaxHeight))
+            if (IsPercentage(child.HeightOnThePage)
+                || IsPercentage(child.MinHeightOnThePage) || IsPercentage(child.MaxHeightOnThePage))
                 return true;
 
             // A column's items flex into it from a percentage of its height, too, but 0% of it, as `flex: 1`
@@ -452,7 +454,7 @@ internal partial class CssBox
             return false;
 
         var (least, most) = BorderBoxHeightLimits(item);
-        return item.IsMinHeightSpecified && height <= least + 0.5 || height >= most - 0.5;
+        return item.IsMinHeightOnThePageSpecified && height <= least + 0.5 || height >= most - 0.5;
     }
 
     /// <summary>
@@ -469,9 +471,15 @@ internal partial class CssBox
 
         if (!item.IsSizedByItsGridArea)
         {
-            return ItemFillsAreaWidth(item)
-                ? filled > 0 ? filled : item.Size.Width
-                : HoldToStretch(item.Size.Width, filled, item.SpecifiedMinWidth, item.SpecifiedMaxWidth);
+            bool fills = ItemFillsAreaWidth(item);
+            double own = fills && filled > 0 ? filled : item.Size.Width;
+
+            if (!IsVerticalTextHeldInItsArea(item))
+                return fills ? own : HoldToStretch(item, own, filled, isWidth: true);
+
+            double edges = item.ToBorderBoxWidth(0);
+            double held = edges + item.ToContentBoxBounds(item.WidthBoundsOnThePage(areaWidth), edges).Clamp(own - edges);
+            return HoldToStretch(item, held, filled, isWidth: true);
         }
 
         string width = item.SpecifiedWidth;
@@ -484,7 +492,7 @@ internal partial class CssBox
         }
         else if (string.IsNullOrEmpty(width) || width == CssConstants.Auto || IsStretch(width) || IsIntrinsicSizingWidthKeyword(width))
         {
-            MeasureItem(item, out double min, out double max);
+            item.GetMinMaxWidth(out double min, out double max);
             used = width switch
             {
                 "min-content" => min,
@@ -500,11 +508,12 @@ internal partial class CssBox
 
         used = item.HoldToWidthLimits(used, areaWidth);
 
-        return Math.Max(HoldToStretch(used, filled, item.SpecifiedMinWidth, item.SpecifiedMaxWidth),
+        return Math.Max(HoldToStretch(item, used, filled, isWidth: true),
             item.ActualPaddingLeft + item.ActualPaddingRight + item.ActualBorderLeftWidth + item.ActualBorderRightWidth);
     }
 
-    private bool IsTableWithLimits => IsTable && HasWidthLimits;
+    /// <summary>Whether this is a table with a <c>min-width</c> or a <c>max-width</c>, which hold its columns.</summary>
+    internal bool IsTableWithLimits => IsTable && HasWidthLimits;
 
     /// <summary>
     /// The same for a table with a <c>min-width</c> or a <c>max-width</c>, which is no narrower than its columns. The width
@@ -599,63 +608,6 @@ internal partial class CssBox
     }
 
     /// <summary>
-    /// The least and the greatest width of <paramref name="item"/>'s border box that its content asks for.
-    /// </summary>
-    /// <remarks>
-    /// The least one <see cref="GetMinMaxWidth"/> finds is that of the longest word, even in a line that does
-    /// not wrap. In a column no wider than that the line would run into the next one.
-    /// </remarks>
-    private static void MeasureItem(CssBox item, out double min, out double max)
-    {
-        item.GetMinMaxWidth(out min, out max);
-        min = Math.Max(min, WidestUnwrappedLine(item));
-    }
-
-    /// <summary>
-    /// The width of the widest line in <paramref name="box"/> that <c>white-space: nowrap</c> keeps from
-    /// wrapping, with the borders and the padding around it, or 0 where there is none. One in a box with a
-    /// <c>width</c> or a <c>max-width</c> does not make that wider.
-    /// </summary>
-    /// <remarks>
-    /// The minimum of a grid in the box has the lines of its items in it already (<see cref="MeasureItem"/>), as
-    /// far as its columns go by them. In a column of 40px, a line of 152px does not make the box wider.
-    /// </remarks>
-    private static double WidestUnwrappedLine(CssBox box)
-    {
-        double widest = 0;
-
-        if (box.WhiteSpace == CssConstants.NoWrap && HoldsOnlyText(box))
-        {
-            box.GetMinMaxWidth(out _, out widest);
-        }
-        else
-        {
-            bool isRow = box.IsRowFlexContainer() && box.FlexWrap is not ("wrap" or "wrap-reverse");
-
-            foreach (var child in box.Boxes)
-            {
-                if (child.Display is CssConstants.None or "grid" or "inline-grid" || IsGiven(child.SpecifiedWidth)
-                    || CssBoxHelper.IsOutOfFlowPositioned(child))
-                    continue;
-
-                double line = WidestUnwrappedLine(child);
-                widest = isRow ? widest + line : Math.Max(widest, line);
-            }
-
-            if (widest > 0)
-                widest += box.ActualPaddingLeft + box.ActualPaddingRight + box.ActualBorderLeftWidth + box.ActualBorderRightWidth;
-        }
-
-        return IsGiven(box.SpecifiedMaxWidth)
-            ? Math.Min(widest, box.ResolveSpecifiedWidthToBorderBox(box.ResolveMaxWidthLength(0)))
-            : widest;
-
-        static bool HoldsOnlyText(CssBox box) =>
-            box.Display is not ("flex" or "inline-flex" or "grid" or "inline-grid")
-            && box.Boxes.TrueForAll(child => child.Display is CssConstants.None or CssConstants.Inline && HoldsOnlyText(child));
-    }
-
-    /// <summary>
     /// The height of <paramref name="item"/>'s border box in an area <paramref name="areaHeight"/> tall, as
     /// <see cref="ItemWidthInArea"/> has its width. The item has the height its content gave it.
     /// </summary>
@@ -675,14 +627,22 @@ internal partial class CssBox
             used = item.ResolveSpecifiedHeightToBorderBox(item.ParseUsedLength(item.Height, areaHeight));
         }
 
-        if (item.IsSizedByItsGridArea)
+        if (item.IsSizedByItsGridArea || IsVerticalTextHeldInItsArea(item))
         {
             var (least, most) = BorderBoxHeightLimits(item, areaHeight);
             used = Math.Max(least, Math.Min(used, most));
         }
 
-        return HoldToStretch(used, filled, item.SpecifiedMinHeight, item.SpecifiedMaxHeight);
+        return HoldToStretch(item, used, filled, isWidth: false);
     }
+
+    /// <summary>
+    /// Whether <paramref name="item"/>, which its area alone does not size, has vertical text, and is held to its limits here
+    /// all the same. Where it does not stretch, it is as large as its layout on the grid's lines has made it, but a percentage
+    /// was not known there, and one that stretches was not held at all. A table has held itself, as far as its cells let it.
+    /// </summary>
+    private static bool IsVerticalTextHeldInItsArea(CssBox item) =>
+        item.HasTurnedLimits() && item.Display is not (CssConstants.Table or CssConstants.InlineTable);
 
     /// <summary>
     /// The least and the greatest height the border box of <paramref name="item"/> can have by its
@@ -693,7 +653,7 @@ internal partial class CssBox
     {
         double edges = item.ActualPaddingTop + item.ActualPaddingBottom
             + item.ActualBorderTopWidth + item.ActualBorderBottomWidth;
-        var content = item.ToContentBoxBounds(item.ResolveBlockSizeBounds(areaHeight), edges);
+        var content = item.ToContentBoxBounds(item.HeightBoundsOnThePage(areaHeight), edges);
 
         return (edges + content.Min, edges + content.Max);
     }
@@ -705,7 +665,7 @@ internal partial class CssBox
     /// </summary>
     private bool ItemFillsAreaWidth(CssBox item) =>
         StartsWithSubgrid(item.GridTemplateColumns)
-        || ItemFillsArea(item, item.SpecifiedWidth, item.JustifySelf, JustifyItems,
+        || ItemFillsArea(item, item.SpecifiedWidthOnThePage, item.JustifySelf, JustifyItems,
             item.IsSpecifiedMarginLeftAuto || item.IsSpecifiedMarginRightAuto);
 
     /// <summary>
@@ -723,7 +683,7 @@ internal partial class CssBox
         if (StartsWithSubgrid(item.GridTemplateRows))
             return true;
 
-        if (!ItemFillsArea(item, item.SpecifiedHeight, item.AlignSelf, AlignItems,
+        if (!ItemFillsArea(item, item.SpecifiedHeightOnThePage, item.AlignSelf, AlignItems,
                 item.IsSpecifiedMarginTopAuto || item.IsSpecifiedMarginBottomAuto))
             return false;
 
@@ -761,7 +721,7 @@ internal partial class CssBox
             return true;
 
         var (least, most) = BorderBoxHeightLimits(item, areaHeight);
-        return item.IsMinHeightSpecified && height <= least + 0.01 || height >= most - 0.01;
+        return item.IsMinHeightOnThePageSpecified && height <= least + 0.01 || height >= most - 0.01;
     }
 
     private static bool ItemFillsArea(CssBox item, string size, string self, string items, bool hasAutoMargin)

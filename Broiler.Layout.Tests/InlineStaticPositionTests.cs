@@ -185,6 +185,83 @@ public sealed class InlineStaticPositionTests
     }
 
     /// <summary>
+    /// What a line begins with keeps its padding there, 5px on each side, and what comes after it is after that:
+    /// the word and each box, by how far they are from the left. A box at 184px or more is on the first line. The
+    /// word was at the start of the second, unless it was right in the padded span, and so was a box after the span.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("(ffff)", 5)]
+    [InlineData("((ffff))", 10)]
+    [InlineData("(*)ffff", 10, 5)]
+    [InlineData("(*)*ffff", 10, 5, 10)]
+    [InlineData("(*)(*)ffff", 20, 5, 15)]
+    [InlineData("(*)(ffff)", 15, 5)]
+    [InlineData("((*)ffff)", 15, 10)]
+    [InlineData("(*)()ffff", 20, 5)]
+    [InlineData("*(ffff)", 5, 184)]
+    [InlineData("*(*)ffff", 10, 184, 5)]
+    public void What_Begins_A_Line_Keeps_Its_Padding(string content, int word, params int[] boxes) =>
+        AssertSecondLine("aaaa bbbb cccc dddd eee " + content, "", word, boxes);
+
+    /// <summary>
+    /// A span that ends with nothing in it stays on the first line, and so does one with a box right after more
+    /// white space, the box's place being inside the padding.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("()ffff", 0)]
+    [InlineData("()*ffff", 0, 0)]
+    [InlineData("()*()ffff", 10, 0)]
+    [InlineData("()(*)ffff", 10, 5)]
+    [InlineData("( *ffff)", 0, 189)]
+    [InlineData("( *(ffff))", 5, 189)]
+    public void What_Stays_On_A_Line_Keeps_Its_Padding_There(string content, int word, params int[] boxes) =>
+        AssertSecondLine("aaaa bbbb cccc dddd eee " + content, "", word, boxes);
+
+    /// <summary>
+    /// In 187px the white space after "eee" does not fit. The boxes after it are on the second line then, and
+    /// a span is on the first when more white space, or one that ends with nothing in it, follows it.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("((ffff))", 10)]
+    [InlineData("(*)*ffff", 10, 5, 10)]
+    [InlineData("*ffff", 0, 0)]
+    [InlineData("*()ffff", 10, 0)]
+    [InlineData("( (ffff))", 5)]
+    [InlineData("( *ffff)", 0, 0)]
+    [InlineData("(()ffff)", 0)]
+    public void White_Space_That_Does_Not_Fit_Takes_More_Along(string content, int word, params int[] boxes) =>
+        AssertSecondLine("aaaa bbbb cccc dddd eee " + content, "width:187px", word, boxes);
+
+    /// <summary>In right-to-left text the second line starts at the right, and the word is 32px wide.</summary>
+    [Fact(Timeout = 600000)]
+    public void A_Right_To_Left_Line_Begins_With_Its_Padding_Too()
+    {
+        var page = Page("rtl", "aaaa bbbb cccc dddd eee (*)*ffff", "", "", "padding-left:5px;padding-right:5px");
+        page.Page.Layout();
+
+        Assert.Equal([(175, 16), (170, 16)], Boxes(page.Block).Select(box => Offset(page, box.Location.X, box.Location.Y)));
+        Assert.Equal((158, 16), LastWord(page));
+    }
+
+    /// <summary>
+    /// A wrapped link is whole on the second line, the padding around its padded text included, and so is one
+    /// around an inline-block. It was 5px short around the text, and 10px around the inline-block.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("((ffff))", 32)]
+    [InlineData("((#))", 30)]
+    public void A_Wrapped_Link_Is_Whole(string content, int width)
+    {
+        var page = Page("ltr", "aaaa bbbb cccc dddd eee " + content, "", "", "padding-left:5px;padding-right:5px");
+        page.Page.Layout();
+
+        var link = page.Block.Boxes[1];
+        var rectangle = Assert.Single(link.Rectangles).Value;
+        Assert.Equal((0, 10 + width + 10), (rectangle.X - page.Block.Location.X, rectangle.Width));
+        Assert.Same(page.Block.LineBoxes[1], link.Rectangles.Keys.Single());
+    }
+
+    /// <summary>
     /// The second line starts 33px down, below an inline-block that is raised 20px on the first, and the
     /// box with it. It was a line's height down.
     /// </summary>
@@ -521,6 +598,34 @@ public sealed class InlineStaticPositionTests
             Place("ltr", "abc (de *)", Vertical, "justify-self:end").Left);
     }
 
+    /// <summary>
+    /// Lays <paramref name="content"/> out, with 5px of padding in its spans, and checks how far its last word and
+    /// each box in it are from the left: the word on the second line, and a box on the first from 184px.
+    /// </summary>
+    private static void AssertSecondLine(string content, string block, int word, int[] boxes)
+    {
+        var page = Page("ltr", content, block, "", "padding-left:5px;padding-right:5px");
+        page.Page.Layout();
+
+        Assert.Equal((word, 16), LastWord(page));
+        Assert.Equal(
+            boxes.Select(x => (x, x < 184 ? 16 : 0)),
+            Boxes(page.Block).Select(box => Offset(page, box.Location.X, box.Location.Y)));
+    }
+
+    private static IEnumerable<CssBox> Boxes(CssBox parent) =>
+        parent.Boxes.SelectMany(box => box.Position == CssConstants.Absolute ? [box] : Boxes(box));
+
+    private static (int Left, int Top) LastWord(TestPage page)
+    {
+        var word = page.Block.LineBoxes.SelectMany(line => line.Words).Last();
+        return Offset(page, word.Left, word.Top);
+    }
+
+    private static (int Left, int Top) Offset(TestPage page, double x, double y) => (
+        (int)Math.Round(x - page.Block.Location.X, MidpointRounding.AwayFromZero),
+        (int)Math.Round(y - page.Block.Location.Y, MidpointRounding.AwayFromZero));
+
     private static void AssertAcross(string content, string block, string box, int leftToRight, int rightToLeft)
     {
         Assert.Equal((leftToRight, 0), Place("ltr", content, block, box));
@@ -594,8 +699,6 @@ public sealed class InlineStaticPositionTests
         page.Page.Layout();
         Assert.Equal(first, page.Box.Bounds);
 
-        return (
-            (int)Math.Round(first.X - page.Block.Location.X, MidpointRounding.AwayFromZero),
-            (int)Math.Round(first.Y - page.Block.Location.Y, MidpointRounding.AwayFromZero));
+        return Offset(page, first.X, first.Y);
     }
 }

@@ -47,6 +47,9 @@ public sealed class NestedGridLayoutCountTests
     [InlineData("display:grid;grid-template-columns:repeat(auto-fit,minmax(50px,1fr))")]
     [InlineData("display:grid;grid-template-columns:repeat(auto-fit,minmax(50px,1fr))", "display:flex;flex-direction:column")]
     [InlineData("display:grid;grid-template-areas:\"a b\" \"c b\"", "grid-area:b")]
+    [InlineData("writing-mode:vertical-rl;display:grid")]
+    [InlineData("writing-mode:vertical-rl;display:grid", "writing-mode:vertical-rl")]
+    [InlineData("writing-mode:vertical-rl;display:grid;grid-template-columns:300px 1fr", "writing-mode:vertical-rl")]
     public void A_Box_Is_Laid_Out_Twice_At_Most(params string[] level)
     {
         foreach (int depth in (int[])[12, 24])
@@ -132,6 +135,7 @@ public sealed class NestedGridLayoutCountTests
     [InlineData("display:grid;grid-template-columns:auto auto;white-space:nowrap", "white-space:nowrap")]
     [InlineData("display:grid;white-space:nowrap", "display:flex;white-space:nowrap")]
     [InlineData("display:grid;grid-template-areas:\"a b\" \"c b\"", "grid-area:b")]
+    [InlineData("writing-mode:vertical-rl;display:grid;grid-template-columns:auto auto", "writing-mode:vertical-rl")]
     public void Nested_Grids_Do_Not_Double_What_Is_Measured(params string[] level)
     {
         var twelve = Count(12, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
@@ -154,6 +158,11 @@ public sealed class NestedGridLayoutCountTests
     [InlineData("display:flex;flex-direction:column;max-width:max-content")]
     [InlineData("display:grid;width:min-content;min-width:max-content")]
     [InlineData("display:table;width:50px;min-width:max-content", "display:table-row", "display:table-cell")]
+    [InlineData("width:max-content")]
+    [InlineData("float:left;width:max-content;max-width:min-content")]
+    [InlineData("display:flex;width:max-content")]
+    [InlineData("display:grid;width:max-content;max-width:fit-content")]
+    [InlineData("float:left;white-space:nowrap", "display:inline-block;width:max-content")]
     public void Nor_Do_Limits_That_Go_By_The_Content(params string[] level)
     {
         var twelve = Count(12, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;

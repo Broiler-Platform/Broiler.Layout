@@ -579,6 +579,34 @@ public sealed class TableWidthLimitsTests
         Assert.Equal(place, Boxes(Lay(Table("writing-mode:vertical-lr;" + style)).Boxes[0]));
 
     /// <summary>
+    /// The width of such a table in a flex row is not that of its columns, which stand one above the other, and its height is held by its
+    /// own layout there. With <c>max-width: 20px</c>, it is no wider than that: 16px in Chromium, as its one line is, and 20px here.
+    /// </summary>
+    [Theory]
+    [InlineData("max-height:100px", 100)]
+    [InlineData("height:300px;max-height:90px", 90)]
+    [InlineData("height:300px;max-height:max-content", 136)]
+    [InlineData("height:50px;min-height:180px", 180)]
+    [InlineData("max-width:20px", 136)]
+    public void A_Flex_Row_Leaves_The_Height_Of_Vertical_Text_To_The_Table(string style, double height)
+    {
+        var table = Lay($"<div style='display:flex'>{Table("writing-mode:vertical-lr;" + style)}<div>ab</div></div>").Boxes[0].Boxes[0];
+
+        Assert.Equal(height, table.Size.Height, 1);
+        Assert.True(!style.StartsWith("max-width") || table.Size.Width <= 20, $"{table.Size.Width}px wide");
+    }
+
+    /// <summary>In a grid that is laid out on its side with the table, the limits of its width are for the rows.</summary>
+    [Fact]
+    public void A_Grid_With_Vertical_Text_Makes_Its_Row_As_Wide_As_The_Table()
+    {
+        var grid = Lay("<div style='display:grid;writing-mode:vertical-lr;height:300px;grid-template-columns:200px 100px;grid-template-rows:auto auto'>"
+            + $"{Table("writing-mode:vertical-lr;min-width:100px")}<div>ab</div></div>").Boxes[0];
+
+        Assert.Equal("0,0,100,200 0,200,100,100", Boxes([.. grid.Boxes]));
+    }
+
+    /// <summary>
     /// The lengths have the zoom of the table, once, and percentages do not. With <c>zoom: 2</c>, the text is twice as wide.
     /// </summary>
     [Theory]
