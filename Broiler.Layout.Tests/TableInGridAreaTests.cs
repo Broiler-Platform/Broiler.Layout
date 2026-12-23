@@ -61,6 +61,16 @@ public sealed class TableInGridAreaTests
         }
     }
 
+    /// <summary>It is so for a table with nothing in it, which takes no layout.</summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("", 0, 200)]
+    [InlineData("width:75%", 0, 150)]
+    [InlineData("width:150px;justify-self:end", 50, 150)]
+    [InlineData("border:3px solid;justify-self:start", 0, 6)]
+    public void So_Is_That_Of_An_Empty_Table(string table, int left, int width) =>
+        AssertPlaces($"0,0 800x20({left},0 {width}x20 200,0 100x20)",
+            Item("display:grid;grid-template-columns:200px 100px", Item("display:table;" + table), Item("height:20px")));
+
     /// <summary>
     /// The lines in a table break where its area ends, and its row is as tall as they are. A word is 24px wide here, and a
     /// line 16px tall.

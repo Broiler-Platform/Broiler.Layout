@@ -325,15 +325,15 @@ internal partial class CssBox
     }
 
     /// <summary>
-    /// Whether <paramref name="item"/> is a table that only its own layout tells the width of: one that does not fill its area,
-    /// and has no percentage of it for its <c>width</c>.
+    /// Whether <paramref name="item"/> is a table that only its layout in its area tells the width of: one that does not fill
+    /// that, and has no percentage of it for its <c>width</c>.
     /// </summary>
     /// <remarks>
     /// Its columns can come to more than what is in them, by the percentages of its cells for one. The room that they have is the
     /// area's then (<see cref="CssLayoutEngineTable"/>).
     /// </remarks>
     private bool FindsItsOwnWidth(CssBox item) =>
-        item.IsTable && !ItemFillsAreaWidth(item) && !IsPercentage(item.SpecifiedWidth);
+        item.IsTable && item.IsLaidOutInItsGridArea && !ItemFillsAreaWidth(item) && !IsPercentage(item.SpecifiedWidth);
 
     /// <summary>
     /// Lays <paramref name="item"/> out for good at the size its grid area gives it, where it has not been
