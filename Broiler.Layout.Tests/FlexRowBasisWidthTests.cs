@@ -210,6 +210,8 @@ public sealed class FlexRowBasisWidthTests
     [InlineData("max-width:100%", 72, 32, 60)]
     [InlineData("max-width:100%;flex:0 1 100px", 72, 32, 60)]
     [InlineData("width:100px;max-width:100%", 132, 32, 60)]
+    [InlineData("width:50%;min-width:max-content", 72, 72, 72)]
+    [InlineData("width:100%;min-width:min-content;flex:0 1 100px", 72, 72, 72)]
     [InlineData("width:100px;max-width:100%;flex:none", 132, 132, 132)]
     [InlineData("min-width:max-content;max-width:100%", 72, 72, 72)]
     [InlineData("height:40px;max-width:80px", 112, 112, 112)]

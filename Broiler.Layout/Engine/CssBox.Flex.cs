@@ -320,12 +320,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             max = content.Max;
 
         // §5.2.2: with one there or in its max-width, an image can be as narrow as the row makes it, but not where it has a
-        // width that it cannot shrink from.
+        // width that it cannot shrink from. Any other image is as wide at the least as at the most.
         bool keepsItsWidth = !multiLine && IsGiven(child.WidthOnThePage)
             && IsAutoSize(child.FlexBasis) && ParseFlexFactor(child.FlexShrink, 1) <= 0;
 
-        if (child.CanBeAsNarrowAsItsRow() && !keepsItsWidth)
-            min = child.ToBorderBoxWidth(0);
+        if (isImage)
+            min = child.CanBeAsNarrowAsItsRow() && !keepsItsWidth ? child.ToBorderBoxWidth(0) : max;
 
         // A line that does not wrap has been measured as if it could, by its longest word. That of a grid is in its columns.
         if (hasBasis && !child.IsReplaced && child.Display is not ("grid" or "inline-grid"))
