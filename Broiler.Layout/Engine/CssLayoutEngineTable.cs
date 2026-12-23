@@ -609,6 +609,11 @@ internal sealed class CssLayoutEngineTable
                 forPercentages = Math.Max(forPercentages, maxes[i] / _columnPercentages[i]);
         }
 
+        // By this, a table is as wide as its columns are at the most, whatever the room. As in browsers, it takes no notice of
+        // their percentages.
+        if (_tableBox.Width == "max-content")
+            return width;
+
         if (others > 0)
             forPercentages = Math.Max(forPercentages, percentages < 1 ? others / (1 - percentages) : double.PositiveInfinity);
 
@@ -1619,9 +1624,6 @@ internal sealed class CssLayoutEngineTable
         ? parent.Display == CssConstants.Inline ? _tableBox.BlockWithAWidth : parent
         : throw new InvalidOperationException("Table box has no parent box.");
 
-    // As in browsers: percentages of its columns can ask for any width.
-    private const double GreatestTableWidth = 1_000_000;
-
     /// <summary>
     /// What <paramref name="size"/>, the table's <c>width</c> or <c>max-width</c>, comes to, where it is
     /// a length or a percentage above 0, or a function that comes to one.
@@ -1649,9 +1651,7 @@ internal sealed class CssLayoutEngineTable
 
     private double GetAvailableTableWidth()
     {
-        // By these, a table is as wide as its columns are at the most or at the least, whatever the room.
-        if (_tableBox.Width == "max-content")
-            return GreatestTableWidth;
+        // By this, a table is as wide as its columns are at the least, whatever the room.
         if (_tableBox.Width == "min-content")
             return 0;
 

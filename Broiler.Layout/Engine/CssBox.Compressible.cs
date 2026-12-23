@@ -34,7 +34,10 @@ internal partial class CssBox
         }
         else if (Words.Count == 0 && IntrinsicReplacedSize is { Width: > 0, Height: > 0 } natural)
         {
-            ResolveReplacedContentSize(ZoomNaturalSize(natural.Width, natural.Height), double.NaN, out max, out _, limitBasis: double.NaN);
+            // In vertical text, it is measured as it is laid out (IsInVerticalText).
+            double? unknown = IsInVerticalText ? null : double.NaN;
+            ResolveReplacedContentSize(ZoomNaturalSize(natural.Width, natural.Height),
+                unknown ?? ContainingBlock?.Size.Width ?? 0, out max, out _, limitBasis: unknown);
         }
         else
         {

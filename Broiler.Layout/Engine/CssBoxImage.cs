@@ -53,12 +53,6 @@ internal sealed class CssBoxImage : CssBox
             && !IsInVerticalText;
 
     /// <summary>
-    /// Whether the box this image is in has vertical text. That is laid out on its side, and the image is not: it is measured by
-    /// its word there, as it was last.
-    /// </summary>
-    internal bool IsInVerticalText => ParentBox is { } parent && IsVerticalWritingMode(parent.WritingMode);
-
-    /// <summary>
     /// Whether the width of this image depends on that of its containing block, or of the block it fills
     /// (<see cref="FillsItsBlock"/>).
     /// </summary>

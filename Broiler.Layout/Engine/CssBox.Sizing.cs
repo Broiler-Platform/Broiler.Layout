@@ -335,10 +335,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// as the box finds it: for a grid item, the width of its area, and <see cref="double.NaN"/> before it has one.</param>
     internal ReplacedBoxSizing.Bounds ResolveInlineSizeBounds(double? percentBasis = null)
     {
-        // The limits of an image are those of the block it fills, which is held to them unless it is as wide as its content.
+        // The limits of an image are those of the block it fills, which is held to them unless it is as wide as its content, or
+        // the image floats in it and is measured for the box around both.
         if (FillsItsWrapper)
         {
-            return IsIntrinsicSizingWidthKeyword(ParentBox!.Width)
+            return IsIntrinsicSizingWidthKeyword(ParentBox!.Width) || Float != CssConstants.None && percentBasis is double.NaN
                 ? ParentBox.ResolveInlineSizeBounds(percentBasis)
                 : ReplacedBoxSizing.Bounds.Unconstrained;
         }
@@ -522,31 +523,69 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (Position is CssConstants.Absolute or CssConstants.Fixed)
             return PositionedContainingBlockWidth();
 
-        var box = this;
+        if (IsInVerticalText)
+            return ContainingBlock?.AvailableWidth ?? 0;
 
-        if (this is CssBoxImage { IsInVerticalText: false } && ParentBox is { } block && CssLayoutEngine.WrappedImageOf(block) == this)
-        {
-            if (block.ParentBox?.Display is "grid" or "inline-grid")
-                return block.GridAreaWidth ?? block.AvailableWidth;
+        var block = BlockAroundThisImage;
 
-            box = block;
-        }
+        if (block?.ParentBox?.Display is "grid" or "inline-grid")
+            return block.GridAreaWidth ?? block.AvailableWidth;
 
-        return box.BlockWithAWidth.AvailableWidth;
+        return (block ?? this).BlockWithAWidth.AvailableWidth;
     }
+
+    /// <summary>
+    /// The anonymous block around this box, if it is a block-level image (<see cref="CssLayoutEngine.WrappedImageOf"/>). It is
+    /// there for the layout alone, and its containing block is that of the image. Not in vertical text, where the box fix-up
+    /// mixes up the two sizes of the image.
+    /// </summary>
+    private CssBox? BlockAroundThisImage =>
+        this is CssBoxImage && !IsInVerticalText && ParentBox is { } block && CssLayoutEngine.WrappedImageOf(block) == this ? block : null;
+
+    /// <summary>
+    /// Whether the box this one is in has vertical text. That is laid out on its side, and an image or a <c>&lt;canvas&gt;</c>
+    /// in it is not: it is measured by the size it was laid out with last there.
+    /// </summary>
+    internal bool IsInVerticalText => ParentBox is { } parent && IsVerticalWritingMode(parent.WritingMode);
 
     /// <summary>
     /// What a percentage in the <c>min-width</c> or <c>max-width</c> of this box refers to as it is laid out:
     /// <see cref="PercentageSizeBasisWidth"/>, also where that is 0. A box positioned against a table, or against an inline
-    /// box, is laid out before that has its width, though, and there it is <see cref="double.NaN"/>, for nothing yet.
+    /// box, is laid out before that has its width, though, and there it is <see cref="double.NaN"/>, for nothing yet. In
+    /// vertical text it is null: <see cref="ResolveInlineSizeBounds"/> finds it then.
     /// </summary>
-    internal double LimitBasisWidth()
+    internal double? LimitBasisWidth()
     {
+        if (IsInVerticalText)
+            return null;
+
         double width = PercentageSizeBasisWidth();
         if (width > 0)
             return width;
 
         return Position is CssConstants.Absolute or CssConstants.Fixed ? double.NaN : 0;
+    }
+
+    /// <summary>
+    /// What a percentage in the <c>width</c> of this box refers to as it is laid out, if it is a replaced one:
+    /// <see cref="PercentageSizeBasisWidth"/>, but not less than 0. For an image that fills the block around it
+    /// (<see cref="CssBoxImage.FillsItsBlock"/>) it is what that leaves between the margins of the image.
+    /// </summary>
+    /// <remarks>
+    /// A positioned image is given <c>width: 100%</c> as well, but is a percentage of another box. So it is as wide as its own
+    /// <c>width</c> makes it, which is <see cref="double.NaN"/> here where that goes by the content.
+    /// </remarks>
+    internal double WidthBasis()
+    {
+        if (this is not CssBoxImage { FillsItsBlock: true } image)
+            return Math.Max(0, PercentageSizeBasisWidth());
+
+        if (Position is not (CssConstants.Absolute or CssConstants.Fixed))
+            return Math.Max(0, ParentBox!.AvailableWidth - ActualMarginLeft - ActualMarginRight);
+
+        return IsIntrinsicSizingWidthKeyword(image.DeclaredWidth!)
+            ? double.NaN
+            : ResolveSpecifiedWidthToBorderBox(ParseUsedWidth(image.DeclaredWidth, PositionedContainingBlockWidth()));
     }
 
     /// <summary>
@@ -1613,7 +1652,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         foreach (var child in box.Boxes)
         {
-            if (child.Float != CssConstants.None && child.Display != CssConstants.None)
+            // A positioned box does not float (§9.7).
+            if (child.Float != CssConstants.None && child.Display != CssConstants.None && !CssBoxHelper.IsOutOfFlowPositioned(child))
             {
                 maxBottom = Math.Max(maxBottom, child.OuterBottom);
             }

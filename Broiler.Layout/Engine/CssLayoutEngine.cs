@@ -123,10 +123,7 @@ internal static class CssLayoutEngine
         ArgumentNullException.ThrowIfNull(imageWord.OwnerBox);
 
         var box = imageWord.OwnerBox;
-        double basis = Math.Max(0, box.PercentageSizeBasisWidth());
-        double filled = box is CssBoxImage { FillsItsBlock: true, ParentBox: { } wrapper }
-            ? Math.Max(0, wrapper.AvailableWidth - box.ActualMarginLeft - box.ActualMarginRight) : basis;
-        var (width, height) = ImageContentSize(g, imageWord, filled, box.LimitBasisWidth());
+        var (width, height) = ImageContentSize(g, imageWord, box.WidthBasis(), box.LimitBasisWidth());
 
         imageWord.Width = width;
         imageWord.Height = height + box.ActualBorderBottomWidth + box.ActualBorderTopWidth + box.ActualPaddingTop + box.ActualPaddingBottom;
@@ -136,9 +133,10 @@ internal static class CssLayoutEngine
     /// <param name="widthBasis">What a percentage in its <c>width</c> refers to, or <see cref="double.NaN"/> while that is
     /// measured by its content: then the width is <c>auto</c> (CSS Sizing 3 §5.2.1).</param>
     /// <param name="limitBasis">What one in its <c>min-width</c> or <c>max-width</c> refers to, or
-    /// <see cref="double.NaN"/>, and then they are not there.</param>
+    /// <see cref="double.NaN"/>, and then they are not there. Null is for <see cref="CssBox.ResolveInlineSizeBounds"/> to
+    /// find out.</param>
     internal static (double Width, double Height) ImageContentSize(
-        ILayoutEnvironment g, CssRectImage imageWord, double widthBasis, double limitBasis)
+        ILayoutEnvironment g, CssRectImage imageWord, double widthBasis, double? limitBasis)
     {
         var box = imageWord.OwnerBox;
         double width, height;

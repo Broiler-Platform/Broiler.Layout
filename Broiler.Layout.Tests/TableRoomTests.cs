@@ -53,6 +53,37 @@ public sealed class TableRoomTests
     }
 
     /// <summary>
+    /// The text of a caption wraps in the width of the table, which only the longest word of it can widen, also where there is no room
+    /// for that. A box around the table was as wide as the whole text all the same. Text that does not wrap counts whole, unless the
+    /// caption has a width of its own.
+    /// </summary>
+    [Theory]
+    [InlineData("", "", "aaa bbbb cc", 40)]
+    [InlineData("", "", "aaa bbbbbbbb cc", 64)]
+    [InlineData("padding:0 5px", "", "aaa bbbbbbbb cc", 74)]
+    [InlineData("", "white-space:nowrap", "aaa bbbb cc", 88)]
+    [InlineData("", "white-space:pre", "aaa bbbb cc", 88)]
+    [InlineData("width:64px", "white-space:nowrap", "aaa bbbb cc", 64)]
+    public void A_Caption_Asks_For_The_Room_Of_Its_Longest_Word(string caption, string line, string text, double expected)
+    {
+        foreach (string container in new[] { "float:left", "display:inline-block", "display:flex" })
+        {
+            foreach (string room in line == "" ? ["300px", "20px"] : new[] { "300px" })
+            {
+                var page = new LayoutTestPage(room);
+                var box = Styled(page.Block, container);
+                var table = Styled(box, "display:table");
+                Words(Nested(table, "display:table-caption;" + caption, "display:inline;" + line), text);
+                Styled(Nested(table, "display:table-row", "display:table-cell"), "width:40px;height:10px");
+                page.Layout();
+
+                double width = Math.Round((container == "display:flex" ? table : box).Size.Width, 1);
+                Assert.Equal((container, room, expected), (container, room, width));
+            }
+        }
+    }
+
+    /// <summary>
     /// An item of a flex container or a grid is laid out at the width that the container gives it. A table has its padding and
     /// borders in that, and they came off its columns twice: they had 80px less than the table, and the boxes in the cell wrapped.
     /// </summary>

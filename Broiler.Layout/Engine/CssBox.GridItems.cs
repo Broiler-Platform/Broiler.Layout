@@ -624,7 +624,7 @@ internal partial class CssBox
     /// </remarks>
     /// <param name="countsPre">Whether to count a line that <c>white-space: pre</c> keeps from wrapping, too. The columns
     /// of a grid go by the longest word there.</param>
-    private static double WidestUnwrappedLine(CssBox box, bool countsPre = false)
+    internal static double WidestUnwrappedLine(CssBox box, bool countsPre = false)
     {
         double widest = 0;
 

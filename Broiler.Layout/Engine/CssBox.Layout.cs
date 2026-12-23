@@ -387,7 +387,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // block's, and for an absolutely positioned one it is not the inset constraint equation
         // either (`right` is what gives way). The min/max pass inside settles both axes together,
         // and ResolveUsedBlockHeight reads the block one back.
-        if (TryResolveReplacedBorderBoxSize(width, out double replacedWidth, out _))
+        if (TryResolveReplacedBorderBoxSize(
+            this is CssBoxImage { FillsItsBlock: true } ? WidthBasis() : width, out double replacedWidth, out _))
         {
             width = replacedWidth;
         }
@@ -1687,6 +1688,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 content = 0;
         }
 
+        // As fit-content, a min-width is the room beside the floats, too, but no less than the content needs.
+        if (IsIntrinsicWidthKeyword(MinWidth) && !HasTurnedLimits()
+            && MinWidth.Contains("fit-content", StringComparison.OrdinalIgnoreCase)
+            && IntrinsicBorderBoxWidth("min-content", containingWidth) is { } least)
+        {
+            return Math.Max(content, least);
+        }
+
         // A min-width that stretches is the room there is.
         return StretchesMinWidth
             ? Math.Max(content, ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth)
@@ -2223,7 +2232,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // A positioned one takes its percentages of what it is positioned against for this, too. Its
         // height came from its percentage of the block it is in: an image with `width: 50%` positioned
         // in 400px, in a float with nothing else in it, was 200px wide and 0px tall.
-        if (TryResolveReplacedBorderBoxSize(PercentageSizeBasisWidth(), out _, out double replacedHeight))
+        if (TryResolveReplacedBorderBoxSize(WidthBasis(), out _, out double replacedHeight))
             ActualBottom = Location.Y + replacedHeight;
 
         // CSS Sizing 4 §4: a box with a preferred aspect-ratio and an auto block

@@ -519,6 +519,23 @@ internal static class CssBoxHelper
                     double width = MeasureContribution(childBox, ref min, ref paddingSum, ref marginSum, childRowMarginBase);
                     lines.AddFloat(width + marginLeft + marginRight, childBox.Float, childBox.Clear);
                 }
+                else if (childBox.Display == CssConstants.TableCaption)
+                {
+                    // A table is no narrower than its captions can be, and what is in them wraps in that (CSS 2.1 §17.5.2). So a
+                    // caption that could be wider makes neither the table nor the box around it any wider: a float around a
+                    // table 48px wide was as wide as the whole text of its caption, 221px.
+                    double around = paddingSum + marginSum - childRowMarginBase, captionMin = around;
+                    MeasureContribution(childBox, ref captionMin, ref paddingSum, ref marginSum, childRowMarginBase);
+                    min = Math.Max(min, captionMin);
+
+                    // The least width of a line that does not wrap is measured as that of its longest word.
+                    double unwrapped = childBox.TryGetWidthForContentMeasurement(out _)
+                        ? 0 : CssBox.WidestUnwrappedLine(childBox, countsPre: true);
+
+                    double outerStart = lines.StartBlock(marginLeft + marginRight - outside);
+                    lines.AddBox(Math.Max(captionMin - around, unwrapped));
+                    lines.EndBlock(outerStart);
+                }
                 else if (IsAtomicInlineLevel(childBox.Display))
                 {
                     double width = MeasureContribution(childBox, ref min, ref paddingSum, ref marginSum, childRowMarginBase);

@@ -65,6 +65,30 @@ public sealed class WidthKeywordTests
     public void So_Is_A_Table(string style, double in200, double in100) =>
         AssertInEach(Tables, style, in200, in100);
 
+    /// <summary>
+    /// By <c>max-content</c>, a table is as wide as its cells are together, here 40px and 60px. Percentages of theirs would ask for
+    /// more, and with <c>width: auto</c> they do.
+    /// </summary>
+    [Theory]
+    [InlineData("width:50%", "", 100)]
+    [InlineData("width:50%", "width:30%", 100)]
+    [InlineData("width:100%", "", 100)]
+    [InlineData("width:70px", "", 130)]
+    public void By_Max_Content_A_Table_Goes_By_Its_Cells_And_Not_By_Their_Percentages(string first, string second, double expected)
+    {
+        foreach (string box in new[] { "", "float:left", "width:40px" })
+        {
+            var page = new LayoutTestPage("300px");
+            var table = Styled(Styled(page.Block, box), "display:table;width:max-content");
+            var row = Styled(table, "display:table-row");
+            Styled(Styled(row, "display:table-cell;" + first), "width:40px;height:8px");
+            Styled(Styled(row, "display:table-cell;" + second), "width:60px;height:8px");
+            page.Layout();
+
+            Assert.Equal((box, expected), (box, Math.Round(table.Size.Width, 1)));
+        }
+    }
+
     [Theory]
     [InlineData("max-width:max-content", 120, 100)]
     [InlineData("max-width:min-content", 60, 60)]
@@ -151,6 +175,29 @@ public sealed class WidthKeywordTests
         page.Layout();
 
         Assert.Equal(expected, $"{Rounded(box.Location.X)} {Rounded(box.Size.Width)}");
+    }
+
+    /// <summary>
+    /// A box with a formatting context of its own is beside a float (CSS2.1 §9.5), here of 80px by 20px, and <c>fit-content</c> is the room it
+    /// has there. It goes below the float where its content needs more. The numbers are <c>left,top,width</c>.
+    /// </summary>
+    [Theory]
+    [InlineData("300px", "min-width:fit-content", "80,0,220")]
+    [InlineData("180px", "min-width:fit-content", "80,0,100")]
+    [InlineData("130px", "min-width:fit-content", "0,20,130")]
+    [InlineData("300px", "max-width:50px;min-width:fit-content", "80,0,120")]
+    [InlineData("180px", "max-width:50px;min-width:fit-content", "80,0,100")]
+    [InlineData("130px", "max-width:50px;min-width:fit-content", "0,20,120")]
+    [InlineData("180px", "min-width:max-content", "0,20,180")]
+    public void Beside_A_Float_The_Room_Is_What_That_Leaves(string room, string style, string expected)
+    {
+        var page = new LayoutTestPage(room);
+        Styled(page.Block, "float:left;width:80px;height:20px");
+        var box = Styled(page.Block, "overflow:hidden;" + style);
+        Fill(box);
+        page.Layout();
+
+        Assert.Equal(expected, $"{Rounded(box.Location.X)},{Rounded(box.Location.Y)},{Rounded(box.Size.Width)}");
     }
 
     /// <summary>
