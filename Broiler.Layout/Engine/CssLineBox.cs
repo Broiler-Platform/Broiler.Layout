@@ -603,10 +603,11 @@ internal sealed class CssLineBox
                 // Moving the box has to move what is in it. Descendant positions are absolute, so
                 // rewriting this box's own rectangle and Location alone left its content behind —
                 // which no existing case noticed only because an inline-block being aligned had
-                // nothing inside it to leave. OffsetTop walks the subtree; Location and
+                // nothing inside it to leave. OffsetTopInFlow walks the subtree, and leaves what is
+                // placed in a box further out, as an image at the top of the page; Location and
                 // ActualBottom are then set to the aligned position, as they were before, because
                 // the box's own placement is what the rest of the pass reads back.
-                b.OffsetTop(inlineBlockShift);
+                b.OffsetTopInFlow(inlineBlockShift);
                 Rectangles[b] = new RectangleF(r.X, (float)baseline, r.Width, r.Height);
                 b.Location = new PointF(b.Location.X, (float)baseline);
                 b.ActualBottom = baseline + r.Height;

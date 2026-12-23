@@ -185,6 +185,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         ResetCollapsedMarginState();
         HeightBeforeItsLimits = HeightBeforeItsRowsFlexed = null;
         WaitsForItsColumn = false;
+        ForgetWaitingContent();
         LaidOutAtItsHeight = IsFlexContainer() ? !HeightPercentageResolvesToAuto() : !HeightOnThePage.Contains('%');
 
         ApplyViewportOverflowPropagation();
@@ -1897,6 +1898,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                 ApplyOrderModifiedDocumentOrder();
             }
+
+            if (LeavesItsContentToALaterLayout(isOnALine: false))
+                return;
 
             if (IsRowFlexContainer())
             {
