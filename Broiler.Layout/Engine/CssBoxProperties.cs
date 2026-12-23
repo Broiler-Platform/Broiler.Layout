@@ -1501,6 +1501,12 @@ internal abstract partial class CssBoxProperties
     public string Visibility { get; set; } = "visible";
 
     /// <summary>
+    /// <c>pointer-events</c>, which is inherited. With <c>none</c> the box gets no clicks: they go to what is behind it.
+    /// Layout does not read it; who looks for what is at a point does.
+    /// </summary>
+    public string PointerEvents { get; set; } = "auto";
+
+    /// <summary>
     /// CSS Image Animation 1 <c>image-animation</c>: whether the animated images this box paints
     /// advance with the document's timeline (<c>normal</c>, the initial value), hold the frame
     /// they had reached (<c>paused</c>), or reset to the first one (<c>stopped</c>). Inherited,
@@ -3508,6 +3514,7 @@ internal abstract partial class CssBoxProperties
         WhiteSpace = p.WhiteSpace;
         TextTransform = p.TextTransform;
         Visibility = p.Visibility;
+        PointerEvents = p.PointerEvents;
         ImageAnimation = p.ImageAnimation;
         // CSS Color Adjust §2.1: `color-scheme` is an inherited property. It was read only off the
         // root element (for the canvas backdrop), which never inherits anything, so its absence

@@ -131,6 +131,7 @@ internal static partial class CssUtils
             "overflow-wrap" or "word-wrap" => cssBox.OverflowWrap,
             "line-break" => cssBox.LineBreak,
             "visibility" => cssBox.Visibility,
+            "pointer-events" => cssBox.PointerEvents,
             "image-animation" => cssBox.ImageAnimation,
             "word-spacing" => cssBox.WordSpacing,
             "font-family" => cssBox.FontFamily,
@@ -905,6 +906,9 @@ internal static partial class CssUtils
                 break;
             case "visibility":
                 cssBox.Visibility = value;
+                break;
+            case "pointer-events":
+                cssBox.PointerEvents = value;
                 break;
             case "image-animation":
                 cssBox.ImageAnimation = value;
