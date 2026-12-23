@@ -69,15 +69,53 @@ internal sealed class LayoutTestPage
     /// </summary>
     internal static CssBox Styled(CssBox parent, string style) => Box(parent, box => Style(box, style));
 
-    /// <summary>Gives <paramref name="box"/> the declarations of <paramref name="style"/>.</summary>
+    /// <summary>
+    /// Gives <paramref name="box"/> the declarations of <paramref name="style"/>. Of the shorthands that the
+    /// style engine splits before layout sees them, it knows <c>margin</c>, <c>padding</c>, and a
+    /// <c>border</c> of a width and a style.
+    /// </summary>
     internal static void Style(CssBox box, string style)
     {
+        string[] sides = ["top", "right", "bottom", "left"];
+
         foreach (var declaration in style.Split(';', StringSplitOptions.RemoveEmptyEntries))
         {
             int colon = declaration.IndexOf(':');
-            CssUtils.SetPropertyValue(box, declaration[..colon], declaration[(colon + 1)..]);
+            string name = declaration[..colon], value = declaration[(colon + 1)..];
+            string[] values = value.Split(' ');
+
+            for (int side = 0; side < 4 && name is "margin" or "padding"; side++)
+            {
+                // A side that is not given is as the one across from it, and the right one as the top one.
+                int given = side < values.Length ? side : side == 3 && values.Length > 1 ? 1 : 0;
+                CssUtils.SetPropertyValue(box, $"{name}-{sides[side]}", values[given]);
+            }
+
+            for (int side = 0; side < 4 && name == "border"; side++)
+            {
+                CssUtils.SetPropertyValue(box, $"border-{sides[side]}-width", values[0]);
+                CssUtils.SetPropertyValue(box, $"border-{sides[side]}-style", values.Length > 1 ? values[1] : "none");
+            }
+
+            if (name is not ("margin" or "padding" or "border"))
+                CssUtils.SetPropertyValue(box, name, value);
         }
     }
+
+    /// <summary>A block for a <paramref name="tag"/> element in <paramref name="parent"/>, with the declarations of <paramref name="style"/>.</summary>
+    internal static CssBox Tagged(CssBox parent, string tag, string style)
+    {
+        var box = new CssBox(parent, new HtmlTag(tag, false, null), BaseUrl) { Display = CssConstants.Block };
+        Style(box, style);
+        return box;
+    }
+
+    /// <summary>
+    /// How far the border box of <paramref name="box"/> is from the left of the content box of
+    /// <paramref name="container"/>, and how wide it is, to a tenth of a pixel.
+    /// </summary>
+    internal static (double Left, double Width) Place(CssBox container, CssBox box) =>
+        (Math.Round(box.Location.X - container.ClientLeft, 1), Math.Round(box.Size.Width, 1));
 
     /// <summary>
     /// Adds a block with the declarations of <paramref name="style"/> to a box, and <paramref name="content"/>
@@ -169,8 +207,8 @@ internal sealed class LayoutTestPage
         public SizeF ActualSize { get; set; }
         public int MarginTop => 0;
 
-        public ImageIntrinsics GetImageIntrinsics(object imageHandle) => imageHandle is ImageIntrinsics image ? image : default;
-        public ILayoutImageLoader CreateImageLoader(Action<object?, RectangleF, bool> onComplete) => new TestImageLoader(onComplete);
+        public ImageIntrinsics GetImageIntrinsics(object imageHandle) => (ImageIntrinsics)imageHandle;
+        public ILayoutImageLoader CreateImageLoader(Action<object?, RectangleF, bool> onComplete) => new ImageLoader(onComplete);
         public bool AvoidAsyncImagesLoading => true;
         public bool AvoidImagesLateLoading => true;
 
@@ -181,24 +219,17 @@ internal sealed class LayoutTestPage
         public void ReportLayoutError(string message, Exception? exception = null) => Errors.Add($"{message} {exception}");
     }
 
-    /// <summary>
-    /// Has an image at once for a source like <c>40x20</c>, which is how large the image is, and finds none for any other.
-    /// </summary>
-    private sealed class TestImageLoader(Action<object?, RectangleF, bool> onComplete) : ILayoutImageLoader
+    /// <summary>Finds an image of the size its source names, as <c>20x10</c>, and none for any other source.</summary>
+    private sealed class ImageLoader(Action<object?, RectangleF, bool> onComplete) : ILayoutImageLoader
     {
         public object? Image { get; private set; }
         public RectangleF Rectangle => RectangleF.Empty;
 
         public void LoadImage(string src, IReadOnlyDictionary<string, string>? attributes, Uri baseUrl)
         {
-            if (src.Split('x') is not [var width, var height]
-                || !int.TryParse(width, CultureInfo.InvariantCulture, out int imageWidth)
-                || !int.TryParse(height, CultureInfo.InvariantCulture, out int imageHeight))
-            {
-                return;
-            }
+            if (src?.Split('x') is [var width, var height])
+                Image = new ImageIntrinsics(int.Parse(width), int.Parse(height), HasIntrinsicRatio: true);
 
-            Image = new ImageIntrinsics(imageWidth, imageHeight, HasIntrinsicRatio: true);
             onComplete(Image, Rectangle, false);
         }
 

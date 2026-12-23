@@ -104,23 +104,14 @@ internal abstract partial class CssBoxProperties
     internal bool IsSpecifiedMarginBottomAuto => _marginBottomWasAuto || MarginBottom == CssConstants.Auto;
 
     /// <summary>
-    /// Gives two margins across from each other, both specified <c>auto</c>, the length they came to. They
-    /// stay specified <c>auto</c>, whether or not a getter has seen them yet, for the next layout to work
-    /// them out again.
+    /// Gives the top and bottom margins, both specified <c>auto</c>, the length they came to. They stay
+    /// specified <c>auto</c>, whether or not a getter has seen them yet, for the next layout to work them
+    /// out again.
     /// </summary>
-    private protected void SetUsedAutoMargins(bool isWidth, string margin)
+    private protected void SetUsedAutoBlockMargins(string margin)
     {
-        if (isWidth)
-        {
-            _marginLeftWasAuto = _marginRightWasAuto = true;
-            MarginLeft = MarginRight = margin;
-        }
-        else
-        {
-            _marginTopWasAuto = _marginBottomWasAuto = true;
-            MarginTop = MarginBottom = margin;
-        }
-
+        _marginTopWasAuto = _marginBottomWasAuto = true;
+        MarginTop = MarginBottom = margin;
         InvalidateActualMargins();
     }
 
@@ -203,6 +194,11 @@ internal abstract partial class CssBoxProperties
     /// (<see cref="FontSize"/>): the parent of the box that declares it, for the boxes that inherit it as well.
     /// </summary>
     private CssBoxProperties? _fontSizeBasis;
+
+    /// <summary>
+    /// The box that declares the <see cref="WordSpacing"/> which this one inherited, or null where it is its own.
+    /// </summary>
+    private CssBoxProperties? _wordSpacingDeclarer;
 
     #endregion
 
@@ -940,7 +936,7 @@ internal abstract partial class CssBoxProperties
     /// rather than shrink-to-fit, and the two axes stay tied by the natural ratio when
     /// <c>min-*</c>/<c>max-*</c> clamp one of them (CSS2.1 §10.4 — see
     /// <see cref="ReplacedBoxSizing"/>). The renderer sets it during style resolution; layout never
-    /// derives it.
+    /// derives it, and puts the zoom in where it uses it (<see cref="CssBox.ZoomNaturalSize"/>).
     /// </remarks>
     public SizeF? IntrinsicReplacedSize { get; set; }
 
@@ -1152,7 +1148,13 @@ internal abstract partial class CssBoxProperties
     /// default and this foundation is inert until the used-value increments consume it.
     /// </summary>
     public double EffectiveZoom =>
-        !NativeZoom.Enabled ? 1.0 : (GetParent()?.EffectiveZoom ?? 1.0) * OwnZoom;
+        !NativeZoom.Enabled ? 1.0 : (GetParent()?.EffectiveZoom ?? 1.0) * GetZoomInParent();
+
+    /// <summary>
+    /// What this box's <see cref="EffectiveZoom"/> is over that of its parent: <see cref="OwnZoom"/>, except where the
+    /// box tree makes two boxes, one in the other, of one element.
+    /// </summary>
+    protected virtual double GetZoomInParent() => OwnZoom;
 
     /// <summary>
     /// The CSS <em>computed</em> font size in points — unaffected by <c>zoom</c> (which scales only used
@@ -1511,7 +1513,11 @@ internal abstract partial class CssBoxProperties
     public string WordSpacing
     {
         get { return _wordSpacing; }
-        set { _wordSpacing = value; }
+        set
+        {
+            _wordSpacing = value;
+            _wordSpacingDeclarer = null;
+        }
     }
 
     public string WordBreak { get; set; } = "normal";
@@ -3085,14 +3091,16 @@ internal abstract partial class CssBoxProperties
     {
         if (!NativeZoom.Enabled)
             return resolved;
-        if (EffectiveZoom == 1.0 && OwnZoom == 1.0)
-            return resolved;
 
         var t = length?.Trim();
         if (string.IsNullOrEmpty(t) || t == "0" || t.Equals("auto", StringComparison.OrdinalIgnoreCase))
             return resolved;
         if (t.Contains('('))
             return resolved; // calc()/math — handled by CssLengthParser (increment 3 calc patch)
+
+        // Last, as it is a walk to the root, and most lengths are 0.
+        if (EffectiveZoom == 1.0 && OwnZoom == 1.0)
+            return resolved;
 
         var lower = t.ToLowerInvariant();
         if (lower.EndsWith('%'))
@@ -3154,7 +3162,7 @@ internal abstract partial class CssBoxProperties
 
     /// <summary>
     /// Resolves a <c>width</c>, <c>min-width</c> or <c>max-width</c> of this box where the table layout sizes it, a
-    /// line holds it, or a box around it is measured by its content.
+    /// line holds it, a box around it is measured by its content, or it is a replaced box or an <c>&lt;hr&gt;</c>.
     /// </summary>
     /// <remarks>
     /// The <c>zoom</c> of this box scales its lengths, as in <see cref="ParseUsedLength"/>, but not a percentage, which
@@ -3163,6 +3171,13 @@ internal abstract partial class CssBoxProperties
     /// </remarks>
     internal double ParseUsedWidth(string? width, double basis) =>
         ParseUsedLength(width, basis, percentAgainstContainingBlock: false);
+
+    /// <summary>
+    /// Resolves a <c>height</c>, <c>min-height</c> or <c>max-height</c> of this box, zoomed as
+    /// <see cref="ParseUsedWidth"/> zooms a width.
+    /// </summary>
+    internal double ParseUsedHeight(string? height, double basis) =>
+        ParseUsedLength(height, basis, percentAgainstContainingBlock: false);
 
     /// <summary>
     /// True when a length must be parsed under the CSS length parser's element-<c>zoom</c> scope
@@ -3175,9 +3190,9 @@ internal abstract partial class CssBoxProperties
     /// </summary>
     private bool NeedsCalcZoomScope(string? length)
         => NativeZoom.Enabled
-           && (EffectiveZoom != 1.0 || OwnZoom != 1.0)
            && !string.IsNullOrEmpty(length)
-           && length.Contains('(');
+           && length.Contains('(')
+           && (EffectiveZoom != 1.0 || OwnZoom != 1.0);
 
     /// <param name="percentAgainstContainingBlock">
     /// Set when <paramref name="hundredPercent"/> is the containing block's (ancestor-zoomed) size —
@@ -3464,14 +3479,39 @@ internal abstract partial class CssBoxProperties
             return;
 
         ActualWordSpacing = CssUtils.WhiteSpace(g, this);
+    }
 
+    /// <summary>
+    /// What <c>word-spacing</c> adds to each space in the text of this box, with the box's zoom.
+    /// </summary>
+    /// <remarks>
+    /// A percentage is one of the font size of this box, but an <c>em</c> is that of the box that declares it (CSS Text 4
+    /// §8.1): below <c>word-spacing: 1em</c> in 16px text, the words of a 32px heading are 16px further apart, too.
+    /// <para>
+    /// It is resolved here and not when it is inherited, because the viewport is not known by then, and the font size can
+    /// go by that. It goes by the computed font size and not by the font: an inline element that holds a block is taken
+    /// out of the tree and replaced by copies, and has no parent to get a font from.
+    /// </para>
+    /// </remarks>
+    internal double UsedWordSpacing()
+    {
+        // Nearly every box has the initial value.
         if (WordSpacing == CssConstants.Normal)
-            return;
+            return 0;
 
-        if (RegexParserUtils.Search(RegexParserUtils.CssLengthRegex(), WordSpacing) is { } len)
+        string spacing = WordSpacing;
+
+        if (_wordSpacingDeclarer is { } declarer)
         {
-            ActualWordSpacing += ApplyZoomToLength(len, ParseLength(len, 1));
+            spacing = EmLengthRegex().Replace(spacing, length =>
+            {
+                double number = double.Parse(length.Groups["number"].ValueSpan, NumberStyles.Float, CultureInfo.InvariantCulture);
+                double px = number * declarer.ComputedFontSizePoints * CssMetrics.PtToPx;
+                return px.ToString(CultureInfo.InvariantCulture) + "px";
+            });
         }
+
+        return ParseLengthWithLineHeight(spacing, GetEmHeight());
     }
 
     protected void InheritStyle(CssBox? p, bool everything)
@@ -3501,6 +3541,8 @@ internal abstract partial class CssBoxProperties
         // transparent when the schemes genuinely did differ.
         ColorScheme = p.ColorScheme;
         _textIndent = p._textIndent;
+        _wordSpacing = p._wordSpacing;
+        _wordSpacingDeclarer = p._wordSpacingDeclarer ?? p;
         TextAlign = p.TextAlign;
         TextAlignLast = p.TextAlignLast;
         FontFamily = p.FontFamily;
@@ -3618,7 +3660,6 @@ internal abstract partial class CssBoxProperties
         IntrinsicReplacedSize = p.IntrinsicReplacedSize;
         ObjectFit = p.ObjectFit;
         ObjectPosition = p.ObjectPosition;
-        _wordSpacing = p._wordSpacing;
         Opacity = p.Opacity;
         BoxShadow = p.BoxShadow;
         MixBlendMode = p.MixBlendMode;
@@ -3681,4 +3722,8 @@ internal abstract partial class CssBoxProperties
 
     [GeneratedRegex(@"var\(\s*(--[A-Za-z0-9_-]+)\s*(?:,\s*([^)]+))?\)", RegexOptions.IgnoreCase)]
     private static partial Regex CssRegex();
+
+    /// <summary>A length in <c>em</c>, alone or in a calculation, but none in <c>rem</c>.</summary>
+    [GeneratedRegex(@"(?<![\w.])(?<number>(\d+\.?\d*|\.\d+)(e[+-]?\d+)?)em(?!\w)", RegexOptions.IgnoreCase)]
+    private static partial Regex EmLengthRegex();
 }

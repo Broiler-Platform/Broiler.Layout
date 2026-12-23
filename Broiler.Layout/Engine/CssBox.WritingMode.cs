@@ -156,14 +156,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         //    Chromium left-aligns such a box even with a definite width. Its
         //    block-start being on the right only governs where its *content* flows
         //    (right→left, handled by the `mirror` transform on descendants and
-        //    words below), not where the box itself is positioned — so no shift.
+        //    words below), not where the box itself is positioned — so no shift,
+        //    but for what its side margins come to by the width it has now.
         //
         // The rotation-root test (this box vertical, its parent not) already
         // guarantees a `<body>` reaches here only when its parent `<html>` is
         // horizontal-tb, i.e. exactly when the body's writing mode propagates to
         // the viewport — so "root element or body" is the principal-WM signal.
         // Out-of-flow and inline-level roots are positioned by their own machinery
-        // (abspos self-alignment, the inline formatting context) and keep offset 0.
+        // (abspos self-alignment, the inline formatting context) and keep offset 0,
+        // the auto margins of a box between its insets apart.
         bool establishesPrincipalWm = EstablishesPrincipalWritingMode;
 
         // A right-floated orthogonal box is a second right-anchored case. Float
@@ -173,7 +175,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // between its logical and physical widths. Re-pin its physical right edge
         // to the container's content-right so it renders flush against it, matching
         // the block-start alignment the principal-WM shift performs. (Left floats
-        // and in-flow boxes are already at their correct physical left, offset 0.)
+        // are already at their correct physical left, offset 0.)
         bool rightAnchored = establishesPrincipalWm || Float == CssConstants.Right;
 
         double blockOffset = 0;
@@ -190,9 +192,55 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             blockOffset = desiredRootRight - currentRootRight;
         }
+        else if (!establishesPrincipalWm)
+        {
+            blockOffset = SolveSideMarginsOnceTurned(logicalInlineExtent, logicalBlockExtent);
+        }
 
         TransformVerticalSubtree(this, rootX, rootY, logicalBlockExtent, mirror, blockOffset,
             sidewaysLr, logicalInlineExtent, isRoot: true);
+    }
+
+    /// <summary>
+    /// Solves the side margins of this box of vertical text again for <paramref name="width"/>, the width it
+    /// has once it is turned, and returns how far that moves it. On its side it was
+    /// <paramref name="lineLength"/> wide, as wide as its lines are long, and placed by that.
+    /// </summary>
+    private double SolveSideMarginsOnceTurned(double lineLength, double width)
+    {
+        double marginLeft = ActualMarginLeft;
+
+        if (Position is CssConstants.Absolute or CssConstants.Fixed)
+        {
+            SetSolvedSideMargins(null, null);
+
+            // The width of a vertical box is the height it is laid out with. Where that is auto, browsers
+            // fill the space between its insets with it, and leave its margins none.
+            if (!string.IsNullOrEmpty(Height) && Height != CssConstants.Auto)
+                SolveSideMarginsBetweenInsets(PositionedContainingBlockWidth(), width);
+
+            return ActualMarginLeft - marginLeft;
+        }
+
+        if (Float != CssConstants.None || !(IsBlock || Display == CssConstants.ListItem) || IsFlexItem())
+            return 0;
+
+        double containingWidth = ContainingBlock.AvailableWidth;
+
+        if (LeftBesideFloats is double spaceLeft && WidthBesideFloats is double room)
+        {
+            double placedLeft = spaceLeft + ShiftOfSideMargins(room - lineLength, containingWidth, out _);
+            double left = spaceLeft + ShiftOfSideMargins(room - width, containingWidth, out _);
+
+            if (left != placedLeft)
+                SetSolvedSideMargins(left - ContainingBlock.ClientLeft, ContainingBlock.ClientLeft + containingWidth - left - width);
+
+            return left - placedLeft;
+        }
+
+        SetSolvedSideMargins(null, null);
+        SolveSideMargins(containingWidth, width);
+        return ActualMarginLeft - marginLeft;
     }
 
     private static void TransformVerticalSubtree(

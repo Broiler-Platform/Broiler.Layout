@@ -162,6 +162,18 @@ internal static class CssBoxHelper
         return true;
     }
 
+    /// <summary>
+    /// How wide the space in <paramref name="box"/> is, a text box that holds nothing else, as between
+    /// two inline-blocks: not less than nothing, whatever its <c>word-spacing</c>.
+    /// </summary>
+    /// <remarks>
+    /// CSS Text 4 §8.1 leaves the limits of negative values to the implementation, and browsers let no
+    /// run of text get narrower than nothing. Pages rely on that: they close the gaps between the
+    /// items of a menu with <c>word-spacing: -1em</c>, which is more than a space is wide, and the
+    /// items would overlap.
+    /// </remarks>
+    internal static double LoneSpaceWidth(CssBox box) => Math.Max(0, box.ActualWordSpacing);
+
     /// <param name="asMeasured">
     /// Whether each word counts with the width it has now, and not with the least one that it can have in the box
     /// (see <see cref="CssLayoutEngine.GetIntrinsicWidths"/>).
@@ -394,7 +406,7 @@ internal static class CssBoxHelper
         else if (box.Words.Count == 0
             && box.IntrinsicReplacedSize is { Width: > 0, Height: > 0 } natural)
         {
-            box.ResolveReplacedContentSize(natural, box.ContainingBlock?.Size.Width ?? 0,
+            box.ResolveReplacedContentSize(box.ZoomNaturalSize(natural.Width, natural.Height), box.ContainingBlock?.Size.Width ?? 0,
                 out double replacedContentWidth, out _);
 
             lines.AddBox(replacedContentWidth);
@@ -473,8 +485,8 @@ internal static class CssBoxHelper
                 // out; only the intrinsic measurement was missing it.
                 if (IsCollapsedWhitespaceSeparator(childBox))
                 {
-                    double space = childBox.ActualWordSpacing;
-                    lines.AddSpace(childBox, double.IsNaN(space) ? box.ActualWordSpacing : space);
+                    double space = LoneSpaceWidth(childBox);
+                    lines.AddSpace(childBox, double.IsNaN(space) ? LoneSpaceWidth(box) : space);
                     continue;
                 }
 
@@ -1082,6 +1094,9 @@ internal static class CssBoxHelper
             || box.Position == CssConstants.Fixed
             || (box.Overflow != null && box.Overflow != CssConstants.Visible)
             || (box.AlignContent != null && box.AlignContent != "normal")
+            // The document in a frame is laid out on its own: no margin and no float gets out
+            // of it into the page, nor any float of the page into it.
+            || box.IsNestedBrowsingContextRoot
             || IsFlexOrGridItem(box);
     }
 

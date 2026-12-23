@@ -1157,10 +1157,10 @@ internal partial class CssBox
 
         if (borderBoxHeight is { } height)
         {
-            item.Height = FormatGridPx(item.UsesBorderBoxSizing
+            item.Height = FormatGridPx(item.StatedHeight(item.UsesBorderBoxSizing
                 ? height
                 : height - item.ActualPaddingTop - item.ActualPaddingBottom
-                  - item.ActualBorderTopWidth - item.ActualBorderBottomWidth);
+                  - item.ActualBorderTopWidth - item.ActualBorderBottomWidth));
         }
 
         // The pass re-places the item before this puts it back, and everything it touches on the
@@ -1378,18 +1378,18 @@ internal partial class CssBox
     }
 
     /// <summary>An inset (top/left/right/bottom): null for <c>auto</c>, else px
-    /// resolved against the grid area extent <paramref name="basis"/>.</summary>
+    /// resolved against the grid area extent <paramref name="basis"/>, and zoomed.</summary>
     private static double? ParseAbsposInset(CssBox item, string value, double basis)
     {
         if (string.IsNullOrEmpty(value) || value == CssConstants.Auto)
             return null;
 
-        return item.ParseLength(value, basis);
+        return item.ParseUsedLength(value, basis, percentAgainstContainingBlock: false);
     }
 
     /// <summary>
     /// Used inline/block size of an abspos grid item along one axis. A fixed or
-    /// percentage size resolves against the area; <c>auto</c> (or an intrinsic
+    /// percentage size resolves against the area, a fixed one zoomed; <c>auto</c> (or an intrinsic
     /// keyword) keeps the shrink-to-fit measurement, except when both insets are
     /// specified (CSS2.1 §10.3.7/§10.6.4), where the size fills the remaining gap.
     /// </summary>
@@ -1401,7 +1401,7 @@ internal partial class CssBox
             && !IsIntrinsicWidthKeyword(size))
         {
             wasAuto = false;
-            return item.ParseLength(size, areaSize);
+            return item.ParseUsedLength(size, areaSize, percentAgainstContainingBlock: false);
         }
 
         wasAuto = true;
@@ -1853,11 +1853,7 @@ internal partial class CssBox
         if (!CssLayoutEngine.TryResolveDefiniteImageLength(item, item.Height, out double h))
             return 0;
 
-        if (!item.UsesBorderBoxSizing)
-            h += item.ActualPaddingTop + item.ActualPaddingBottom
-                + item.ActualBorderTopWidth + item.ActualBorderBottomWidth;
-
-        return h > 0 ? h : 0;
+        return item.ResolveSpecifiedHeightToBorderBox(h);
     }
 
     /// <summary>
@@ -2243,7 +2239,7 @@ internal partial class CssBox
             && !MinHeight.Equals(CssConstants.Auto, StringComparison.OrdinalIgnoreCase)
             && !MinHeight.EndsWith('%'))
         {
-            double mh = ParseLength(MinHeight, 0);
+            double mh = ParseUsedHeight(MinHeight, 0);
             if (!double.IsNaN(mh) && !double.IsInfinity(mh) && mh > 0)
             {
                 if (UsesBorderBoxSizing)
@@ -2543,7 +2539,7 @@ internal partial class CssBox
         if (basis <= 0)
             return trackSum;
 
-        double h = ParseLength(Height, basis);
+        double h = ParseUsedHeight(Height, basis);
         if (double.IsNaN(h) || double.IsInfinity(h) || h <= 0)
             return trackSum;
 
@@ -2568,7 +2564,7 @@ internal partial class CssBox
             || Height.Contains('%'))
             return false;
 
-        double h = ParseLength(Height, 0);
+        double h = ParseUsedHeight(Height, 0);
 
         if (double.IsNaN(h) || double.IsInfinity(h) || h <= 0)
             return false;
