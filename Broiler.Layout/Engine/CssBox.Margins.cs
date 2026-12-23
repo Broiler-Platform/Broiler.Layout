@@ -455,13 +455,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (Size.Height >= container.PageSize.Height)
             return false;
 
-        var remTop = (Location.Y - container.MarginTop) % container.PageSize.Height;
-        var remBottom = (ActualBottom - container.MarginTop) % container.PageSize.Height;
+        var remTop = (PlacedAt.Y - container.MarginTop) % container.PageSize.Height;
+        var remBottom = (PlacedBottom - container.MarginTop) % container.PageSize.Height;
 
         if (remTop > remBottom)
         {
             var diff = container.PageSize.Height - remTop;
-            Location = new PointF(Location.X, (float)(Location.Y + diff + 1));
+            MoveAlone(0, diff + 1);
             
             return true;
         }
@@ -586,27 +586,25 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // of the set after the part above it.
         if (CssBoxHelper.IsEmptyCollapsible(child))
         {
+            double top = child.PlacedAt.Y;
+
             if (child.ClearsFloats)
-                return child.Location.Y + child.ActualMarginBottom;
+                return top + child.ActualMarginBottom;
 
             if (!collapsesThrough)
-                return child.Location.Y + CssBoxHelper.GetEffectiveMarginBottom(child);
+                return top + CssBoxHelper.GetEffectiveMarginBottom(child);
 
             // A first child's set begins above its parent, which it moved down, or kept inside it
             // where the parent keeps its place, as the root element's box does.
             return child.MarginTopCollapsesWithParent
-                ? child.Location.Y
-                : child.Location.Y - child.MarginSpentAboveTop;
+                ? top
+                : top - child.MarginSpentAboveTop;
         }
 
         // CSS2.1 §9.4.3: Relative positioning is visual-only and
         // does not affect the flow position used for auto-height
-        // calculation.  Undo the relative offset so the parent
-        // measures the child's normal-flow bottom.
-        double bottom = child.ActualBottom;
-
-        if (child.Position == CssConstants.Relative)
-            bottom -= CssBoxHelper.GetRelativeOffsetY(child);
+        // calculation, so the parent measures where the flow put the child.
+        double bottom = child.PlacedBottom;
 
         if (collapsesThrough)
             return bottom;

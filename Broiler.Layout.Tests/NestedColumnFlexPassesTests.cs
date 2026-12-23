@@ -20,7 +20,7 @@ namespace Broiler.Layout.Tests;
 /// <c>display: flex</c> one was left to its container, which lays an item out again through block
 /// layout, and so with the passes, when it stretches it. One it does not stretch never had them:
 /// an item its container aligns <c>flex-start</c> or <c>center</c>, one with a width or an
-/// <c>auto</c> margin of its own, and every item of a grid, which stretches an item without laying
+/// <c>auto</c> margin of its own, and every item of a grid, which stretched an item without laying
 /// it out again. Their row gaps were missing, their items did not flex, align or reverse.
 /// </para>
 /// <para>
@@ -54,6 +54,22 @@ public sealed class NestedColumnFlexPassesTests
     public void An_Unstretched_Nested_Column_Places_Its_Row_Gaps(string layout)
     {
         var (_, nested, items, next) = Lay(layout, nested => nested.RowGap = "10px");
+
+        AssertTops(nested, items, 0, 20, 40);
+        Assert.Equal(50, nested.Size.Height, 1);
+        Assert.Equal(nested.ActualBottom, next.Location.Y, 1);
+    }
+
+    /// <summary>
+    /// So does one that is as wide already as its line of a wrapping column container, which does not lay it
+    /// out again to stretch it: its 310px items are at 0, 20 and 40, and what follows it starts at 50. They
+    /// were at 0, 10 and 20.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void A_Nested_Column_As_Wide_As_Its_Line_Places_Its_Row_Gaps()
+    {
+        var (_, nested, items, next) = Lay("wrapping", nested => nested.RowGap = "10px",
+            styleItem: (_, item) => item.Width = "310px");
 
         AssertTops(nested, items, 0, 20, 40);
         Assert.Equal(50, nested.Size.Height, 1);
@@ -182,8 +198,9 @@ public sealed class NestedColumnFlexPassesTests
     /// with three 10px blocks styled by <paramref name="styleItem"/> with their index, and a 5px
     /// block after it. The outer container is laid out as <paramref name="layout"/> names:
     /// a column flex container aligning its items <c>flex-start</c>, <c>center</c> or by default
-    /// (<c>stretch</c>, also for <c>width</c>, which gives the nested column a 100px width, and
-    /// <c>auto margins</c>), a grid, a row flex container, or a block.
+    /// (<c>stretch</c>, also for <c>width</c>, which gives the nested column a 100px width,
+    /// <c>auto margins</c>, and <c>wrapping</c>, which lets it break into lines as wide as their
+    /// items), a grid, a row flex container, or a block.
     /// </summary>
     private static (CssBox Outer, CssBox Nested, CssBox[] Items, CssBox Next) Lay(
         string layout, Action<CssBox> styleNested, Action<int, CssBox>? styleItem = null)
@@ -202,6 +219,8 @@ public sealed class NestedColumnFlexPassesTests
 
         if (layout is "flex-start" or "center")
             outer.AlignItems = layout;
+        if (layout == "wrapping")
+            (outer.FlexWrap, outer.AlignContent) = ("wrap", "flex-start");
 
         var nested = Box(outer, "flex", "section");
         nested.FlexDirection = "column";

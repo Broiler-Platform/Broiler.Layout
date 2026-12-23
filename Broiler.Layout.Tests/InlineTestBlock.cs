@@ -50,8 +50,24 @@ internal sealed class InlineTestBlock
     /// How far each word starts from the left of the block's content, in the order of the text, the lines
     /// apart by a bar: <c>0 24 | 0</c>. A space that is a word of its own is left out.
     /// </summary>
-    internal string Lefts => string.Join(" | ", Block.LineBoxes.Select(line => string.Join(' ',
+    internal string Lefts => LeftsOf(Block);
+
+    /// <summary>
+    /// The same for this block and all the boxes in it that have words on lines of their own, in the order of the
+    /// markup, apart by two bars: <c>0 24 | 0 || 60</c>.
+    /// </summary>
+    internal string AllLefts => string.Join(" || ", Descendants(Block).Prepend(Block)
+        .Where(box => box.LineBoxes.Exists(line => line.Words.Count > 0)).Select(LeftsOf));
+
+    private string LeftsOf(CssBox box) => string.Join(" | ", box.LineBoxes.Select(line => string.Join(' ',
         line.Words.Where(word => !word.IsSpaces || word.IsImage).Select(word => Number(word.Left - Block.ClientLeft)))));
+
+    /// <summary>
+    /// Where the block and the elements in it are, in the order of the markup and without the inline ones
+    /// (<see cref="LayoutTestPage.Boxes"/>).
+    /// </summary>
+    internal string Boxes => LayoutTestPage.Boxes(Descendants(Block).Prepend(Block)
+        .Where(box => box.HtmlTag != null && box.Display != CssConstants.Inline).ToArray());
 
     /// <summary>Lays the block out, again after the first time, and fails if layout reports an error.</summary>
     internal void Layout()
