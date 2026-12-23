@@ -314,6 +314,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     public bool IsInline => (Display == CssConstants.Inline || Display == CssConstants.InlineBlock
         || Display == "inline-flex" || Display == "inline-grid" || Display == CssConstants.InlineTable) && !IsBrElement;
     
+    /// <summary>
+    /// Whether this is an inline element that is positioned, as links and icons often are. It is a block then (CSS2.1
+    /// §9.7), and is laid out as one, but its <c>display</c> still reads <c>inline</c>.
+    /// </summary>
+    internal bool IsPositionedInline => Display == CssConstants.Inline && CssBoxHelper.IsOutOfFlowPositioned(this);
+
     // CSS Display 3 §2.5: `flow-root` is block-level (its <display-outside> is
     // `block`); the keyword only changes the <display-inside> to "block container
     // that establishes a new BFC". Everything block layout does applies to it

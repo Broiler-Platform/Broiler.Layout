@@ -61,9 +61,11 @@ internal static class AnonymousBlockBoxes
     private static bool HoldsBlockAndInlineLevelBoxes(CssBox box)
     {
         // A flex or grid container's children are its items, and a table's are its rows and
-        // captions: neither lays out a run of inline-level content as a block container does.
+        // captions: neither lays out a run of inline-level content as a block container does. A
+        // positioned inline element is a block container: text beside a block in a link was lost.
         if (box.Display is not (CssConstants.Block or CssConstants.InlineBlock or CssConstants.ListItem
-            or CssConstants.TableCell or CssConstants.TableCaption or "flow-root"))
+            or CssConstants.TableCell or CssConstants.TableCaption or "flow-root")
+            && !box.IsPositionedInline)
         {
             return false;
         }

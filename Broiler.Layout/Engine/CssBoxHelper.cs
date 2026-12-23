@@ -191,7 +191,7 @@ internal static class CssBoxHelper
         {
             foreach (CssRect cssRect in box.Words)
             {
-                double width = !asMeasured && box is CssBoxImage image ? image.ContributedWidth : cssRect.Width;
+                double width = !asMeasured && box is CssBoxImage image ? image.LeastContribution(image.ContributedWidth) : cssRect.Width;
 
                 if (width > maxWidth)
                 {
@@ -366,8 +366,9 @@ internal static class CssBoxHelper
             + CssLayoutEngineTable.GetSpacingInside(box);
 
         // They are around every line of the box, but an inline box has its left ones on the line it
-        // starts on and its right ones on the line it ends on (CSS 2.1 §8.6).
-        bool isInline = box.Display == CssConstants.Inline;
+        // starts on and its right ones on the line it ends on (CSS 2.1 §8.6), unless it is positioned,
+        // and so a block.
+        bool isInline = box.Display == CssConstants.Inline && !box.IsPositionedInline;
         if (isInline)
             lines.Add(box.ActualBorderLeftWidth + box.ActualPaddingLeft);
         else
@@ -395,7 +396,7 @@ internal static class CssBoxHelper
                 out double replacedContentWidth, out _);
 
             lines.AddBox(replacedContentWidth);
-            min = Math.Max(min, path + replacedContentWidth);
+            min = Math.Max(min, path + box.LeastContribution(replacedContentWidth));
         }
         else if (box.Words.Count > 0)
         {
@@ -404,7 +405,7 @@ internal static class CssBoxHelper
             {
                 double width = box is CssBoxImage image ? image.ContributedWidth : word.Width;
                 lines.AddWord(word, width);
-                min = Math.Max(min, box.GivesWayToItsContainer ? path : path + width);
+                min = Math.Max(min, path + box.LeastContribution(width));
             }
 
             // CSS Text 3 §5.1: the edge of an element inside a word is no place to break a line

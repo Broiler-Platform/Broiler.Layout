@@ -26,6 +26,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             //   - table cells (display:table-cell)
             //   - table boxes (display:table)
             //   - table captions (display:table-caption)
+            //   - boxes out of the flow by their position, which are blocks whatever
+            //     their display says (§9.7), as links and icons that are positioned
             // An atomic inline-level box establishes an independent formatting
             // context for its contents (§9.4.1 for inline-block; CSS Display 3
             // §2.5 for the inline-* flex/grid/table forms), so its in-flow
@@ -50,6 +52,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                    && box.Display != CssConstants.Table
                    && box.Display != CssConstants.TableCell
                    && box.Display != CssConstants.TableCaption
+                   && !CssBoxHelper.IsOutOfFlowPositioned(box)
                    && box.ParentBox != null)
             {
                 box = box.ParentBox;
@@ -636,8 +639,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// Returns <c>true</c> when the given box is a pure inline element
     /// (not inline-block/inline-table etc.) whose containing-block extent
     /// must be computed from its line-box rectangles per CSS2.1 §10.1.
+    /// One that is out of the flow by its position is a block (§9.7).
     /// </summary>
-    private static bool IsInlineContainingBlock(CssBox cb) => cb.Display == CssConstants.Inline;
+    private static bool IsInlineContainingBlock(CssBox cb) => cb.Display == CssConstants.Inline && !cb.IsPositionedInline;
 
     /// <summary>
     /// Returns true when <see cref="Height"/> is a percentage that resolves

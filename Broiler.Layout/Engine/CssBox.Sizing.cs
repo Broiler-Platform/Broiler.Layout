@@ -121,6 +121,52 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     internal bool GivesWayToItsContainer =>
         FillsItsWrapper && ParentBox!.MaxWidth.Contains('%') && ParentBox.IsInsideContentMeasurement();
 
+    /// <summary>
+    /// What this box, a word or an image, adds to the least width of a box that is being measured, where it adds
+    /// <paramref name="greatest"/> to the greatest: as much, but an image or a canvas that gives way to that box no more than
+    /// the length in its <c>min-width</c> (CSS Sizing 3 §5.2.2).
+    /// </summary>
+    internal double LeastContribution(double greatest)
+    {
+        if (!GivesWayToItsContainer && !HasCyclicWidthInPositionedInline)
+            return greatest;
+
+        return ToContentBoxBounds(ResolveInlineSizeBounds(percentBasis: double.NaN),
+            ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth).Min;
+    }
+
+    /// <summary>
+    /// Whether this is an image or a canvas whose <c>width</c> or <c>max-width</c> is a percentage of the very width that is
+    /// being measured (<see cref="IsMeasuredInPositionedInline"/>).
+    /// </summary>
+    internal bool HasCyclicWidthInPositionedInline =>
+        (this is CssBoxImage || IntrinsicReplacedSize is not null)
+        && (IsPercentageWidth(Width) || IsPercentageWidth(FillsItsWrapper ? ParentBox!.MaxWidth : MaxWidth))
+        && IsMeasuredInPositionedInline();
+
+    /// <summary>
+    /// Whether this box is in a positioned inline element, as a link, and the content of a box around it is being measured. A
+    /// percentage in the <c>width</c> or the <c>max-width</c> of an image or a canvas counts as <c>auto</c> or <c>none</c> then
+    /// (CSS Sizing 3 §5.2.1).
+    /// </summary>
+    /// <remarks>
+    /// Anywhere else, layout takes the percentage of the width that the box has at the time. A link as wide as its content has
+    /// none before the image in it does: a photo with <c>width: 100%</c> would be 0px wide in one, and gone.
+    /// </remarks>
+    private bool IsMeasuredInPositionedInline()
+    {
+        if (!IsInsideContentMeasurement())
+            return false;
+
+        for (var box = ParentBox; box != null; box = box.ParentBox)
+        {
+            if (box.IsPositionedInline)
+                return true;
+        }
+
+        return false;
+    }
+
     /// <inheritdoc/>
     /// <remarks>
     /// The box fix-up hands the width, its limits and the side margins of a block-level image to the anonymous block it
@@ -236,31 +282,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (IsTurnedInItsContainingBlock())
             return TryGetPercentageBlockSizeBasis(out basis) || TryGetLineLengthInAnAutoHeight(out basis);
 
-        basis = PositionedInlineAround()?.AvailableWidth ?? PercentageSizeBasisWidth();
+        basis = PercentageSizeBasisWidth();
         return basis > 0;
-    }
-
-    /// <summary>
-    /// The positioned inline element that is the containing block of this box, or null where another box is.
-    /// </summary>
-    /// <remarks>
-    /// Being positioned makes it a block (CSS2.1 §9.7), and it is laid out as one, but its <c>display</c> still reads
-    /// <c>inline</c>, and <see cref="ContainingBlock"/> passes over it. An image with <c>min-width: 82%</c> in a link at the
-    /// right of a 400px card was 82% of the card, while the link was as wide as the image is without: it stuck out of the
-    /// card by 228px.
-    /// </remarks>
-    private CssBox? PositionedInlineAround()
-    {
-        if (CssBoxHelper.IsOutOfFlowPositioned(this))
-            return null;
-
-        for (var box = ParentBox; box is { Display: CssConstants.Inline }; box = box.ParentBox)
-        {
-            if (CssBoxHelper.IsOutOfFlowPositioned(box))
-                return box;
-        }
-
-        return null;
     }
 
     /// <summary>
@@ -379,7 +402,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
 
         double max = double.PositiveInfinity;
-        if (IsSizeConstraintLength(maxWidth) && (inlineBasisIsDefinite || !maxWidth.Contains('%')))
+        if (IsSizeConstraintLength(maxWidth)
+            && (!maxWidth.Contains('%') || inlineBasisIsDefinite && (percentBasis is not null || !IsMeasuredInPositionedInline())))
         {
             double v = ParseUsedWidth(maxWidth, cbWidth);
             if (v >= 0 && !double.IsNaN(v))
@@ -534,7 +558,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         string width = FillsItsWrapper ? ParentBox!.Width : Width;
 
         if (width == CssConstants.Auto || string.IsNullOrEmpty(width) || IsIntrinsicSizingWidthKeyword(width)
-            || StretchesWidth && availableInlineSize <= 0)
+            || StretchesWidth && availableInlineSize <= 0
+            || IsPercentageWidth(Width) && IsMeasuredInPositionedInline())
             return false;
 
         double specified = ParseUsedWidth(Width, availableInlineSize);
