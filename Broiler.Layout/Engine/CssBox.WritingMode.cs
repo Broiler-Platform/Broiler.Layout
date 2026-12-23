@@ -72,7 +72,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>Whether the lines of this box's text are turned after they have been laid out.</summary>
-    private bool HasVerticalLines() => IsVerticalWritingMode(WritingMode) && WillBeVerticalTransposed();
+    internal bool HasVerticalLines() => IsVerticalWritingMode(WritingMode) && WillBeVerticalTransposed();
 
     private CssRect[]? _unturnedWords;
 

@@ -239,12 +239,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 {
                     string savedWidth = child.SpecifiedWidth;
                     float savedX = child.Location.X, savedY = child.Location.Y;
-                    
+                    double filledWidth = child.UsesBorderBoxSizing
+                        ? targetWidth
+                        : Math.Max(0, targetWidth - child.ActualPaddingLeft - child.ActualPaddingRight
+                          - child.ActualBorderLeftWidth - child.ActualBorderRightWidth);
+
                     // Make the filled width definite and re-run the box's own
                     // layout (not just the table algorithm) so the §10.7 min-height
                     // clamp still applies — a bare table-engine call would drop the
                     // table's min-height and collapse it to content height.
-                    child.Width = child.StatedWidth(targetWidth).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "px";
+                    child.Width = child.StatedWidth(filledWidth).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "px";
                     child.PerformLayout(child.LayoutEnvironment);
                     child.Width = savedWidth;
 

@@ -263,8 +263,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             child.GetMinMaxWidth(out double childMin, out double childMax);
             double margins = child.ActualMarginLeft + child.ActualMarginRight;
 
-            childMin = child.HoldContribution(double.IsNaN(childMin) ? 0 : childMin) + (double.IsNaN(margins) ? 0 : margins);
-            childMax = child.HoldContribution(double.IsNaN(childMax) ? 0 : childMax) + (double.IsNaN(margins) ? 0 : margins);
+            childMin = double.IsNaN(childMin) ? 0 : childMin;
+            childMax = double.IsNaN(childMax) ? 0 : childMax;
+            child.HoldContributions(ref childMin, ref childMax);
+
+            childMin += double.IsNaN(margins) ? 0 : margins;
+            childMax += double.IsNaN(margins) ? 0 : margins;
 
             sumOfMins += childMin;
             sumOfMaxes += childMax;
@@ -661,19 +665,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             borderBoxWidth = preferred;
         }
 
-        return Math.Max(LeastFlexItemBorderBoxWidth(child), borderBoxWidth);
+        return Math.Max(child.ToBorderBoxWidth(0), borderBoxWidth);
     }
-
-    /// <summary>
-    /// The least border-box width of an item of a row: that of its border and padding, around a content box
-    /// of no width.
-    /// </summary>
-    /// <remarks>
-    /// Not so a table: one given no width at all keeps the width of its cells, which its own layout gives
-    /// it.
-    /// </remarks>
-    private static double LeastFlexItemBorderBoxWidth(CssBox child) =>
-        child.Display == CssConstants.Table ? 0 : child.ToBorderBoxWidth(0);
 
     /// <summary>
     /// CSS Flexbox §4.5 <em>specified size suggestion</em>: the item's own <c>width</c> as a
@@ -819,8 +812,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double? definiteCrossContentHeight)
     {
         // §9.2 step 3 and §9.7 step 4 floor the content box at zero, too, so the item is as wide as its
-        // border and padding at the least. It would shrink to less where its minimum is zero.
-        double leastBorderBoxWidth = LeastFlexItemBorderBoxWidth(child);
+        // border and padding at the least. It would shrink to less where its minimum is zero. And a table is
+        // as wide as its columns need: with `max-width: 20px`, one around 35px of content was 20px wide, and
+        // its cell ran out of it.
+        double leastBorderBoxWidth = Math.Max(child.ToBorderBoxWidth(0), child.WidthForColumns());
 
         // The definite maximum, which caps the automatic minimum below too. An intrinsic keyword
         // does not count: it is no length, and parsing one as 0 would cap the minimum at nothing.

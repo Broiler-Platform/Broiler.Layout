@@ -849,6 +849,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             solvesSideMargins &= held != filled && principalLineLength is null;
         }
 
+        Size = new SizeF((float)WidenToColumns(g, Size.Width), Size.Height);
+
         if (solvesSideMargins)
             SolveSideMargins(containingContentWidth, Size.Width);
     }

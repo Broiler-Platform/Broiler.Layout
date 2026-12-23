@@ -2170,6 +2170,17 @@ internal static class CssLayoutEngine
             ibContentWidth = Math.Min(Math.Max(prefMin, available), prefMax);
         }
 
+        // CSS 2.1 §10.4: Apply max-width constraint.
+        // max-width limits the computed width from above.  When both
+        // min-width and max-width are specified, min-width wins if it
+        // exceeds max-width, so it is applied after (it came first, and max-width won).
+        if (!isReplaced && b.MaxWidth != "none" && !string.IsNullOrEmpty(b.MaxWidth))
+        {
+            double maxContentW = ContentWidthOf(b.MaxWidth);
+            if (maxContentW < ibContentWidth)
+                ibContentWidth = maxContentW;
+        }
+
         // CSS 2.1 §10.4: Apply min-width constraint.
         // min-width takes priority over computed width (including
         // shrink-to-fit for auto-width inline-blocks).
@@ -2181,20 +2192,9 @@ internal static class CssLayoutEngine
                 ibContentWidth = minContentW;
         }
 
-        // CSS 2.1 §10.4: Apply max-width constraint.
-        // max-width limits the computed width from above.  When both
-        // min-width and max-width are specified, min-width wins if it
-        // exceeds max-width (CSS2.1 §10.4).
-        if (!isReplaced && b.MaxWidth != "none" && !string.IsNullOrEmpty(b.MaxWidth))
-        {
-            double maxContentW = ContentWidthOf(b.MaxWidth);
-            if (maxContentW < ibContentWidth)
-                ibContentWidth = maxContentW;
-        }
-
-        double ibBoxWidth = ibContentWidth
+        double ibBoxWidth = b.WidenToColumns(g, ibContentWidth
             + b.ActualBorderLeftWidth + b.ActualBorderRightWidth
-            + b.ActualPaddingLeft + b.ActualPaddingRight;
+            + b.ActualPaddingLeft + b.ActualPaddingRight);
 
         // --- Line wrap check ---
         // Total inline extent: margin-left + box-width + margin-right.
