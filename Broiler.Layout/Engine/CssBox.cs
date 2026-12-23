@@ -198,6 +198,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         HtmlTag = tag;
         BaseUrl = baseUrl;
+
+        // Browsers' default style has `table { box-sizing: border-box }`, which the host's lacks: the sizes
+        // of a <table> count its border and padding unless its own style says otherwise, and those of
+        // another box with `display: table` do not.
+        if (string.Equals(tag?.Name, "table", StringComparison.OrdinalIgnoreCase))
+            BoxSizing = "border-box";
     }
 
     /// <summary>

@@ -318,7 +318,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // With `width: max-content` or `min-content` it is as wide as that in both, and what the content measures is kept.
         (double Min, double Max)? content = child.HasMinOrMaxContentWidth(out _) ? child._contentWidths
-            : isMeasuredByItsContent ? (min, max) : null;
+            : isMeasuredByItsContent ? (child.HasNaturalWidth ? max : min, max) : null;
 
         if (hasBasis || hasPercentageWidth)
             content ??= ContentWidths(child, ResolveFlexItemDefiniteCrossContentHeight(child, TryGetDefiniteContentHeight()));
@@ -751,7 +751,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double borderBoxWidth;
         string? basis = child.UsedFlexBasis(isWidth: true);
 
-        if (!string.IsNullOrEmpty(basis)
+        if (child.TryGetWidthByContent(basis, containerContentWidth, out double ofItsContent))
+        {
+            // Read as a length, it was nothing, and the item as narrow as its automatic minimum lets it be.
+            borderBoxWidth = ofItsContent;
+        }
+        else if (!string.IsNullOrEmpty(basis)
             && !basis.Equals("auto", StringComparison.OrdinalIgnoreCase)
             && !basis.Equals("content", StringComparison.OrdinalIgnoreCase))
         {
@@ -774,6 +779,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             borderBoxWidth = fromRatio;
         }
+        else if (child.TryGetWidthByContent(child.WidthOnThePage, containerContentWidth, out double ofItsWidth))
+        {
+            borderBoxWidth = ofItsWidth;
+        }
         else
         {
             child.GetMinMaxWidth(out _, out double preferred);
@@ -787,19 +796,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             borderBoxWidth = preferred;
         }
 
-        return Math.Max(LeastFlexItemBorderBoxWidth(child), borderBoxWidth);
+        return Math.Max(child.ToBorderBoxWidth(0), borderBoxWidth);
     }
-
-    /// <summary>
-    /// The least border-box width of an item of a row: that of its border and padding, around a content box
-    /// of no width.
-    /// </summary>
-    /// <remarks>
-    /// Not so a table: one given no width at all keeps the width of its cells, which its own layout gives
-    /// it.
-    /// </remarks>
-    private static double LeastFlexItemBorderBoxWidth(CssBox child) =>
-        child.Display == CssConstants.Table ? 0 : child.ToBorderBoxWidth(0);
 
     /// <summary>
     /// CSS Flexbox §4.5 <em>specified size suggestion</em>: the item's own <c>width</c> as a
@@ -955,8 +953,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         (double Min, double Max)? content = null)
     {
         // §9.2 step 3 and §9.7 step 4 floor the content box at zero, too, so the item is as wide as its
-        // border and padding at the least. It would shrink to less where its minimum is zero.
-        double leastBorderBoxWidth = LeastFlexItemBorderBoxWidth(child);
+        // border and padding at the least. It would shrink to less where its minimum is zero. And a table is
+        // as wide as its columns need: with `max-width: 20px`, one around 35px of content was 20px wide, and
+        // its cell ran out of it.
+        double leastBorderBoxWidth = Math.Max(child.ToBorderBoxWidth(0), child.WidthForColumns());
 
         // The definite maximum, which caps the automatic minimum below too. One that goes by the content does not
         // count, and is no less than that minimum anyway.
@@ -968,8 +968,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             borderBoxWidth = Math.Min(borderBoxWidth, maxByContent);
         }
-        else if (!string.IsNullOrEmpty(childMaxWidth) && !childMaxWidth.Equals("none", StringComparison.OrdinalIgnoreCase)
-            && !IsPercentageOfNothing(childMaxWidth, containerContentWidth))
+        else if (IsSizeConstraintLength(childMaxWidth) && !IsPercentageOfNothing(childMaxWidth, containerContentWidth))
         {
             double length = ParseFlexLengthOrZero(child, childMaxWidth, containerContentWidth ?? 0);
             double maxWidth = child.ResolveSpecifiedWidthToBorderBox(length);
@@ -1052,6 +1051,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // which is the suggestion §4.5 actually asks for. `min-width: 0` was the workaround
         // that worked, because it leaves out the automatic minimum.
         child.GetContentMinMaxWidth(out double min, out double max);
+
+        // An image can be narrower in a box around it, but this is for itself.
+        if (child.HasNaturalWidth)
+            min = max;
 
         // A grid whose columns have fixed minimums is no wider than those at the least, and what it
         // holds runs out of them.
@@ -2168,7 +2171,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         contentHeight + ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
 
     /// <summary>The border-box width around a content width, as <see cref="ToBorderBoxHeight"/> has it for heights.</summary>
-    private double ToBorderBoxWidth(double contentWidth) =>
+    private protected double ToBorderBoxWidth(double contentWidth) =>
         contentWidth + ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth;
 
     private static bool IsVisibleOverflow(string overflow) =>
