@@ -276,6 +276,24 @@ internal static class CssBoxHelper
     }
 
     /// <summary>
+    /// Measures <paramref name="box"/> as <see cref="MeasureOnOwnLines"/> does, for the box around it: its
+    /// width and its minimum are held to its <c>min-width</c> and <c>max-width</c> (CSS Sizing 3 §5.2, see
+    /// <see cref="CssBox.HoldContribution"/>).
+    /// </summary>
+    private static double MeasureContribution(CssBox box, ref double min, ref double paddingSum, ref double marginSum, double rowMarginBase)
+    {
+        if (!box.HasWidthLimits)
+            return MeasureOnOwnLines(box, ref min, ref paddingSum, ref marginSum, null, rowMarginBase);
+
+        // Its limits hold the box itself, so its minimum is taken apart from what is around it.
+        double path = paddingSum + marginSum - rowMarginBase, boxMin = 0;
+        double width = MeasureOnOwnLines(box, ref boxMin, ref paddingSum, ref marginSum, null, rowMarginBase);
+
+        min = Math.Max(min, path + box.HoldContribution(boxMin - path));
+        return box.HoldContribution(width);
+    }
+
+    /// <summary>
     /// Puts <paramref name="box"/>, from border edge to border edge, on <paramref name="lines"/>, and
     /// raises <paramref name="min"/> to the widest thing in it that cannot be broken.
     /// </summary>
@@ -482,12 +500,12 @@ internal static class CssBoxHelper
                 }
                 else if (childBox.Float != CssConstants.None)
                 {
-                    double width = MeasureOnOwnLines(childBox, ref min, ref paddingSum, ref marginSum, null, childRowMarginBase);
+                    double width = MeasureContribution(childBox, ref min, ref paddingSum, ref marginSum, childRowMarginBase);
                     lines.AddFloat(width + marginLeft + marginRight, childBox.Float, childBox.Clear);
                 }
                 else if (IsAtomicInlineLevel(childBox.Display))
                 {
-                    double width = MeasureOnOwnLines(childBox, ref min, ref paddingSum, ref marginSum, null, childRowMarginBase);
+                    double width = MeasureContribution(childBox, ref min, ref paddingSum, ref marginSum, childRowMarginBase);
                     lines.AddBox(width + marginLeft + marginRight);
                 }
                 else if (childBox.Display == CssConstants.Inline)
@@ -499,7 +517,7 @@ internal static class CssBoxHelper
                 else if (lines.HoldsOnlyFloats && childBox.Clear == CssConstants.None
                     && (EstablishesBfc(childBox) || IsBlockLevelImage(childBox)))
                 {
-                    double width = MeasureOnOwnLines(childBox, ref min, ref paddingSum, ref marginSum, null, childRowMarginBase);
+                    double width = MeasureContribution(childBox, ref min, ref paddingSum, ref marginSum, childRowMarginBase);
                     lines.AddBlockBesideFloats(width, marginLeft, marginRight);
                 }
                 else if (IsAnonymousTextBlock(childBox))
@@ -510,7 +528,12 @@ internal static class CssBoxHelper
                 else
                 {
                     double outerStart = lines.StartBlock(marginLeft + marginRight - outside);
-                    MeasureOnLines(childBox, lines, ref min, ref paddingSum, ref marginSum, null, childRowMarginBase);
+
+                    if (childBox.HasWidthLimits)
+                        lines.AddBox(MeasureContribution(childBox, ref min, ref paddingSum, ref marginSum, childRowMarginBase));
+                    else
+                        MeasureOnLines(childBox, lines, ref min, ref paddingSum, ref marginSum, null, childRowMarginBase);
+
                     lines.EndBlock(outerStart);
                 }
 
@@ -591,7 +614,7 @@ internal static class CssBoxHelper
     /// <c>&lt;textarea&gt;</c>, the form controls that the default style gives a placeholder
     /// minimum width (see <see cref="AtomicInlineMinWidth"/>).
     /// </summary>
-    private static bool IsFormControlWithDefaultMinWidth(CssBox box)
+    internal static bool IsFormControlWithDefaultMinWidth(CssBox box)
     {
         string? name = box.HtmlTag?.Name;
         return name != null

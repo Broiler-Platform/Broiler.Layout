@@ -103,6 +103,13 @@ public sealed class ShrinkToFitLinesTests
         ("aa <i style='display:inline-block'><div>bbb </div><div>b</div></i> cc", 72, 32),
         ("aaaa <i style='display:inline-block'><b style='margin-left:-4px'>bb</b></i> cc", 76, 16),
 
+        // A min-width and a max-width hold the box that has them, a float or an inline-block on the line as well as a block.
+        ("aa <b>bb</b><div style='min-width:50px;margin-left:10px'>c</div>", 60, 32),
+        ("aa <b>bb</b><div style='max-width:20px;padding-left:4px'>cccc dd</div>", 40, 48),
+        ("aa <i style='float:left;min-width:30px'>x</i> bb", 70, 16),
+        ("aa <i style='display:inline-block;max-width:16px'>bb cc</i> dd", 64, 32),
+        ("<i style='float:left'>xx</i><div style='overflow:hidden;min-width:60px'>aa</div>", 76, 16),
+
         // The margins, border and padding of an inline box, on its first and its last line.
         ("aa <b style='padding-left:5px;padding-right:5px'>bb</b> cc", 74, 16),
         ("aa <b style='margin-left:5px;border-right-style:solid;border-right-width:2px'>bb </b>", 47, 16),
