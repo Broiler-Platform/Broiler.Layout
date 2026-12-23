@@ -363,6 +363,18 @@ internal static class CssBoxHelper
             return;
         }
 
+        // The limits of a table hold its columns, each as wide as the widest of its cells, so it is measured by them and not by
+        // its rows. That leaves out a percentage for the width with `table-layout: fixed`: it counts as `auto` here, but the
+        // table's own layout goes by it, and sizes the columns whatever is in them.
+        if (box.IsTable && box.HasWidthLimits
+            && !(string.Equals(box.TableLayout, "fixed", StringComparison.OrdinalIgnoreCase) && CssBox.IsPercentageWidth(box.Width)))
+        {
+            box.MeasureContentWidths(out double tableMin, out double tableMax, forABoxAround: true);
+            lines.AddBox(tableMax);
+            min = Math.Max(min, path + tableMin);
+            return;
+        }
+
         // This box's own border and padding, and the border spacing a table and its rows have, are on
         // the path of everything inside it: its line and each word in it are that much wider. They
         // come off again below, once the box is done, so its siblings do not carry them.
@@ -625,9 +637,7 @@ internal static class CssBoxHelper
 
         double edges = box.ActualBorderLeftWidth + box.ActualBorderRightWidth
                      + box.ActualPaddingLeft + box.ActualPaddingRight;
-        return box.BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase)
-            ? Math.Max(length, edges)
-            : length + edges;
+        return box.HasBorderBoxWidths ? Math.Max(length, edges) : length + edges;
     }
 
     /// <summary>

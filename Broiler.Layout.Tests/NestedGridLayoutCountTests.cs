@@ -153,12 +153,32 @@ public sealed class NestedGridLayoutCountTests
     [InlineData("display:flex;width:min-content;min-width:max-content")]
     [InlineData("display:flex;flex-direction:column;max-width:max-content")]
     [InlineData("display:grid;width:min-content;min-width:max-content")]
+    [InlineData("display:table;width:50px;min-width:max-content", "display:table-row", "display:table-cell")]
     public void Nor_Do_Limits_That_Go_By_The_Content(params string[] level)
     {
         var twelve = Count(12, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
         var twentyFour = Count(24, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
 
         Assert.True(twentyFour <= 8 * twelve, $"{twelve} at 12 levels, {twentyFour} at 24");
+    }
+
+    /// <summary>
+    /// Nor do any limits of a table, whose columns are measured for them, as it is never narrower than those need.
+    /// </summary>
+    [Theory]
+    [InlineData("display:table;min-width:200px", "display:table-row", "display:table-cell")]
+    [InlineData("display:table;width:300px;max-width:100px", "display:table-row", "display:table-cell")]
+    [InlineData("float:left", "display:table;table-layout:fixed;width:300px;min-width:200px", "display:table-row", "display:table-cell")]
+    [InlineData("display:flex", "display:table;min-width:200px", "display:table-row", "display:table-cell")]
+    [InlineData("display:grid", "display:table;min-width:200px", "display:table-row", "display:table-cell")]
+    [InlineData("display:grid;grid-template-columns:auto;grid-template-rows:auto auto", "display:table;max-width:80%", "display:table-row", "display:table-cell")]
+    public void Nor_Do_The_Limits_Of_Tables(params string[] level)
+    {
+        foreach (string counter in (string[])[LayoutWorkTrace.Counters.IntrinsicVisits, LayoutWorkTrace.Counters.BoxesLaidOut])
+        {
+            long twelve = Count(12, level, counter).Count, twentyFour = Count(24, level, counter).Count;
+            Assert.True(twentyFour <= 8 * twelve, $"{counter}: {twelve} at 12 levels, {twentyFour} at 24");
+        }
     }
 
     /// <summary>

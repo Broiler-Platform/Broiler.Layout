@@ -59,9 +59,9 @@ internal partial class CssBox
         if (Position is CssConstants.Absolute or CssConstants.Fixed)
             around += StretchInsets(isOwnWidth);
 
-        // A table's width is its border box's, as CssLayoutEngineTable reads it, though its height isn't.
+        // Where a table's width is its border box's, that has nothing around it, and its cells are the least it holds.
         double least = 0;
-        if (!isWidth || Display is not (CssConstants.Table or CssConstants.InlineTable))
+        if (!isWidth || !IsTable || !HasBorderBoxWidths)
         {
             double edges = isWidth
                 ? ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth

@@ -13,6 +13,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         BoxSizing != null && BoxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
+    /// Whether the <c>width</c>, <c>min-width</c> and <c>max-width</c> of this box are its border box's: where its
+    /// <c>box-sizing</c> says so, and for a <c>&lt;table&gt;</c>, for which the style sheet of browsers does.
+    /// </summary>
+    /// <remarks>
+    /// A table's own layout took them for its border box's, whatever its <c>box-sizing</c>, while a flex row, and what measures
+    /// a box around it, went by that. With <c>width: 200px</c>, 10px of padding and 5px borders, a <c>&lt;table&gt;</c> took up
+    /// 230px of a flex row, and a float around it was 230px wide, where browsers make both 200px; and a <c>display: table</c>
+    /// on another element was 200px wide, where they make it 230px.
+    /// </remarks>
+    internal bool HasBorderBoxWidths =>
+        UsesBorderBoxSizing || IsTable && HtmlTag?.Name.Equals("table", StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>
     /// The border-box width that <paramref name="cssWidth"/> gives this box as its <c>width</c>,
     /// <c>min-width</c> or <c>max-width</c>, whichever box its <c>box-sizing</c> has that measure.
     /// </summary>
@@ -34,11 +47,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         double edges = ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth;
 
-        if (!UsesBorderBoxSizing)
+        if (!HasBorderBoxWidths)
             return edges + Math.Max(0, cssWidth);
 
-        bool isTable = Display is CssConstants.Table or CssConstants.InlineTable;
-        return Math.Max(isTable || HasOnlyItsSizesTurned() ? 0 : edges, cssWidth);
+        return Math.Max(IsTable || HasOnlyItsSizesTurned() ? 0 : edges, cssWidth);
     }
 
     /// <summary>
@@ -201,7 +213,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// The min- and max-content widths of this box from border edge to border edge, whatever its own <c>width</c>: what
     /// <see cref="TryGetWidthByContent"/> takes the keywords for.
     /// </summary>
-    private void MeasureContentWidths(out double minContent, out double maxContent)
+    /// <param name="forABoxAround">Whether that is for the measurement of a box around this one (see
+    /// <see cref="CssLayoutEngineTable.MeasureContentWidths"/>).</param>
+    internal void MeasureContentWidths(out double minContent, out double maxContent, bool forABoxAround = false)
     {
         // The block that the box fix-up wraps a block-level image in has the image's limits
         // (CssLayoutEngine.WrappedImageOf), and the image has a width of 100% there.
@@ -225,6 +239,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return;
         }
 
+        // Measuring a table halves its borders where they collapse, which is no change of its padding (see below).
+        if (IsTable)
+            CssLayoutEngineTable.EnsureCollapsedBorders(this);
+
         double edges;
 
         using (MeasureContent())
@@ -233,6 +251,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             if (TryGetContentIndependentWidths(out minContent, out maxContent))
                 (minContent, maxContent) = (edges + minContent, edges + maxContent);
+            else if (IsTable)
+                CssLayoutEngineTable.MeasureContentWidths(this, forABoxAround, out minContent, out maxContent);
             else
                 GetContentMinMaxWidth(out minContent, out maxContent);
         }
@@ -349,7 +369,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// an unrecognised unit to <c>0px</c>, so handing it <c>max-width: fit-content</c> would clamp
     /// the box to nothing rather than leave it alone.
     /// </remarks>
-    private static bool IsSizeConstraintLength(string value)
+    internal static bool IsSizeConstraintLength(string value)
     {
         if (string.IsNullOrWhiteSpace(value))
             return false;
@@ -672,10 +692,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// Whether this box has a <c>min-width</c> or a <c>max-width</c> for <see cref="HoldContributions"/> to
-    /// hold it to. Those of a table are for the table algorithm, and an inline box takes none.
+    /// hold it to. An inline box takes none.
     /// </summary>
     internal bool HasWidthLimits =>
-        (IsBlock || Display is CssConstants.ListItem or CssConstants.InlineBlock or "inline-flex" or "inline-grid")
+        (IsBlock || IsTable || Display is CssConstants.ListItem or CssConstants.InlineBlock or "inline-flex" or "inline-grid")
         && (MaxWidth is not (null or "" or "none") || MinWidth is not (null or "" or "0" or CssConstants.Auto));
 
     /// <summary>
@@ -695,6 +715,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// height. The form controls are left out for the minimums they have by default (see
     /// <see cref="CssBoxHelper.IsFormControlWithDefaultMinWidth"/>).
     /// </para>
+    /// <para>
+    /// A table is never narrower than its columns, whatever its limits are. They were left to its own layout, and a float
+    /// around a table with <c>min-width: 200px</c> was as wide as the text in it, the table running out of it.
+    /// </para>
     /// </remarks>
     internal void HoldContributions(ref double min, ref double max)
     {
@@ -710,8 +734,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // the work at every level otherwise.
         bool hasLength = IsSizeConstraintLength(Width) && !IsPercentageWidth(Width);
 
-        if (hasLength && (maxSize ?? minSize) is not null)
-            MeasureContentWidths(out minContent, out maxContent);
+        if (hasLength && (IsTable || (maxSize ?? minSize) is not null))
+            MeasureContentWidths(out minContent, out maxContent, forABoxAround: true);
         else if (string.Equals(Width, "min-content", StringComparison.OrdinalIgnoreCase))
             maxContent = Math.Max(max, _maxContentWidth);
 
@@ -724,6 +748,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             ? ResolveSpecifiedWidthToBorderBox(ResolveMaxWidthLength(0)) : double.PositiveInfinity;
         double least = minWidth != "0" && IsSizeConstraintLength(minWidth) && !CssBoxHelper.IsFormControlWithDefaultMinWidth(this)
             ? ResolveSpecifiedWidthToBorderBox(ResolveMinWidthLength(0)) : double.NegativeInfinity;
+
+        if (IsTable)
+            least = Math.Max(least, minContent);
 
         min = Hold(min, fitContent: minContent);
         max = Hold(max, fitContent: maxContent);

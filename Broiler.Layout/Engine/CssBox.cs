@@ -321,6 +321,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     // neither block nor inline, and it laid out and painted nothing at all.
     public bool IsBlock => Display == CssConstants.Block || Display == "flex"
         || Display == "grid" || Display == "flow-root";
+
+    internal bool IsTable => Display is CssConstants.Table or CssConstants.InlineTable;
     
     public virtual bool IsClickable
     {

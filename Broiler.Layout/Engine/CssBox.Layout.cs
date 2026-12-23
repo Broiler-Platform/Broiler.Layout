@@ -777,22 +777,20 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// 10px of padding at its sides was 220px wide, where browsers make it 200px wide. And it was held to them
     /// in vertical text, too, where they are not limits of the length of its lines: <c>min-width: 200px</c>
     /// made it 200px tall.
+    /// <para>
+    /// A table is as wide as its columns need at the least. One that floats, or is on a line, is put where it fits before
+    /// its own layout finds out how wide that is, and one with a <c>max-width</c> was put where only that fits.
+    /// </para>
     /// </remarks>
     /// <param name="isOnALine">Whether the box is on a line, where its lengths are those of <see cref="CssBoxProperties.ParseUsedWidth"/>.</param>
     internal double HoldToWidthLimits(double borderBoxWidth, double containingWidth, bool isOnALine = false)
     {
+        double unheld = borderBoxWidth;
         bool turned = HasVerticalLines();
-        var (max, min) = LimitsOfLaidOutWidth;
+        var (max, min) = GetLimitsOfLaidOutWidth(ref containingWidth);
 
-        // A percentage is one of the containing block's height in vertical text, which is its width here only if it is
-        // laid out on its side as well. Where that height is auto, the percentage holds nothing (§10.7), and a line can
-        // be as long as the view is high (CSS Writing Modes 4 §7.3).
-        if (turned && !ContainingBlock.HasVerticalLines() && !TryGetPercentageBlockSizeBasis(out containingWidth))
-        {
-            max = max.Contains('%') ? "none" : max;
-            min = min.Contains('%') ? "0" : min;
-            containingWidth = LayoutEnvironment.ViewportSize.Height;
-        }
+        // A table's own layout reads its lengths as those of a box on a line.
+        isOnALine |= IsTable;
 
         if (max != "none" && !string.IsNullOrEmpty(max))
         {
@@ -805,6 +803,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             borderBoxWidth = Math.Max(borderBoxWidth, TryGetWidthByContent(min, containingWidth, out double least) ? least
                 : ResolveSpecifiedWidthToBorderBox(turned || isOnALine ? Length(min) : ResolveMinWidthLength(containingWidth)));
         }
+
+        if (IsTable && borderBoxWidth < unheld && TryGetWidthByContent("min-content", containingWidth, out double columns))
+            borderBoxWidth = Math.Max(borderBoxWidth, columns);
 
         return Math.Max(borderBoxWidth, ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth);
 
@@ -819,6 +820,27 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private (string Max, string Min) LimitsOfLaidOutWidth =>
         HasVerticalLines() ? (MaxHeight, MinHeight) : (MaxWidth, MinWidth);
+
+    /// <summary>
+    /// The same, and what a percentage in them refers to, where that is not <paramref name="containingWidth"/>, the width of
+    /// the containing block.
+    /// </summary>
+    internal (string Max, string Min) GetLimitsOfLaidOutWidth(ref double containingWidth)
+    {
+        var (max, min) = LimitsOfLaidOutWidth;
+
+        // A percentage is one of the containing block's height in vertical text, which is its width here only if it is
+        // laid out on its side as well. Where that height is auto, the percentage holds nothing (§10.7), and a line can
+        // be as long as the view is high (CSS Writing Modes 4 §7.3).
+        if (HasVerticalLines() && !ContainingBlock.HasVerticalLines() && !TryGetPercentageBlockSizeBasis(out containingWidth))
+        {
+            max = max.Contains('%') ? "none" : max;
+            min = min.Contains('%') ? "0" : min;
+            containingWidth = LayoutEnvironment.ViewportSize.Height;
+        }
+
+        return (max, min);
+    }
 
     /// <summary>Whether one of those goes by the content, as <c>max-content</c> does.</summary>
     private bool HasLimitsByContent => LimitsOfLaidOutWidth is var (max, min) && (IsSizeByContent(max) || IsSizeByContent(min));

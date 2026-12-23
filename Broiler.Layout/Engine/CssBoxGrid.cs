@@ -387,8 +387,9 @@ internal partial class CssBox
             // area is narrower than that max-content width, its measured height is
             // stale — decline any content-based row sizing rather than guess, and
             // before any other item is laid out in its area, which the approximation
-            // would only do again. An empty box has nothing that could reflow.
-            if (GridItemHeightFollowsItsWidth(p.Item)
+            // would only do again. An empty box has nothing that could reflow, and a
+            // table with limits is laid out again at the width it has there.
+            if (GridItemHeightFollowsItsWidth(p.Item) && !p.Item.IsTableWithLimits
                 && RowNeedsMeasuredHeight(rowSpecs, implicitRow, p.PlacedRow - explicitRowStart, p.RowSpan, rowDefinite)
                 && colWidth + 0.5 < maxW + marginX)
                 return false;
@@ -430,7 +431,7 @@ internal partial class CssBox
             {
                 // Its content was laid out at the width it was measured at; an item that takes its
                 // area's width is laid out again at it before its height sizes the rows.
-                RelayoutItemAtAreaWidth(p.Item, colWidth - p.Item.ActualMarginLeft - p.Item.ActualMarginRight);
+                RelayoutItemAtAreaWidth(p.Item, colWidth);
             }
 
             double marginY = p.Item.ActualMarginTop + p.Item.ActualMarginBottom;
@@ -643,7 +644,12 @@ internal partial class CssBox
             MeasureItem(item, out min, out max);
 
         if (!item.IsSizedByItsGridArea)
+        {
+            if (item.IsTable)
+                item.HoldContributions(ref min, ref max);
+
             return;
+        }
 
         if (w == "min-content")
             max = min;
@@ -1182,17 +1188,15 @@ internal partial class CssBox
     /// the item's content takes the width it will have, and its height, which the rows are sized
     /// from, is the one that width gives.
     /// </remarks>
-    private void RelayoutItemAtAreaWidth(CssBox item, double borderBoxWidth)
+    private void RelayoutItemAtAreaWidth(CssBox item, double areaWidth)
     {
-        if (!ItemFillsAreaWidth(item))
-            borderBoxWidth = HoldToStretch(item.Size.Width, borderBoxWidth, item.SpecifiedMinWidth, item.SpecifiedMaxWidth);
-
-        if (borderBoxWidth <= 0 || item.Boxes.Count == 0
-            || Math.Abs(borderBoxWidth - item.Size.Width) < 0.5
-            || StartsWithSubgrid(item.GridTemplateColumns) || StartsWithSubgrid(item.GridTemplateRows))
+        if (item.Boxes.Count == 0 || StartsWithSubgrid(item.GridTemplateColumns) || StartsWithSubgrid(item.GridTemplateRows))
             return;
 
-        RelayoutItem(item, borderBoxWidth, borderBoxHeight: null);
+        double borderBoxWidth = ItemWidthInArea(item, areaWidth);
+
+        if (borderBoxWidth > 0 && Math.Abs(borderBoxWidth - item.Size.Width) >= 0.5)
+            RelayoutItem(item, borderBoxWidth, borderBoxHeight: null);
     }
 
     /// <summary>
@@ -1245,6 +1249,11 @@ internal partial class CssBox
             if (minHeight.Contains('%')) item.MinHeight = "0";
             if (maxHeight.Contains('%')) item.MaxHeight = "none";
         }
+        else if (item.IsTable)
+        {
+            // Nor are a table's: its own layout would take a percentage for one of the grid's width.
+            (item.MinWidth, item.MaxWidth) = ("0", "none");
+        }
 
         // The pass can have the item where it does not stay, and everything it touches there is
         // recorded in the document's running extent — so the extent is snapshotted across it. The
@@ -1261,11 +1270,11 @@ internal partial class CssBox
             item.Width = savedWidth;
             item.Height = savedHeight;
 
-            if (hasPercentageLimits)
-            {
+            if (hasPercentageLimits || item.IsTable)
                 (item.MinWidth, item.MaxWidth) = (minWidth, maxWidth);
+
+            if (hasPercentageLimits)
                 (item.MinHeight, item.MaxHeight) = (minHeight, maxHeight);
-            }
 
             environment.ActualSize = documentExtent;
         }
@@ -1278,7 +1287,7 @@ internal partial class CssBox
 
     /// <summary>States the <c>width</c> that makes this item's border box <paramref name="borderBoxWidth"/> wide.</summary>
     private void StateBorderBoxWidth(double borderBoxWidth) =>
-        Width = FormatGridPx(StatedWidth(UsesBorderBoxSizing
+        Width = FormatGridPx(StatedWidth(HasBorderBoxWidths
             ? borderBoxWidth
             : borderBoxWidth - ActualPaddingLeft - ActualPaddingRight - ActualBorderLeftWidth - ActualBorderRightWidth));
 

@@ -464,6 +464,9 @@ internal partial class CssBox
     {
         double filled = areaWidth - item.ActualMarginLeft - item.ActualMarginRight;
 
+        if (item.IsTableWithLimits)
+            return TableWidthInArea(item, areaWidth);
+
         if (!item.IsSizedByItsGridArea)
         {
             return ItemFillsAreaWidth(item)
@@ -499,6 +502,24 @@ internal partial class CssBox
 
         return Math.Max(HoldToStretch(used, filled, item.SpecifiedMinWidth, item.SpecifiedMaxWidth),
             item.ActualPaddingLeft + item.ActualPaddingRight + item.ActualBorderLeftWidth + item.ActualBorderRightWidth);
+    }
+
+    private bool IsTableWithLimits => IsTable && HasWidthLimits;
+
+    /// <summary>
+    /// The same for a table with a <c>min-width</c> or a <c>max-width</c>, which is no narrower than its columns. The width
+    /// it was laid out at on the grid's lines is held to them already, but percentages were of the whole grid there.
+    /// </summary>
+    private double TableWidthInArea(CssBox table, double areaWidth)
+    {
+        string width = table.SpecifiedWidth;
+        table.MeasureContentWidths(out double min, out double max);
+
+        double used = IsSizeConstraintLength(width) ? table.ResolveSpecifiedWidthToBorderBox(table.ParseUsedWidth(width, areaWidth))
+            : ItemFillsAreaWidth(table) ? areaWidth - table.ActualMarginLeft - table.ActualMarginRight
+            : table.WidthByContent(IsSizeByContent(width) ? width : "fit-content", areaWidth, min, max) ?? max;
+
+        return Math.Max(min, table.HoldToWidthLimits(used, areaWidth));
     }
 
     /// <summary>

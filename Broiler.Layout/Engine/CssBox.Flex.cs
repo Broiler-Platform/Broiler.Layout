@@ -826,6 +826,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // border and padding at the least. It would shrink to less where its minimum is zero.
         double leastBorderBoxWidth = LeastFlexItemBorderBoxWidth(child);
 
+        // A table is as wide as its columns need, whatever its width and its limits are. With `max-width: 20px`, the item
+        // after one with 72px of them was put 20px in, over its cells.
+        if (child.IsTable)
+            child.MeasureContentWidths(out leastBorderBoxWidth, out _);
+
         // The definite maximum, which caps the automatic minimum below too. One that goes by the content does not
         // count, and is no less than that minimum anyway.
         double? definiteMaxBorderBoxWidth = null;
@@ -2033,7 +2038,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         string savedWidth = child.SpecifiedWidth;
         double borderBoxWidth = child.Size.Width;
-        double cssWidth = child.UsesBorderBoxSizing
+        double cssWidth = child.HasBorderBoxWidths
             ? borderBoxWidth
             : borderBoxWidth
               - child.ActualPaddingLeft - child.ActualPaddingRight
@@ -2599,7 +2604,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if (borderBoxWidth is { } width)
         {
-            child.Width = FormatCssPx(child.StatedWidth(Math.Max(0, child.UsesBorderBoxSizing
+            child.Width = FormatCssPx(child.StatedWidth(Math.Max(0, child.HasBorderBoxWidths
                 ? width
                 : width
                   - child.ActualPaddingLeft - child.ActualPaddingRight
