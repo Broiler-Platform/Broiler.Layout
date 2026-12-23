@@ -215,12 +215,18 @@ internal partial class CssBox
     /// </remarks>
     private void RecordGridItemExtents()
     {
-        if (_gridLayoutContext.IsInAGridItem || _gridLayoutContext.IsLaidOutAgain)
-            return;
+        if (!_gridLayoutContext.IsInAGridItem && !_gridLayoutContext.IsLaidOutAgain)
+            RecordExtents(Boxes);
+    }
 
+    /// <summary>
+    /// Records how far right and down in the document <paramref name="boxes"/> reach, with what they hold.
+    /// </summary>
+    private void RecordExtents(IReadOnlyList<CssBox> boxes)
+    {
         float right = 0, bottom = 0;
 
-        foreach (var child in Boxes)
+        foreach (var child in boxes)
             Reach(child);
 
         var environment = LayoutEnvironment;

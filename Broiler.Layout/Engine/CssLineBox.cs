@@ -14,6 +14,10 @@ internal sealed class CssLineBox
         RelatedBoxes = [];
         Words = [];
         OwnerBox = ownerBox;
+
+        if (OwnerBox.LineBoxes.Count > 0)
+            ContentStart = OwnerBox.LineBoxes[^1].ContentStart + OwnerBox.LineBoxes[^1].ContentCount;
+
         OwnerBox.LineBoxes.Add(this);
         Justification = LineJustification.For(ownerBox);
     }
@@ -59,10 +63,22 @@ internal sealed class CssLineBox
     internal int ContentCount { get; private set; }
 
     /// <summary>
+    /// How many of them the flow had put on the lines before this one. With <see cref="ContentCount"/>
+    /// it tells what is on the line (<see cref="SettledLineHeights"/>).
+    /// </summary>
+    internal int ContentStart { get; }
+
+    /// <summary>
     /// The inline boxes the flow opened on the line, in the order it opened them, and what it had
     /// put on the line when it did (CssLayoutEngine.CarryOpenedInlineBoxes).
     /// </summary>
     internal List<InlineBoxOpening> Openings { get; } = [];
+
+    /// <summary>
+    /// The floats the flow came to on the line, in that order, beside it or to go below it
+    /// (<see cref="InlineFloats"/>).
+    /// </summary>
+    internal List<FloatOnLine> Floats { get; } = [];
 
     /// <summary>
     /// The absolutely and fixed positioned boxes the flow came to on the line, in that order, with their
@@ -179,6 +195,23 @@ internal sealed class CssLineBox
     /// line's top, when no text on the line starts there.
     /// </remarks>
     internal double? FlowTop { get; set; }
+
+    /// <summary>
+    /// The left edge of the line when the flow began it: that of the block, or of the floats before the
+    /// line. The first line's <c>text-indent</c> comes after it.
+    /// </summary>
+    internal double FlowLeft { get; set; }
+
+    /// <summary>
+    /// How much of the line's width the floats at its left take that the flow has come to since it began
+    /// the line. The flow goes on along the line as it began it, with a right edge that is as much closer,
+    /// and once it is through, what is on the line moves right by this.
+    /// </summary>
+    /// <remarks>
+    /// A left float shortens the whole line it is on, and what came before it there moves over too (CSS 2.1
+    /// §9.5): after "aaa", an 80px left float and "bbb", the line begins with "aaa", 80px in.
+    /// </remarks>
+    internal double FloatShift { get; set; }
 
     /// <summary>
     /// Where <c>ApplyVerticalAlignment</c> put the line's baseline, and where moving the line or
@@ -563,3 +596,36 @@ internal readonly record struct EmptyInlineBox(CssBox Box, double? SpaceBefore, 
 /// <param name="SpaceBefore">The line's <see cref="CssLineBox.TrailingSpace"/> when it opened.</param>
 /// <param name="EmptyBefore">How many empty inline boxes the flow had put on the line when it opened.</param>
 internal readonly record struct InlineBoxOpening(CssBox Box, double X, int ContentBefore, double? SpaceBefore, int EmptyBefore);
+
+/// <summary>
+/// How tall the lines of a block came out once aligned, for the flow to begin the next line below them when it lays
+/// the same content out on a line again.
+/// </summary>
+/// <remarks>
+/// The flow begins a line where it has come to on the line before. Vertical alignment, which comes after it, can make a
+/// line taller than that (CSS 2.1 §10.8.1), and the lines after it move down then, away from the floats the flow had
+/// beside them.
+/// </remarks>
+internal sealed class SettledLineHeights
+{
+    private readonly Dictionary<(int Start, int Count), double> _heights = [];
+
+    /// <summary>Notes how tall each line of <paramref name="block"/> is, which have been laid out.</summary>
+    internal void Note(CssBox block)
+    {
+        foreach (var line in block.LineBoxes)
+        {
+            if (line.SettledBottom is double bottom && line.FlowTop is double top)
+                _heights[(line.ContentStart, line.ContentCount)] = bottom - top - line.RestackTop;
+        }
+    }
+
+    /// <summary>
+    /// Where <paramref name="line"/>, which the flow is through with, ends once it is aligned: null when
+    /// what is on it was not on one line before.
+    /// </summary>
+    internal double? BottomOf(CssLineBox line) =>
+        line.FlowTop is double top && _heights.TryGetValue((line.ContentStart, line.ContentCount), out double height)
+            ? top + height
+            : null;
+}

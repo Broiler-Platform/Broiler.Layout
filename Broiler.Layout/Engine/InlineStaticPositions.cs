@@ -107,7 +107,7 @@ internal static class InlineStaticPositions
             || (VerticalFlowPrototype.Enabled && CssBoxProperties.IsVerticalWritingMode(block.WritingMode)))
         {
             box.InlineStaticPosition = new InlineStaticPosition(
-                block, x - block.Location.X, lineTop - block.Location.Y, Height: 0, IsRightToLeft: false, IsAligned: true);
+                block, x + line.FloatShift - block.Location.X, lineTop - block.Location.Y, Height: 0, IsRightToLeft: false, IsAligned: true);
             return;
         }
 

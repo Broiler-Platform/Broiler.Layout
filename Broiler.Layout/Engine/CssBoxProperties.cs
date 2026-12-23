@@ -791,9 +791,9 @@ internal abstract partial class CssBoxProperties
     /// <summary>
     /// For a float placed from <see cref="InlineFloatPlacement"/>: the highest its margin box
     /// could go, from where the content before it was then. The block lays its lines out again
-    /// beside its floats and places them again only when that has moved.
+    /// only when that has moved.
     /// </summary>
-    internal double? InlineFloatTopFloor { get; set; }
+    internal InlineFloatFloor? InlineFloatFloor { get; set; }
 
     /// <summary>
     /// The lines this absolutely positioned child of a grid is placed between (CSS Grid §9), where it names
