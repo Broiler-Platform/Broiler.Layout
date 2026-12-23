@@ -377,6 +377,8 @@ public sealed class WidthLimitsByContentTests
     [InlineData("height:50px;width:300px;max-width:max-content;padding:10px;box-sizing:border-box;aspect-ratio:2", "100x50")]
     [InlineData("width:300px;max-height:24px;max-width:max-content;padding:10px;box-sizing:border-box;aspect-ratio:2", "48x24")]
     [InlineData("max-width:10px;min-width:min-content", "40x20")]
+    [InlineData("width:300px;min-width:90px;max-width:max-content", "90x45")]
+    [InlineData("width:100%;min-width:50%;max-width:max-content", "250x125")]
     [InlineData("max-width:10px;min-width:90px", "90x45")]
     [InlineData("max-height:5px;min-height:40px", "80x40")]
     public void An_Image_Is_Held_To_The_Width_It_Has_By_Itself(string style, string size)

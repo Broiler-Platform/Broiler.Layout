@@ -95,8 +95,8 @@ public sealed class CollapsibleSpaceTests
     }
 
     /// <summary>
-    /// A positioned box that holds words itself, as an image does, is put on the line and taken off
-    /// again. The line ends in the space it ended in before, if it did, and not in the box's own.
+    /// A positioned box that holds words itself, as an image does, is no part of the line. The line ends
+    /// in the space it ended in before, if it did, and not in the box's own.
     /// </summary>
     [Theory]
     [InlineData("a ")]

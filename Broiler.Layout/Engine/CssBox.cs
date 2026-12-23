@@ -321,8 +321,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     // neither block nor inline, and it laid out and painted nothing at all.
     public bool IsBlock => Display == CssConstants.Block || Display == "flex"
         || Display == "grid" || Display == "flow-root";
-
-    internal bool IsTable => Display is CssConstants.Table or CssConstants.InlineTable;
     
     public virtual bool IsClickable
     {
@@ -497,6 +495,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// line it flows can consult the same geometry. Null on a box that has not flowed lines.
     /// </summary>
     internal LineFloatBands? LineFloatBands { get; set; }
+
+    /// <summary>
+    /// How tall this block's lines came out before, where it has laid them out again beside the floats
+    /// among them (<see cref="LayOutFloatedChildren"/>). Null in its first layout of them.
+    /// </summary>
+    internal SettledLineHeights? SettledLineHeights { get; set; }
 
     internal Uri BaseUrl { get; set; }
 
