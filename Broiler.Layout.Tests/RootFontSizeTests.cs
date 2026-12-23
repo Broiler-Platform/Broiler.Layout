@@ -170,19 +170,15 @@ public sealed class RootFontSizeTests
 
         ["an image's size"] = (page, length) =>
             CssLayoutEngine.TryResolveDefiniteImageLength(page.Block, length, out double pixels) ? pixels : double.NaN,
-    };
 
-    /// <summary>What takes a length by itself, but at any font size of the root no function of more than one unit.</summary>
-    private static readonly Dictionary<string, Func<LayoutTestPage, string, double>> UsesOfPlainLengths = new()
-    {
         ["overflow-clip-margin"] = (page, length) => Lay(page, box => box.OverflowClipMargin = length).ActualOverflowClipMargin,
+        ["overflow-clip-margin from a box"] = (page, length) => Lay(page, box => box.OverflowClipMargin = $"content-box {length}").ActualOverflowClipMargin,
         ["clip"] = (page, length) => ClipOf(page, $"rect({length}, auto, auto, auto)"),
     };
 
-    private static readonly (string Length, double Pixels)[] Plain = [("10rem", 100)];
-
-    private static readonly (string Length, double Pixels)[] Functions =
+    private static readonly (string Length, double Pixels)[] Lengths =
     [
+        ("10rem", 100),
         ("calc(10rem + 4px)", 104),
         ("calc(4PX + 10REM)", 104),
         ("max(10rem, 4px)", 100),
@@ -195,13 +191,7 @@ public sealed class RootFontSizeTests
         var data = new TheoryData<string, string, double>();
         foreach (var use in Uses.Keys)
         {
-            foreach (var (length, pixels) in Plain.Concat(Functions))
-                data.Add(use, length, pixels);
-        }
-
-        foreach (var use in UsesOfPlainLengths.Keys)
-        {
-            foreach (var (length, pixels) in Plain)
+            foreach (var (length, pixels) in Lengths)
                 data.Add(use, length, pixels);
         }
 
@@ -304,7 +294,7 @@ public sealed class RootFontSizeTests
     {
         var page = new LayoutTestPage("600px");
         page.Root.FontSize = rootFontSize;
-        return (Uses.GetValueOrDefault(use) ?? UsesOfPlainLengths[use])(page, length);
+        return Uses[use](page, length);
     }
 
     /// <summary>Text is sized by the root's font size too, and by the initial one on the root itself.</summary>

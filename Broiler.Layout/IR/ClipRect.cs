@@ -104,8 +104,8 @@ internal static class ClipRect
             return false;
         }
 
-        var sides = value[5..^1].Split([',', ' ', '\t', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries);
-        if (sides.Length != 4)
+        var sides = CssUtils.SplitOutsideFunctions(value[5..^1], separator: ',');
+        if (sides.Count != 4)
             return false;
 
         var resolved = new double?[4];
@@ -132,10 +132,11 @@ internal static class ClipRect
         if (side.Equals("auto", StringComparison.OrdinalIgnoreCase))
             return true;
 
-        // A `<length>` starts with its number. The length parser is forgiving — it falls back to
-        // zero for a token it cannot read — so the grammar is checked here instead, or
+        // A `<length>` starts with its number, or is a math function. The length parser is forgiving — it
+        // falls back to zero for a token it cannot read — so the grammar is checked here instead, or
         // `rect(0, 0, 0, red)` would be a valid clip of zero.
-        if (side.Length == 0 || (!char.IsAsciiDigit(side[0]) && side[0] is not ('+' or '-' or '.')))
+        if (!char.IsAsciiDigit(side[0]) && side[0] is not ('+' or '-' or '.')
+            && !(side.Contains('(') && CssLengthParser.IsValidLength(side)))
             return false;
 
         if (side.Contains('%', StringComparison.Ordinal))

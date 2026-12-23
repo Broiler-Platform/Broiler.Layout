@@ -447,8 +447,8 @@ internal abstract partial class CssBoxProperties
                 var token = _overflowClipMargin;
                 if (!string.IsNullOrEmpty(token))
                 {
-                    foreach (var part in token.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                        if (part.Length > 0 && (char.IsDigit(part[0]) || part[0] is '.' or '+' or '-'))
+                    foreach (var part in CssUtils.SplitOutsideFunctions(token))
+                        if (char.IsDigit(part[0]) || part[0] is '.' or '+' or '-' || part.Contains('('))
                         {
                             token = part;
                             break;
