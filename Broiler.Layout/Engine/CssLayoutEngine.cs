@@ -948,7 +948,7 @@ internal static class CssLayoutEngine
         // in them (CSS2.1 §10.1), and has its place only now that its line is aligned. An icon at the
         // top of a link, in a block in an inline-block there, went down to the line's baseline with
         // the inline-block.
-        if (box.Position == CssConstants.Relative)
+        if (box.IsPositioned)
             inPositionedInline = box.Display == CssConstants.Inline;
 
         if (!inPositionedInline && (box.Float != CssConstants.None || box.IsBlock))
