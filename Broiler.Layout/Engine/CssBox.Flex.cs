@@ -1432,10 +1432,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return;
 
         double rowGap = ResolveFlexColumnRowGap(definiteMain);
+
+        // What waits in an item is laid out for the answer, but not in one that is laid out again for its percentages.
         bool flexes = definiteMain is not null || FlexesIntoItsLimits() || FlexesFromABasis()
-            || items.Exists(child => child.HasUnfinishedContent || child.WillResolvePercentages()
+            || items.Exists(child => child.NeedsLayoutAtItsHeight
                 || MissesWidthOfItsRatio(child, GetFlexItemOuterHeight(child))
-                || child.StillNeedsLayoutAtItsHeight(g, container: this));
+                || !child.WillResolvePercentages() && child.StillNeedsLayoutAtItsHeight(g, container: this));
+        bool resolvesPercentages = !flexes && items.Exists(child => child.WillResolvePercentages());
+        bool areFinishedLate = false;
         double mainSize = 0, contentSize = 0;
 
         foreach (var child in items)
@@ -1444,16 +1448,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 child.KeepContentHeight(child.Size.Width);
         }
 
-        if (flexes)
-            mainSize = ResolveFlexColumnMainSizes(g, items, definiteMain, rowGap, out contentSize);
+        if (flexes || resolvesPercentages)
+            mainSize = ResolveFlexColumnMainSizes(g, items, definiteMain, rowGap, out contentSize, flexes);
+        else
+            areFinishedLate = FinishFlexColumnItems(g, items);
 
         double used = FlexColumnLineLength(items, rowGap);
 
         // A column with neither a height nor limits is as tall as its items, and they are as block flow
-        // stacked them.
-        if (!flexes)
+        // stacked them, but for those that were laid out again since: they stand where a block would, with
+        // their top margin in the bottom one of the item before.
+        if (!flexes && !resolvesPercentages)
         {
-            if (!itemHeightsChanged && (rowGap <= 0 || items.Count < 2))
+            if (!itemHeightsChanged && !areFinishedLate && (rowGap <= 0 || items.Count < 2))
                 return;
 
             mainSize = contentSize = used;
@@ -1617,8 +1624,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// null where that comes from its items.</param>
     /// <param name="contentSize">What the items come to before they flex: their hypothetical main sizes
     /// and the gaps between them.</param>
+    /// <param name="flexes">Whether the column has anything to flex its items for. One that has not is here for the
+    /// percentages in some of them, and leaves the others as they are where they keep their heights.</param>
     private double ResolveFlexColumnMainSizes(
-        ILayoutEnvironment g, List<CssBox> items, double? definiteMain, double rowGap, out double contentSize)
+        ILayoutEnvironment g, List<CssBox> items, double? definiteMain, double rowGap, out double contentSize,
+        bool flexes = true)
     {
         int count = items.Count;
         double? percentageBase = _flexedHeightIsDefinite is false ? null : definiteMain;
@@ -1747,7 +1757,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // then, and so is what is in it: a column with `height: 100px; max-height: 10px`, measured
             // at 10px, held a 100px item it had not flexed.
             bool hasItsHeight = !MissesFlexedHeight(items[i], targets[i]) && !items[i]._isMeasuredLate
-                && HasContentLaidOutInItsHeight(items[i], targets[i], percentageBase, measured: contentHeights[i] is not null);
+                && (!flexes || HasContentLaidOutInItsHeight(
+                    items[i], targets[i], percentageBase, measured: contentHeights[i] is not null));
 
             haveTheirHeights &= hasItsHeight;
 
@@ -3254,15 +3265,22 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// Lays those of a column's items out again as they are in which an earlier layout has left something unfinished
-    /// (<see cref="HasUnfinishedContent"/>), once they have their heights.
+    /// (<see cref="HasUnfinishedContent"/>), once they have their heights, and returns whether there were any.
     /// </summary>
-    private static void FinishFlexColumnItems(ILayoutEnvironment g, List<CssBox> items)
+    private static bool FinishFlexColumnItems(ILayoutEnvironment g, List<CssBox> items)
     {
+        bool anyFinished = false;
+
         foreach (var child in items)
         {
-            if (child.HasUnfinishedContent)
-                LayoutFlexItemAtTargetSize(g, child, targetOuterWidth: null, targetOuterHeight: null, isFinal: true);
+            if (!child.HasUnfinishedContent)
+                continue;
+
+            LayoutFlexItemAtTargetSize(g, child, targetOuterWidth: null, targetOuterHeight: null, isFinal: true);
+            anyFinished = true;
         }
+
+        return anyFinished;
     }
 
     private static void LayoutFlexItemAtTargetWidth(ILayoutEnvironment g, CssBox child, double targetOuterWidth) =>
@@ -3878,7 +3896,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// definite.
     /// </summary>
     private bool WillResolvePercentages() =>
-        HoldsUnresolvedPercentages && _flexedHeightIsDefinite is null && IsColumnItem()
+        HoldsUnresolvedPercentages && IsColumnItem()
         && (HasDefiniteFlexedHeight(this) || ParentBox!.HasDefiniteMainSize());
 
     /// <summary>

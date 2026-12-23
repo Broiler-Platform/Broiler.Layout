@@ -93,6 +93,13 @@ public sealed class FlexColumnItemPercentageTests
                 Item("min-height:0", Half, column));
         }
 
+        // An item of a container in an inline box is laid out on a line here, once, and in the height by its ratio.
+        var page = new LayoutTestPage("200px");
+        var inline = Styled(page.Block, "display:inline");
+        var half = Styled(Styled(Styled(inline, Column + "height:100px"), "width:100px;aspect-ratio:2 / 1"), "height:50%");
+        page.Layout();
+        Assert.Equal(25, half.Size.Height);
+
         // An item with a percentage for its own height, of none, and an aspect-ratio is no taller than that makes it.
         AssertItems("40: 0+40(0+20(0+60))", "40: 0+40(0+20(0+60))", "",
             Item("height:calc(100% - 10px);aspect-ratio:5 / 1", Item("height:50%", Sixty)));
@@ -270,6 +277,8 @@ public sealed class FlexColumnItemPercentageTests
             Item(Column, before, Item("margin-top:3px", Half, Sixty)));
         AssertItems("61: 0+20 31+30(0+30(0+30(20+10)))", "61: 33+20 3+30(0+30(0+30(20+10)))", "", "",
             before, Item("flex-grow:1;margin-top:3px", grid));
+        AssertItems("61: 0+20 31+30(0+30(0+30(20+10)))", "61: 33+20 3+30(0+30(0+30(20+10)))", "align-items:flex-start",
+            before, Item("width:60px;aspect-ratio:2 / 1;margin-top:3px", grid));
     }
 
     /// <summary>
@@ -294,6 +303,20 @@ public sealed class FlexColumnItemPercentageTests
 
         AssertItems("60: 0+60(0+0 0+60)", "60: 0+60(0+0 0+60)", "", "height:100px;align-items:flex-start",
             Item("", Half, Sixty));
+    }
+
+    /// <summary>
+    /// A row 20px tall leaves a column or a row in it with a margin of 30px no height, and half of that is nothing. An
+    /// item that is no shorter than its content has its own height all the same, and half of that.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void A_Container_That_Its_Row_Leaves_No_Height_Has_None_To_Share()
+    {
+        AssertItems("0: 0+0 0+0", "0: 0+0 0+0", "margin-top:30px", "height:20px", Half, Sixty);
+        AssertItems("0: 0+60(0+30 30+60)", "0: -60+60(0+30 30+60)", "margin-top:30px", "height:20px", Item("", Half, Sixty));
+        AssertItems("20: 0+20(30+0(0+0 0+60))", "20: 0+20(30+0(0+0 0+60))", "",
+            Item("display:flex;height:20px",
+                Item("display:flex;margin-top:30px", Item("width:10px;height:50%"), Item("width:10px;height:60px"))));
     }
 
     /// <summary>
@@ -471,6 +494,7 @@ public sealed class FlexColumnItemPercentageTests
     [InlineData("flex inline-flex", "max-height", "flex-basis:0px", 80)]
     [InlineData("flex inline-flex", "", "flex-basis:0px", 80)]
     [InlineData("flex inline-flex", "", Column, 140)]
+    [InlineData("flex inline-flex", "", "", 100, Column + "height:500px")]
     [InlineData("flex inline-flex", "height", "", 320, "display:grid")]
     [InlineData("flex inline-flex", "height", "", 100, "display:grid;grid-template-columns:1fr;grid-template-rows:90px", "")]
     public void Nested_Items_Do_Not_Double_The_Work_Per_Level(
@@ -531,6 +555,36 @@ public sealed class FlexColumnItemPercentageTests
         }
 
         Assert.Equal(LaidOut("height:30px", CssConstants.Auto) + 3, LaidOut("height:50%", "0%"));
+    }
+
+    /// <summary>
+    /// Control, which passes before and after: a column without a height or limits has nothing to flex its items for.
+    /// It lays one with an aspect-ratio out again for a percentage in it, or for a grid, and those beside it only where
+    /// it did before, by which one with a height is aligned in that.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void Control_The_Items_Beside_It_Are_Not_Laid_Out_More_Often()
+    {
+        static long LaidOut(int others, Action<CssBox> item)
+        {
+            var page = new LayoutTestPage("200px");
+            var column = Styled(page.Block, Column);
+            item(column);
+
+            for (int i = 0; i < others; i++)
+                Styled(column, "width:50%;height:20px");
+
+            return BoxesLaidOut(page);
+        }
+
+        var grid = Item("display:grid;grid-template-columns:1fr;grid-template-rows:60px",
+            Item("display:flex;align-items:flex-end", Item("width:10px;height:10px")));
+
+        foreach (var item in (Action<CssBox>[])[Item("aspect-ratio:2 / 1", Half), Item("width:120px;aspect-ratio:2 / 1", grid)])
+            Assert.Equal(LaidOut(0, item), LaidOut(3, item));
+
+        AssertItems("110: 0+50(20+10) 50+60(0+30)", "110: 60+50(20+10) 0+60(0+30)", "align-items:flex-start",
+            Item("height:50px;align-content:center", Item("height:10px")), Item("width:120px;aspect-ratio:2 / 1", Half));
     }
 
     /// <summary>
