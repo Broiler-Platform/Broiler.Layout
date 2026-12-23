@@ -119,33 +119,28 @@ internal static class LayoutBoxUtils
         return null;
     }
 
+    /// <summary>
+    /// The box in the flow that comes before <paramref name="b"/>, or, where that begins its parent, before the
+    /// boxes that it begins, as far out as its block.
+    /// </summary>
+    /// <remarks>
+    /// Boxes out of the flow, floats among them, are nothing before it (CSS2.1 §9.5, §9.6.1): the space after one is
+    /// the space after the text before it, and was dropped, so "a&lt;i style=float:left&gt;&lt;/i&gt; b" read "ab". It
+    /// still was where the float began an inline box, as in "a&lt;a&gt;&lt;i style=float:left&gt;&lt;/i&gt; b&lt;/a&gt;".
+    /// </remarks>
     public static CssBox? GetPreviousContainingBlockSibling(CssBox b)
     {
-        var conBlock = b;
-        int index = conBlock.SiblingIndex;
+        CssBox box = b;
+        CssBox? before;
 
-        while (conBlock.ParentBox != null && index < 1 && conBlock.Display != CssConstants.Block && conBlock.Display != CssConstants.Table && conBlock.Display != CssConstants.TableCell && conBlock.Display != CssConstants.ListItem)
+        while ((before = GetPreviousInFlowSibling(box)) == null
+            && box.ParentBox != null
+            && box.Display is not (CssConstants.Block or CssConstants.Table or CssConstants.TableCell or CssConstants.ListItem))
         {
-            conBlock = conBlock.ParentBox;
-            index = conBlock.SiblingIndex;
+            box = box.ParentBox;
         }
 
-        conBlock = conBlock.ParentBox;
-
-        if (conBlock != null && index > 0)
-        {
-            int diff = 1;
-            CssBox sib = conBlock.Boxes[index - diff];
-
-            // A float is out of the flow too (CSS2.1 §9.5): the space after one is the space after
-            // the text before it, and was dropped, so "a<i style=float:left></i> b" read "ab".
-            while ((sib.Display == CssConstants.None || sib.Position == CssConstants.Absolute || sib.Position == CssConstants.Fixed || sib.Float != CssConstants.None) && index - diff - 1 >= 0)
-                sib = conBlock.Boxes[index - ++diff];
-
-            return sib.Display == CssConstants.None || sib.Float != CssConstants.None ? null : sib;
-        }
-
-        return null;
+        return before;
     }
 
     public static bool IsBoxHasWhitespace(CssBox box)
