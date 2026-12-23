@@ -122,6 +122,26 @@ public sealed class FlexColumnLimitsTests
     }
 
     /// <summary>
+    /// So does an item with vertical text, which is as tall as its lines are long. Beside one of 20px it grows to
+    /// 180px in 200, shrinks to 40px in 60, and in 40px to its longest word, 32px. From a <c>flex-basis</c>, it
+    /// is as tall as that in a column without limits, too.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("min-height:200px", "flex-grow:1", "200: 0+180 180+20", "200: 20+180 0+20")]
+    [InlineData("max-height:60px", "", "60: 0+40 40+20", "60: 20+40 0+20")]
+    [InlineData("max-height:40px", "", "40: 0+32 32+20", "40: 8+32 -12+20")]
+    [InlineData("", "flex-basis:50px", "70: 0+50 50+20", "70: 20+50 0+20")]
+    public void Vertical_Text_Flexes_Too(string style, string item, string column, string reversed)
+    {
+        foreach (string mode in (string[])["vertical-lr", "vertical-rl"])
+        {
+            AssertItems(column, reversed, style,
+                Item($"writing-mode:{mode};{item}", text => LayoutTestPage.Words(text, "abc de fghi jk")),
+                Item("height:20px;flex-shrink:0"));
+        }
+    }
+
+    /// <summary>
     /// A column with more in it than its <c>min-height</c>, or less than its <c>max-height</c>, has nothing to
     /// flex into. One with less than nothing in it, by a negative margin, is still no less tall than that.
     /// </summary>
@@ -287,7 +307,7 @@ public sealed class FlexColumnLimitsTests
 
     /// <summary>
     /// A column in an item that is flexed leaves its own items to the layout that item gets for it, and does
-    /// not lay them out in both, which doubles the work at every level of a nest. Twelve lay out 92 boxes where
+    /// not lay them out in both, which doubles the work at every level of a nest. Twelve lay out 81 boxes where
     /// each is an item of the one around it, 196 with a row and a column between them and 547 with a block, and
     /// 6,145, 24,562 and 81,921 where they did not wait.
     /// </summary>
@@ -330,16 +350,16 @@ public sealed class FlexColumnLimitsTests
 
     /// <summary>
     /// Columns that fill each other with <c>flex: 1</c>, each below a 20px bar, as the parts of an application
-    /// are, lay out 184 boxes for twelve on a page with a <c>min-height</c>. One with a <c>height</c> as well, 100%
-    /// of a page that has one or 200px, is laid out once more, for its content: 340 and 912 boxes, and 32,740 and
-    /// 75,042 before, when a column with a <c>height</c> did not wait for the layout that counts.
+    /// are, lay out 184 boxes for twelve on a page with a <c>min-height</c>, as on one with a <c>height</c>. With
+    /// a <c>height</c> of their own they lay out 52: each is flexed from its <c>flex-basis</c> then, before it is
+    /// laid out at all.
     /// </summary>
     [Theory]
     [InlineData("min-height:768px", "", 200)]
     [InlineData("min-height:768px", ";height:100%", 200)]
     [InlineData("min-height:768px", ";min-height:0;overflow:auto", 200)]
-    [InlineData("height:768px", ";height:100%", 360)]
-    [InlineData("min-height:768px", ";height:200px", 1000)]
+    [InlineData("height:768px", ";height:100%", 200)]
+    [InlineData("min-height:768px", ";height:200px", 60)]
     public void Columns_That_Fill_Each_Other_Do_Not_Double_The_Work_Per_Level(string root, string style, int most)
     {
         const int depth = 12;
@@ -363,7 +383,7 @@ public sealed class FlexColumnLimitsTests
 
     /// <summary>
     /// The main part of a page that is longer than its <c>min-height</c> is not laid out for the height it has
-    /// already: each box is laid out once on the line the column stacks it on, and once at the column's width.
+    /// already: a box is laid out on the line the column stacks it on and at the column's width, and no more.
     /// </summary>
     [Fact]
     public void A_Long_Page_Is_Not_Laid_Out_Again()

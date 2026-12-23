@@ -35,6 +35,10 @@ The remaining work is preview hardening and cleanup.
   clusters.
 - Complete vertical-grid fit-content and baseline behavior, plus the open
   multi-column layout cases.
+- Finish vertical flow: map the margins of the boxes in it as their borders and
+  padding are, together with the user-agent sheet of Broiler.HTML, whose
+  `margin: 1em 0` relies on the difference; turn positioned boxes; and align
+  text of different sizes on the middle of the line.
 - Finish `position-try` fit geometry, state/cascade handling, and flip tactics.
 - Keep focused unit/architecture checks and the affected WPT pixel/reftest
   clusters as CI gates for each correction; do not replace behavior evidence

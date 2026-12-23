@@ -190,29 +190,79 @@ public sealed class FlexColumnItemLayoutTests
     }
 
     /// <summary>
-    /// An item with vertical text, 40px of it here, is that tall, and centred with the 10px one below it.
-    /// Stretched across the column it had the column's width for its height, 200px, and no width.
+    /// An item with vertical text is as tall as that is long, 40px here, or as it says itself, and as wide as the
+    /// column that stretches it. Centred with the 10px one below it, it is flexed and aligned as any other. It
+    /// had the column's width for its height, 200px, and no width; and one that says how wide or tall it is
+    /// had the one size for the other.
     /// </summary>
-    [Fact(Timeout = 600000)]
-    public void An_Item_With_Vertical_Text_Is_As_Tall_As_Its_Text()
+    [Theory(Timeout = 600000)]
+    [InlineData("", "0,25 200x40", 65)]
+    [InlineData("align-self:flex-start", "0,25 16x40", 65)]
+    [InlineData("align-self:flex-end", "184,25 16x40", 65)]
+    [InlineData("width:30px;height:50px", "0,20 30x50", 70)]
+    [InlineData("height:50px", "0,20 200x50", 70)]
+    [InlineData("height:50%", "0,20 200x50", 70)]
+    [InlineData("height:150px", "0,0 200x90", 90)]
+    [InlineData("min-height:60px", "0,15 200x60", 75)]
+    [InlineData("flex-basis:50px", "0,20 200x50", 70)]
+    [InlineData("flex-grow:1", "0,0 200x90", 90)]
+    [InlineData("margin-top:auto", "0,50 200x40", 90)]
+    [InlineData("margin-top:4px;margin-bottom:4px;margin-left:5px;margin-right:6px", "5,25 189x40", 69)]
+    [InlineData("padding-top:5px;padding-bottom:7px;padding-left:1px;padding-right:2px", "0,19 200x52", 71)]
+    [InlineData("position:relative;top:7px;left:3px", "3,32 200x40", 65)]
+    public void An_Item_With_Vertical_Text_Is_As_Tall_As_That_Is_Long(string style, string item, int below)
     {
         foreach (string display in (string[])["flex", "inline-flex"])
         {
             foreach (bool stretchedColumn in (bool[])[false, true])
             {
-                var (page, column) = Column(display, "justify-content:center", stretchedColumn);
-                var vertical = LayoutTestPage.Styled(column, "writing-mode:vertical-lr");
-                LayoutTestPage.Words(vertical, "ab cd");
-                var below = LayoutTestPage.Styled(column, "height:10px");
+                foreach (string mode in (string[])["vertical-lr", "vertical-rl"])
+                {
+                    var (page, column) = Column(display, "justify-content:center", stretchedColumn);
+                    var vertical = VerticalItem(column, $"writing-mode:{mode};{style}", "ab cd");
+                    var next = LayoutTestPage.Styled(column, "height:10px;flex-shrink:0");
 
-                page.Layout();
+                    page.Layout();
 
-                Assert.Equal(25, vertical.Location.Y - column.ClientTop, 1);
-                Assert.Equal(40, vertical.Size.Height, 1);
-                Assert.Equal(65, below.Location.Y - column.ClientTop, 1);
+                    Assert.Equal((item, below), (Place(vertical, column), Rounded(next.Location.Y - column.ClientTop)));
+                }
             }
         }
     }
+
+    /// <summary>
+    /// So it is in a column without a height, in one that wraps and in one that is reversed. Its lines break
+    /// where the column is too short for them.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("height:auto", "ab cd", "0,0 200x40", 40)]
+    [InlineData("flex-wrap:wrap", "ab cd", "0,0 200x40", 40)]
+    [InlineData("flex-direction:column-reverse", "ab cd", "0,60 200x40", 50)]
+    [InlineData("height:auto;flex-direction:column-reverse", "ab cd", "0,10 200x40", 0)]
+    [InlineData("align-items:center", "abcd abcd abcd abcd abcd", "76,0 48x90", 90)]
+    public void An_Item_With_Vertical_Text_Is_As_Tall_In_Other_Columns(string columnStyle, string text, string item, int below)
+    {
+        foreach (string display in (string[])["flex", "inline-flex"])
+        {
+            var (page, column) = Column(display, columnStyle);
+            var vertical = VerticalItem(column, "writing-mode:vertical-lr", text);
+            var next = LayoutTestPage.Styled(column, "height:10px;flex-shrink:0");
+
+            page.Layout();
+
+            Assert.Equal((item, below), (Place(vertical, column), Rounded(next.Location.Y - column.ClientTop)));
+        }
+    }
+
+    private static CssBox VerticalItem(CssBox column, string style, string text)
+    {
+        var item = LayoutTestPage.Styled(column, style);
+        LayoutTestPage.Words(item, text);
+        return item;
+    }
+
+    private static string Place(CssBox item, CssBox column) =>
+        $"{Rounded(item.Location.X - column.ClientLeft)},{Rounded(item.Location.Y - column.ClientTop)} {Size(item)}";
 
     /// <summary>
     /// A 200px wide column with the declarations of <paramref name="style"/>, 100px tall by its own height
