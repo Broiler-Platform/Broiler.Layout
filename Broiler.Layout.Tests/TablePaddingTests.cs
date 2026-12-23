@@ -156,7 +156,12 @@ public sealed class TablePaddingTests
 
         var body = new CssBox(root, new HtmlTag("div", false, null), BaseUrl) { Display = "block" };
         var container = new CssBox(body, new HtmlTag("div", false, null), BaseUrl) { Display = "block", Width = "500px" };
-        var table = new CssBox(container, new HtmlTag("table", false, null), BaseUrl) { Display = "table", BorderSpacing = spacing };
+        var table = new CssBox(container, new HtmlTag("table", false, null), BaseUrl)
+        {
+            Display = "table",
+            BoxSizing = "border-box", // As the style sheet of browsers has a <table>.
+            BorderSpacing = spacing,
+        };
 
         if (width != null)
             table.Width = width;

@@ -263,8 +263,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             child.GetMinMaxWidth(out double childMin, out double childMax);
             double margins = child.ActualMarginLeft + child.ActualMarginRight;
 
-            childMin = child.HoldContribution(double.IsNaN(childMin) ? 0 : childMin) + (double.IsNaN(margins) ? 0 : margins);
-            childMax = child.HoldContribution(double.IsNaN(childMax) ? 0 : childMax) + (double.IsNaN(margins) ? 0 : margins);
+            (childMin, childMax) = (double.IsNaN(childMin) ? 0 : childMin, double.IsNaN(childMax) ? 0 : childMax);
+            child.HoldContributions(ref childMin, ref childMax);
+
+            childMin += double.IsNaN(margins) ? 0 : margins;
+            childMax += double.IsNaN(margins) ? 0 : margins;
 
             sumOfMins += childMin;
             sumOfMaxes += childMax;
@@ -2081,6 +2084,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
               - child.ActualPaddingLeft - child.ActualPaddingRight
               - child.ActualBorderLeftWidth - child.ActualBorderRightWidth;
 
+        child._declaredWidth = child.Width;
         child.Width = FormatCssPx(child.StatedWidth(Math.Max(0, cssWidth)));
         child.Height = CssConstants.Auto;
         child._declaredHeight = savedHeight;
@@ -2088,7 +2092,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         child._isMeasuredForItsColumn = !IsIntrinsicSizingHeightKeyword(savedHeight);
         child.PerformLayout(g);
         child._isMeasuredForItsColumn = false;
-        child._declaredHeight = null;
+        child._declaredWidth = child._declaredHeight = null;
         child._columnItemLayout = ColumnItemLayout.Stack;
         child.Width = savedWidth;
         child.Height = savedHeight;
@@ -2455,7 +2459,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// after (<see cref="ApplyVerticalWritingModeFlow"/>), and gives its height as its width and its width
     /// as its height for that.
     /// </summary>
-    private bool IsLaidOutOnItsSide =>
+    internal bool IsLaidOutOnItsSide =>
         IsVerticalWritingMode(WritingMode) && VerticalFlowPrototype.Enabled
         && ParentBox is { } parent && !IsVerticalWritingMode(parent.WritingMode);
 
@@ -2640,6 +2644,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         bool onItsSide = child.IsLaidOutOnItsSide;
         string savedWidth = onItsSide ? child.SpecifiedHeight : child.SpecifiedWidth;
         string savedHeight = onItsSide ? child.SpecifiedWidth : child.SpecifiedHeight;
+        child._declaredWidth = child.Width;
 
         if (borderBoxWidth is { } width)
         {
@@ -2667,7 +2672,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         child.PerformLayout(g);
         child._columnItemLayout = ColumnItemLayout.Stack;
         child._flexedHeightIsDefinite = null;
-        child._declaredHeight = null;
+        child._declaredWidth = child._declaredHeight = null;
 
         if (borderBoxWidth is not null)
             child.Width = savedWidth;
@@ -3418,8 +3423,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     internal bool HasFlexedHeight => _flexedHeightIsDefinite is not null;
 
-    // What this item of a column declares for its height while the column states another one; otherwise null.
+    // What this item of a flex container or a grid declares for the width that it is laid out with, and of a column for its
+    // height, while its container states another one; otherwise null.
+    private string? _declaredWidth;
     private string? _declaredHeight;
+
+    /// <summary>The <see cref="CssBoxProperties.Width"/> of this box by itself, also while its container lays it out at another one.</summary>
+    internal string DeclaredWidth => _declaredWidth ?? Width;
 
     /// <summary>
     /// Whether this box declares a <c>height</c> other than <c>auto</c>, be it a percentage of nothing, also while a

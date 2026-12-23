@@ -59,19 +59,15 @@ internal partial class CssBox
         if (Position is CssConstants.Absolute or CssConstants.Fixed)
             around += StretchInsets(isOwnWidth);
 
-        // A table's width is its border box's, as CssLayoutEngineTable reads it, though its height isn't.
         double least = 0;
-        if (!isWidth || Display is not (CssConstants.Table or CssConstants.InlineTable))
-        {
-            double edges = isWidth
-                ? ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth
-                : ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
+        double edges = isWidth
+            ? ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth
+            : ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
 
-            if (UsesBorderBoxSizing)
-                least = edges;
-            else
-                around += edges;
-        }
+        if (UsesBorderBoxSizing)
+            least = edges;
+        else
+            around += edges;
 
         // These are used lengths, and a length in a function is zoomed where it is resolved.
         if (NativeZoom.Enabled && EffectiveZoom > 0)

@@ -310,7 +310,7 @@ internal static class CssBoxHelper
     /// <summary>
     /// Measures <paramref name="box"/> as <see cref="MeasureOnOwnLines"/> does, for the box around it: its
     /// width and its minimum are held to its <c>min-width</c> and <c>max-width</c> (CSS Sizing 3 §5.2, see
-    /// <see cref="CssBox.HoldContribution"/>).
+    /// <see cref="CssBox.HoldContributions"/>).
     /// </summary>
     private static double MeasureContribution(CssBox box, ref double min, ref double paddingSum, ref double marginSum, double rowMarginBase)
     {
@@ -321,8 +321,10 @@ internal static class CssBoxHelper
         double path = paddingSum + marginSum - rowMarginBase, boxMin = 0;
         double width = MeasureOnOwnLines(box, ref boxMin, ref paddingSum, ref marginSum, null, rowMarginBase);
 
-        min = Math.Max(min, path + box.HoldContribution(boxMin - path));
-        return box.HoldContribution(width);
+        boxMin -= path;
+        box.HoldContributions(ref boxMin, ref width);
+        min = Math.Max(min, path + boxMin);
+        return width;
     }
 
     /// <summary>

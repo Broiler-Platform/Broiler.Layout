@@ -226,6 +226,7 @@ public sealed class CollapsedBorderHalvesTests
         var tableBox = new CssBox(parent, new HtmlTag("table", false, null), BaseUrl)
         {
             Display = CssConstants.Table,
+            BoxSizing = "border-box", // As the style sheet of browsers has a <table>.
             BorderSpacing = "0",
             BorderCollapse = collapse ? CssConstants.Collapse : "separate",
         };

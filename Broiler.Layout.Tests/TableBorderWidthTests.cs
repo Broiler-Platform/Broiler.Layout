@@ -148,6 +148,7 @@ public sealed class TableBorderWidthTests
         var table = new CssBox(container, new HtmlTag("table", false, null), BaseUrl)
         {
             Display = "table",
+            BoxSizing = "border-box", // As the style sheet of browsers has a <table>.
             Width = width,
             BorderSpacing = borderSpacing,
         };

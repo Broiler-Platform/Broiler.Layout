@@ -430,7 +430,7 @@ internal partial class CssBox
             {
                 // Its content was laid out at the width it was measured at; an item that takes its
                 // area's width is laid out again at it before its height sizes the rows.
-                RelayoutItemAtAreaWidth(p.Item, colWidth - p.Item.ActualMarginLeft - p.Item.ActualMarginRight);
+                RelayoutItemAtAreaWidth(p.Item, colWidth);
             }
 
             double marginY = p.Item.ActualMarginTop + p.Item.ActualMarginBottom;
@@ -643,7 +643,12 @@ internal partial class CssBox
             MeasureItem(item, out min, out max);
 
         if (!item.IsSizedByItsGridArea)
+        {
+            if (item.IsTable)
+                item.HoldContributions(ref min, ref max);
+
             return;
+        }
 
         if (w == "min-content")
             max = min;
@@ -1085,13 +1090,10 @@ internal partial class CssBox
         double replacedDefiniteH = GridReplacedItemDefiniteBorderBoxHeight(item);
         double newHeight = replacedDefiniteH > 0 ? replacedDefiniteH : ItemHeightInArea(item, areaHeight);
 
-        // CSS 2.1 §17.5.2, §17.5.3: a table is as large as its cells need at the least, and runs out of an area that is
-        // smaller.
+        // CSS 2.1 §17.5.3: a table is as tall as its rows and captions need at the least, and runs out of an area that is
+        // less tall, as it does of one that is narrower.
         if (item.IsTable)
-        {
-            newWidth = Math.Max(newWidth, CssLayoutEngineTable.GetLeastWidth(item));
             newHeight = Math.Max(newHeight, item.LeastHeight);
-        }
 
         // CSS Sizing 4 §4: an item whose inline axis is not stretched has an *auto* inline
         // size, so a preferred aspect ratio takes it from the block size the area just gave
@@ -1195,17 +1197,18 @@ internal partial class CssBox
     /// the item's content takes the width it will have, and its height, which the rows are sized
     /// from, is the one that width gives.
     /// </remarks>
-    private void RelayoutItemAtAreaWidth(CssBox item, double borderBoxWidth)
+    private void RelayoutItemAtAreaWidth(CssBox item, double areaWidth)
     {
-        if (!ItemFillsAreaWidth(item))
-            borderBoxWidth = HoldToStretch(item.Size.Width, borderBoxWidth, item.SpecifiedMinWidth, item.SpecifiedMaxWidth);
-
-        if (borderBoxWidth <= 0 || item.Boxes.Count == 0
-            || Math.Abs(borderBoxWidth - item.Size.Width) < 0.5
-            || StartsWithSubgrid(item.GridTemplateColumns) || StartsWithSubgrid(item.GridTemplateRows))
+        if (item.Boxes.Count == 0 || StartsWithSubgrid(item.GridTemplateColumns) || StartsWithSubgrid(item.GridTemplateRows))
             return;
 
-        RelayoutItem(item, borderBoxWidth, borderBoxHeight: null);
+        double filled = areaWidth - item.ActualMarginLeft - item.ActualMarginRight;
+        double borderBoxWidth = item.IsTable ? ItemWidthInArea(item, areaWidth)
+            : ItemFillsAreaWidth(item) ? filled
+            : HoldToStretch(item.Size.Width, filled, item.SpecifiedMinWidth, item.SpecifiedMaxWidth);
+
+        if (borderBoxWidth > 0 && Math.Abs(borderBoxWidth - item.Size.Width) >= 0.5)
+            RelayoutItem(item, borderBoxWidth, borderBoxHeight: null);
     }
 
     /// <summary>
@@ -1238,6 +1241,7 @@ internal partial class CssBox
         bool hasPercentageLimits = item.IsLaidOutInItsGridArea
             && (minWidth.Contains('%') || maxWidth.Contains('%') || minHeight.Contains('%') || maxHeight.Contains('%'));
 
+        item._declaredWidth = item.Width;
         item.StateBorderBoxWidth(borderBoxWidth);
 
         if (borderBoxHeight is { } height)
@@ -1258,6 +1262,11 @@ internal partial class CssBox
             if (minHeight.Contains('%')) item.MinHeight = "0";
             if (maxHeight.Contains('%')) item.MaxHeight = "none";
         }
+        else if (item.IsTable)
+        {
+            // Nor do those of a table.
+            (item.MinWidth, item.MaxWidth) = ("0", "none");
+        }
 
         // The pass can have the item where it does not stay, and everything it touches there is
         // recorded in the document's running extent — so the extent is snapshotted across it. The
@@ -1273,12 +1282,13 @@ internal partial class CssBox
         {
             item.Width = savedWidth;
             item.Height = savedHeight;
+            item._declaredWidth = null;
+
+            if (hasPercentageLimits || item.IsTable)
+                (item.MinWidth, item.MaxWidth) = (minWidth, maxWidth);
 
             if (hasPercentageLimits)
-            {
-                (item.MinWidth, item.MaxWidth) = (minWidth, maxWidth);
                 (item.MinHeight, item.MaxHeight) = (minHeight, maxHeight);
-            }
 
             environment.ActualSize = documentExtent;
         }

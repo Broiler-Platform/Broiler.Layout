@@ -2198,12 +2198,12 @@ internal static class CssLayoutEngine
             + b.ActualBorderLeftWidth + b.ActualBorderRightWidth
             + b.ActualPaddingLeft + b.ActualPaddingRight;
 
-        // CSS 2.1 §17.5.2: a table sizes itself further down, and is as wide as its cells need then, whatever
-        // width it has. It takes that much room on the line.
+        // CSS 2.1 §17.5.2: a table finds its width by its columns when it is laid out, further down. It takes that
+        // much room on the line.
         if (b.IsTable)
         {
             MeasureDescendantWords(g, b);
-            ibBoxWidth = Math.Max(ibBoxWidth, CssLayoutEngineTable.GetLeastWidth(b));
+            ibBoxWidth = CssLayoutEngineTable.GetUsedWidth(b);
         }
 
         // --- Line wrap check ---

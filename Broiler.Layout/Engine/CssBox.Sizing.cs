@@ -208,7 +208,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// an unrecognised unit to <c>0px</c>, so handing it <c>max-width: fit-content</c> would clamp
     /// the box to nothing rather than leave it alone.
     /// </remarks>
-    private static bool IsSizeConstraintLength(string value)
+    internal static bool IsSizeConstraintLength(string value)
     {
         if (string.IsNullOrWhiteSpace(value))
             return false;
@@ -500,12 +500,30 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
-    /// Whether this box has a <c>min-width</c> or a <c>max-width</c> for <see cref="HoldContribution"/> to
-    /// hold it to. Those of a table are for the table algorithm, and an inline box takes none.
+    /// Whether this box has a <c>min-width</c> or a <c>max-width</c> for <see cref="HoldContributions"/> to
+    /// hold it to. An inline box takes none.
     /// </summary>
     internal bool HasWidthLimits =>
-        (IsBlock || Display is CssConstants.ListItem or CssConstants.InlineBlock or "inline-flex" or "inline-grid")
+        (IsBlock || IsTable || Display is CssConstants.ListItem or CssConstants.InlineBlock or "inline-flex" or "inline-grid")
         && (MaxWidth is not (null or "" or "none") || MinWidth is not (null or "" or "0" or CssConstants.Auto));
+
+    /// <summary>
+    /// Holds the least and the greatest width that this box adds to the width of the box around it to its
+    /// <c>max-width</c> and <c>min-width</c> (see <see cref="HoldContribution"/>).
+    /// </summary>
+    /// <remarks>
+    /// No <c>max-width</c> makes a table narrower than its cells need, which is its least width. One with a length for its
+    /// <c>width</c> has that held to its limits already (see <see cref="TryGetWidthForContentMeasurement"/>).
+    /// </remarks>
+    internal void HoldContributions(ref double min, ref double max)
+    {
+        if (!HasWidthLimits)
+            return;
+
+        double least = IsTable ? min : 0;
+        min = Math.Max(least, HoldContribution(min));
+        max = Math.Max(least, HoldContribution(max));
+    }
 
     /// <summary>
     /// <paramref name="borderBoxWidth"/>, a width measured from this box's content or its <c>width</c>, held
@@ -524,9 +542,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <see cref="CssBoxHelper.IsFormControlWithDefaultMinWidth"/>).
     /// </para>
     /// </remarks>
-    internal double HoldContribution(double borderBoxWidth)
+    private double HoldContribution(double borderBoxWidth)
     {
-        if (!HasWidthLimits || IsVerticalWritingMode(WritingMode))
+        if (IsVerticalWritingMode(WritingMode))
             return borderBoxWidth;
 
         string max = MaxWidth, min = MinWidth;
@@ -749,8 +767,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         borderBoxWidth = ResolveSpecifiedWidthToBorderBox(width);
 
+        // Its cells need that much whatever its limits are, so it is held to these before.
         if (IsTable)
-            borderBoxWidth = Math.Max(borderBoxWidth, CssLayoutEngineTable.GetLeastWidth(this));
+            borderBoxWidth = Math.Max(HoldContribution(borderBoxWidth), CssLayoutEngineTable.GetLeastWidth(this));
 
         return true;
     }

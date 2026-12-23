@@ -74,6 +74,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>Whether the lines of this box's text are turned after they have been laid out.</summary>
     private bool HasVerticalLines() => IsVerticalWritingMode(WritingMode) && WillBeVerticalTransposed();
 
+    /// <summary>
+    /// The limits of the width that this box is laid out with. One with vertical text is laid out on its side and turned
+    /// afterwards: its height on the page is its width until then.
+    /// </summary>
+    internal string FrameMinWidth => HasVerticalLines() ? MinHeight : MinWidth;
+
+    /// <inheritdoc cref="FrameMinWidth"/>
+    internal string FrameMaxWidth => HasVerticalLines() ? MaxHeight : MaxWidth;
+
     private CssRect[]? _unturnedWords;
 
     /// <summary>Puts the pieces that are drawn in the place of the words, which the next layout needs again.</summary>

@@ -465,6 +465,11 @@ internal partial class CssBox
     {
         double filled = areaWidth - item.ActualMarginLeft - item.ActualMarginRight;
 
+        // CSS 2.1 §17.5.2: a table finds its width by its columns. On its line of the grid, it took all of the grid for the
+        // room there is, and for what a percentage is of.
+        if (item.IsTable)
+            return CssLayoutEngineTable.GetUsedWidth(item, areaWidth, ItemFillsAreaWidth(item));
+
         if (!item.IsSizedByItsGridArea)
         {
             return ItemFillsAreaWidth(item)

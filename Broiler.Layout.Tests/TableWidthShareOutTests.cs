@@ -212,7 +212,13 @@ public sealed class TableWidthShareOutTests
 
         var body = new CssBox(root, new HtmlTag("div", false, null), BaseUrl) { Display = "block" };
         var container = new CssBox(body, new HtmlTag("div", false, null), BaseUrl) { Display = "block", Width = "1000px" };
-        var table = new CssBox(container, new HtmlTag("table", false, null), BaseUrl) { Display = "table", BorderSpacing = spacing, Width = width };
+        var table = new CssBox(container, new HtmlTag("table", false, null), BaseUrl)
+        {
+            Display = "table",
+            BoxSizing = "border-box", // As the style sheet of browsers has a <table>.
+            BorderSpacing = spacing,
+            Width = width,
+        };
         var rows = new CssBox(table, new HtmlTag("tbody", false, null), BaseUrl) { Display = "table-row-group" };
 
         return new Tree(root, table, rows);

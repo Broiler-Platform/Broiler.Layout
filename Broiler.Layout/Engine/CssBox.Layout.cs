@@ -852,12 +852,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             solvesSideMargins &= held != filled && principalLineLength is null;
         }
 
-        // CSS 2.1 §17.5.2: the layout of a table makes it as wide as its cells need, whatever width it has here,
-        // and it is placed before that.
+        // CSS 2.1 §17.5.2: the layout of a table finds its width by its columns, and it is placed before that.
         if (IsTable)
         {
             EnsureDescendantWordsMeasured(g);
-            Size = new SizeF((float)Math.Max(Size.Width, CssLayoutEngineTable.GetLeastWidth(this)), Size.Height);
+            Size = new SizeF((float)CssLayoutEngineTable.GetUsedWidth(this), Size.Height);
         }
 
         if (solvesSideMargins)
@@ -872,9 +871,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private double HoldToWidthLimits(double borderBoxWidth, double containingWidth)
     {
-        // Vertical text is laid out on its side, and its height is the width here.
         bool turned = HasVerticalLines();
-        string max = turned ? MaxHeight : MaxWidth, min = turned ? MinHeight : MinWidth;
+        string max = FrameMaxWidth, min = FrameMinWidth;
 
         if (max != "none" && !string.IsNullOrEmpty(max))
             borderBoxWidth = Math.Min(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(turned

@@ -201,7 +201,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// default (<c>normal</c>/<c>stretch</c>) justify-self. Shared by the
     /// same-cell stacking path and the multi-row auto-placement path so both
     /// fill the column the same way. An item that is laid out in its grid area
-    /// has the column for one, and is laid out as wide as that makes it.
+    /// has the column for one, and is laid out as wide as that makes it, and so
+    /// is a table, whatever its width and its limits are.
     /// </summary>
     private void StretchGridItemToColumnWidth(CssBox child, double columnLeft, double rowTop, double columnWidth)
     {
@@ -212,9 +213,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             child.GridAreaWidth = columnWidth;
             FindItemContentHeight(child, columnLeft, rowTop, columnWidth);
         }
-        else if (isAutoWidth && SelfAlignmentStretches(child.JustifySelf, JustifyItems))
+        else if (child.IsTable || isAutoWidth && SelfAlignmentStretches(child.JustifySelf, JustifyItems))
         {
-            double targetWidth = columnWidth - child.ActualMarginLeft - child.ActualMarginRight;
+            double targetWidth = ItemWidthInArea(child, columnWidth);
 
             if (targetWidth > 0 && Math.Abs(child.Size.Width - targetWidth) > 0.5)
             {
@@ -235,25 +236,20 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // that algorithm with the filled width made definite so the
                 // columns (and their centered cell content) span the column
                 // instead of hugging the content (WPT table-grid-item-dynamic-002).
-                if ((child.Display == CssConstants.Table || child.Display == CssConstants.InlineTable) && child.LayoutEnvironment != null)
+                if (child.IsTable)
                 {
-                    string savedWidth = child.SpecifiedWidth;
                     float savedX = child.Location.X, savedY = child.Location.Y;
-                    
+
                     // Make the filled width definite and re-run the box's own
                     // layout (not just the table algorithm) so the §10.7 min-height
                     // clamp still applies — a bare table-engine call would drop the
                     // table's min-height and collapse it to content height.
-                    child.Width = child.StatedWidth(targetWidth).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "px";
-                    child.PerformLayout(child.LayoutEnvironment);
-                    child.Width = savedWidth;
+                    RelayoutItem(child, targetWidth, borderBoxHeight: null);
 
                     // PerformLayout may reposition the box; the caller offsets it
                     // into its cell next, so restore the pre-relayout origin.
                     child.OffsetLeft(savedX - child.Location.X);
                     child.OffsetTop(savedY - child.Location.Y);
-                    child.Size = new SizeF((float)targetWidth, child.Size.Height);
-                    child.ActualRight = child.Location.X + targetWidth;
                 }
             }
         }
