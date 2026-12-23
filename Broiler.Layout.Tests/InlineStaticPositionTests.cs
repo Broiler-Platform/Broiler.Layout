@@ -245,7 +245,7 @@ public sealed class InlineStaticPositionTests
 
     /// <summary>
     /// A wrapped link is whole on the second line, the padding around its padded text included, and so is one
-    /// around an inline-block. The outer one was 5px short, and its content that much further left.
+    /// around an inline-block. It was 5px short around the text, and 10px around the inline-block.
     /// </summary>
     [Theory(Timeout = 600000)]
     [InlineData("((ffff))", 32)]
