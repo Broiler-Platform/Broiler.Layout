@@ -285,8 +285,45 @@ public sealed class BlockLevelImageHorizontalTests
     [InlineData("padding:10px;width:fit-content;height:40px", 160, 80)]
     [InlineData("padding:10px;width:fit-content;max-width:20px", 180, 40)]
     [InlineData("padding:10px;width:fit-content;max-width:5%", 180, 40)]
+    [InlineData("padding:10px;width:min-content;max-width:100%", 175, 50)]
     public void An_Image_With_A_Content_Based_Width_Has_Its_Natural_One(string image, double x, double width) =>
         AssertPlace("", image, x, width);
+
+    /// <summary>
+    /// With a percentage for its <c>max-width</c>, such an image does not make the box around it wider than that has room for:
+    /// beside 100px in a row or a table, a 600px image is 300px wide, and with 10px of padding it sticks out of its 300px by
+    /// that, as in browsers. Without the limit, it is 600px wide, and so is the box.
+    /// </summary>
+    [Theory]
+    [InlineData("display:flex", "flex-grow:1;flex-basis:0px", "width:100px;flex-shrink:0", "width:fit-content;max-width:100%", 300, 300)]
+    [InlineData("display:flex", "", "width:100px;flex-shrink:0", "width:max-content;max-width:100%;padding:10px", 300, 320)]
+    [InlineData("display:flex", "flex-grow:1;flex-basis:0px", "width:100px;flex-shrink:0", "width:fit-content", 600, 600)]
+    [InlineData("display:grid;grid-template-columns:1fr 1fr", "", "", "width:fit-content;max-width:100%", 200, 200)]
+    [InlineData("display:table;width:400px > display:table-row", "display:table-cell", "display:table-cell;width:100px", "width:fit-content;max-width:100%", 300, 300)]
+    [InlineData("", "display:inline-block", "display:none", "width:max-content;max-width:100%;padding:10px", 400, 420)]
+    public void A_Wide_Image_With_A_Content_Based_Width_Gives_Way_To_Its_Container(
+        string containers, string style, string beside, string image, double boxWidth, double width)
+    {
+        var page = new LayoutTestPage("400px");
+        var container = page.Block;
+
+        foreach (string declarations in containers.Split(" > "))
+            container = LayoutTestPage.Styled(container, declarations);
+
+        var box = LayoutTestPage.Styled(container, style);
+        var img = AddImage(box, "margin:0 auto;" + image, natural: "600x300");
+        LayoutTestPage.Styled(container, beside);
+        Prepare(page.Root);
+
+        for (int layout = 1; layout <= 2; layout++)
+        {
+            page.Layout();
+
+            var place = ScriptRectangle(img);
+            Assert.Equal((boxWidth, 0, width), (
+                Math.Round(box.Size.Width, 1), Math.Round(place.X - box.Location.X, 1), Math.Round(place.Width, 1)));
+        }
+    }
 
     /// <summary>
     /// Laid out again in a container that is 300px wide instead of 400px, an image with <c>padding: 10%; width: 50%</c> has the
@@ -379,10 +416,12 @@ public sealed class BlockLevelImageHorizontalTests
         return box;
     }
 
-    /// <summary>A <c>display: block</c> image, 30×20 by nature, with the declarations of <paramref name="style"/>.</summary>
-    private static CssBoxImage AddImage(CssBox parent, string style)
+    /// <summary>
+    /// A <c>display: block</c> image, <paramref name="natural"/> by nature, with the declarations of <paramref name="style"/>.
+    /// </summary>
+    private static CssBoxImage AddImage(CssBox parent, string style, string natural = "30x20")
     {
-        var tag = new HtmlTag("img", true, new Dictionary<string, string> { ["src"] = "30x20" });
+        var tag = new HtmlTag("img", true, new Dictionary<string, string> { ["src"] = natural });
         var image = new CssBoxImage(parent, tag, BaseUrl) { Display = CssConstants.Block };
         LayoutTestPage.Style(image, style);
         return image;

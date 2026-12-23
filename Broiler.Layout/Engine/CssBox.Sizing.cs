@@ -109,6 +109,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>Whether this is an image that fills the anonymous block around it (<see cref="FillingImage"/>).</summary>
     private bool FillsItsWrapper => this is CssBoxImage && ParentBox?.FillingImage == this;
 
+    /// <summary>
+    /// Whether this image adds nothing to the least width of a box around it that is being measured: with a percentage for its
+    /// <c>max-width</c>, it can be as narrow as that box makes it (CSS Sizing 3 §5.2.2).
+    /// </summary>
+    /// <remarks>
+    /// Browsers have it so for every image, and layout only for one that fills the block around it
+    /// (<see cref="FillingImage"/>). With <c>width: fit-content; max-width: 100%</c>, a 600px image is measured by its natural
+    /// width there, and would make a flex item with room for 300px as wide as that.
+    /// </remarks>
+    internal bool GivesWayToItsContainer =>
+        FillsItsWrapper && ParentBox!.MaxWidth.Contains('%') && ParentBox.IsInsideContentMeasurement();
+
     /// <inheritdoc/>
     /// <remarks>
     /// The box fix-up hands the width, its limits and the side margins of a block-level image to the anonymous block it
