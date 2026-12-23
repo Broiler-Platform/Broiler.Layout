@@ -349,7 +349,8 @@ internal partial class CssBox
 
     /// <summary>
     /// Shrinks the auto heights along the clamped subtree to the content that
-    /// survived. Returns the bottom edge <paramref name="box"/> now occupies.
+    /// survived. Returns the bottom edge <paramref name="box"/> now has where layout placed it
+    /// (<see cref="CssBoxProperties.PlacedAt"/>).
     /// </summary>
     /// <remarks>
     /// Only auto heights move, and only downwards: an explicit height is the used
@@ -384,7 +385,7 @@ internal partial class CssBox
         if (autoHeight && clampedBottom < box.ActualBottom)
             box.ActualBottom = clampedBottom;
 
-        return box.ActualBottom;
+        return box.PlacedBottom;
     }
 
     /// <summary>

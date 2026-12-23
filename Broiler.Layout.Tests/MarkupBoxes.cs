@@ -11,8 +11,9 @@ namespace Broiler.Layout.Tests;
 /// </summary>
 /// <remarks>
 /// They are what Broiler.HTML makes of it (its LayoutTreeBuilder), as far as these tests need: a <c>div</c> is a block and
-/// any other element an inline box, but for its <c>style</c>, in longhands; a <c>br</c> is a block, too; white space beside
-/// a block or a float is dropped; and a run of inline-level boxes beside a block is in an anonymous block, though not in an
+/// any other element an inline box, but for its <c>style</c>, in longhands; an <c>img</c> is an image if it has a
+/// <c>src</c>, which is not loaded unless it names a size, as <c>40x80</c>; a <c>br</c> is a block, too; white space beside a
+/// block or a float is dropped; and a run of inline-level boxes beside a block is in an anonymous block, though not in an
 /// inline-block. It does not take apart an inline box that holds a block or a <c>br</c>. The markup is XML, but a
 /// <c>&lt;br&gt;</c> and a <c>&lt;wbr&gt;</c> need no end.
 /// </remarks>
@@ -34,7 +35,8 @@ internal static class MarkupBoxes
     /// <summary>The words in <paramref name="box"/>, in document order.</summary>
     internal static IEnumerable<CssRect> WordsIn(CssBox box) => InDocumentOrder(box).SelectMany(b => b.Words);
 
-    private static IEnumerable<CssBox> InDocumentOrder(CssBox box) => box.Boxes.SelectMany(InDocumentOrder).Prepend(box);
+    /// <summary><paramref name="box"/> and the boxes in it, in document order.</summary>
+    internal static IEnumerable<CssBox> InDocumentOrder(CssBox box) => box.Boxes.SelectMany(InDocumentOrder).Prepend(box);
 
     private static void AddNodes(CssBox parent, XElement element)
     {
@@ -51,8 +53,11 @@ internal static class MarkupBoxes
             }
             else if (node is XElement child)
             {
-                var box = CssBoxHelper.CreateBox(parent, BaseUrl, new HtmlTag(child.Name.LocalName, false, null));
-                box.Display = child.Name.LocalName is "div" or "br" ? CssConstants.Block : CssConstants.Inline;
+                var attributes = child.Attributes().Where(a => a.Name != "style").ToDictionary(a => a.Name.LocalName, a => a.Value);
+                var tag = new HtmlTag(child.Name.LocalName, false, attributes.Count > 0 ? attributes : null);
+                var box = attributes.ContainsKey("src") ? new CssBoxImage(parent, tag, BaseUrl) : new CssBox(parent, tag, BaseUrl);
+                box.InheritStyle();
+                box.Display = tag.Name is "div" or "br" ? CssConstants.Block : CssConstants.Inline;
                 box.WordSpacing = parent.WordSpacing;
                 LayoutTestPage.Style(box, child.Attribute("style")?.Value ?? "");
 
