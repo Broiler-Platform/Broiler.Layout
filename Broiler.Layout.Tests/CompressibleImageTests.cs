@@ -241,6 +241,32 @@ public sealed class CompressibleImageTests
     }
 
     /// <summary>
+    /// An inline-block has the whole width of the block for room, wherever on the line it comes (CSS2.1 §10.3.9), and goes to the next
+    /// line if it does not fit then. In what is left of the line, the image would be squeezed or gone. There are three, and the
+    /// numbers are <c>left,top,width,height</c> of the images.
+    /// </summary>
+    [Theory]
+    [InlineData("800px", "max-width:100%", "0,0,300,200 300,0,300,200 0,200,300,200")]
+    [InlineData("800px", "width:100%", "0,0,300,200 300,0,300,200 0,200,300,200")]
+    [InlineData("500px", "max-width:100%", "0,0,300,200 0,200,300,200 0,400,300,200")]
+    [InlineData("500px", "max-width:50%", "0,0,150,100 0,100,150,100 0,200,150,100")]
+    [InlineData("250px", "max-width:100%", "0,0,250,166.7 0,166.7,250,166.7 0,333.3,250,166.7")]
+    public void In_A_Row_Of_Inline_Blocks_None_Is_Squeezed(string room, string style, string expected)
+    {
+        foreach (string element in new[] { "img", "canvas" })
+        {
+            var page = new LayoutTestPage(room);
+            var images = new CssBox[3];
+
+            for (int i = 0; i < images.Length; i++)
+                images[i] = Picture(Styled(page.Block, "display:inline-block;vertical-align:top"), element, "300x200", style);
+
+            Lay(page);
+            Assert.Equal((element, expected), (element, string.Join(" ", images.Select(Place))));
+        }
+    }
+
+    /// <summary>
     /// A line that does not wrap widens the column of a grid it is in, but an image on it can still be as narrow as the column.
     /// </summary>
     [Theory]

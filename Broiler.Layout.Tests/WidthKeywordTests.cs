@@ -138,6 +138,7 @@ public sealed class WidthKeywordTests
     /// next line if it is wider.
     /// </summary>
     [Theory]
+    [InlineData("width:auto", "0 120")]
     [InlineData("width:fit-content", "0 120")]
     [InlineData("width:max-content", "0 120")]
     [InlineData("width:min-content", "60 60")]

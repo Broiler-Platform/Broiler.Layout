@@ -2270,14 +2270,13 @@ internal static class CssLayoutEngine
                 + b.ActualPaddingLeft + b.ActualPaddingRight;
             prefMin = Math.Max(0, prefMin - ownPaddingBorder);
             prefMax = Math.Max(0, prefMax - ownPaddingBorder);
-            // curx already includes this box's left margin, border and padding (leftspacing), and
-            // rightspacing its right ones, so what is left of the line is a content width already.
-            // Taking the border and padding off again left every inline-block that has to fit the
-            // space it is given — a flex column's item, which that column sizes to the item — that
-            // much narrower than its content, and its text wrapped.
+            // Its room is the whole width of the block, less its own margins, borders and padding, wherever on the line it
+            // comes. It goes to the next line if it does not fit then (FindLineWithRoom). It had what was left of the line,
+            // and its text wrapped in that, or an image that can be narrower was squeezed into it.
+            //
             // The lines of vertical text do not go along this one, but down the page.
             double available = frame is null
-                ? Math.Max(0, limitRight - line.FloatShift - curx - rightspacing)
+                ? Math.Max(0, limitRight - startx - leftspacing - rightspacing)
                 : Math.Max(0, b.RoomForVerticalLines() - b.ActualMarginTop - b.ActualMarginBottom - ownPaddingBorder);
             ibContentWidth = Math.Min(Math.Max(prefMin, available), prefMax);
         }
