@@ -7,9 +7,10 @@ using Xunit;
 namespace Broiler.Layout.Tests;
 
 /// <summary>
-/// Text whose only family is the generic <c>monospace</c>, sized by a keyword, is 13/16 of the size
-/// that keyword gives other text, as browsers make it: <c>kbd</c> and <c>code</c> in 16px text are
-/// 13px. A second family, or a size given as a length, leaves it alone. Measured in Chromium.
+/// Text whose only family is the generic <c>monospace</c>, sized by the keyword <c>medium</c>, is 13px
+/// where other text is 16px, as browsers make it, and so are <c>kbd</c> and <c>code</c> in such text. A
+/// second family, or a size given as a length, leaves it alone. Measured in Chromium. The sizes of the
+/// other keywords are in <see cref="KeywordFontSizeTests"/>.
 /// </summary>
 /// <remarks>
 /// It was 16px, a quarter larger than browsers draw it: reCAPTCHA's demo index sets its link to the
