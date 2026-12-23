@@ -1889,7 +1889,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
               - child.ActualPaddingLeft - child.ActualPaddingRight
               - child.ActualBorderLeftWidth - child.ActualBorderRightWidth;
 
-        child.Width = FormatCssPx(Math.Max(0, cssWidth));
+        child.Width = FormatCssPx(child.StatedWidth(Math.Max(0, cssWidth)));
         child.Height = CssConstants.Auto;
         child._isMeasuredForItsColumn = !IsIntrinsicSizingHeightKeyword(savedHeight);
         child.PerformLayout(g);
@@ -2412,15 +2412,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                   - child.ActualPaddingLeft - child.ActualPaddingRight
                   - child.ActualBorderLeftWidth - child.ActualBorderRightWidth;
 
-            child.Width = FormatCssPx(Math.Max(0, cssWidth));
+            child.Width = FormatCssPx(child.StatedWidth(Math.Max(0, cssWidth)));
         }
         else if (keepsWidth)
         {
-            child.Width = FormatCssPx(Math.Max(0, child.UsesBorderBoxSizing
+            child.Width = FormatCssPx(child.StatedWidth(Math.Max(0, child.UsesBorderBoxSizing
                 ? child.Size.Width
                 : child.Size.Width
                   - child.ActualPaddingLeft - child.ActualPaddingRight
-                  - child.ActualBorderLeftWidth - child.ActualBorderRightWidth));
+                  - child.ActualBorderLeftWidth - child.ActualBorderRightWidth)));
         }
 
         if (targetOuterHeight is { } outerHeight)
