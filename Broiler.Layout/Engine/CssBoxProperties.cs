@@ -103,23 +103,14 @@ internal abstract partial class CssBoxProperties
     internal bool IsSpecifiedMarginBottomAuto => _marginBottomWasAuto || MarginBottom == CssConstants.Auto;
 
     /// <summary>
-    /// Gives two margins across from each other, both specified <c>auto</c>, the length they came to. They
-    /// stay specified <c>auto</c>, whether or not a getter has seen them yet, for the next layout to work
-    /// them out again.
+    /// Gives the top and bottom margins, both specified <c>auto</c>, the length they came to. They stay
+    /// specified <c>auto</c>, whether or not a getter has seen them yet, for the next layout to work them
+    /// out again.
     /// </summary>
-    private protected void SetUsedAutoMargins(bool isWidth, string margin)
+    private protected void SetUsedAutoBlockMargins(string margin)
     {
-        if (isWidth)
-        {
-            _marginLeftWasAuto = _marginRightWasAuto = true;
-            MarginLeft = MarginRight = margin;
-        }
-        else
-        {
-            _marginTopWasAuto = _marginBottomWasAuto = true;
-            MarginTop = MarginBottom = margin;
-        }
-
+        _marginTopWasAuto = _marginBottomWasAuto = true;
+        MarginTop = MarginBottom = margin;
         InvalidateActualMargins();
     }
 

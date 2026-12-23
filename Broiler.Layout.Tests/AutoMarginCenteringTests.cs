@@ -10,9 +10,10 @@ namespace Broiler.Layout.Tests;
 /// absolutely-positioned and fixed boxes — <see cref="CssBox.ResolveOverconstrainedAutoMargins"/>.
 /// When both opposing insets and a definite size are specified and <em>both</em> margins on that
 /// axis are <c>auto</c>, the auto margins take equal shares of the leftover space, centring the box
-/// (the engine equivalent of <c>inset:0; margin:auto</c>). Only that exact over-constrained +
-/// both-auto case is resolved; a one-inset box, or one with a non-auto margin, is left to the
-/// existing rules — so ordinary abspos layout is unchanged.
+/// (the engine equivalent of <c>inset:0; margin:auto</c>). In the inline axis one <c>auto</c> margin
+/// takes it all, and what width the box is makes no difference (see
+/// <see cref="PositionedSideMarginTests"/>). A one-inset box, or one without <c>auto</c> margins, is left
+/// to the existing rules — so ordinary abspos layout is unchanged.
 /// </summary>
 public sealed class AutoMarginCenteringTests
 {
@@ -82,7 +83,7 @@ public sealed class AutoMarginCenteringTests
     public void NonAutoMargin_NotTouched()
     {
         var b = CenteredBox();
-        b.MarginLeft = "5px"; // one margin non-auto → §10.3.7 ignores right, no centring
+        b.MarginLeft = "5px"; // one margin non-auto → the other takes the space, no centring
         b.MarginTop = "5px";
         b.ResolveOverconstrainedAutoMargins(300, 300);
         Assert.Equal(5, b.ActualMarginLeft, 3);
@@ -94,6 +95,7 @@ public sealed class AutoMarginCenteringTests
     {
         var b = CenteredBox();
         b.Width = "auto"; // width auto → §10.3.7 solves for width, not margins
+        b.Size = new SizeF(300, 100);
         b.ResolveOverconstrainedAutoMargins(300, 300);
         Assert.Equal(0, b.ActualMarginLeft, 3);
         // vertical still centres (height is definite)
@@ -119,6 +121,17 @@ public sealed class AutoMarginCenteringTests
     }
 
     [Fact(Timeout = 600000)]
+    public void AutoWidth_HeldByMaxWidth_IsCentred()
+    {
+        var b = CenteredBox();
+        b.Width = "auto";
+        b.MaxWidth = "100px"; // §10.4: the rules apply again with this for the width, which it is now
+        b.ResolveOverconstrainedAutoMargins(300, 300);
+        Assert.Equal(100, b.ActualMarginLeft, 3);
+        Assert.Equal(100, b.ActualMarginRight, 3);
+    }
+
+    [Fact(Timeout = 600000)]
     public void ExcessNegative_MarginsZero()
     {
         var root = Box(null, new SizeF(1000, 1000), "static");
@@ -130,6 +143,17 @@ public sealed class AutoMarginCenteringTests
         b.ResolveOverconstrainedAutoMargins(300, 300);
         // 400 wider than the 300 CB → negative excess clamps to 0.
         Assert.Equal(0, b.ActualMarginLeft, 3);
+    }
+
+    [Fact(Timeout = 600000)]
+    public void AnotherHeight_CentresAgain()
+    {
+        // What the margins came to is not what they are specified as, even where nothing has read them.
+        var b = CenteredBox();
+        b.ResolveOverconstrainedAutoMargins(300, 300);
+        b.ResolveOverconstrainedAutoMargins(300, 500);
+        Assert.Equal(200, b.ActualMarginTop, 3);
+        Assert.Equal(200, b.ActualMarginBottom, 3);
     }
 
     private sealed class FakeLayoutEnvironment : Broiler.Layout.ILayoutEnvironment
