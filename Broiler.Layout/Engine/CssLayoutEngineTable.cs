@@ -787,11 +787,12 @@ internal sealed class CssLayoutEngineTable
         double horizontalSpacing = _columnCount > 0 ? GetHorizontalSpacing() : 0;
         double verticalSpacing = _columnCount > 0 ? GetVerticalSpacing() : 0;
 
-        double startx = Math.Max(_tableBox.ClientLeft + horizontalSpacing, 0);
-        double starty = Math.Max(_tableBox.ClientTop + topCaptionHeight + verticalSpacing, 0);
+        // A table can be left of the page's corner or above it, and its cells are in it there, too.
+        double startx = _tableBox.ClientLeft + horizontalSpacing;
+        double starty = _tableBox.ClientTop + topCaptionHeight + verticalSpacing;
         double cury = starty;
         double maxRight = startx;
-        double maxBottom = 0f;
+        double maxBottom = starty;
         int currentrow = 0;
 
         // CSS2.1 §17.5.3: record each laid-out row's natural top/bottom so a
@@ -912,7 +913,7 @@ internal sealed class CssLayoutEngineTable
                 else
                     i--;
 
-                maxBottom = 0;
+                maxBottom = starty;
                 continue;
             }
 
