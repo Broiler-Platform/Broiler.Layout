@@ -77,8 +77,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     internal bool IsInVerticalText => WillBeVerticalTransposed();
 
-    /// <summary>Whether the lines of this box's text are turned after they have been laid out.</summary>
+    /// <summary>
+    /// Whether the lines of this box's text are turned after they have been laid out. The box is laid out on its side until
+    /// then, as wide as it is high on the page.
+    /// </summary>
     private bool HasVerticalLines() => IsVerticalWritingMode(WritingMode) && WillBeVerticalTransposed();
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Not those of an image or a canvas in vertical text. Its natural size is not turned, and its limits hold that; an image
+    /// is drawn as wide and as high as it is measured, too.
+    /// </remarks>
+    internal override bool HasTurnedLimits() => HasVerticalLines() && !IsImage && IntrinsicReplacedSize is null;
 
     private CssRect[]? _unturnedWords;
 
