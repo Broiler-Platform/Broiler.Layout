@@ -75,10 +75,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// The root, whose containing block is the initial one it takes its own width from, keeps its
     /// own width. So do the parts of a table, which the table sizes in passes of its own. A grid
     /// item's containing block is the grid area its grid's track sizing gives it, not the grid
-    /// container's content box: see <see cref="TryGetGridItemPercentageBasisWidth"/>.
+    /// container's content box: see <see cref="TryGetGridItemPercentageBasisWidth"/>. An image that
+    /// fills the anonymous block around it (<see cref="FillingImage"/>) has the containing block of
+    /// that: the block is as wide as the image with its padding, and not what the padding is a
+    /// percentage of. So has one that is a flex or grid item (<see cref="IsItemInAnonymousBlock"/>).
     /// </remarks>
     protected override bool TryGetPercentageBasisWidth(out double width)
     {
+        if (FillsItsWrapper || IsItemInAnonymousBlock)
+            return ParentBox!.TryGetPercentageBasisWidth(out width);
+
         width = 0;
         if (ParentBox == null
             || Display.StartsWith("table-", StringComparison.Ordinal))
@@ -86,9 +92,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if (ParentBox.Display is "grid" or "inline-grid")
             return TryGetGridItemPercentageBasisWidth(out width);
-
-        if (IsItemInAnonymousBlock)
-            return ParentBox.TryGetPercentageBasisWidth(out width);
 
         if (IsInsideContentMeasurement())
             return true;

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 using Broiler.CSS;
 
@@ -67,8 +68,11 @@ internal sealed class OutOfFlowBox(CssBox box, CssLineBox line, double x, double
     /// <summary>How many inline boxes the flow had opened on the line (<see cref="CssLineBox.Openings"/>).</summary>
     internal int OpeningsBefore { get; } = line.Openings.Count;
 
+    /// <summary>How many of them opened before the last content or white space before the box.</summary>
+    internal int OpeningsBeforeBreak { get; } = line.OpeningsBeforeBreak;
+
     /// <summary>Whether one of them opened after all the content and white space before the box.</summary>
-    internal bool FollowsOpening { get; } = line.Openings.Count > line.OpeningsBeforeBreak;
+    internal bool FollowsOpening => OpeningsBefore > OpeningsBeforeBreak;
 
     /// <summary>Whether the box is on a line of its own, whose place the other content does not move.</summary>
     internal bool IsAlone { get; set; }
@@ -120,51 +124,22 @@ internal static class InlineStaticPositions
     /// <paramref name="nextLeft"/>: takes along the boxes it came to after the point where the line broke.
     /// </summary>
     /// <remarks>
-    /// <para>
-    /// The line breaks after the white space at its end (CSS Text 3 §5), also after what of it collapses. A
-    /// box right after that stays, but an inline box that opens there begins the next line, and what comes
-    /// after goes along: the tooltip in a link that wraps is at the start of the link. If the white space
-    /// itself does not fit on the line, what follows it does not stay, either.
-    /// </para>
-    /// <para>
-    /// On the next line the box is as far in as the inline boxes it is in that begin there. One that opened
-    /// past the end of the line does not (CssLayoutEngine.CarryOpenedInlineBoxes), nor does one that has
-    /// ended before the box: after "aaaa " and a padded empty span the box stood as far into that line as
-    /// the span is wide, where browsers put it at the start.
-    /// </para>
+    /// A box right after the white space the line breaks at stays, but an inline box that opens there begins
+    /// the next line (<see cref="CssLineBox.StartOfNextLine"/>), and what comes after goes along: the tooltip in
+    /// a link that wraps is at the start of the link.
     /// </remarks>
     internal static void Carry(CssBox content, CssLineBox line, CssLineBox next, double lineRight, double nextLeft)
     {
-        if (line.OutOfFlowBoxes.Count == 0 || CssLayoutEngine.IsInAbsposSubtree(content, line.OwnerBox))
-            return;
-
-        for (int i = line.OutOfFlowBoxes.Count - 1; i >= 0; i--)
+        if (line.OutOfFlowBoxes.Count == 0 || CssLayoutEngine.IsInAbsposSubtree(content, line.OwnerBox)
+            || line.StartOfNextLine(content, lineRight) is not { } start)
         {
-            var box = line.OutOfFlowBoxes[i];
-
-            // The first white space after the content is the one the line breaks at, so a box before it stays.
-            if (box.ContentBefore != line.ContentCount || (box.SpaceBefore == null && line.TrailingSpace != null))
-                break;
-
-            if (!box.FollowsOpening && (box.SpaceBefore == null || box.X <= lineRight))
-                break;
-
-            double start = box.X;
-
-            for (int j = box.OpeningsBefore - 1; j >= 0; j--)
-            {
-                var opening = line.Openings[j];
-
-                if (opening.ContentBefore != box.ContentBefore || opening.SpaceBefore != box.SpaceBefore)
-                    break;
-
-                if (opening.X <= lineRight && CssLayoutEngine.IsInside(box.Box, opening.Box))
-                    start = opening.X;
-            }
-
-            line.OutOfFlowBoxes.RemoveAt(i);
-            next.OutOfFlowBoxes.Insert(0, new OutOfFlowBox(box.Box, next, nextLeft + box.X - start, next.FlowTop ?? box.LineTop));
+            return;
         }
+
+        foreach (var box in line.OutOfFlowBoxes.Skip(start.FirstOutOfFlow))
+            next.OutOfFlowBoxes.Add(new OutOfFlowBox(box.Box, next, nextLeft + box.X - start.X, next.FlowTop ?? box.LineTop));
+
+        line.OutOfFlowBoxes.RemoveRange(start.FirstOutOfFlow, line.OutOfFlowBoxes.Count - start.FirstOutOfFlow);
     }
 
     /// <summary>

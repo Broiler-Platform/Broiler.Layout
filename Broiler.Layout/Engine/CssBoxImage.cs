@@ -51,7 +51,8 @@ internal sealed class CssBoxImage : CssBox
         DeclaredWidth is "" or CssConstants.Auto && SpecifiedWidth is not ("" or CssConstants.Auto);
 
     /// <summary>Whether the box fix-up has handed this image's width to the anonymous block around it.</summary>
-    internal bool HasHandedOverWidth => DeclaredWidth is { } declared && !IsStretchedInColumn && declared != SpecifiedWidth;
+    internal bool HasHandedOverWidth =>
+        FillsItsWrapper || DeclaredWidth is { } declared && !IsStretchedInColumn && declared != SpecifiedWidth;
 
     /// <summary>
     /// Whether that width had no percentage, and the <c>100%</c> that the fix-up gave the image instead is the only one.

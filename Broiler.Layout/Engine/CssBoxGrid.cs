@@ -648,13 +648,7 @@ internal partial class CssBox
         if (!string.IsNullOrEmpty(w) && w.EndsWith('%'))
             item.GetContentMinMaxWidth(out min, out max);
         else if (item.IsSizedByItsGridArea && IsLength(w))
-        {
             min = max = item.ResolveSpecifiedWidthToBorderBox(item.ParseLengthWithLineHeight(w, 0));
-
-            // An image gives way for a percentage in its `max-width`, also where the anonymous block around it has its width.
-            if (IsPercentageWidth(item.MaxWidth) && item.HasLimitsOfItsImage)
-                min = 0;
-        }
         else
             MeasureItem(item, out min, out max);
 
@@ -671,6 +665,10 @@ internal partial class CssBox
             max = min;
         else if (w == "max-content")
             min = max;
+
+        // An image gives way for a percentage in its `max-width`, also where the anonymous block around it has its width.
+        if (item.FillingImage is { } image && IsPercentageWidth(image.SpecifiedMaxWidth))
+            min = 0;
 
         double most = IsLength(item.FrameMaxWidth)
             ? item.ResolveSpecifiedWidthToBorderBox(item.ResolveMaxWidthLength(0)) : double.PositiveInfinity;
@@ -1284,8 +1282,9 @@ internal partial class CssBox
         // Nor do its limits refer to the grid's size. The width, and a height that is given, are held to them.
         if (hasPercentageLimits)
         {
-            if (minWidth.Contains('%')) item.MinWidth = "0";
-            if (maxWidth.Contains('%')) item.MaxWidth = "none";
+            // Both go, as the least width can be above the greatest: with `min-width: 100%; max-width: 250px`, an item was
+            // 300px wide in an area of 300px, and laid out as if it were 250px wide.
+            if (minWidth.Contains('%') || maxWidth.Contains('%')) (item.MinWidth, item.MaxWidth) = ("0", "none");
             if (minHeight.Contains('%')) item.MinHeight = "0";
             if (maxHeight.Contains('%')) item.MaxHeight = "none";
         }
@@ -1322,9 +1321,7 @@ internal partial class CssBox
 
     /// <summary>States the <c>width</c> that makes this item's border box <paramref name="borderBoxWidth"/> wide.</summary>
     private void StateBorderBoxWidth(double borderBoxWidth) =>
-        WidthOnThePage = FormatGridPx(StatedWidth(UsesBorderBoxSizing
-            ? borderBoxWidth
-            : borderBoxWidth - ActualPaddingLeft - ActualPaddingRight - ActualBorderLeftWidth - ActualBorderRightWidth));
+        WidthOnThePage = FormatGridPx(StatedWidthOfBorderBox(borderBoxWidth));
 
     /// <summary>States the <c>height</c> that makes this item's border box <paramref name="borderBoxHeight"/> tall.</summary>
     private void StateBorderBoxHeight(double borderBoxHeight) =>

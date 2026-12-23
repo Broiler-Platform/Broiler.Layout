@@ -51,6 +51,7 @@ public sealed class ImageThatGivesWayTests
     [InlineData("width:50%;min-width:120px", 400, 200, 120, 120)]
     [InlineData("max-width:10%;min-width:120px", 400, 120, 120, 120)]
     [InlineData("min-width:90%", 400, 400, 400, 400)]
+    [InlineData("width:250px;max-width:120px;min-width:10%", 120, 120, 120, 120)]
     // Layout reads `stretch` as a percentage, but browsers let no image give way for it.
     [InlineData("width:stretch", 400, 400, 400, 400)]
     [InlineData("max-width:stretch", 400, 400, 400, 400)]
@@ -519,12 +520,23 @@ public sealed class ImageThatGivesWayTests
     [InlineData("display:grid;grid-template-columns:100px 1fr", 400, "width:50%;min-width:80px", 0, 80)]
     [InlineData("display:grid;grid-template-columns:auto 50px", 400, "width:50%", 0, 125, "width:10px")]
     [InlineData("display:grid;grid-template-columns:auto 1fr", 400, "width:50%", 0, 145, "width:10px")]
+    // Layout reads `stretch` as a percentage, which is one of the column, too.
+    [InlineData("display:flex;flex-direction:column;align-items:flex-start", 400, "max-width:stretch", 0, 300)]
+    [InlineData("display:flex;flex-direction:column;align-items:flex-start", 60, "min-width:stretch", 0, 300)]
     // With `auto` margins, for which the anonymous block has the width.
     [InlineData("display:flex;flex-direction:column", 400, "width:50%;margin:0 auto", 75, 150)]
     [InlineData("display:flex;flex-direction:column", 400, "width:50%;max-width:20%;margin:0 auto", 120, 60)]
     [InlineData("display:grid;grid-template-columns:auto 50px", 400, "width:400px;max-width:50%;margin:0 auto", 62.5, 125, "width:10px")]
     [InlineData("display:grid;grid-template-columns:auto 50px", 400, "width:400px;max-width:100%;min-width:280px;margin:0 auto", 0, 280, "width:10px")]
     [InlineData("display:grid;grid-template-columns:1fr 1fr", 400, "width:80%;max-width:100%;margin-right:auto;padding-left:10px;padding-right:10px", 0, 36, "width:300px")]
+    [InlineData("display:grid;grid-template-columns:1fr 1fr", 400, "width:250px;max-width:50%;margin-right:auto;padding-left:10px;padding-right:10px", 0, 30, "width:300px")]
+    [InlineData("display:grid;grid-template-columns:auto 50px", 400, "width:50%;margin:0 auto", 62.5, 125, "width:10px")]
+    [InlineData("display:grid;grid-template-columns:max-content 50px", 400, "width:50%;margin:0 auto", 100, 200, "width:10px")]
+    [InlineData("display:grid;grid-template-columns:max-content 50px", 400, "width:50%;max-width:80%;margin:0 auto", 100, 200, "width:10px")]
+    [InlineData("display:grid", 400, "width:10%;min-width:100%;max-width:250px;margin:0 auto", 0, 300)]
+    [InlineData("display:grid;grid-template-columns:auto 50px", 400, "width:80%;max-width:50%;margin:0 auto", 62.5, 125, "width:10px")]
+    [InlineData("display:grid;grid-template-columns:auto 50px", 400, "width:fit-content;max-width:100%;margin:0 auto", 0, 250, "width:10px")]
+    [InlineData("display:grid;grid-template-columns:auto 50px", 400, "width:250px;max-width:50%;margin:0 auto;padding-left:10px;padding-right:10px", 52.5, 145, "width:10px")]
     // Without a percentage, as before.
     [InlineData("display:flex;flex-direction:column;align-items:center", 60, "width:200px", 50, 200)]
     [InlineData("display:grid;grid-template-columns:auto 50px", 400, "width:400px;margin:0 auto", 0, 400, "width:10px")]
@@ -551,16 +563,18 @@ public sealed class ImageThatGivesWayTests
     }
 
     /// <summary>
-    /// No block gives way for a percentage in its <c>max-width</c>, and no image for one in its <c>min-width</c>. A column is
-    /// 400px wide for either, and the item after it stands there.
+    /// No block gives way for a percentage in its <c>max-width</c>, and no image for one in its <c>min-width</c>, or for
+    /// <c>stretch</c>, which its anonymous block has as <c>100%</c>. A column is 400px wide for each, and the item after it
+    /// stands there.
     /// </summary>
     [Fact]
     public void Nothing_Else_Gives_Way()
     {
         var page = new LayoutTestPage("300px");
-        CssBox[] grids = [.. Enumerable.Range(0, 2).Select(_ => Styled(page.Block, "display:grid;grid-template-columns:auto 50px"))];
+        CssBox[] grids = [.. Enumerable.Range(0, 3).Select(_ => Styled(page.Block, "display:grid;grid-template-columns:auto 50px"))];
         var block = Styled(grids[0], "width:400px;max-width:50%");
         Image(grids[1], 400, 200, "width:400px;min-width:50%;margin:0 auto");
+        Image(grids[2], 400, 200, "width:400px;max-width:stretch;margin:0 auto");
         CssBox[] beside = [.. grids.Select(grid => Styled(grid, "width:10px"))];
         LayOutAsFixedUp(page);
 
@@ -598,6 +612,19 @@ public sealed class ImageThatGivesWayTests
     [InlineData("300px", "float:left", "width:50%;min-width:200px;margin:0 auto", 300, 50, 200)]
     [InlineData("100px", "float:left", "width:250px;max-width:50%;margin:0 auto", 100, 25, 50)]
     [InlineData("300px", "", "width:250px;max-width:50%;margin:0 auto", 300, 75, 150)]
+    [InlineData("300px", "float:left", "width:250px;max-width:50%;margin:0 auto;padding-left:10px;padding-right:10px", 270, 57.5, 155)]
+    [InlineData("300px", "float:left", "width:50%;min-width:80px;max-width:120px;margin:0 auto;padding-left:10px;padding-right:10px", 140, 20, 100)]
+    // A width that is a keyword for that of its content is the image's natural one, and only the limit makes it give way.
+    [InlineData("300px", "float:left", "width:fit-content;max-width:100%;margin:0 auto", 300, 0, 300)]
+    [InlineData("300px", "float:left", "width:min-content;max-width:50%;margin:0 auto", 300, 75, 150)]
+    [InlineData("300px", "display:inline-block", "width:max-content;max-width:50%;margin:0 auto", 300, 75, 150)]
+    [InlineData("300px", "float:left", "width:fit-content;margin:0 auto", 400, 0, 400)]
+    // It gives way for a percentage in the limit, and not for `stretch`, but that holds it as well once there is a width.
+    [InlineData("300px", "float:left", "width:fit-content;max-width:stretch;margin:0 auto", 400, 0, 400)]
+    [InlineData("300px", "width:0px", "width:fit-content;max-width:stretch;margin:0 auto", 0, 0, 0)]
+    [InlineData("300px", "width:min-content", "width:200px;max-width:100%;margin:0 auto", 0, 0, 0)]
+    [InlineData("300px", "width:min-content", "width:200px;max-width:stretch;margin:0 auto", 200, 0, 200)]
+    [InlineData("300px", "width:0px", "width:fit-content;min-width:calc(50% + 450px);margin:0 auto", 0, 0, 450)]
     [InlineData("100px", "float:left", "width:120px;margin:0 auto", 120, 0, 120)] // Without a percentage, as before.
     public void It_Is_Block_Level(string room, string boxStyle, string style, double box, double left, double image)
     {
@@ -610,6 +637,27 @@ public sealed class ImageThatGivesWayTests
         Assert.Equal(box, around.Size.Width, 1);
         Assert.Equal(left, rectangle.X, 1);
         Assert.Equal(image, rectangle.Width, 1);
+    }
+
+    /// <summary>
+    /// One that floats is beside the text after it, 16px wide, and a box as wide as its content is as wide as both, also
+    /// where the anonymous block has the image's width for its <c>auto</c> margins. In a block of its own, the text is below.
+    /// </summary>
+    [Theory]
+    [InlineData(false, "width:50%;max-height:90px", 196, 98)]
+    [InlineData(false, "width:50%;max-height:90px;margin:0 auto", 196, 98)]
+    [InlineData(true, "width:100%;max-width:120px", 120, 120)]
+    [InlineData(true, "width:100%;max-width:120px;margin:0 auto", 120, 120)]
+    public void It_Floats_Beside_Text(bool inBlock, string style, double box, double image)
+    {
+        var page = new LayoutTestPage("300px");
+        var around = Styled(page.Block, "float:left");
+        var word = Image(inBlock ? Styled(around, "") : around, 400, 200, "display:block;float:left;" + style).Words[0];
+        Words(around, "aa");
+        LayOutAsFixedUp(page);
+
+        Assert.Equal(box, around.Size.Width, 1);
+        Assert.Equal(image, word.Width, 1);
     }
 
     /// <summary>
@@ -654,6 +702,19 @@ public sealed class ImageThatGivesWayTests
             Assert.Equal(expected, box.Size.Width, 1);
             Assert.Equal(expected / 2, box.ActualBottom - box.Location.Y, 1);
         });
+    }
+
+    /// <summary>So does its padding, also in a flex column, which it is no item of.</summary>
+    [Fact]
+    public void The_Padding_Of_A_Positioned_One()
+    {
+        var page = new LayoutTestPage("300px");
+        page.Block.Position = "relative";
+        var column = Styled(page.Block, "display:flex;flex-direction:column;width:100px");
+        var image = Image(column, 400, 200, "display:block;position:absolute;width:50%;padding-left:5%");
+        LayOutAsFixedUp(page);
+
+        Assert.Equal(15, image.ActualPaddingLeft, 1);
     }
 
     /// <summary>
