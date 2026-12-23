@@ -3038,7 +3038,7 @@ internal static class CssLayoutEngine
                 // ends, and there it stayed: a word of 96px alone on a justified right-to-left line
                 // of 151px was 0px along, where browsers put it 55px along, against the right edge.
                 if (!ApplyJustifyAlignment(lineBox) && lineRtl)
-                    ApplyRightAlignment(lineBox, RightBesideFloats(lineBox));
+                    ApplyRightAlignment(lineBox);
                 break;
 
             default:
@@ -3220,7 +3220,7 @@ internal static class CssLayoutEngine
         // 3 §7.1), and the words start at the edge: mirrored with that room, "abcd" before a span
         // with `padding-left: 16px` overflowing a 40px right-to-left line stood 16px in, past the
         // block's edge, where browsers end it at the edge and let the span overflow on the left.
-        double lineRight = line.OwnerBox.ActualRight - line.OwnerBox.ActualPaddingRight - line.OwnerBox.ActualBorderRightWidth;
+        double lineRight = RightBesideFloats(line);
 
         // So do the spaces pre-wrap keeps at the end of the line, which hang past it (§4.1.3).
         int last = line.Words.Count - 1;
@@ -5019,6 +5019,12 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>The right edge <paramref name="line"/> has: its block's, or that of the floats beside it.</summary>
+    /// <remarks>
+    /// CSS 2.1 §9.5: a float shortens the lines beside it, however they are aligned. Only justified lines
+    /// ended there. Right-aligned, centred and right-to-left ones went by the block's edge, over the float:
+    /// right-aligned beside a 30px float in a 151px block, "aa bb" was 111px along in a font whose characters
+    /// are 8px wide, where browsers have it 81px along.
+    /// </remarks>
     private static double RightBesideFloats(CssLineBox line)
     {
         var block = line.OwnerBox;
@@ -5032,13 +5038,11 @@ internal static class CssLayoutEngine
         if (line.Words.Count == 0 && line.Rectangles.Count == 0)
             return;
 
-        double right = line.OwnerBox.ActualRight - line.OwnerBox.ActualPaddingRight - line.OwnerBox.ActualBorderRightWidth;
-
         // Lines may contain only inline-block elements (e.g. form controls inside
         // <center>) with no direct text words.
         double contentRight = AlignedContentRight(line);
 
-        double diff = (right - contentRight) / 2;
+        double diff = (RightBesideFloats(line) - contentRight) / 2;
 
         if (diff <= 0)
             return;
@@ -5056,16 +5060,14 @@ internal static class CssLayoutEngine
         ShiftEmptyInlineBoxes(line, diff);
     }
 
-    private static void ApplyRightAlignment(CssLineBox line) => ApplyRightAlignment(line, line.OwnerBox.ClientRight);
-
-    private static void ApplyRightAlignment(CssLineBox line, double right)
+    private static void ApplyRightAlignment(CssLineBox line)
     {
         if (line.Words.Count == 0 && line.Rectangles.Count == 0)
             return;
 
         double contentRight = AlignedContentRight(line);
 
-        double diff = right - contentRight;
+        double diff = RightBesideFloats(line) - contentRight;
 
         if (diff <= 0)
             return;
@@ -5261,8 +5263,8 @@ internal static class CssLayoutEngine
     /// <summary>
     /// Shifts an atomic inline-level box — inline-block, inline-flex, inline-grid or inline-table —
     /// and all its descendant boxes horizontally.
-    /// Called by <see cref="ApplyCenterAlignment"/>, <see cref="ApplyRightAlignment(CssLineBox, double)"/>
-    /// and <see cref="ApplyJustifyAlignment"/>
+    /// Called by <see cref="ApplyCenterAlignment"/>, <see cref="ApplyRightAlignment"/> and
+    /// <see cref="ApplyJustifyAlignment"/>
     /// to ensure the box's actual <see cref="CssBox.Location"/> matches the shifted
     /// line-box rectangle, so background, border, and child content paint at the
     /// correct position.  CSS 2.1 §9.4.2.
