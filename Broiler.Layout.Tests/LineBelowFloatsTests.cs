@@ -79,6 +79,37 @@ public sealed class LineBelowFloatsTests
     }
 
     /// <summary>
+    /// A line that starts where a float as tall as a line ends is below the float. Boxes have their place in 32
+    /// bits, where 19.2 is a millionth more, and the second line was still beside it: with the float at the left
+    /// it started 60px in, and with the float at the right "ii" went on to a third line.
+    /// </summary>
+    /// <remarks>
+    /// The numbers are how far each word starts from the left of a 151px block of 16px text with
+    /// <c>line-height: 1.2</c>, the lines apart by a bar, as in Chromium 159.
+    /// </remarks>
+    [Theory]
+    [InlineData("left", "aa bb cc dd ee ff", "60 84 108 132 | 0 24")]
+    [InlineData("right", "aa bb cc dd ee ff gg hh ii", "0 24 48 72 | 0 24 48 72 96")]
+    public void A_Line_That_Starts_Where_A_Float_Ends_Is_Below_It(string side, string content, string lefts) =>
+        InlineTestBlock.AssertLefts(
+            lefts, $"<s style='display:block;float:{side};width:60px;height:19.2px'/>{content}", "line-height:1.2");
+
+    /// <summary>
+    /// A line that has no height yet is beside a float that starts at its top, and not beside one that ends there.
+    /// </summary>
+    [Fact]
+    public void A_Line_Without_A_Height_Is_Beside_A_Float_At_Its_Top()
+    {
+        var page = new LayoutTestPage("151px");
+        var floated = LayoutTestPage.Float(page.Block, "right", 60, 20);
+        page.Layout();
+
+        var bands = LineFloatBands.Of([floated]);
+        Assert.Equal(91, bands.RightAt(floated.Location.Y, height: 0, contentRight: 151));
+        Assert.Equal(151, bands.RightAt(floated.ActualBottom, height: 0, contentRight: 151));
+    }
+
+    /// <summary>
     /// An inline-block 100px wide does not fit beside a left or a right float, and goes below it:
     /// at the block's left edge, standing on the baseline of a line 30px down, 32.8px down. It
     /// went to the block's left edge at the top, over the float.

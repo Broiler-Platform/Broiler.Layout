@@ -104,6 +104,32 @@ internal sealed class CssBoxImage : CssBox
     }
 
     /// <summary>
+    /// How wide the image is, without its padding and borders, to a box around it whose content is being measured.
+    /// </summary>
+    /// <remarks>
+    /// A percentage padding counts for nothing there (see <see cref="CssBox.IsInsideContentMeasurement"/>), and one in its
+    /// <c>min-width</c> is resolved against zero (see <see cref="CssBox.ResolveInlineSizeBounds"/>), but the word was measured
+    /// before, with both as they were then. In a 400px block, a float around an image of 100px with <c>min-width: 50%</c>
+    /// would be 200px wide, and one around an image with <c>box-sizing: border-box; width: 100px; padding: 5%</c>, where the
+    /// padding comes off the width, 60px wide.
+    /// </remarks>
+    internal double ContributedWidth
+    {
+        get
+        {
+            if (!IsPercentageWidth(FrameMinWidth) && (!UsesBorderBoxSizing || !HasPercentagePadding))
+                return _imageWord.Width;
+
+            // The word stays as it was: what is measured can be laid out already, and need not be again.
+            var (width, height) = (_imageWord.Width, _imageWord.Height);
+            CssLayoutEngine.MeasureImageSize(LayoutEnvironment, _imageWord);
+            double contributed = _imageWord.Width;
+            (_imageWord.Width, _imageWord.Height) = (width, height);
+            return contributed;
+        }
+    }
+
+    /// <summary>
     /// Creates this box's image loader and starts the load, once. Extracted from
     /// <see cref="MeasureWordsSize"/> so the image prefetch (multithreading item #8) starts the load
     /// by calling the same code rather than a copy of it — the <c>_imageLoadHandler != null</c> guard

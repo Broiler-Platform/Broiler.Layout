@@ -191,6 +191,29 @@ public sealed class WidthKeywordTests
     }
 
     /// <summary>
+    /// An item of a row that cannot flex from its <c>width</c> to what its limits ask for counts as those make it there (CSS Flexbox
+    /// §9.9.1). Nothing says yet how much room it has, so <c>fit-content</c> is no maximum, and for a minimum the least width.
+    /// </summary>
+    [Theory]
+    [InlineData("width:20px;min-width:fit-content", 60)]
+    [InlineData("width:180px;max-width:fit-content;flex-shrink:0", 120)]
+    [InlineData("width:180px;max-width:min-content;min-width:fit-content;flex-shrink:0", 60)]
+    [InlineData("width:max-content;flex:0 0 10px", 60)]
+    public void A_Row_Counts_An_Item_That_Cannot_Flex_By_Its_Width(string style, double expected)
+    {
+        foreach (string room in new[] { "200px", "100px" })
+        {
+            var page = new LayoutTestPage(room);
+            var row = Styled(page.Block, "display:inline-flex");
+            var item = Styled(row, style);
+            Fill(item);
+            page.Layout();
+
+            Assert.Equal((room, expected, expected), (room, Math.Round(row.Size.Width, 1), Math.Round(item.Size.Width, 1)));
+        }
+    }
+
+    /// <summary>
     /// The lines of vertical text go down the page. The keywords of its height go by how long they are, as those of the width do in
     /// horizontal text: 120px here, or 60px. There are 100px of room. A box as high as its content has that height, too.
     /// </summary>

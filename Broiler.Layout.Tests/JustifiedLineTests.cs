@@ -230,8 +230,8 @@ public sealed class JustifiedLineTests
     }
 
     /// <summary>
-    /// A box out of the flow can have words of its own on the line, as an absolutely positioned image has:
-    /// "x" and "y" here. They took shares, and one after the last word took its place at the end of the line.
+    /// A box out of the flow can have words of its own on the line: "x" and "y" here. They took shares, and one
+    /// after the last word took its place at the end of the line.
     /// </summary>
     [Theory]
     [InlineData("aa <u/>bb cc dd eeeeee ff", "x y", new[] { 0, 25.75, 51.5, 77.25, 103 })]

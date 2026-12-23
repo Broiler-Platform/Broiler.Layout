@@ -325,6 +325,30 @@ public sealed class CompressibleImageTests
     }
 
     /// <summary>
+    /// An image that is an item of a row itself does not shrink below its percentage of the row: its automatic minimum is its whole
+    /// width (CSS Flexbox §4.5), and only what it adds to the least width of the row is less. There are 100px beside it. The numbers
+    /// are the widths of the row and of the image.
+    /// </summary>
+    [Theory]
+    [InlineData("200px", "display:flex", "max-width:100%", "200 200")]
+    [InlineData("200px", "display:flex", "max-width:100%;flex:0 1 10px", "200 200")]
+    [InlineData("100px", "float:left;display:flex", "max-width:100%", "100 100")]
+    [InlineData("500px", "float:left;display:flex", "max-width:100%;flex:0 1 10px", "400 300")]
+    [InlineData("100px", "float:left;display:flex", "max-width:100%;flex:0 0 10px", "400 300")]
+    [InlineData("500px", "float:left;display:flex", "max-width:50%;flex:0 0 10px", "400 200")]
+    [InlineData("500px", "float:left;display:flex", "max-width:100%;height:50px;flex:0 0 10px", "175 75")]
+    public void As_An_Item_Of_A_Row_It_Has_Its_Whole_Width_For_A_Minimum(string room, string row, string style, string expected)
+    {
+        var page = new LayoutTestPage(room);
+        var container = Styled(page.Block, row);
+        var image = Picture(container, "img", "300x200", style);
+        Styled(container, "flex:none;width:100px;height:10px");
+        Lay(page);
+
+        Assert.Equal(expected, $"{Rounded(container.Size.Width)} {Rounded(Rectangle(image).Width)}");
+    }
+
+    /// <summary>
     /// A positioned image takes its percentage of what it is positioned against, here 200px, and not of the box it is in. That had
     /// a say in its height: in a float with nothing else in it, the image was 0px tall.
     /// </summary>

@@ -683,7 +683,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (ContainingBlock.TryGetInsetDerivedContentHeight(out _))
             return false;
 
-        return ContainingBlock.HasIndefiniteHeight;
+        return ContainingBlock.HasIndefiniteHeight && !TryGetOwnHeightOfCell(ContainingBlock, out _);
     }
 
     /// <summary>
@@ -970,6 +970,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (ContainingBlock?.ParentBox == null && LayoutEnvironment != null)
             return LayoutEnvironment.ViewportSize.Height;
 
+        // An image in a cell refers to the height that the cell declares, and not to the one it gets from its row.
+        if (ContainingBlock is { } cell && TryGetOwnHeightOfCell(cell, out double cellHeight))
+            return cellHeight;
+
         // A flow containing block with a definite (non-auto, non-percentage)
         // specified height exposes that height to its percentage-height
         // children even before its own block size is applied. Block heights
@@ -1010,14 +1014,28 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (flowCb != null && flowCb.TryGetInsetDerivedContentHeight(out double insetHeight))
             return insetHeight;
 
-        // Size.Height is a border box, so the padding and border come off it to leave the
-        // content height, exactly as TryGetPercentageBlockSizeBasis does for the same box.
-        if (flowCb == null)
-            return 0;
+        return flowCb?.ContentHeightForPercentages() ?? 0;
+    }
 
-        return Math.Max(0, flowCb.Size.Height
-            - flowCb.ActualPaddingTop - flowCb.ActualPaddingBottom
-            - flowCb.ActualBorderTopWidth - flowCb.ActualBorderBottomWidth);
+    /// <summary>
+    /// The height of this box's content box, which has a definite height that is not a length, for a
+    /// percentage height in it to resolve against: its used height, as far as layout has settled it.
+    /// </summary>
+    /// <remarks>
+    /// While the box lays its lines out it has no height, though what is on them and the floats among them
+    /// are laid out then: with <c>height: 50%</c> in a 400px block, an inline-block and a float with
+    /// <c>height: 50%</c> among its text are 100px tall in browsers. It is found as it was before the lines
+    /// were begun (<see cref="DefiniteHeightBeforeContent"/>).
+    /// </remarks>
+    private double ContentHeightForPercentages()
+    {
+        double height = Size.Height > 0 ? Size.Height : DefiniteHeightBeforeContent() ?? 0;
+
+        // Size.Height is a border box, so the padding and border come off it to leave the
+        // content height percentages resolve against.
+        return Math.Max(0, height
+            - ActualPaddingTop - ActualPaddingBottom
+            - ActualBorderTopWidth - ActualBorderBottomWidth);
     }
 
     /// <summary>
@@ -1065,6 +1083,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 return basis > 0;
             }
 
+            if (TryGetOwnHeightOfCell(cb, out basis))
+                return true;
+
             bool heightIsAuto = cb.HasIndefiniteHeight;
 
             if (!heightIsAuto && !cb.Height.Contains('%'))
@@ -1096,15 +1117,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 return true;
 
             // A real element with an auto (or already-resolved percentage) height: its used block
-            // size, when layout has settled it, and otherwise indefinite. Size.Height is a border
-            // box, so the padding and border come off it to leave the content height percentages
-            // resolve against.
+            // size, when layout has settled it, and otherwise indefinite.
             if (cb.HtmlTag != null && !cb.IsBlockifiedInlineSplit)
             {
-                basis = Math.Max(0, cb.Size.Height
-                    - cb.ActualPaddingTop - cb.ActualPaddingBottom
-                    - cb.ActualBorderTopWidth - cb.ActualBorderBottomWidth);
-                return basis > 0 && !heightIsAuto;
+                basis = heightIsAuto ? 0 : cb.ContentHeightForPercentages();
+                return basis > 0;
             }
 
             // Anonymous, or an inline blockified by a block-inside-inline split: keep climbing.

@@ -145,6 +145,49 @@ public sealed class NestedGridLayoutCountTests
     }
 
     /// <summary>
+    /// Nor do nested flex rows, whose items count by their <c>flex-basis</c> and are held to their minimum and maximum widths
+    /// for that. Were an item measured once more for its automatic minimum, or for a keyword, the work would double with
+    /// each level.
+    /// </summary>
+    [Theory]
+    [InlineData("display:flex", "flex:0 0 5px")]
+    [InlineData("display:flex", "width:900px;flex:0 0 5px")]
+    [InlineData("display:flex;flex:0 0 5px")]
+    [InlineData("display:flex;flex-wrap:wrap", "flex:0 0 5px")]
+    [InlineData("display:flex", "flex:0 0 900px;max-width:max-content")]
+    [InlineData("display:flex", "flex:0 0 5px;min-width:min-content")]
+    [InlineData("display:flex;white-space:nowrap", "flex:0 0 5px;white-space:nowrap")]
+    [InlineData("display:grid;grid-template-columns:auto auto", "display:flex;white-space:nowrap", "flex:0 0 5px;white-space:nowrap")]
+    public void Nested_Rows_Do_Not_Double_What_Is_Measured(params string[] level)
+    {
+        var twelve = Count(12, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
+        var twentyFour = Count(24, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
+
+        Assert.True(twentyFour <= 9 * twelve, $"{twelve} at 12 levels, {twentyFour} at 24");
+    }
+
+    /// <summary>
+    /// Nor do boxes whose width and limits both go by their content, and each ask for that. Twelve in one another would be
+    /// measured 531,441 times.
+    /// </summary>
+    [Theory]
+    [InlineData("width:max-content;max-width:fit-content")]
+    [InlineData("width:min-content;min-width:max-content;max-width:fit-content")]
+    [InlineData("display:flex", "width:max-content;min-width:fit-content")]
+    [InlineData("display:flex", "width:max-content;min-width:fit-content;flex:0 0 5px")]
+    [InlineData("display:grid", "width:max-content;min-width:fit-content")]
+    [InlineData("float:left;width:max-content;max-width:fit-content")]
+    [InlineData("display:inline-block;width:max-content;max-width:fit-content")]
+    [InlineData("width:900px;max-width:max-content;min-width:min-content")]
+    public void Nested_Boxes_By_Their_Content_Do_Not_Multiply_What_Is_Measured(params string[] level)
+    {
+        var six = Count(6, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
+        var twelve = Count(12, level, LayoutWorkTrace.Counters.IntrinsicVisits).Count;
+
+        Assert.True(twelve <= 9 * six, $"{six} at 6 levels, {twelve} at 12");
+    }
+
+    /// <summary>
     /// How many layouts a page takes, or how often it does what <paramref name="counter"/> counts, and with how
     /// many boxes, with <paramref name="depth"/> levels nested in one another, each of a box in each of
     /// <paramref name="level"/>'s styles in the one before it, and with a word in the innermost.
