@@ -212,7 +212,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// as the content, whichever box <c>box-sizing</c> names, so the padding and borders always go on top.
     /// </remarks>
     /// <param name="containingWidth">The width of this box's containing block, which <c>fit-content</c> keeps it in.</param>
-    internal bool TryGetWidthByContent(string? size, double containingWidth, out double borderBoxWidth)
+    /// <param name="content">The min- and max-content widths of what is in the box, where they are known already.</param>
+    internal bool TryGetWidthByContent(
+        string? size, double containingWidth, out double borderBoxWidth, (double Min, double Max)? content = null)
     {
         borderBoxWidth = 0;
 
@@ -221,7 +223,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // The width of a box is asked before what is in it is laid out.
         EnsureDescendantWordsMeasured(LayoutEnvironment);
-        MeasureContentWidths(out double min, out double max);
+        MeasureContentWidths(out double min, out double max, content);
 
         borderBoxWidth = WidthByContent(size, containingWidth, min, max) ?? 0;
         return true;
@@ -259,7 +261,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// The min- and max-content widths of this box from border edge to border edge, whatever its own <c>width</c>: what
     /// <see cref="TryGetWidthByContent"/> takes the keywords for.
     /// </summary>
-    private void MeasureContentWidths(out double minContent, out double maxContent)
+    /// <param name="known">Those of what is in the box, where they need not be measured.</param>
+    private void MeasureContentWidths(out double minContent, out double maxContent, (double Min, double Max)? known = null)
     {
         // The block that the box fix-up wraps a block-level image in has the image's limits
         // (CssLayoutEngine.WrappedImageOf), and the image has a width of 100% there.
@@ -291,7 +294,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             edges = ToBorderBoxWidth(0);
 
-            if (TryGetContentIndependentWidths(out minContent, out maxContent))
+            if (known is { } content)
+                (minContent, maxContent) = content;
+            else if (TryGetContentIndependentWidths(out minContent, out maxContent))
                 (minContent, maxContent) = (edges + minContent, edges + maxContent);
             else
                 GetContentMinMaxWidth(out minContent, out maxContent);
@@ -911,7 +916,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// layout tells how wide they make it. Whatever that comes to, it is within the limits of its width.
     /// </para>
     /// </remarks>
-    internal void HoldContributions(ref double min, ref double max)
+    /// <param name="content">The min- and max-content widths of the box, whatever its <c>width</c>, where they are known
+    /// already.</param>
+    internal void HoldContributions(ref double min, ref double max, (double Min, double Max)? content = null)
     {
         if (!HasWidthLimits || HasVerticalLines() && !HasTurnedLimits())
             return;
@@ -931,11 +938,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // Those are the widths of the content already, unless the box has a width of its own. The content is measured
         // again only for a length, which was found without it: in a nest of boxes with such limits, that would double
-        // the work at every level otherwise.
+        // the work at every level otherwise. An image has no content to measure, and can give way to a flex row.
         bool hasLength = IsSizeConstraintLength(Width) && !IsPercentageWidth(Width);
 
-        if (hasLength && (maxSize ?? minSize) is not null)
-            MeasureContentWidths(out minContent, out maxContent);
+        if ((maxSize ?? minSize) is not null && (hasLength || TryGetNaturalReplacedSize(out _)))
+            MeasureContentWidths(out minContent, out maxContent, content);
         else if (string.Equals(Width, "min-content", StringComparison.OrdinalIgnoreCase))
             maxContent = Math.Max(max, _maxContentWidth);
 
