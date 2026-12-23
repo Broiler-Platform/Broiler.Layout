@@ -301,6 +301,22 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
+    /// The width that <see cref="MeasureImageSize"/> would give <paramref name="imageWord"/> now. The word keeps its own.
+    /// </summary>
+    internal static double MeasureImageWidth(CssRectImage imageWord)
+    {
+        var copy = new CssRectImage(imageWord.OwnerBox)
+        {
+            Image = imageWord.Image,
+            ImageRectangle = imageWord.ImageRectangle,
+            PixelDensity = imageWord.PixelDensity,
+        };
+
+        MeasureImageSize(imageWord.OwnerBox.LayoutEnvironment, copy);
+        return copy.Width;
+    }
+
+    /// <summary>
     /// The decoded bitmap's dimensions divided by the density its <c>srcset</c> candidate was
     /// selected at — HTML §4.8.4.3's <b>density-corrected natural width and height</b>. The aspect
     /// ratio is a quotient of the two and so is untouched by a uniform scale, which is what keeps

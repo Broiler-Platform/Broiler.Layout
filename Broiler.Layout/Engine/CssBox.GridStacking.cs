@@ -236,6 +236,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             if (targetWidth > 0 && Math.Abs(child.Size.Width - targetWidth) > 0.5)
             {
+                // An image in the item that is a percentage of it goes by the width it has from here on.
+                if (child.HasImageThatGivesWay)
+                    RelayoutItem(child, targetWidth, borderBoxHeight: null);
+
                 child.Size = new SizeF((float)targetWidth, child.Size.Height);
                 child.ActualRight = child.Location.X + targetWidth;
 

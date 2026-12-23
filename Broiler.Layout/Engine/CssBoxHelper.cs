@@ -162,7 +162,8 @@ internal static class CssBoxHelper
         return true;
     }
 
-    public static void GetMinimumWidth_LongestWord(CssBox box, ref double maxWidth, ref CssRect? maxWidthWord)
+    /// <param name="asMeasured">See <see cref="CssBox.GetMinimumWidth"/>.</param>
+    public static void GetMinimumWidth_LongestWord(CssBox box, bool asMeasured, ref double maxWidth, ref CssRect? maxWidthWord)
     {
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.IntrinsicVisits);
 
@@ -178,9 +179,11 @@ internal static class CssBoxHelper
         {
             foreach (CssRect cssRect in box.Words)
             {
-                if (cssRect.Width > maxWidth)
+                double width = !asMeasured && box.TryGetCyclicReplacedWidths(out double least, out _) ? least : cssRect.Width;
+
+                if (width > maxWidth)
                 {
-                    maxWidth = cssRect.Width;
+                    maxWidth = width;
                     maxWidthWord = cssRect;
                 }
             }
@@ -193,7 +196,7 @@ internal static class CssBoxHelper
                 if (IsOutOfFlowPositioned(childBox))
                     continue;
 
-                GetMinimumWidth_LongestWord(childBox, ref maxWidth, ref maxWidthWord);
+                GetMinimumWidth_LongestWord(childBox, asMeasured, ref maxWidth, ref maxWidthWord);
             }
         }
     }
@@ -417,7 +420,14 @@ internal static class CssBoxHelper
         // a shrink-to-fit box around one came out as wide as its other content and no wider. The
         // canvas of css-sizing/intrinsic-percent-replaced-001 sizes itself correctly from its
         // `height: 100%` and its ratio; it was the float around it that collapsed to nothing.
-        if (box.Words.Count == 0
+        if (box.TryGetCyclicReplacedWidths(out double least, out double greatest))
+        {
+            // Its own width takes the one that is measured here, so it is neither.
+            maxSum += greatest;
+            min = Math.Max(min, paddingSum + least);
+            lineHoldsContent = true;
+        }
+        else if (box.Words.Count == 0
             && box.IntrinsicReplacedSize is { Width: > 0, Height: > 0 } natural)
         {
             box.ResolveReplacedContentSize(natural, box.ContainingBlock?.Size.Width ?? 0,

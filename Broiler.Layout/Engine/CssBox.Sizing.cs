@@ -101,7 +101,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // around a thumbnail that was not there. A plain `max-width: 100%` reached zero the same
         // way but clamped to the same zero the box already had, which is why only the calc()
         // form was visible.
-        bool inlineBasisIsDefinite = cbWidth > 0;
+        bool inlineBasisIsDefinite = cbWidth > 0 && !HasCyclicReplacedWidth;
 
         double min = 0;
         if (IsSizeConstraintLength(MinWidth) && (inlineBasisIsDefinite || !MinWidth.Contains('%')))
@@ -235,17 +235,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// The used content width this box's specified <c>width</c> names, or <see langword="false"/>
-    /// when there is none to use — <c>auto</c>, empty, an intrinsic-sizing keyword, or <c>stretch</c>
-    /// before the containing block has a width, as while its content is measured for one. A replaced
-    /// box then takes its inline axis from its natural size, or from the block axis through its
-    /// ratio.
+    /// when there is none to use — <c>auto</c>, empty, an intrinsic-sizing keyword, <c>stretch</c>
+    /// before the containing block has a width, as while its content is measured for one, or then a
+    /// function with a percentage of that width. A replaced box then takes its inline axis from its
+    /// natural size, or from the block axis through its ratio.
     /// </summary>
     internal bool TryResolveSpecifiedReplacedContentWidth(double availableInlineSize, out double contentWidth)
     {
         contentWidth = 0;
 
         if (Width == CssConstants.Auto || string.IsNullOrEmpty(Width) || IsIntrinsicSizingWidthKeyword(Width)
-            || StretchesWidth && availableInlineSize <= 0)
+            || StretchesWidth && availableInlineSize <= 0
+            || HasCyclicReplacedWidth)
             return false;
 
         double specified = ParseLength(Width, availableInlineSize);
@@ -331,6 +332,57 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 ActualBorderLeftWidth + ActualBorderRightWidth + ActualPaddingLeft + ActualPaddingRight),
             ToContentBoxBounds(ResolveBlockSizeBounds(),
                 ActualBorderTopWidth + ActualBorderBottomWidth + ActualPaddingTop + ActualPaddingBottom));
+    }
+
+    /// <summary>
+    /// Whether the width of this replaced box, as that of an image or a canvas, is a function with a percentage
+    /// of the very width that is being measured, from what the box adds to it.
+    /// </summary>
+    /// <remarks>
+    /// A plain percentage does not count as one so far. It refers to the width that the containing block happens
+    /// to have, which leaves an image with <c>width: 100%</c> 0px wide in an inline-block.
+    /// </remarks>
+    private bool HasCyclicReplacedWidth =>
+        IsPercentageWidth(Width) && Width.Contains('(')
+        && (IsImage || IntrinsicReplacedSize is not null)
+        && IsInsideContentMeasurement();
+
+    /// <summary>
+    /// What this replaced box adds to the least and to the greatest width of the content that is being measured, if
+    /// its own width is a function with a percentage of what comes out: a width of its content box.
+    /// </summary>
+    /// <remarks>
+    /// The function counts as <c>auto</c> in the greatest width and as 0 in the least, so that the box gives way
+    /// where there is little room (CSS Sizing 3 §5.2). Its <c>min-width</c> holds in both. The width it was last
+    /// measured with is none to go by: an inline-block has none before its content does, so <c>min(100%, 300px)</c>
+    /// was 0 for an image in it, and both came out 0px wide.
+    /// </remarks>
+    internal bool TryGetCyclicReplacedWidths(out double least, out double greatest)
+    {
+        least = greatest = 0;
+
+        if (!HasCyclicReplacedWidth)
+            return false;
+
+        least = ToContentBoxBounds(ResolveInlineSizeBounds(),
+            ActualBorderLeftWidth + ActualBorderRightWidth + ActualPaddingLeft + ActualPaddingRight).Min;
+
+        bool givesWay = false;
+
+        for (var box = ParentBox; box != null; box = box.ParentBox)
+        {
+            givesWay |= box._imagesGiveWay;
+            box.HasImageThatGivesWay |= box._contentMeasurementDepth > 0;
+        }
+
+        if (givesWay)
+            greatest = least;
+        else if (Words is [CssRectImage image])
+            greatest = CssLayoutEngine.MeasureImageWidth(image);
+        else
+            ResolveReplacedContentSize(IntrinsicReplacedSize!.Value, availableInlineSize: 0, out greatest, out _);
+
+        return true;
     }
 
     /// <summary>
@@ -450,24 +502,38 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     [ThreadStatic] private static int _contentMeasurements;
 
+    // Whether images give way in that of this box, also for its greatest width: see TryGetCyclicReplacedWidths.
+    private bool _imagesGiveWay;
+
+    /// <summary>
+    /// Whether there is an image that can give way (see <see cref="TryGetCyclicReplacedWidths"/>) in the content of
+    /// this box, as last measured.
+    /// </summary>
+    internal bool HasImageThatGivesWay { get; private set; }
+
     /// <summary>
     /// Marks this box's content as being measured for its intrinsic width until disposed.
     /// </summary>
-    private ContentMeasurement MeasureContent() => new(this);
+    private ContentMeasurement MeasureContent(bool imagesGiveWay = false) => new(this, imagesGiveWay);
 
     private readonly struct ContentMeasurement : IDisposable
     {
         private readonly CssBox _box;
+        private readonly bool _imagesGaveWay;
 
-        public ContentMeasurement(CssBox box)
+        public ContentMeasurement(CssBox box, bool imagesGiveWay)
         {
             _box = box;
+            _imagesGaveWay = box._imagesGiveWay;
+            box._imagesGiveWay = imagesGiveWay;
+            box.HasImageThatGivesWay = false;
             box._contentMeasurementDepth++;
             _contentMeasurements++;
         }
 
         public void Dispose()
         {
+            _box._imagesGiveWay = _imagesGaveWay;
             _box._contentMeasurementDepth--;
             _contentMeasurements--;
         }
@@ -503,7 +569,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return false;
     }
 
-    internal double GetMinimumWidth()
+    /// <summary>The width of the longest word in this box, with the borders and padding around it.</summary>
+    /// <param name="asMeasured">
+    /// Whether every image counts with the width that it has now, and not with the least one that it can have in the
+    /// box (see <see cref="TryGetCyclicReplacedWidths"/>).
+    /// </param>
+    internal double GetMinimumWidth(bool asMeasured = false)
     {
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.IntrinsicCalls);
         using var trace = LayoutWorkTrace.Measure(LayoutWorkTrace.Ops.Intrinsic);
@@ -511,7 +582,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         double maxWidth = 0;
         CssRect? maxWidthWord = null;
-        CssBoxHelper.GetMinimumWidth_LongestWord(this, ref maxWidth, ref maxWidthWord);
+        CssBoxHelper.GetMinimumWidth_LongestWord(this, asMeasured, ref maxWidth, ref maxWidthWord);
 
         double padding = 0f;
         if (maxWidthWord != null)
@@ -533,11 +604,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// context, so for grid track sizing it is treated as auto). Descendants'
     /// explicit widths are honoured. Used by the grid track-sizing algorithm.
     /// </summary>
-    internal void GetContentMinMaxWidth(out double minWidth, out double maxWidth)
+    internal void GetContentMinMaxWidth(out double minWidth, out double maxWidth, bool imagesGiveWay = false)
     {
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.IntrinsicCalls);
         using var trace = LayoutWorkTrace.Measure(LayoutWorkTrace.Ops.Intrinsic);
-        using var measuring = MeasureContent();
+        using var measuring = MeasureContent(imagesGiveWay);
 
         // CSS Containment 2 §3.2: a size-contained box measures as though it were empty, so there
         // are no contents here to measure.
@@ -559,11 +630,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             maxWidth = minWidth;
     }
 
-    internal void GetMinMaxWidth(out double minWidth, out double maxWidth)
+    /// <summary>The least and the greatest width that the content of this box gives it, with its borders and padding.</summary>
+    /// <param name="imagesGiveWay">
+    /// Whether an image counts with the least width that it can have in the box in <paramref name="maxWidth"/>, too
+    /// (see <see cref="TryGetCyclicReplacedWidths"/>).
+    /// </param>
+    internal void GetMinMaxWidth(out double minWidth, out double maxWidth, bool imagesGiveWay = false)
     {
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.IntrinsicCalls);
         using var trace = LayoutWorkTrace.Measure(LayoutWorkTrace.Ops.Intrinsic);
-        using var measuring = MeasureContent();
+        using var measuring = MeasureContent(imagesGiveWay);
 
         // CSS Containment 2 §3.2: a size-contained box measures as though it were empty. Ahead of
         // the grid branch below for the same reason it is ahead of the word walk: a contained

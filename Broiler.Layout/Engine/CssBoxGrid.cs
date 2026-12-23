@@ -87,7 +87,8 @@ internal partial class CssBox
     }
 
     /// <summary>One grid item's span and content contributions along one axis.</summary>
-    private readonly struct AxisItem(int start, int span, double minContent, double maxContent, double? minimum = null)
+    private readonly struct AxisItem(
+        int start, int span, double minContent, double maxContent, double? minimum = null, double? maxContentWithoutRoom = null)
     {
         public readonly int Start = start;
         public readonly int Span = span;
@@ -96,6 +97,12 @@ internal partial class CssBox
 
         /// <summary>Its minimum contribution to a column (see <see cref="GridItemMinimumContribution"/>), and null in a row.</summary>
         public readonly double? Minimum = minimum;
+
+        /// <summary>
+        /// <see cref="MaxContent"/> where the images in the item give way for want of room, which is the same for one
+        /// without such images (see <see cref="TryGetCyclicReplacedWidths"/>).
+        /// </summary>
+        public readonly double MaxContentWithoutRoom = maxContentWithoutRoom ?? maxContent;
     }
 
     /// <summary>
@@ -310,9 +317,13 @@ internal partial class CssBox
             p.Item.SetSolvedSideMargins(null, null);
 
             GridItemInlineContribution(p.Item, out double minW, out double maxW);
+            double maxWithoutRoom = maxW;
+            if (p.Item.HasImageThatGivesWay)
+                GridItemInlineContribution(p.Item, out _, out maxWithoutRoom, imagesGiveWay: true);
+
             double marginX = p.Item.ActualMarginLeft + p.Item.ActualMarginRight;
             colItems.Add(new AxisItem(p.PlacedCol, p.ColSpan, minW + marginX, maxW + marginX,
-                GridItemMinimumContribution(p.Item, p.ColSpan, minW) + marginX));
+                GridItemMinimumContribution(p.Item, p.ColSpan, minW) + marginX, maxWithoutRoom + marginX));
         }
 
         // CSS Grid §11.7: the default (normal) / explicit stretch content
@@ -353,14 +364,17 @@ internal partial class CssBox
             GridItemInlineContribution(p.Item, out double minW, out double maxW);
 
             double marginX = p.Item.ActualMarginLeft + p.Item.ActualMarginRight;
+            bool laidOutForImage = p.Item.HasImageThatGivesWay && FillsArea(p.Item.SpecifiedWidth);
             // The item was measured at the container width; if its resolved column
             // area is narrower than that max-content width, its measured height is
             // stale — decline any content-based row sizing rather than guess. One that
             // can be no narrower than that runs out of its area as it is: a block with
-            // `min-width: 120px` in a 100px column took the grid's columns away.
+            // `min-width: 120px` in a 100px column took the grid's columns away. An item with an
+            // image that gives way is laid out again below, with its text.
             if (RowNeedsMeasuredHeight(rowSpecs, implicitRow, p.PlacedRow, p.RowSpan, rowDefinite)
                 && colWidth + 0.5 < maxW + marginX
-                && minW + 0.5 < maxW)
+                && minW + 0.5 < maxW
+                && !laidOutForImage)
                 return false;
 
             // Its content was laid out at the width it was measured at; an item that takes its
@@ -550,13 +564,13 @@ internal partial class CssBox
     /// it contributes its content size (as if <c>auto</c>) rather than the resolved
     /// percentage; a fixed/auto width uses the standard measure.
     /// </summary>
-    private static void GridItemInlineContribution(CssBox item, out double min, out double max)
+    private static void GridItemInlineContribution(CssBox item, out double min, out double max, bool imagesGiveWay = false)
     {
         string w = item.Width;
         if (!string.IsNullOrEmpty(w) && w.EndsWith('%'))
-            item.GetContentMinMaxWidth(out min, out max);
+            item.GetContentMinMaxWidth(out min, out max, imagesGiveWay);
         else
-            item.GetMinMaxWidth(out min, out max);
+            item.GetMinMaxWidth(out min, out max, imagesGiveWay);
     }
 
     /// <summary>
@@ -1105,7 +1119,14 @@ internal partial class CssBox
     private void RelayoutItemAtAreaWidth(CssBox item, double borderBoxWidth)
     {
         if (!ItemFillsAreaWidth(item))
-            borderBoxWidth = HoldToStretch(item.Size.Width, borderBoxWidth, item.SpecifiedMinWidth, item.SpecifiedMaxWidth);
+        {
+            // One that is as wide as its content is no wider than the area where an image in it can give way.
+            double width = item.HasImageThatGivesWay && FillsArea(item.SpecifiedWidth)
+                ? Math.Min(item.Size.Width, borderBoxWidth)
+                : item.Size.Width;
+
+            borderBoxWidth = HoldToStretch(width, borderBoxWidth, item.SpecifiedMinWidth, item.SpecifiedMaxWidth);
+        }
 
         if (borderBoxWidth <= 0 || item.Boxes.Count == 0
             || Math.Abs(borderBoxWidth - item.Size.Width) < 0.5
@@ -2727,6 +2748,7 @@ internal partial class CssBox
         // Resolve intrinsic track sizes from single-span item contributions.
         double[] contentBase = new double[count]; // desired base (min-content)
         double[] contentGrow = new double[count]; // desired growth (max-content)
+        double[] contentWish = new double[count]; // the same, with the images that give way where there is no room for it
 
         foreach (var it in items)
         {
@@ -2748,8 +2770,9 @@ internal partial class CssBox
             if (maxKind[t] is GridSizeKind.Auto or GridSizeKind.MinContent
                 or GridSizeKind.MaxContent or GridSizeKind.FitContent)
             {
-                double c = maxKind[t] == GridSizeKind.MinContent ? it.MinContent : it.MaxContent;
-                contentGrow[t] = Math.Max(contentGrow[t], c);
+                bool toMinimum = maxKind[t] == GridSizeKind.MinContent;
+                contentGrow[t] = Math.Max(contentGrow[t], toMinimum ? it.MinContent : it.MaxContentWithoutRoom);
+                contentWish[t] = Math.Max(contentWish[t], toMinimum ? it.MinContent : it.MaxContent);
             }
         }
 
@@ -2768,7 +2791,8 @@ internal partial class CssBox
             }
 
             DistributeSpanContribution(it, minKind, contentBase, count, gap, it.MinContent);
-            DistributeSpanContribution(it, maxKind, contentGrow, count, gap, it.MaxContent);
+            DistributeSpanContribution(it, maxKind, contentGrow, count, gap, it.MaxContentWithoutRoom);
+            DistributeSpanContribution(it, maxKind, contentWish, count, gap, it.MaxContent);
         }
 
         for (int t = 0; t < count; t++)
@@ -2801,6 +2825,17 @@ internal partial class CssBox
 
         var sizes = new double[count];
         Array.Copy(baseSize, sizes, count);
+
+        if (definite)
+        {
+            for (int t = 0; t < count; t++)
+            {
+                double wish = maxKind[t] == GridSizeKind.FitContent ? Math.Min(fitLimit[t], contentWish[t]) : contentWish[t];
+                growth[t] = Math.Max(sizes[t], wish);
+            }
+
+            GrowWithinRoom(sizes, growth, containerSize - (count - 1) * gap);
+        }
 
         // Distribute leftover space to flexible (fr) tracks.
         double sumFr = 0;
@@ -2854,6 +2889,35 @@ internal partial class CssBox
         }
 
         return sizes;
+    }
+
+    /// <summary>
+    /// CSS Grid §11.6: grows the tracks to their <paramref name="limits"/>, or by equal shares of what is left of the
+    /// <paramref name="room"/>. That is for images that give way: with any other content, a track has the size of its
+    /// limit by now, whether there is room for it or not.
+    /// </summary>
+    private static void GrowWithinRoom(double[] sizes, double[] limits, double room)
+    {
+        var growing = new List<int>();
+        double free = room;
+
+        for (int t = 0; t < sizes.Length; t++)
+        {
+            free -= sizes[t];
+            if (limits[t] > sizes[t])
+                growing.Add(t);
+        }
+
+        // The one that needs least comes first, so what it leaves of its share is for the others.
+        growing.Sort((a, b) => (limits[a] - sizes[a]).CompareTo(limits[b] - sizes[b]));
+
+        for (int i = 0; i < growing.Count && free > 0; i++)
+        {
+            int t = growing[i];
+            double share = Math.Min(limits[t] - sizes[t], free / (growing.Count - i));
+            sizes[t] += share;
+            free -= share;
+        }
     }
 
     private static bool SpansFlexibleTrack(AxisItem it, bool[] isFr)
