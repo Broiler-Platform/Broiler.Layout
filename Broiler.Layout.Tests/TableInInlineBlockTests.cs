@@ -126,15 +126,16 @@ public sealed class TableInInlineBlockTests
     }
 
     /// <summary>
-    /// Control, which passes before and after: around a cell without a width of its own, or with a
-    /// percentage one, which resolves against the width being measured, the inline-block is as wide
-    /// as the cell's text; around a cell whose word is wider than its width, as wide as the word.
+    /// Around a cell without a width of its own, the inline-block is as wide as the cell's text, and around
+    /// a cell whose word is wider than its width, as wide as the word: controls, which pass before and
+    /// after. Around one with a percentage, it is so wide that the percentage of it holds the text (see
+    /// <see cref="MeasuredTableWidthTests"/>).
     /// </summary>
     [Theory]
     [InlineData(null, "abc", 24)]
-    [InlineData("50%", "abc", 24)]
+    [InlineData("50%", "abc", 48)]
     [InlineData("50px", "aaaaaaaaaa", 80)]
-    public void Control_An_Inline_Block_Around_A_Cell_Is_As_Wide_As_Its_Content_Needs(
+    public void An_Inline_Block_Around_A_Cell_Is_As_Wide_As_Its_Content_Needs(
         string? width, string text, double expected)
     {
         var root = Root(out var body);

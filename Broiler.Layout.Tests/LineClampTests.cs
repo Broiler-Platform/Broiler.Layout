@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Text.RegularExpressions;
 using Broiler.CSS;
 using Broiler.Layout.Engine;
 using Xunit;
@@ -328,7 +329,177 @@ public sealed class LineClampTests
             fourth => Assert.True(fourth.ClampedAway));
     }
 
+    // -------- where the ellipsis goes --------
+
+    // These blocks are 151px wide and clamped to two lines, and the numbers are how far each word
+    // starts from the left of its block, the lines apart by a bar and the ellipsis last. The places
+    // of the words are measured in Chromium 159, in a font like the one here, whose characters are
+    // all 8px wide, "…" too. So is that of the ellipsis if its line keeps all of its words. If not,
+    // Chromium cuts inside the word that is in the way, and here the whole word is given back.
+    // In the contents, [R60x20] is a float of 60×20px at the right.
+
+    private const string Latin = "aa bb cc dd ee ff aa bb cc dd ee ff aa bb cc dd ee ff";
+    private const string Hebrew = "אא בב גג דד הה וו אא בב גג דד הה וו אא בב גג דד הה וו";
+
+    // The line ends at the float, 91px along, however it is aligned. The ellipsis went by the edge of
+    // the block: it was 88px, 91px, 89.5px, 91px and 88px along, over the float.
+    [Theory]
+    [InlineData("", "0 24 48 72 | 0 24 48 64")]
+    [InlineData("text-align:right", "3 27 51 75 | 3 27 51 67")]
+    [InlineData("text-align:center", "1.5 25.5 49.5 73.5 | 1.5 25.5 49.5 65.5")]
+    [InlineData("text-align:justify", "0 25 50 75 | 0 25 50 66")]
+    [InlineData("padding:0 9px 0 7px;border:2px solid", "0 24 48 72 | 0 24 48 64")]
+    public void The_Ellipsis_Is_Not_Over_A_Float_Beside_Its_Line(string style, string lefts) =>
+        AssertClamped(lefts, "[R60x60]" + Latin, style);
+
+    // A line from right to left ends at its left, with its last words and the ellipsis. The ellipsis
+    // was at the right of the first word, past the edge of the block, and only that word was left.
+    [Theory]
+    [InlineData(Hebrew, "", "135 111 87 63 39 15 | 135 111 87 63 39 15 7")]
+    [InlineData("[R60x60]" + Hebrew, "", "75 51 27 3 | 75 51 27 19")]
+    [InlineData("[L60x60]" + Hebrew, "", "135 111 87 63 | 135 111 87 79")]
+    [InlineData("[L60x60]" + Hebrew, ";padding:0 9px 0 7px;border:2px solid", "135 111 87 63 | 135 111 87 79")]
+    [InlineData(Hebrew, ";text-align:center", "127.5 103.5 79.5 55.5 31.5 7.5 | 127.5 103.5 79.5 55.5 31.5 23.5")]
+    [InlineData(Hebrew, ";text-align:justify", "135 108 81 54 27 0 | 135 108 81 54 27 19")]
+    public void The_Ellipsis_Is_At_The_Left_End_Of_A_Right_To_Left_Line(string content, string style, string lefts) =>
+        AssertClamped(lefts, content, "direction:rtl" + style);
+
+    // An aligned line stays where it is, and gives a word back rather than have the ellipsis leave the
+    // block. Chromium keeps the word and lets the ellipsis stick out, where `overflow: hidden` hides
+    // it. The first three are controls, which passed before.
+    [Theory]
+    [InlineData(Latin, "", "0 24 48 72 96 120 | 0 24 48 72 96 120 136")]
+    [InlineData(Latin, "text-align:right", "15 39 63 87 111 135 | 15 39 63 87 111 127")]
+    [InlineData(Latin, "text-align:center", "7.5 31.5 55.5 79.5 103.5 127.5 | 7.5 31.5 55.5 79.5 103.5 119.5")]
+    [InlineData(Hebrew, "direction:rtl;text-align:left", "120 96 72 48 24 0 | 120 96 72 48 24 16")]
+    public void An_Aligned_Line_Keeps_The_Ellipsis_In_The_Block(string content, string style, string lefts) =>
+        AssertClamped(lefts, content, style);
+
+    // The floats beside any part of the line take room from it, and no others: not one that ends
+    // above it or begins below it, but one that reaches 5px down beside it. The 40px line is beside
+    // the last 20px of a 30px wide float, and beside a 60px wide one below that. The raised text
+    // moves the line after it from beside the last 5px of the float to below it.
+    [Theory]
+    [InlineData("[R60x20]" + Latin, "", "0 24 48 72 | 0 24 48 72 96 120 136")]
+    [InlineData("[R30x40][R60x20;clear:right]" + Latin, "", "0 24 48 72 96 | 0 24 48 72 96 112")]
+    [InlineData("[R60x25]" + Latin, "", "0 24 48 72 | 0 24 48 64")]
+    [InlineData("[L30x60][R40x60]" + Latin, "", "30 54 78 | 30 54 78 94")]
+    [InlineData("[R30x40][R60x20;clear:right]aa bb cc dd ee <b style='line-height:40px'>ff</b> aa bb cc dd ee ff", "", "0 24 48 72 96 | 0 24 48 64")]
+    [InlineData("[R60x25]aa <b style='vertical-align:10px'>bb</b> cc dd\nee ff aa bb\ncc dd", "white-space:pre-line", "0 24 48 72 | 0 24 48 72 88")]
+    [InlineData("[L60x20]" + Hebrew, "direction:rtl", "135 111 87 63 | 135 111 87 63 39 15 7")]
+    [InlineData("[L30x40][L60x20;clear:left]" + Hebrew, "direction:rtl", "135 111 87 63 39 | 135 111 87 63 39 31")]
+    [InlineData("[L60x25]" + Hebrew, "direction:rtl", "135 111 87 63 | 135 111 87 79")]
+    [InlineData("[L30x60][R40x60]" + Hebrew, "direction:rtl", "95 71 47 | 95 71 47 39")]
+    [InlineData("[L30x40][L60x20;clear:left]אא בב גג דד הה <b style='line-height:40px'>וו</b> אא בב גג דד הה וו", "direction:rtl", "135 111 87 63 39 | 135 111 87 79")]
+    [InlineData("[L60x25]אא <b style='vertical-align:10px'>בב</b> גג דד\nהה וו אא בב\nגג דד", "direction:rtl;white-space:pre-line", "135 111 87 63 | 135 111 87 63 55")]
+    public void The_Ellipsis_Goes_By_The_Floats_Beside_Its_Line(string content, string style, string lefts) =>
+        AssertClamped(lefts, content, style);
+
+    // line-clamp-with-floats-018: a line just as long as its room beside the float gives back what the
+    // ellipsis takes, four characters here and so two words. (Its lines are apart by a <br> there.)
+    [Fact(Timeout = 600000)]
+    public void The_Ellipsis_Takes_Its_Room_From_A_Line_That_Fills_It()
+    {
+        var block = new InlineTestBlock(
+            WithFloats("[R40x60]XXXXXXXXXXXXXXX\nXXXXXXXXXXXXXXX\nX X X X X X X X\nXXXXXXXXXXXXXXX"),
+            "width:160px;white-space:pre-line;line-clamp:3;block-ellipsis:\"XXXX\"");
+
+        block.AssertLefts("0 | 0 | 0 16 32 48 64 80 88");
+        Assert.Equal("XXXX", block.Block.LineBoxes[^1].Words[^1].Text);
+    }
+
+    // CSS 2.1 §9.4.3: an offset moves a block with its lines and the floats in it, but no other float,
+    // and nothing is laid out anew for it. The line keeps the room it had: beside the float that went
+    // along with it or stayed behind, and in the fourth without the float it has come to lie beside.
+    [Theory]
+    [InlineData("", "[R60x60]<div style='position:relative;top:100px'>" + Latin + "</div>", "0 24 48 64")]
+    [InlineData("", "<div style='position:relative;top:100px'>[R60x60]" + Latin + "</div>", "0 24 48 64")]
+    [InlineData("", "<div style='position:relative;left:10px'>[R60x60]" + Latin + "</div>", "10 34 58 74")]
+    [InlineData("", "[R60x16]<div style='position:relative;top:-16px'>" + Latin + "</div>", "0 24 48 72 96 120 136")]
+    [InlineData("direction:rtl", "[L60x60]<div style='position:relative;top:100px'>" + Hebrew + "</div>", "135 111 87 79")]
+    [InlineData("direction:rtl", "<div style='position:relative;top:100px'>[L60x60]" + Hebrew + "</div>", "135 111 87 79")]
+    [InlineData("direction:rtl", "<div style='position:relative;left:10px'>[L60x60]" + Hebrew + "</div>", "145 121 97 89")]
+    [InlineData("direction:rtl", "[L60x16]<div style='position:relative;top:-16px'>" + Hebrew + "</div>", "135 111 87 63 39 15 7")]
+    public void The_Ellipsis_Goes_By_The_Room_Its_Line_Was_Laid_Out_In(string style, string content, string lefts)
+    {
+        var page = new LayoutTestPage("151px");
+        var clamp = MarkupBoxes.Add(page.Block, $"<div style='{Clamp}{style}'>{WithFloats(content)}</div>");
+        page.Layout();
+
+        var line = clamp.Boxes.Single(box => box.HtmlTag?.Name == "div").LineBoxes[^1];
+        Assert.Equal("…", line.Words[^1].Text);
+        Assert.Equal(lefts, string.Join(' ', line.Words.Select(word => LayoutTestPage.Rounded(word.Left - clamp.ClientLeft))));
+    }
+
+    // All six words and the ellipsis are as wide as the block, in all but the last two. Places and
+    // widths are kept in 32 bits, and what they add up to can be a millionth of a pixel off: at
+    // 13.3px, and in a block that starts at a fraction of a pixel, the last word was one too many.
+    [Theory]
+    [InlineData(Latin, "width:144px", "0 24 48 72 96 120 | 0 24 48 72 96 120 136")]
+    [InlineData(Latin, "width:119.7px;font-size:13.3px", "0 19.95 39.9 59.85 79.8 99.75 | 0 19.95 39.9 59.85 79.8 99.75 113.05")]
+    [InlineData(Hebrew, "width:144px;direction:rtl", "128 104 80 56 32 8 | 128 104 80 56 32 8 0")]
+    [InlineData(Hebrew, "width:144px;direction:rtl;margin-left:0.7px", "128 104 80 56 32 8 | 128 104 80 56 32 8 0")]
+    [InlineData(Latin, "width:143px", "0 24 48 72 96 120 | 0 24 48 72 96 112")]
+    [InlineData(Hebrew, "width:143px;direction:rtl", "127 103 79 55 31 7 | 127 103 79 55 31 23")]
+    public void A_Line_That_Has_Just_The_Room_Keeps_All_Of_Its_Words(string content, string style, string lefts) =>
+        AssertClamped(lefts, content, style);
+
+    // The last word on the line is kept also if it leaves the ellipsis no room (a control).
+    [Fact(Timeout = 600000)]
+    public void A_Line_Keeps_Its_Last_Word() =>
+        AssertClamped("0 24 48 72 96 120 | 0 144", "aa bb cc dd ee ff aaaaaaaaaaaaaaaaaa bb cc", "");
+
+    // An empty line has the ellipsis where it is aligned, which was at the left edge of the page.
+    [Theory]
+    [InlineData("aa bb\n\ncc dd", "", "0 24 | 0")]
+    [InlineData("aa bb\n\ncc dd", "text-align:center", "55.5 79.5 | 75.5")]
+    [InlineData("[L60x60]aa bb\n\ncc dd", "", "60 84 | 60")]
+    [InlineData("אא בב\n\nגג דד", "direction:rtl", "135 111 | 143")]
+    [InlineData("אא בב\n\nגג דד", "direction:rtl;text-align:center", "79.5 55.5 | 67.5")]
+    [InlineData("[R60x60]אא בב\n\nגג דד", "direction:rtl", "75 51 | 83")]
+    public void An_Empty_Line_Has_The_Ellipsis_At_Its_Start(string content, string style, string lefts) =>
+        AssertClamped(lefts, content, "margin-left:30px;white-space:pre-line;" + style);
+
+    // `unicode-bidi: plaintext` gives each line the direction of its own text.
+    [Theory]
+    [InlineData("aa bb\nאא בב\ncc dd", "", "0 24 | 135 111 103")]
+    [InlineData("אא בב\naabb\nגג דד", ";direction:rtl", "135 111 | 0 32")]
+    public void The_Ellipsis_Goes_By_The_Direction_Of_The_Line(string content, string style, string lefts) =>
+        AssertClamped(lefts, content, "white-space:pre-line;unicode-bidi:plaintext" + style);
+
+    // A line without a single word has none to put the ellipsis after. It starts the line, where it
+    // was at the left edge of the page. (After the box would be better, as browsers have it.)
+    [Theory]
+    [InlineData("", 0)]
+    [InlineData("direction:rtl", 143)]
+    public void A_Line_Without_Words_Has_The_Ellipsis_In_The_Block(string style, double left)
+    {
+        var block = new InlineTestBlock("<u style='display:inline-block;width:140px;height:10px'/> aa bb",
+            "margin-left:30px;line-clamp:1;" + style).Block;
+
+        var ellipsis = Assert.Single(block.LineBoxes[^1].Words);
+        Assert.Equal(("…", left), (ellipsis.Text, ellipsis.Left - block.ClientLeft));
+    }
+
     // -------- helpers --------
+
+    /// <summary>What clamps a block to two lines on the web, as the legacy box it takes.</summary>
+    private const string Clamp = "display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;";
+
+    /// <summary>
+    /// Fails unless the words of the clamped block start at <paramref name="lefts"/>, with the ellipsis last.
+    /// </summary>
+    private static void AssertClamped(string lefts, string content, string style)
+    {
+        var block = new InlineTestBlock(WithFloats(content), Clamp + style);
+
+        block.AssertLefts(lefts);
+        Assert.Equal("…", block.Block.LineBoxes[^1].Words[^1].Text);
+    }
+
+    private static string WithFloats(string content) => Regex.Replace(content, @"\[([LR])(\d+)x(\d+)([^\]]*)\]", match =>
+        $"<s style='display:block;float:{(match.Groups[1].Value == "L" ? "left" : "right")};"
+        + $"width:{match.Groups[2]}px;height:{match.Groups[3]}px{match.Groups[4]}'/>");
 
     /// <summary>
     /// A root holding a clamp container whose <paramref name="lines"/> children are

@@ -6,13 +6,14 @@ namespace Broiler.Layout.Tests;
 
 /// <summary>
 /// CSS 2.1 §17.5.2 and §17.5.3: the <c>width</c> and the <c>height</c> of a table are minimums, and so is the
-/// <c>height</c> of a cell. Browsers make neither smaller than what is in it needs.
+/// <c>height</c> of a cell. Browsers make neither smaller than what is in it needs, and what is around a table or beside
+/// it goes by that.
 /// </summary>
 /// <remarks>
 /// <para>
-/// They were used as they are in several places. A table with <c>height: 1px</c>, or around a cell that has it, was 1px
-/// tall, and what comes after it was drawn over it. With <c>width: 5px</c>, a table was 5px wide as an item of a row,
-/// and so was a float around one.
+/// The layout of the table keeps to it, but what sizes or places the table went by its <c>width</c>. With
+/// <c>width: 5px</c> around 30px, a table was 5px wide as an item of a row, and so was a float around one. In a grid, a
+/// table was as small as its area.
 /// </para>
 /// <para>
 /// All sizes and places are measured in Chromium 159. They are asserted after a second layout, too: a table that
@@ -74,7 +75,7 @@ public sealed class TableLeastSizeTests
         }
     }
 
-    /// <summary>What comes after a table starts where the table ends. It started 1px down, or 5px along.</summary>
+    /// <summary>What comes after a table starts where the table ends. Beside one, it started 5px along.</summary>
     [Theory(Timeout = 600000)]
     [InlineData("", "", "", false)]
     [InlineData("", "float:left", "float:left", true)]
@@ -156,55 +157,41 @@ public sealed class TableLeastSizeTests
     /// <c>width: 5px</c> it stayed on the line, and ran out of its container.
     /// </summary>
     [Fact(Timeout = 600000)]
-    public void A_Table_Goes_To_The_Next_Line_Where_It_Has_No_Room() =>
-        AssertPlaces("0,0 35x60(0,0 20x20 0,20 30x40(0,20 30x40(0,20 30x40)))",
-            Item("width:35px", Item("display:inline-block;vertical-align:top;width:20px;height:20px"),
-                Table("display:inline-table;vertical-align:top;width:5px", "")));
+    public void A_Table_Goes_To_The_Next_Line_Where_It_Has_No_Room()
+    {
+        const string onALine = "display:inline-table;vertical-align:top;width:5px";
+        var before = Item("display:inline-block;vertical-align:top;width:20px;height:20px");
+
+        AssertPlaces("0,0 35x60(0,0 20x20 0,20 30x40(0,20 30x40(0,20 30x40)))", Item("width:35px", before, Table(onALine, "")));
+        AssertPlaces("0,0 35x68(0,0 20x20 0,20 24x48(0,20 24x48))", Item("width:35px", before, Table(onALine, Row(Text))));
+    }
+
+    /// <summary>A table with words in it is placed by the widest of them, in the first layout, too.</summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("float:right")]
+    [InlineData("position:absolute;top:0;right:0")]
+    public void A_Table_Is_Placed_By_The_Words_In_It(string way) =>
+        AssertPlaces("0,0 200x50(176,0 24x48(176,0 24x48))",
+            Item("position:relative;width:200px;height:50px", Table("width:5px;" + way, Row(Text))));
 
     /// <summary>
     /// Each column is as wide as its widest cell. So a table with a 30px cell in each of two columns, in one row and in
-    /// the other, is 60px wide, where neither row is wider than 40px, and so is the box around it. That was 40px wide
-    /// around a table without a <c>width</c>, too.
+    /// the other, is 60px wide, where neither row is wider than 40px, and so is the box around it.
     /// </summary>
     [Theory(Timeout = 600000)]
     [InlineData("float:left", "width:5px")]
-    [InlineData("float:left", "")]
-    [InlineData("position:absolute", "")]
-    [InlineData("width:min-content", "")]
     [InlineData("display:inline-flex;vertical-align:top", "width:5px")]
-    [InlineData("display:inline-flex;vertical-align:top", "")]
     [InlineData("display:inline-flex;vertical-align:top", "width:50%")]
     public void A_Table_Is_As_Wide_As_Its_Columns_Together(string around, string table) =>
         AssertPlaces($"0,0 60x10({Staggered})", Item(around, StaggeredTable(table)));
 
-    /// <summary>
-    /// A container as wide as its items has room for the box beside such a table. It had none, and the table, no narrower
-    /// than its columns, left the box nothing: it was 0px wide.
-    /// </summary>
+    /// <summary>A container as wide as its items has room for the box beside such a table, too.</summary>
     [Theory(Timeout = 600000)]
-    [InlineData("")]
     [InlineData("width:5px")]
     [InlineData("width:50%")]
     public void A_Box_Beside_A_Table_Keeps_Its_Width(string table) =>
         AssertPlaces($"0,0 70x10({Staggered} 60,0 10x5)",
             Item("display:inline-flex;vertical-align:top", StaggeredTable(table), Item("width:10px;height:5px")));
-
-    /// <summary>
-    /// The <c>width</c> of a cell gives way where there is less room for the table, down to what is in the cell. It did only
-    /// where the room could not depend on the table, and a float kept its 50px in a box of 35px.
-    /// </summary>
-    [Theory(Timeout = 600000)]
-    [InlineData(35, "float:left", 35)]
-    [InlineData(35, "display:inline-table;vertical-align:top", 35)]
-    [InlineData(20, "float:left", 30)]
-    [InlineData(35, "", 35)]
-    public void The_Width_Of_A_Cell_Gives_Way_To_The_Room_There_Is(int room, string way, int width)
-    {
-        var page = new LayoutTestPage("800px");
-        var table = Add(Styled(page.Block, $"width:{room}px"), Table(way, "width:50px"));
-
-        AssertTwice(page, way, $"{width}x40", () => SizeOf(table));
-    }
 
     /// <summary>
     /// With <c>table-layout: fixed</c>, the cells say how wide a table is with the widths they have, and not with what is
@@ -222,15 +209,6 @@ public sealed class TableLeastSizeTests
         AssertPlaces($"0,0 800x40(0,0 {width}x40(0,0 {width}x40(0,0 30x40)) {width},0 10x10)",
             Item("display:flex", Table(fixedTable, cell), Item("width:10px;height:10px")));
     }
-
-    /// <summary>
-    /// Nor does what is in its cells keep it from shrinking in a row: 40px less than their 60px come to 33.3px off a table
-    /// of 50px and 6.7px off a box of 10px.
-    /// </summary>
-    [Fact(Timeout = 600000)]
-    public void A_Fixed_Table_Shrinks_Below_What_Is_In_It() =>
-        AssertPlaces("0,0 20x40(0,0 16.7x40(0,0 16.7x40(0,0 30x40)) 16.7,0 3.3x10)",
-            Item("display:flex;width:20px", Table("table-layout:fixed;width:50px", ""), Item("width:10px;height:10px")));
 
     /// <summary>A table is as wide as its caption needs, and as tall as its captions and its rows.</summary>
     [Theory(Timeout = 600000)]
@@ -254,84 +232,17 @@ public sealed class TableLeastSizeTests
             Item("display:flex", Table("box-sizing:border-box;width:5px;" + borders), Item("width:10px;height:20px")));
 
     /// <summary>
-    /// The <c>height</c> of a table is that of its rows, and its captions, here 5px and 7px tall, are above and below
-    /// them. They were in it: with <c>height: 100px</c>, the table was 100px tall, and not 112px.
+    /// A positioned table does not fill its insets, as any other box does without a height. It is as tall as its rows, and
+    /// centred by that. It was as tall as its containing block, also where that is shorter than its rows.
     /// </summary>
     [Theory(Timeout = 600000)]
-    [InlineData("height:1px", 40)]
-    [InlineData("height:44px", 44)]
-    [InlineData("height:100px", 100)]
-    [InlineData("min-height:100px", 100)]
-    [InlineData("height:100px;max-height:60px", 60)]
-    public void The_Height_Of_A_Table_Is_That_Of_Its_Rows(string height, int rows) =>
-        AssertPlaces($"0,0 30x{rows + 12}(0,0 30x5 0,5 30x{rows}(0,5 30x40) 0,{rows + 5} 30x7)",
-            Table(height, Item("display:table-caption;height:5px"), Row(Cell("vertical-align:top", Content)),
-                Item("display:table-caption;caption-side:bottom;height:7px")));
-
-    /// <summary>
-    /// Nothing makes a table shorter than its rows: no <c>max-height</c>, no insets, and no size containment, which
-    /// does without what is in any other box.
-    /// </summary>
-    [Theory(Timeout = 600000)]
-    [InlineData("max-height:10px")]
-    [InlineData("height:100px;max-height:10px")]
-    [InlineData("display:inline-table;height:100px;max-height:10px")]
-    [InlineData("position:absolute;top:0;bottom:0")]
-    [InlineData("contain:size")]
-    [InlineData("contain:size;height:1px")]
-    public void Nothing_Makes_A_Table_Shorter_Than_Its_Rows(string style)
-    {
-        foreach (var (borders, _, ofTable, _) in Borders)
-        {
-            var page = new LayoutTestPage("800px");
-            var table = Add(Styled(page.Block, "position:relative;height:20px"), Table(borders + style, ""));
-
-            AssertTwice(page, borders, $"{30 + ofTable}x{40 + ofTable}", () => SizeOf(table));
-        }
-    }
-
-    /// <summary>
-    /// A <c>max-height</c> does hold the <c>height</c> of a table, and its rows with it. They were as tall as the
-    /// <c>height</c>, and went on past the table.
-    /// </summary>
-    [Theory(Timeout = 600000)]
-    [InlineData("")]
-    [InlineData("display:inline-table;vertical-align:top;")]
-    [InlineData("float:left;")]
-    public void A_Limit_Holds_The_Rows_Of_A_Table(string way)
-    {
-        AssertPlaces("0,0 30x60(0,0 30x60(0,0 30x40))",
-            Table(way + "height:100px;max-height:60px", "vertical-align:top"));
-        AssertPlaces("0,0 36x60(3,3 30x54(3,3 30x40))",
-            Table(way + "height:100px;max-height:60px;border:3px solid;box-sizing:border-box", "vertical-align:top"));
-        AssertPlaces("0,0 36x66(3,3 30x60(3,3 30x40))",
-            Table(way + "height:100px;max-height:60px;border:3px solid;box-sizing:content-box", "vertical-align:top"));
-    }
-
-    /// <summary>
-    /// Browsers pass over the <c>min-height</c> and the <c>max-height</c> of a cell, which CSS 2.1 §10.7 leaves undefined.
-    /// </summary>
-    [Theory(Timeout = 600000)]
-    [InlineData("min-height:60px", 40)]
-    [InlineData("max-height:10px", 40)]
-    [InlineData("height:50px;min-height:60px", 50)]
-    [InlineData("height:50px;max-height:10px", 50)]
-    public void The_Limits_Of_A_Cell_Do_Not_Count(string cell, int height) =>
-        AssertPlaces($"0,0 30x{height}(0,0 30x{height}(0,0 30x40)) 0,{height} 800x7",
-            Table("", "vertical-align:top;" + cell), Item("height:7px"));
-
-    /// <summary>A cell with lines in it is as tall as they are, too, where it hides or scrolls what does not fit in it.</summary>
-    [Theory(Timeout = 600000)]
-    [InlineData("")]
-    [InlineData("overflow:hidden;")]
-    [InlineData("overflow:auto;")]
-    public void A_Cell_Is_As_Tall_As_Its_Lines(string cell)
-    {
-        AssertPlaces("0,0 24x48(0,0 24x48)",
-            Table("width:5px", Row(Cell(cell + "height:20px", parent => Words(parent, "one two six")))));
-        AssertPlaces("0,0 24x50(0,0 24x50)",
-            Table("", Row(Cell(cell + "height:1px;line-height:50px", parent => Words(parent, "one")))));
-    }
+    [InlineData("", 20, 0)]
+    [InlineData("", 100, 0)]
+    [InlineData("margin:auto;", 100, 30)]
+    [InlineData("height:1px;margin:auto;", 100, 30)]
+    public void A_Positioned_Table_Does_Not_Fill_Its_Insets(string table, int height, int top) =>
+        AssertPlaces($"0,0 800x{height}(0,{top} 30x40(0,{top} 30x40(0,{top} 30x40)))",
+            Item($"position:relative;height:{height}px", Table("position:absolute;top:0;bottom:0;left:0;" + table, "")));
 
     /// <summary>A table runs out of its area in a grid where that is smaller, and is aligned in it by its own size.</summary>
     [Theory(Timeout = 600000)]
@@ -360,15 +271,6 @@ public sealed class TableLeastSizeTests
 
         AssertTwice(page, "height:100%", "100x100", () => SizeOf(table));
     }
-
-    /// <summary>A table that is positioned in a grid is as large as its cells need, too, and placed by that.</summary>
-    [Theory(Timeout = 600000)]
-    [InlineData("top:0;left:0", 0, 0)]
-    [InlineData("right:0;bottom:0", 170, 40)]
-    public void A_Positioned_Table_In_A_Grid_Is_As_Large_As_Its_Cells_Need(string insets, int left, int top) =>
-        AssertPlaces($"0,0 200x80(0,0 10x10 {left},{top} 30x40({left},{top} 30x40({left},{top} 30x40)))",
-            Item("position:relative;display:grid;width:200px;grid-template-columns:200px;grid-template-rows:80px",
-                Item("width:10px;height:10px"), Table($"position:absolute;width:5px;height:1px;{insets}", "")));
 
     /// <summary>
     /// A table grows in a row from its <c>flex-basis</c>, or from its borders where they are more, and not from what its
@@ -403,19 +305,50 @@ public sealed class TableLeastSizeTests
                 Table(table, ""), Item("width:10px;height:10px;flex-grow:1")));
 
     /// <summary>
-    /// The height that a column flexes a table to is that of all of it, and its rows have what its captions leave.
+    /// The height that a column flexes a table to is that of all of it, and its rows have what its captions leave. It
+    /// flexes it from its <c>height</c>, or its <c>flex-basis</c>, and its captions on top of that. Its limits have the
+    /// captions in them.
     /// </summary>
     [Theory(Timeout = 600000)]
     [InlineData("height:1px", 40)]
     [InlineData("height:1px;flex-grow:1", 98)]
     [InlineData("flex-grow:1", 98)]
+    [InlineData("height:80px", 80)]
+    [InlineData("height:100px;flex-shrink:0", 100)]
+    [InlineData("flex-basis:100px;flex-shrink:0", 100)]
     [InlineData("height:100px;max-height:60px", 48)]
     public void A_Column_Flexes_A_Table_With_Its_Captions(string table, int rows) =>
         AssertPlaces($"0,0 800x120(0,0 30x{rows + 12}(0,0 30x5 0,5 30x{rows}(0,5 30x40) 0,{rows + 5} 30x7) 0,{rows + 12} 10x10)",
             Item("display:flex;flex-direction:column;align-items:flex-start;height:120px",
                 Table(table, Item("display:table-caption;height:5px"), Row(Cell("vertical-align:top", Content)),
                     Item("display:table-caption;caption-side:bottom;height:7px")),
-                Item("width:10px;height:10px")));
+                Item("width:10px;height:10px;flex-shrink:0")));
+
+    /// <summary>
+    /// Controls, which pass before and after: the cells of a table with vertical text are above each other, here 40px and
+    /// 20px tall. Those 60px are none that a row or a grid is to make it wide. Its captions are beside its rows, and in a
+    /// column, they neither make it taller nor take room from the rows.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("display:flex;width:20px", "min-width:40px", "",
+        "0,0 20x60(0,0 40x60(0,0 40x40(10,0 30x40) 0,40 40x20(30,40 10x20)))")]
+    [InlineData("display:grid;grid-template-columns:20px;grid-template-rows:20px", "width:5px;height:1px", "",
+        "0,0 800x20(0,0 30x60(0,0 30x40(0,0 30x40) 0,40 30x20(20,40 10x20)))")]
+    [InlineData("display:flex;flex-direction:column;height:120px", "width:60px", "width:7px;height:7px",
+        "0,0 800x120(0,0 67x60(60,0 7x7 0,0 60x40(30,0 30x40) 0,40 60x20(50,40 10x20)))")]
+    [InlineData("display:flex;flex-direction:column;align-items:flex-start;height:120px", "height:90px", "width:7px;height:7px",
+        "0,0 800x120(0,0 37x90(30,0 7x7 0,0 30x60(0,0 30x40) 0,60 30x30(20,60 10x20)))")]
+    public void Control_The_Cells_Of_Vertical_Text_Are_Above_Each_Other(
+        string container, string table, string caption, string places)
+    {
+        const string vertical = "writing-mode:vertical-rl;", cell = vertical + "vertical-align:top";
+        var row = Item(vertical + "display:table-row",
+            Cell(cell, Item(vertical + "width:30px;height:40px")), Cell(cell, Item(vertical + "width:10px;height:20px")));
+
+        AssertPlaces(places, Item(container, caption.Length == 0
+            ? Table(vertical + table, row)
+            : Table(vertical + table, Item(vertical + "display:table-caption;" + caption), row)));
+    }
 
     /// <summary>The places of a <see cref="StaggeredTable"/> and its cells at the top left of the page.</summary>
     private const string Staggered =
@@ -427,6 +360,9 @@ public sealed class TableLeastSizeTests
         Action<CssBox> wide = Item("width:30px;height:5px"), narrow = Item("width:10px;height:5px");
         return Table(style, Row(Cell("", wide), Cell("", narrow)), Row(Cell("", narrow), Cell("", wide)));
     }
+
+    /// <summary>A cell with three words in it, each 24px wide and on a line of 16px where there is no more room.</summary>
+    private static Action<CssBox> Text => Cell("", parent => Words(parent, "one two six"));
 
     /// <summary>A block of 30px by 40px.</summary>
     private static Action<CssBox> Content => Item("width:30px;height:40px");

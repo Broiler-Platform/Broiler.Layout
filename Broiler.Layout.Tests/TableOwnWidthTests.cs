@@ -156,6 +156,159 @@ public sealed class TableOwnWidthTests
             Table("table-layout:fixed;" + style, Cell("", Item("width:30px;height:10px"))));
 
     /// <summary>
+    /// A size that goes by the content goes by the columns: as narrow as they get, or as wide as what is in them is without a break,
+    /// which <c>fit-content</c> keeps in the room there is. As a <c>width</c> or a <c>min-width</c>, it was none: a table with
+    /// <c>width: max-content</c> got no wider than its block, and one with <c>min-width: max-content</c> as narrow as its
+    /// <c>width</c> had it.
+    /// </summary>
+    [Theory]
+    [InlineData(300, "width:min-content", 80)]
+    [InlineData(300, "width:max-content", 104)]
+    [InlineData(90, "width:max-content", 104)]
+    [InlineData(90, "width:fit-content", 90)]
+    [InlineData(300, "width:0;min-width:max-content", 104)]
+    [InlineData(300, "width:0;min-width:fit-content", 104)]
+    [InlineData(90, "width:0;min-width:fit-content", 90)]
+    [InlineData(300, "width:300px;max-width:min-content", 80)]
+    [InlineData(300, "width:300px;max-width:max-content", 104)]
+    [InlineData(90, "width:300px;max-width:fit-content", 90)]
+    [InlineData(300, "width:0;min-width:max-content;border:3px solid;border-spacing:5px;padding:4px", 133)]
+    [InlineData(300, "box-sizing:border-box;width:300px;max-width:max-content;border:3px solid", 110)]
+    public void A_Table_Goes_By_Its_Content(int room, string style, int width) =>
+        AssertWidth(room, width, width, Table(style, Cell("", Text("aaaa bb")), Cell("", Text("cccccc"))));
+
+    /// <summary><c>fit-content</c> is no more than the room beside a float, or that of a grid area with the margins in it.</summary>
+    [Theory]
+    [InlineData("width:fit-content")]
+    [InlineData("width:0;min-width:fit-content")]
+    [InlineData("width:200px;max-width:fit-content")]
+    public void Fit_Content_Is_Held_To_The_Room(string style)
+    {
+        AssertPlaces("0,0 200x32(0,0 100x5 100,0 100x32(100,0 100x32))",
+            Item("width:200px", Item("float:left;width:100px;height:5px"), Table(style, Cell("", Text("aaaa bbbb cccc dddd")))));
+        AssertPlaces("0,0 200x70(10,0 100x32(10,0 100x32) 120,0 10x10)",
+            Item("width:200px;display:grid;grid-template-columns:120px 40px;grid-template-rows:50px 20px;align-items:start",
+                Table("margin:0 10px;" + style, Cell("", Text("aaaa bbbb cccc dddd"))), Item("width:10px;height:10px")));
+    }
+
+    /// <summary>
+    /// A column of a grid is as wide as a table with <c>width: max-content</c> in it, whose limits hold that, and not what it is at
+    /// the least.
+    /// </summary>
+    [Theory]
+    [InlineData("width:max-content", 136)]
+    [InlineData("width:max-content;max-width:fit-content", 136)]
+    [InlineData("width:max-content;max-width:100px", 100)]
+    [InlineData("width:max-content;min-width:150px", 150)]
+    [InlineData("width:min-content", 48)]
+    public void A_Column_Of_A_Grid_Has_Room_For_The_Content_Of_A_Table(string style, int width)
+    {
+        int height = width > 130 ? 16 : width == 100 ? 32 : 64;
+
+        AssertPlaces($"0,0 90x80(0,0 {width}x{height}(0,0 {width}x{height}) {width},0 30x10)",
+            Item("width:90px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:70px 10px;align-items:start",
+                Table(style, Cell("", Text("aaaa bb cccccc dd"))), Item("width:30px;height:10px")));
+    }
+
+    /// <summary>
+    /// The fixed algorithm goes by the first row alone, and where it gives a column a width, by that. The least is what the row
+    /// gives. A <c>max-content</c> for the <c>width</c> itself is for the automatic algorithm. The table did not read any of them.
+    /// </summary>
+    [Theory]
+    [InlineData("width:min-content", 20)]
+    [InlineData("width:fit-content", 36)]
+    [InlineData("width:max-content", 164)]
+    [InlineData("width:0;min-width:min-content", 20)]
+    [InlineData("width:0;min-width:max-content", 36)]
+    [InlineData("width:300px;max-width:min-content", 20)]
+    [InlineData("width:300px;max-width:max-content", 36)]
+    [InlineData("width:300px;max-width:fit-content", 36)]
+    public void A_Fixed_Table_Goes_By_Its_First_Row(string style, int width) =>
+        AssertWidth(300, width, width, Item("display:table;table-layout:fixed;" + style,
+            Row(Cell("width:20px", Text("aaaa bb")), Cell("", Text("cc"))),
+            Row(Cell("", Text("dddddddd")), Cell("width:100px", Text("e")))));
+
+    /// <summary>
+    /// A float around a fixed table that stretches is as wide as its first row, and the table as the float. With a percentage, both
+    /// take all the room there is.
+    /// </summary>
+    [Theory]
+    [InlineData("width:stretch", 36)]
+    [InlineData("width:100%", 300)]
+    public void A_Fixed_Table_That_Stretches_Is_Measured_By_Its_First_Row(string style, int inFloat) =>
+        AssertWidth(300, 300, inFloat, Item("display:table;table-layout:fixed;" + style,
+            Row(Cell("width:20px", Text("aaaa bb")), Cell("", Text("cc"))),
+            Row(Cell("", Text("dddddddd")), Cell("", Text("e")))));
+
+    /// <summary>
+    /// What the columns need for their percentages counts to the greatest width: "aa" is a quarter of 64px. Not with
+    /// <c>width: max-content</c>, though, nor where a flex row holds the table to its limits.
+    /// </summary>
+    [Theory]
+    [InlineData("", "width:0;min-width:max-content", 64)]
+    [InlineData("", "width:300px;max-width:max-content", 64)]
+    [InlineData("", "width:min-content;min-width:max-content", 64)]
+    [InlineData("", "width:max-content", 48)]
+    [InlineData("", "width:max-content;min-width:max-content", 48)]
+    [InlineData("display:flex;flex-direction:column", "width:0;min-width:max-content", 64)]
+    [InlineData("display:grid", "width:0;min-width:max-content", 64)]
+    [InlineData("display:flex", "width:0;min-width:max-content", 48)]
+    [InlineData("display:flex", "width:300px;max-width:max-content", 48)]
+    public void Percentages_Of_Columns_Count_To_The_Content(string container, string style, int width) =>
+        AssertPlaces($"0,0 300x16(0,0 {width}x16(0,0 16x16 16,0 {width - 16}x16))",
+            Item("width:300px;" + container, Table(style, Cell("width:25%", Text("aa")), Cell("", Text("bbbb")))));
+
+    /// <summary>
+    /// Where the percentages leave nothing for another column, there is no end to that: such a <c>max-width</c> holds nothing,
+    /// and <c>fit-content</c> is all the room there is.
+    /// </summary>
+    [Theory]
+    [InlineData("width:200px;max-width:max-content", 200)]
+    [InlineData("width:0;min-width:fit-content", 300)]
+    public void There_Is_No_End_To_A_Column_Beside_All_Of_The_Table(string style, int width) =>
+        AssertPlaces($"0,0 300x16(0,0 {width}x16(0,0 {width - 8}x16 {width - 8},0 8x16))",
+            Item("width:300px", Table(style, Cell("width:100%", Text("aa")), Cell("", Text("b")))));
+
+    /// <summary>Nor for a table that is as wide as that, which comes to a million pixels in browsers.</summary>
+    [Fact]
+    public void A_Table_With_A_Column_Beside_All_Of_It_Has_A_Width()
+    {
+        var page = new LayoutTestPage("300px");
+        Table("width:0;min-width:max-content", Cell("width:100%", Text("aa")), Cell("", Text("b")))(page.Block);
+        page.Layout();
+        Assert.Equal("1000000", Rounded(page.Block.Boxes[0].Size.Width));
+    }
+
+    /// <summary>A float around a table has the room that such a minimum needs, whatever the <c>width</c> of the table is.</summary>
+    [Theory]
+    [InlineData("width:min-content;min-width:max-content")]
+    [InlineData("width:0;min-width:max-content")]
+    [InlineData("width:300px;max-width:max-content")]
+    public void A_Float_Around_A_Table_Has_Room_For_The_Percentages_Of_Its_Columns(string style) =>
+        AssertWidth(300, 64, 64, Table(style, Cell("width:25%", Text("aa")), Cell("", Text("bbbb"))));
+
+    /// <summary>
+    /// The columns of a table in a flex row are as wide together as the row makes the table, whichever of its limits is a length.
+    /// </summary>
+    [Theory]
+    [InlineData("table-layout:fixed;width:0;min-width:max-content;max-width:20px")]
+    [InlineData("width:0;min-width:max-content;max-width:20px")]
+    [InlineData("width:300px;max-width:max-content;min-width:20px")]
+    public void A_Flex_Row_Has_Held_A_Table_To_Its_Limits(string style) =>
+        AssertPlaces("0,0 800x16(0,0 56x16(0,0 56x16))", Item("display:flex", Table(style, Cell("", Text("aaaa bb")))));
+
+    /// <summary>A flex column stretches a table to its width, and the limits hold it there.</summary>
+    [Theory]
+    [InlineData("", 300)]
+    [InlineData("max-width:50px", 50)]
+    [InlineData("max-width:0", 30)]
+    [InlineData("min-width:400px", 400)]
+    [InlineData("max-width:max-content", 30)]
+    public void Limits_Hold_A_Table_That_A_Flex_Column_Stretches(string style, int width) =>
+        AssertPlaces($"0,0 300x10(0,0 {width}x10(0,0 {width}x10(0,0 30x10)))",
+            Item("width:300px;display:flex;flex-direction:column", Table(style, Cell("", Item("width:30px;height:10px")))));
+
+    /// <summary>
     /// A table with an <c>auto</c> width is not laid out by the fixed algorithm, also where a flex container or a grid gives it one:
     /// its columns go by what is in them. They were as wide as each other there.
     /// </summary>
@@ -314,9 +467,14 @@ public sealed class TableOwnWidthTests
     /// there by a width found without its columns: its borders were not in its <c>min-width</c>, whatever its <c>box-sizing</c> is,
     /// and the first of its two columns was not the 25% that it is given of the table, which is 120px wide then.
     /// </summary>
+    /// <remarks>So is one with a caption, which wraps in the width that the cells give the table.</remarks>
     [Fact]
     public void A_Floated_Table_Is_Placed_As_It_Is_Laid_Out()
     {
+        AssertPlaces("0,0 200x0(0,0 100x5 100,0 40x26(100,0 40x16 100,16 40x10(100,16 30x10)))",
+            Item("width:200px", Item("float:left;width:100px;height:5px"),
+                Item("display:table;float:left", Item("display:table-caption;height:16px", Text("aaaa bbbbb cccc dddd")),
+                    Row(Cell("", Item("width:30px;height:10px"))))));
         AssertPlaces("0,0 300x0(0,0 40x5 40,0 260x30(50,10 240x10(50,10 30x10)))",
             Item("width:300px", Item("float:left;width:40px;height:5px"),
                 Table("float:left;box-sizing:border-box;border:10px solid;min-width:260px", Cell("", Item("width:30px;height:10px")))));
@@ -334,6 +492,7 @@ public sealed class TableOwnWidthTests
     [InlineData("width:0", "0,0 40x10 40,0 30x10(40,0 30x10(40,0 30x10)) 70,0 10x10", 16)]
     [InlineData("min-width:280px", "0,0 40x10 0,16 280x10(0,16 280x10(0,16 30x10)) 280,16 10x10", 32)]
     [InlineData("width:280px;max-width:60px;border:3px solid", "0,0 40x10 40,0 66x16(43,3 60x10(43,3 30x10)) 106,0 10x10", 16)]
+    [InlineData("max-width:0;border:120px solid", "0,0 40x10 0,16 270x250(120,136 30x10(120,136 30x10)) 270,16 10x10", 266)]
     public void A_Line_Has_Room_For_A_Table_As_Its_Limits_Hold_It(string style, string places, int height) =>
         AssertPlaces($"0,0 300x{height}({places})", Item("width:300px",
             Item("display:inline-block;vertical-align:top;width:40px;height:10px"),
@@ -363,6 +522,19 @@ public sealed class TableOwnWidthTests
         AssertPlaces($"0,0 200x{height}(0,0 {width}x{height}(0,0 {width}x{height}))",
             Item("width:200px", Item("display:inline",
                 Table("display:inline-table;vertical-align:top;" + style, Cell("", Text("aaaa bbbb cccc"))))));
+
+    /// <summary>
+    /// A positioned inline box has a width of its own, here 80px, which is the room for a table in it, and what a percentage is of.
+    /// </summary>
+    [Theory]
+    [InlineData("", 80, 32)]
+    [InlineData("width:50%", 40, 48)]
+    [InlineData("min-width:100%", 80, 32)]
+    [InlineData("width:200px;max-width:75%", 60, 48)]
+    public void A_Table_In_A_Positioned_Inline_Box_Has_The_Room_Of_That(string style, int width, int height) =>
+        AssertPlaces($"0,0 200x0(0,0 {width}x{height}(0,0 {width}x{height}))",
+            Item("position:relative;width:200px", Item("display:inline;position:absolute;width:80px",
+                Table(style, Cell("", Text("aaaa bbbb cccc"))))));
 
     /// <summary>
     /// A percentage of a positioned table is one of its containing block, here 400px wide, and not of the 100px box that it is in.
@@ -402,6 +574,46 @@ public sealed class TableOwnWidthTests
         AssertPlaces($"0,0 {width + 6}x{height + 6}(3,3 {width}x{height})",
             Item($"display:table;border:3px solid;{vertical}{style}", Item("display:table-row;" + vertical,
                 Item("display:table-cell;" + vertical, Text("aaaa bb")))));
+    }
+
+    /// <summary>
+    /// A percentage of such a table is one of the height of the block it is in, or of that of the view where the block has none. It
+    /// was one of the block's width, and as a limit it held nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("height:200px", "height:50%", 100)]
+    [InlineData("height:200px", "min-height:50%", 100)]
+    [InlineData("height:200px", "height:300px;max-height:50%", 100)]
+    [InlineData("height:200px", "height:50%;border:3px solid", 106)]
+    [InlineData("", "height:50%", 384)]
+    [InlineData("", "min-height:50%", 384)]
+    [InlineData("", "height:700px;max-height:50%", 384)]
+    public void A_Percentage_Of_A_Table_With_Vertical_Text_Is_Of_The_Height(string block, string style, int height)
+    {
+        const string vertical = "writing-mode:vertical-lr;";
+        int edges = style.Contains("border") ? 3 : 0;
+
+        AssertPlaces($"0,0 800x{(block.Length > 0 ? 200 : height)}(0,0 {16 + 2 * edges}x{height}({edges},{edges} 16x{height - 2 * edges}))",
+            Item(block, Item($"display:table;{vertical}{style}", Item("display:table-row;" + vertical,
+                Item("display:table-cell;" + vertical, Text("aaaa bb"))))));
+    }
+
+    /// <summary>
+    /// A grid does not take the length of the lines of such a table for its width. It lays the table out before it has the height of
+    /// the area, which a percentage is of, and passes over that then.
+    /// </summary>
+    [Theory]
+    [InlineData("width:30px;height:80px", 30, 80)]
+    [InlineData("max-height:100%", 16, 56)]
+    public void A_Table_With_Vertical_Text_Has_Its_Sizes_In_A_Grid(string style, int width, int height)
+    {
+        const string vertical = "writing-mode:vertical-lr;";
+
+        AssertPlaces($"0,0 300x120(0,0 {width}x{height}(0,0 {width}x{height}) 100,0 10x10)",
+            Item("width:300px;display:grid;grid-template-columns:100px 50px;grid-template-rows:100px 20px;align-items:start;justify-items:start",
+                Item($"display:table;{vertical}{style}", Item("display:table-row;" + vertical,
+                    Item("display:table-cell;" + vertical, Text("aaaa bb")))),
+                Item("width:10px;height:10px")));
     }
 
     /// <summary>
@@ -470,6 +682,28 @@ public sealed class TableOwnWidthTests
         finally
         {
             NativeZoom.Enabled = enabled;
+        }
+    }
+
+    /// <summary>
+    /// Asserts how wide a table is in a block with <paramref name="room"/> for it, and in a float there, which is as wide as the
+    /// table, after one layout and after another.
+    /// </summary>
+    private static void AssertWidth(int room, int width, int inFloat, Action<CssBox> table)
+    {
+        foreach (bool isInFloat in (bool[])[false, true])
+        {
+            var page = new LayoutTestPage($"{room}px");
+            var around = Styled(page.Block, isInFloat ? "float:left" : "");
+            table(around);
+
+            foreach (string layout in (string[])["first", "second"])
+            {
+                page.Layout();
+                Assert.Equal(
+                    isInFloat ? $"{layout} layout: {inFloat} in a float of {inFloat}" : $"{layout} layout: {width} in a block of {room}",
+                    $"{layout} layout: {Rounded(around.Boxes[0].Size.Width)} in a {(isInFloat ? "float" : "block")} of {Rounded(around.Size.Width)}");
+            }
         }
     }
 

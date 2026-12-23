@@ -105,6 +105,7 @@ internal static partial class CssUtils
             "position-area" => cssBox.PositionArea,
             "position-try" => cssBox.PositionTry,
             "position-try-fallbacks" => cssBox.PositionTryFallbacks,
+            "position-try-order" => cssBox.PositionTryOrder,
             "position-visibility" => cssBox.PositionVisibility,
             "line-height" => cssBox.LineHeight,
             "vertical-align" => cssBox.VerticalAlign,
@@ -130,6 +131,7 @@ internal static partial class CssUtils
             "overflow-wrap" or "word-wrap" => cssBox.OverflowWrap,
             "line-break" => cssBox.LineBreak,
             "visibility" => cssBox.Visibility,
+            "pointer-events" => cssBox.PointerEvents,
             "image-animation" => cssBox.ImageAnimation,
             "word-spacing" => cssBox.WordSpacing,
             "font-family" => cssBox.FontFamily,
@@ -144,6 +146,8 @@ internal static partial class CssUtils
             "list-style-image" => cssBox.ListStyleImage,
             "list-style-type" => cssBox.ListStyleType,
             "overflow" => cssBox.Overflow,
+            "overflow-x" => cssBox.OverflowX,
+            "overflow-y" => cssBox.OverflowY,
             "box-sizing" => cssBox.BoxSizing,
             "clip-path" => cssBox.ClipPath,
             "clip" => cssBox.Clip,
@@ -172,6 +176,7 @@ internal static partial class CssUtils
             "grid-auto-rows" => cssBox.GridAutoRows,
             "grid-auto-columns" => cssBox.GridAutoColumns,
             "contain" => cssBox.Contain,
+            "container-type" => cssBox.ContainerType,
             "contain-intrinsic-size" => JoinContainIntrinsicSize(cssBox),
             "contain-intrinsic-width" => cssBox.ContainIntrinsicWidth,
             "contain-intrinsic-height" => cssBox.ContainIntrinsicHeight,
@@ -226,8 +231,12 @@ internal static partial class CssUtils
             return;
         }
 
+        // A function has spaces of its own: split at those, `0 0 calc(50% - 10px)` had `calc(50%` for its basis, which
+        // is no length, and the item was as narrow as its longest word.
+        v = string.Join(' ', v.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
         string? grow = null, shrink = null, basis = null;
-        foreach (var token in v.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        foreach (var token in CssSyntax.SplitTopLevel(v, ' '))
         {
             bool isNumber = double.TryParse(
                 token, System.Globalization.NumberStyles.Float,
@@ -531,6 +540,9 @@ internal static partial class CssUtils
             case "contain":
                 cssBox.Contain = value;
                 break;
+            case "container-type":
+                cssBox.ContainerType = value;
+                break;
             case "contain-intrinsic-size":
                 ApplyContainIntrinsicSizeShorthand(cssBox, value);
                 break;
@@ -820,6 +832,9 @@ internal static partial class CssUtils
             case "position-try-fallbacks":
                 cssBox.PositionTryFallbacks = value;
                 break;
+            case "position-try-order":
+                cssBox.PositionTryOrder = value;
+                break;
             case "position-visibility":
                 cssBox.PositionVisibility = value;
                 break;
@@ -900,6 +915,9 @@ internal static partial class CssUtils
             case "visibility":
                 cssBox.Visibility = value;
                 break;
+            case "pointer-events":
+                cssBox.PointerEvents = value;
+                break;
             case "image-animation":
                 cssBox.ImageAnimation = value;
                 break;
@@ -941,6 +959,12 @@ internal static partial class CssUtils
                 break;
             case "overflow":
                 cssBox.Overflow = value;
+                break;
+            case "overflow-x":
+                cssBox.OverflowX = value;
+                break;
+            case "overflow-y":
+                cssBox.OverflowY = value;
                 break;
             case "z-index":
                 cssBox.ZIndex = value;
@@ -1483,7 +1507,7 @@ internal static partial class CssUtils
     /// whitespace, keeping a functional component such as <c>url(a b.png)</c>, <c>image-set(...)</c>
     /// or <c>rgb(255, 0, 0)</c> in one piece.
     /// </summary>
-    private static List<string> SplitShorthandComponents(string value)
+    internal static List<string> SplitShorthandComponents(string value)
     {
         var components = new List<string>(3);
         int depth = 0, start = -1;
