@@ -53,6 +53,27 @@ public sealed class TableRoomTests
     }
 
     /// <summary>
+    /// The margins of a table come off its room (§17.5.2.2), and it stuck out by them. An <c>auto</c> one is 0 here. The room is 120px.
+    /// </summary>
+    [Theory]
+    [InlineData("margin:0 15px", 90)]
+    [InlineData("margin:0 5px 0 20px", 95)]
+    [InlineData("margin:0 auto", 120)]
+    [InlineData("margin:0 -10px", 140)]
+    [InlineData("margin:0 -10px;max-width:100%", 120)]
+    [InlineData("margin:0 15px;width:100%", 120)]
+    [InlineData("margin:0 15px;float:left", 90)]
+    [InlineData("margin:0 15px;display:inline-table", 90)]
+    public void It_Is_Without_The_Margins(string style, double expected)
+    {
+        var page = new LayoutTestPage("120px");
+        var table = Table(page.Block, "display:table;" + style);
+        page.Layout();
+
+        Assert.Equal((expected, expected), (Math.Round(table.Size.Width, 1), Math.Round(table.Boxes[0].Boxes[0].Size.Width, 1)));
+    }
+
+    /// <summary>
     /// Columns that are given 60px and 80px share out that room as those of any other table do. They kept their widths. The numbers
     /// are the widths of the table and its cells, which hold a box of 20px each.
     /// </summary>

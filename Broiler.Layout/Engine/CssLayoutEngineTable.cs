@@ -1730,9 +1730,12 @@ internal sealed class CssLayoutEngineTable
             //
             // A positioned one has what its insets and margins leave it of its containing block (§10.3.7). It had the width of
             // the box it is in: in a 100px block in a page of 1024px, its text wrapped at 100px.
-            return CssBoxHelper.IsOutOfFlowPositioned(_tableBox) ? _tableBox.RoomForPositionedBox()
-                : _tableBox.WidthBesideFloats is double space ? Math.Min(TableParent.AvailableWidth, space)
-                : TableParent.AvailableWidth;
+            if (CssBoxHelper.IsOutOfFlowPositioned(_tableBox))
+                return _tableBox.RoomForPositionedBox();
+
+            // Nor did the margins of any other table count, and it stuck out by them (§17.5.2.2).
+            double around = Math.Max(0, TableParent.AvailableWidth - _tableBox.ActualMarginLeft - _tableBox.ActualMarginRight);
+            return _tableBox.WidthBesideFloats is double space ? Math.Min(around, space) : around;
         }
     }
 
