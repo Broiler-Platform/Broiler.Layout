@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Globalization;
 using Broiler.CSS;
 using Broiler.Graphics.Color;
 using Broiler.Graphics.Text;
@@ -11,16 +12,28 @@ namespace Broiler.Layout.Tests;
 /// hold them. For new tests to share, where each test class used to bring an environment of its own.
 /// </summary>
 /// <remarks>
-/// The font is 16px, every character is 8px wide, and a line is 16px tall.
+/// The font is 16px, every character is 8px wide, and a line is 16px tall, whatever size a box asks for, unless the page
+/// scales its font.
 /// </remarks>
 internal sealed class LayoutTestPage
 {
     private static readonly Uri BaseUrl = new("file:///layout-test-page.html");
 
-    private readonly TestEnvironment _environment = new();
+    private readonly TestEnvironment _environment;
 
-    internal LayoutTestPage(string width)
+    /// <param name="width">The width of the block.</param>
+    /// <param name="scalesFont">
+    /// Whether the font has the size a box asks for, zoomed or not, as lengths in <c>em</c> need it, with characters and
+    /// lines as much larger or smaller.
+    /// </param>
+    internal LayoutTestPage(string width, bool scalesFont = false)
     {
+        _environment = new TestEnvironment(scalesFont);
+
+        // As a host does for every page it parses. The thread may be in the mode of another test's document still,
+        // and in quirks mode the body fills the view.
+        DocumentModeContext.CurrentQuirksMode = false;
+
         Root = new CssBox(null, new HtmlTag("div", false, null), BaseUrl)
         {
             Display = CssConstants.Block,
@@ -35,6 +48,12 @@ internal sealed class LayoutTestPage
     internal CssBox Root { get; }
 
     internal CssBox Block { get; }
+
+    /// <summary>The size of the view, 1024×768px unless this is set.</summary>
+    internal SizeF View { set => _environment.ViewportSize = value; }
+
+    /// <summary>Where the font draws a text (<see cref="ILayoutEnvironment.MeasureInk"/>), which it cannot tell unless this is set.</summary>
+    internal Func<string, RectangleF> Ink { set => _environment.Ink = value; }
 
     /// <summary>A block in <paramref name="parent"/>, after what it holds.</summary>
     internal static CssBox Box(CssBox parent, Action<CssBox>? style = null)
@@ -59,6 +78,33 @@ internal sealed class LayoutTestPage
             CssUtils.SetPropertyValue(box, declaration[..colon], declaration[(colon + 1)..]);
         }
     }
+
+    /// <summary>
+    /// Adds a block with the declarations of <paramref name="style"/> to a box, and <paramref name="content"/>
+    /// to that block. The calls are nested as the boxes are.
+    /// </summary>
+    internal static Action<CssBox> Item(string style, params Action<CssBox>[] content) => parent =>
+    {
+        var box = Styled(parent, style);
+        foreach (var add in content)
+            add(box);
+    };
+
+    /// <summary>
+    /// How far each box in <paramref name="box"/> is from the top of its content box, and how tall it is, as
+    /// <c>0+10 10+80</c>, with the same of what is in it in brackets after it.
+    /// </summary>
+    internal static string Heights(CssBox box) =>
+        string.Join(" ", box.Boxes.Where(child => child.HtmlTag is not null).Select(child =>
+        {
+            string content = Heights(child);
+            string height = $"{Rounded(child.Location.Y - box.ClientTop)}+{Rounded(child.Size.Height)}";
+            return content.Length == 0 ? height : $"{height}({content})";
+        }));
+
+    /// <summary><paramref name="value"/> to a tenth of a pixel, and never as <c>-0</c>.</summary>
+    internal static string Rounded(double value) =>
+        (Math.Round(value, 1, MidpointRounding.AwayFromZero) + 0.0).ToString(CultureInfo.InvariantCulture);
 
     /// <summary>A float in <paramref name="parent"/>, after what it holds.</summary>
     internal static CssBox Float(CssBox parent, string side, int width, int height, Action<CssBox>? style = null) =>
@@ -94,29 +140,36 @@ internal sealed class LayoutTestPage
         Assert.Empty(_environment.Errors);
     }
 
-    private sealed class TestEnvironment : ILayoutEnvironment
+    private sealed class TestEnvironment(bool scalesFont) : ILayoutEnvironment
     {
-        private static readonly ILayoutFont TheFont = new TestFont();
+        private static readonly ILayoutFont TheFont = new TestFont(12);
 
         internal List<string> Errors { get; } = [];
 
-        public ILayoutFont GetFont(string family, double size, LayoutFontStyle style, string? fontFeatures = null) => TheFont;
-        public SizeF MeasureText(ILayoutFont font, string text) => new(8 * text.Length, 16);
-        public double GetWhitespaceWidth(ILayoutFont font) => 8;
+        internal Func<string, RectangleF> Ink { get; set; } = static _ => RectangleF.Empty;
+
+        public ILayoutFont GetFont(string family, double size, LayoutFontStyle style, string? fontFeatures = null) =>
+            scalesFont ? new TestFont(size) : TheFont;
+
+        public SizeF MeasureText(ILayoutFont font, string text) => new((float)(CharacterWidth(font) * text.Length), (float)font.Height);
+        public RectangleF MeasureInk(ILayoutFont font, string text) => Ink(text);
+        public double GetWhitespaceWidth(ILayoutFont font) => CharacterWidth(font);
 
         public void MeasureText(ILayoutFont font, string text, double maxWidth, out int charFit, out double charFitWidth)
         {
-            charFit = Math.Min(text.Length, (int)(maxWidth / 8));
-            charFitWidth = 8 * charFit;
+            charFit = Math.Min(text.Length, (int)(maxWidth / CharacterWidth(font)));
+            charFitWidth = CharacterWidth(font) * charFit;
         }
 
-        public SizeF ViewportSize => new(1024, 768);
+        private static double CharacterWidth(ILayoutFont font) => font.Height / 2;
+
+        public SizeF ViewportSize { get; set; } = new(1024, 768);
         public SizeF PageSize => ViewportSize;
         public PointF RootLocation => PointF.Empty;
         public SizeF ActualSize { get; set; }
         public int MarginTop => 0;
 
-        public ImageIntrinsics GetImageIntrinsics(object imageHandle) => (ImageIntrinsics)imageHandle;
+        public ImageIntrinsics GetImageIntrinsics(object imageHandle) => imageHandle is ImageIntrinsics image ? image : default;
         public ILayoutImageLoader CreateImageLoader(Action<object?, RectangleF, bool> onComplete) => new TestImageLoader(onComplete);
         public bool AvoidAsyncImagesLoading => true;
         public bool AvoidImagesLateLoading => true;
@@ -128,7 +181,9 @@ internal sealed class LayoutTestPage
         public void ReportLayoutError(string message, Exception? exception = null) => Errors.Add($"{message} {exception}");
     }
 
-    /// <summary>Has an image at once, whose size is its <c>src</c>.</summary>
+    /// <summary>
+    /// Has an image at once for a source like <c>40x20</c>, which is how large the image is, and finds none for any other.
+    /// </summary>
     private sealed class TestImageLoader(Action<object?, RectangleF, bool> onComplete) : ILayoutImageLoader
     {
         public object? Image { get; private set; }
@@ -136,18 +191,24 @@ internal sealed class LayoutTestPage
 
         public void LoadImage(string src, IReadOnlyDictionary<string, string>? attributes, Uri baseUrl)
         {
-            var size = src.Split('x').Select(int.Parse).ToArray();
-            Image = new ImageIntrinsics(size[0], size[1], HasIntrinsicRatio: true);
+            if (src.Split('x') is not [var width, var height]
+                || !int.TryParse(width, CultureInfo.InvariantCulture, out int imageWidth)
+                || !int.TryParse(height, CultureInfo.InvariantCulture, out int imageHeight))
+            {
+                return;
+            }
+
+            Image = new ImageIntrinsics(imageWidth, imageHeight, HasIntrinsicRatio: true);
             onComplete(Image, Rectangle, false);
         }
 
         public void Dispose() { }
     }
 
-    private sealed class TestFont : ILayoutFont
+    private sealed class TestFont(double size) : ILayoutFont
     {
-        public double Size => 12; // points
-        public double Height => 16;
+        public double Size => size; // points
+        public double Height => size * 4 / 3;
         public double UnderlineOffset => 0;
         public double LeftPadding => 0;
         public string? FontFeatures => null;

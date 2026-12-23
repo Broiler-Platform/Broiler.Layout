@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
+using System.Threading;
 
 
 namespace Broiler.Layout.Engine;
@@ -111,6 +112,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <c>list-style-type</c> is <c>none</c>.
     /// </summary>
     internal CssBox? ListItemMarkerBox => _listItemBox;
+
+    /// <summary>
+    /// The list item this box is the <see cref="ListItemMarkerBox"/> of, or null for any other box. A marker has
+    /// no <see cref="ParentBox"/>, and this is its way to the root element.
+    /// </summary>
+    internal CssBox? MarkerOf { get; private init; }
+
     private List<ILayoutImageLoader?>? _backgroundImageLoadHandlers;
     private bool _backgroundImagesInitialized;
 
@@ -472,6 +480,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         set
         {
             _text = value;
+            _unturnedWords = null;
             Words.Clear();
         }
     }
@@ -497,8 +506,21 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     internal Uri BaseUrl { get; set; }
 
+    private static long _layoutPasses;
+    [ThreadStatic] private static long _layoutPass;
+    [ThreadStatic] private static int _layoutDepth;
+
+    /// <summary>
+    /// The number of the layout in progress on this thread, the same for every box that is laid out in it, and
+    /// not that of any other layout, on any thread. What is in a box does not change during one.
+    /// </summary>
+    private static long LayoutPass => _layoutPass;
+
     public void PerformLayout(ILayoutEnvironment g)
     {
+        if (_layoutDepth++ == 0)
+            _layoutPass = Interlocked.Increment(ref _layoutPasses);
+
         try
         {
             // Multithreading item #8: a document's images are loaded and decoded one at a time,
@@ -518,8 +540,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 TablesInheritColorFromBodyQuirk.Apply(this);
 
                 // The anonymous blocks the parser leaves out, around text beside a block in an
-                // inline-block or anywhere inside an inline-level box. Before anything is measured,
-                // so every intrinsic width sees the same tree; a no-op once they are there.
+                // inline-block or anywhere inside an inline-level box, and the rows and cells that
+                // tables lack. Before anything is measured, so every intrinsic width sees the same
+                // tree; a no-op once they are there.
                 AnonymousBlockBoxes.Generate(this);
 
                 // Every block with lines looks for the floats before it. In most documents most
@@ -605,6 +628,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         catch (Exception ex)
         {
             LayoutEnvironment.ReportLayoutError("Exception in box layout", ex);
+        }
+        finally
+        {
+            _layoutDepth--;
         }
     }
 
@@ -784,7 +811,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if (_listItemBox == null)
         {
-            _listItemBox = new CssBox(null, null, BaseUrl);
+            _listItemBox = new CssBox(null, null, BaseUrl) { MarkerOf = this };
             _listItemBox.InheritStyle(this);
             _listItemBox.Display = CssConstants.Inline;
             _listItemBox._htmlContainer = ContainerInt;
@@ -823,6 +850,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             _listItemBox.Size = new SizeF((float)_listItemBox.Words[0].Width, (float)_listItemBox.Words[0].Height);
         }
 
+        _listItemBox.RestoreUnturnedWords();
         _listItemBox.Words[0].Left = Location.X - _listItemBox.Size.Width - 5;
 
         // On the item's first line box, its baseline on that line's, wherever the line is: in a

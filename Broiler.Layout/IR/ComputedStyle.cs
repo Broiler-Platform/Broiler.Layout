@@ -64,13 +64,17 @@ public sealed class ComputedStyle
     // --- Typography ---
 
     public string FontFamily { get; init; } = string.Empty;
+
+    /// <summary>
+    /// The font size: a length, or <c>medium</c> for the initial 16px. The style of a box has no other keyword, as what
+    /// those stand for depends on the font family, and layout has resolved them.
+    /// </summary>
     public string FontSize { get; init; } = "medium";
 
     /// <summary>
     /// The font size of the root element in CSS pixels, which <c>rem</c> goes by. The paint layer needs it for
     /// the lengths that it resolves from raw strings itself, as in <see cref="BackgroundPosition"/>,
-    /// <see cref="ObjectPosition"/>, <see cref="ClipPath"/> or <see cref="FontSize"/>, since there is no box
-    /// tree to ask.
+    /// <see cref="ObjectPosition"/> or <see cref="ClipPath"/>, since there is no box tree to ask.
     /// </summary>
     public double RootFontSize { get; init; } = CssMetrics.DefaultFontSizePx;
 

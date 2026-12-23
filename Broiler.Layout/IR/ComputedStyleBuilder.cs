@@ -102,7 +102,7 @@ internal static class ComputedStyleBuilder
 
             // Typography
             FontFamily = box.FontFamily ?? string.Empty,
-            FontSize = box.PaintedFontSize ?? "medium",
+            FontSize = box.FontSizeForPainting,
             RootFontSize = rootFontSize ?? box.GetRootEmHeight(),
             FontStyle = box.FontStyle,
             FontVariant = box.FontVariant,

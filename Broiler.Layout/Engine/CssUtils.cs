@@ -162,6 +162,7 @@ internal static partial class CssUtils
             "align-self" => cssBox.AlignSelf,
             "unicode-bidi" => cssBox.UnicodeBidi,
             "writing-mode" => cssBox.WritingMode,
+            "text-orientation" => cssBox.TextOrientation,
             "column-count" => cssBox.ColumnCount,
             "column-width" => cssBox.ColumnWidth,
             "column-fill" => cssBox.ColumnFill,
@@ -446,6 +447,9 @@ internal static partial class CssUtils
                 break;
             case "writing-mode":
                 cssBox.WritingMode = value;
+                break;
+            case "text-orientation":
+                cssBox.TextOrientation = value;
                 break;
             case "column-count":
                 cssBox.ColumnCount = value;

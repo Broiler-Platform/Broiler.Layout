@@ -7,9 +7,10 @@ using Xunit;
 namespace Broiler.Layout.Tests;
 
 /// <summary>
-/// Text whose only family is the generic <c>monospace</c>, sized by a keyword, is 13/16 of the size
-/// that keyword gives other text, as browsers make it: <c>kbd</c> and <c>code</c> in 16px text are
-/// 13px. A second family, or a size given as a length, leaves it alone. Measured in Chromium.
+/// Text whose only family is the generic <c>monospace</c>, sized by the keyword <c>medium</c>, is 13px
+/// where other text is 16px, as browsers make it, and so are <c>kbd</c> and <c>code</c> in such text. A
+/// second family, or a size given as a length, leaves it alone. Measured in Chromium. The sizes of the
+/// other keywords are in <see cref="KeywordFontSizeTests"/>.
 /// </summary>
 /// <remarks>
 /// It was 16px, a quarter larger than browsers draw it: reCAPTCHA's demo index sets its link to the
@@ -42,37 +43,5 @@ public sealed class MonospaceFontSizeTests
             code.FontSize = size;
 
         Assert.Equal(points, code.ActualFont.Size, 3);
-    }
-
-    // Hands back a font of the size asked for, so the size layout asks for can be read off it.
-    private sealed class SizedFontEnvironment : ILayoutEnvironment
-    {
-        public Broiler.Graphics.Text.ILayoutFont GetFont(string family, double size, LayoutFontStyle style, string? fontFeatures = null) => new SizedFont(size);
-        public SizeF MeasureText(Broiler.Graphics.Text.ILayoutFont font, string text) => new(8, 16);
-        public void MeasureText(Broiler.Graphics.Text.ILayoutFont font, string text, double maxWidth, out int charFit, out double charFitWidth) { charFit = text.Length; charFitWidth = 8; }
-        public double GetWhitespaceWidth(Broiler.Graphics.Text.ILayoutFont font) => 4;
-        public ImageIntrinsics GetImageIntrinsics(object imageHandle) => default;
-        public Broiler.Graphics.Color.BColor ParseColor(string value) => default;
-        public void RequestRefresh(bool relayout) { }
-        public SizeF ViewportSize => new(1024, 768);
-        public PointF RootLocation => PointF.Empty;
-        public SizeF ActualSize { get; set; }
-        public bool AvoidGeometryAntialias => false;
-        public SizeF PageSize => new(1024, 768);
-        public int MarginTop => 0;
-        public void ReportLayoutError(string message, Exception? exception = null) { }
-        public bool AvoidAsyncImagesLoading => true;
-        public bool AvoidImagesLateLoading => true;
-        public ILayoutImageLoader CreateImageLoader(Action<object?, RectangleF, bool> onComplete) => null!;
-        public string FormatListMarker(int number, string style) => string.Empty;
-    }
-
-    private sealed class SizedFont(double size) : Broiler.Graphics.Text.ILayoutFont
-    {
-        public double Size => size;
-        public double Height => size * 96 / 72;
-        public double UnderlineOffset => 0;
-        public double LeftPadding => 0;
-        public string? FontFeatures => null;
     }
 }

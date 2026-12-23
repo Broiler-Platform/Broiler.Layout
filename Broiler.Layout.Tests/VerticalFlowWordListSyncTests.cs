@@ -8,8 +8,8 @@ using Xunit;
 namespace Broiler.Layout.Tests;
 
 /// <summary>
-/// The vertical-flow rotation decomposes a multi-glyph run into per-glyph cells stacked along the
-/// inline axis, and a word lives in two lists: <c>CssLineBox.Words</c> (what paint walks) and
+/// The vertical-flow rotation puts the pieces of a word in its place, ideographs one by one and
+/// letters in runs, and a word lives in two lists: <c>CssLineBox.Words</c> (what paint walks) and
 /// <c>CssBox.Words</c> (what <c>OffsetTop</c>/<c>OffsetLeft</c> walk). Replacing only the line's copy
 /// leaves the two describing different runs, and every later pass that translates a subtree then
 /// moves the run nobody paints while the painted glyphs stay put.
@@ -27,7 +27,7 @@ public sealed class VerticalFlowWordListSyncTests
 {
     private static readonly Uri BaseUrl = new("file:///vertical.html");
 
-    private const string Text = "ABCDEFGH";
+    private const string Text = "縦書きABCの文";
 
     /// <summary>A vertical-lr rotation root (no parent, so the rotation runs) holding one inline run.</summary>
     private static CssBox VerticalRootWithRun()
@@ -68,9 +68,9 @@ public sealed class VerticalFlowWordListSyncTests
         var painted = PaintedWords(root);
         Assert.NotEmpty(painted);
 
-        // The run was decomposed, so this is genuinely exercising the substitution rather than
+        // The run was cut into pieces, so this is genuinely exercising the substitution rather than
         // passing because nothing was replaced.
-        Assert.True(painted.Count > 1, $"expected the {Text.Length}-glyph run to be decomposed, got {painted.Count} word(s)");
+        Assert.True(painted.Count > 1, $"expected the {Text.Length}-glyph run to be cut into pieces, got {painted.Count} word(s)");
 
         foreach (var word in painted)
         {

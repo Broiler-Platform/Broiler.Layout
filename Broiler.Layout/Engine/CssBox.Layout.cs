@@ -180,6 +180,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.BoxesLaidOut);
 
         ResetCollapsedMarginState();
+        HeightBeforeItsLimits = null;
+        WaitsForItsColumn = false;
+        LaidOutAtItsHeight = IsFlexContainer() ? !HeightPercentageResolvesToAuto() : !HeightOnThePage.Contains('%');
 
         ApplyViewportOverflowPropagation();
 
@@ -244,12 +247,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
         else
         {
+            // An inline-level box among blocks, as a <br> that the host took out of a <span>, goes below
+            // what is before it. It kept a place it had, from the last layout or from being moved with its
+            // parent before it was laid out, and the text after it went further down with each layout.
             var prevSibling = LayoutBoxUtils.GetPreviousSibling(this);
             if (prevSibling != null)
             {
-                if (Location == PointF.Empty)
-                    Location = prevSibling.Location;
-
+                Location = new PointF(prevSibling.Location.X, (float)prevSibling.ActualBottom);
                 ActualBottom = prevSibling.ActualBottom;
             }
         }
@@ -291,13 +295,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// The width a content-sized box may take out of <paramref name="containingWidth"/>: for an
     /// absolutely or fixed positioned box, the containing block less the insets it specifies (CSS2.1
     /// §10.3.7 solves with an auto inset at 0; CSS Position 3 calls what is left the inset-modified
-    /// containing block); for any other box, the containing block. Margins, border and padding are
-    /// the caller's to take off.
+    /// containing block), or with neither, what its static position leaves; for any other box, the
+    /// containing block. Margins, border and padding are the caller's to take off.
     /// </summary>
     private double OutOfFlowAvailableWidth(double containingWidth)
     {
         if (Position != CssConstants.Absolute && Position != CssConstants.Fixed)
             return containingWidth;
+
+        if (Left is null or CssConstants.Auto && Right is null or CssConstants.Auto)
+            return RoomAtStaticPosition();
 
         double insets = 0;
         if (Left != null && Left != CssConstants.Auto)
@@ -310,6 +317,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     private void ResolveBlockUsedWidth(ILayoutEnvironment g)
     {
+        // Each layout solves the side margins again, from the specified ones: at another width they
+        // come to something else.
+        SetSolvedSideMargins(null, null);
+
         // CSS2.1 §9.6.1: The containing block for a fixed-position
         // element is the viewport (initial containing block).
         // CSS2.1 §10.1: For absolutely positioned elements, the
@@ -338,6 +349,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     - ContainingBlock.ActualBorderLeftWidth - ContainingBlock.ActualBorderRightWidth;
         }
 
+        // The side margins are solved for this, also on a vertical page, whose lines are as long as the view is high.
+        double containingContentWidth = width;
+
+        double? principalLineLength = Position is CssConstants.Absolute or CssConstants.Fixed ? null : PrincipalLineLength();
+        width = principalLineLength ?? width;
+
         // The containing block's width stays the basis of a percentage max-/min-width (CSS2.1 §10.4)
         // whatever `width` below resolves to. It used to be that resolved width: `width: 500px;
         // max-width: 50%` was clamped to 250px of 500 rather than to 50% of the containing block.
@@ -357,19 +374,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             width = replacedWidth;
         }
-        else if (IsIntrinsicWidthKeyword(Width) && Float == CssConstants.None)
+        else if (IsIntrinsicWidthKeyword(Width))
         {
-            // CSS Sizing 3 §5: width resolves to an intrinsic size
-            // (min-content / max-content / fit-content). This also applies to an
-            // out-of-flow (absolutely/fixed positioned) box: an intrinsic-keyword width
+            // CSS Sizing 3 §5: such a width (min-content / max-content / fit-content) is settled
+            // below, from the content (IsIntrinsicSizingWidthKeyword). That goes for an
+            // out-of-flow (absolutely/fixed positioned) box too: an intrinsic-keyword width
             // shrink-wraps to content rather than filling the inset-modified containing
             // block, so a `dialog:modal { inset:0; width:fit-content; margin:auto }` box
             // sizes to its content and the auto margins then centre it (§10.3.7). For such a
             // box, fit-content clamps to the space its insets leave (the inset-modified
             // containing block), not the full containing block.
-            width = ResolveIntrinsicWidth(g, Width, contentSizedAvailable);
         }
-        else if (Width != CssConstants.Auto && !string.IsNullOrEmpty(Width) && !IsIntrinsicWidthKeyword(Width))
+        else if (Width != CssConstants.Auto && !string.IsNullOrEmpty(Width))
         {
             double containingWidth = width;
 
@@ -466,85 +482,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         Size = new SizeF((float)width, Size.Height);
 
-        // CSS2.1 §10.3.3: For block-level, non-replaced elements in
-        // normal flow with an explicit width and auto margins, resolve
-        // the auto margins so the element is centered horizontally.
-        // A ratio-derived width counts as a resolved one here: it leaves the same free space
-        // for `margin: 0 auto` to split, and CSS Sizing 4 §4 does not exempt it.
+        // CSS2.1 §10.3.3, §10.4: a block in normal flow has its side margins solved for its width,
+        // unless it is just as wide as they leave it. That is done at the end: most kinds of width are
+        // settled only below, in the space the specified margins leave.
         // A flex item is not in normal flow. Its margins stay as they are specified, and its
         // container gives its auto ones their share (CSS Flexbox §8.1). In a right-to-left container
-        // a percentage margin-left was rewritten below to the space left of the item, as a block's
-        // is, and the container then placed the item with that for a margin.
-        if ((inlineSizeFromAspectRatio || (Width != CssConstants.Auto && !string.IsNullOrEmpty(Width)))
-            && Float == CssConstants.None
+        // a percentage margin-left was rewritten to the space left of the item, as a block's
+        // is, and the container then placed the item with that for a margin. A table places its
+        // captions itself, too.
+        bool solvesSideMargins = Float == CssConstants.None
             && Position != CssConstants.Absolute && Position != CssConstants.Fixed
-            && !IsFlexItem())
-        {
-            double containingContentWidth = ContainingBlock.Size.Width
-                - ContainingBlock.ActualPaddingLeft - ContainingBlock.ActualPaddingRight
-                - ContainingBlock.ActualBorderLeftWidth - ContainingBlock.ActualBorderRightWidth;
-            double remainingSpace = containingContentWidth - Size.Width;
-
-            _usedMarginLeftWasAuto |= MarginLeft == CssConstants.Auto;
-            _usedMarginRightWasAuto |= MarginRight == CssConstants.Auto;
-
-            if (MarginLeft == CssConstants.Auto && MarginRight == CssConstants.Auto)
-            {
-                if (remainingSpace >= 0)
-                {
-                    string halfMargin = (remainingSpace / 2).ToString("F4", CultureInfo.InvariantCulture) + "px";
-
-                    MarginLeft = halfMargin;
-                    MarginRight = halfMargin;
-                }
-                else
-                {
-                    MarginLeft = "0";
-                    MarginRight = "0";
-                }
-            }
-            else if (MarginLeft == CssConstants.Auto)
-            {
-                double rightMargin = ActualMarginRight;
-                double leftMargin = Math.Max(0, remainingSpace - rightMargin);
-
-                MarginLeft = leftMargin.ToString("F4", CultureInfo.InvariantCulture) + "px";
-
-            }
-
-            else if (MarginRight == CssConstants.Auto)
-            {
-                double leftMargin = ActualMarginLeft;
-                double rightMargin = Math.Max(0, remainingSpace - leftMargin);
-
-                MarginRight = rightMargin.ToString("F4", CultureInfo.InvariantCulture) + "px";
-            }
-            else if ((IsBlock || Display == CssConstants.ListItem) && remainingSpace >= 0
-                     && ContainingBlock?.Position != CssConstants.Absolute
-                     && ContainingBlock?.Position != CssConstants.Fixed
-                     && !IsVerticalWritingMode(ContainingBlock?.WritingMode ?? WritingMode)
-                     && (ContainingBlock?.Direction ?? Direction) == "rtl"
-                     && !HasConcreteJustifySelf())
-            {
-                // CSS2.1 §10.3.3: when width and both margins are
-                // specified the box is over-constrained, so one used
-                // margin is ignored and solved for. In a left-to-right
-                // containing block that is margin-right (and the box
-                // stays at its margin-left, which the X computation
-                // already honours, so no adjustment is needed). In a
-                // right-to-left containing block margin-LEFT is the one
-                // ignored, so recompute it from the remaining space —
-                // this positions the box against the right edge instead
-                // of the left (e.g. a fixed-width block in a dir=rtl
-                // container; WPT css-anchor-position/anchor-position-borders).
-                // Skipped when a concrete justify-self alignment applies,
-                // because that is resolved later (see ApplyBlockJustifySelf)
-                // and would otherwise be double-applied.
-                double leftMargin = remainingSpace - ActualMarginRight;
-
-                MarginLeft = leftMargin.ToString("F4", CultureInfo.InvariantCulture) + "px";
-            }
-        }
+            && Display != CssConstants.TableCaption
+            && !IsFlexItem();
 
         if (inlineSizeFromAspectRatio)
         {
@@ -575,12 +524,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // runs, causing the entire shrink-to-fit result to be NaN.
             EnsureDescendantWordsMeasured(g);
 
-            // Compute preferred width by independently measuring each
-            // direct child and taking the maximum.  This correctly
-            // treats each block/float child as its own "line" and avoids
-            // the additive accumulation in GetMinMaxSumWords where a
-            // float's width would incorrectly sum with a preceding
-            // block child's width.
+            // The preferred width is the widest line of the content where nothing wraps.
             double preferred = ComputeShrinkToFitWidth();
 
             // §10.3.7's available width is what solving for `width` leaves with the auto inset at
@@ -754,28 +698,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 maxContent = 0;
 
             double legendMinContent = Math.Max(0, legendMinBorderBox - ownPadBorder);
-            double legendAvailable = Math.Max(0, width - ActualMarginLeft - ActualMarginRight - ownPadBorder);
+            double legendAvailable = Math.Max(0, basisWidth - ActualMarginLeft - ActualMarginRight - ownPadBorder);
 
-            double legendWidth = Math.Min(Math.Max(legendMinContent, legendAvailable), maxContent);
+            double legendWidth = Math.Min(Math.Max(legendMinContent, legendAvailable), maxContent) + ownPadBorder;
 
-            if (MaxWidth != "none" && !string.IsNullOrEmpty(MaxWidth))
-            {
-                double maxW = ResolveMaxWidthLength(basisWidth);
-
-                if (legendWidth > maxW)
-                    legendWidth = maxW;
-            }
-
-            if (MinWidth != "0" && !string.IsNullOrEmpty(MinWidth))
-            {
-                double minW = ResolveMinWidthLength(basisWidth);
-
-                if (legendWidth < minW)
-                    legendWidth = minW;
-            }
-
-            legendWidth += ownPadBorder;
-            Size = new SizeF((float)legendWidth, Size.Height);
+            Size = new SizeF((float)HoldToWidthLimits(legendWidth, basisWidth), Size.Height);
         }
         else if ((Width == CssConstants.Auto || string.IsNullOrEmpty(Width))
             && Float == CssConstants.None
@@ -783,8 +710,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             && VerticalFlowPrototype.Enabled
             && IsVerticalWritingMode(WritingMode)
             && (ParentBox == null || !IsVerticalWritingMode(ParentBox.WritingMode))
-            && ContainingBlock is { ParentBox: not null } orthoCb
-            && (string.IsNullOrEmpty(orthoCb.Height) || orthoCb.Height == CssConstants.Auto))
+            && principalLineLength is null
+            && ContainingBlock is { ParentBox: not null, HasAutoHeight: true })
         {
             // CSS Writing Modes 4 §7.3 (auto-sizing in orthogonal flows):
             // a box establishing an orthogonal flow — here a vertical
@@ -829,6 +756,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                       + ActualPaddingLeft + ActualPaddingRight;
 
             Size = new SizeF((float)stfWidth, Size.Height);
+
+            // This is its height on the page. Its width there comes of its lines, and with it what its
+            // side margins have to share.
+            solvesSideMargins = false;
         }
         else if (IsIntrinsicSizingWidthKeyword(Width))
         {
@@ -864,10 +795,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             double minContent = Math.Max(0, minContentBorderBox - ownPadBorder);
 
-            // Not `width`: by now that is the box's own border-box width as the keyword first
-            // resolved it, and fit-content taken against it again added the padding and the border a
-            // second time -- a popover of long text came out wider than the viewport by twice its
-            // padding and border, where Chromium wraps it at the viewport's edges.
+            // Not `width`, which still has a positioned box's insets in it, and which max-width and
+            // min-width have been applied to: a popover of long text wraps at the viewport's edges,
+            // with its padding and border inside them.
             double available = Math.Max(0, contentSizedAvailable - ActualMarginLeft - ActualMarginRight - ownPadBorder);
 
             double resolved = Width.StartsWith("min-content", StringComparison.OrdinalIgnoreCase)
@@ -899,32 +829,50 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             // Margins reduce the box width only for auto-width elements.
             // For explicit widths, margins affect position only (CSS1 box model), and so they do for a
-            // replaced box, whose auto width is its natural one.
+            // replaced box, whose auto width is its natural one. On a vertical page, they are the ones at
+            // the ends of its lines, at the top and the bottom.
             //
             // They come off the containing block's width before max-width and min-width hold the box
             // to theirs (CSS2.1 §10.3.3, §10.4). They came off the limit: in 400px, a box with
             // `max-width: 300px` and `margin: 0 20px` was 260px wide, where browsers make it 300px
             // wide, and with `max-width: stretch` 320px, where they make it 360px wide.
-            double filled = basisWidth - ActualMarginLeft - ActualMarginRight;
+            double margins = principalLineLength is null ? ActualMarginLeft + ActualMarginRight : ActualMarginTop + ActualMarginBottom;
+            double filled = basisWidth - margins;
+            double held = HoldToWidthLimits(filled, basisWidth);
 
-            Size = new SizeF((float)HoldToWidthLimits(filled, basisWidth), Size.Height);
+            Size = new SizeF((float)held, Size.Height);
+
+            // On a vertical page this is the height, as where a vertical box is in a horizontal one.
+            solvesSideMargins &= held != filled && principalLineLength is null;
         }
+
+        if (solvesSideMargins)
+            SolveSideMargins(containingContentWidth);
     }
 
     /// <summary>
     /// <paramref name="borderBoxWidth"/> held to this box's <c>max-width</c> and <c>min-width</c>,
     /// percentages of <paramref name="containingWidth"/> (CSS2.1 §10.4); <c>min-width</c> wins where they
-    /// conflict.
+    /// conflict. Its initial 0 holds the content box to nothing at least, and so the box to its padding and
+    /// border.
     /// </summary>
     private double HoldToWidthLimits(double borderBoxWidth, double containingWidth)
     {
-        if (MaxWidth != "none" && !string.IsNullOrEmpty(MaxWidth))
-            borderBoxWidth = Math.Min(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(ResolveMaxWidthLength(containingWidth)));
+        // Vertical text is laid out on its side, and its height is the width here.
+        bool turned = HasVerticalLines();
+        string max = turned ? MaxHeight : MaxWidth, min = turned ? MinHeight : MinWidth;
 
-        if (MinWidth != "0" && !string.IsNullOrEmpty(MinWidth))
-            borderBoxWidth = Math.Max(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(ResolveMinWidthLength(containingWidth)));
+        if (max != "none" && !string.IsNullOrEmpty(max))
+            borderBoxWidth = Math.Min(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(turned
+                ? ParseLengthWithLineHeight(max, containingWidth, percentAgainstContainingBlock: true)
+                : ResolveMaxWidthLength(containingWidth)));
 
-        return borderBoxWidth;
+        if (min != "0" && !string.IsNullOrEmpty(min))
+            borderBoxWidth = Math.Max(borderBoxWidth, ResolveSpecifiedWidthToBorderBox(turned
+                ? ParseLengthWithLineHeight(min, containingWidth, percentAgainstContainingBlock: true)
+                : ResolveMinWidthLength(containingWidth)));
+
+        return Math.Max(borderBoxWidth, ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth);
     }
 
     /// <summary>
@@ -991,6 +939,80 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (Math.Abs(shift) > 0.01)
             OffsetLeft(shift);
     }
+
+    /// <summary>
+    /// CSS2.1 §10.3.3: solves the side margins of this block, whose width is settled, for its
+    /// containing block's content width, <paramref name="containingWidth"/>.
+    /// </summary>
+    /// <remarks>
+    /// <c>auto</c> margins share the space the box leaves. Where it leaves none they are zero, and,
+    /// as where neither is <c>auto</c>, the box is over-constrained: one margin gives way, the right
+    /// one in left-to-right text, where that moves nothing, and the left one in right-to-left text,
+    /// which puts the box against the right edge, and out past the left one if it is too wide.
+    /// </remarks>
+    private void SolveSideMargins(double containingWidth)
+    {
+        double marginLeft = ActualMarginLeft;
+        double free = containingWidth - Size.Width - marginLeft - ActualMarginRight;
+        double shift = ShiftOfSideMargins(free, containingWidth, out bool sharesFree);
+
+        if (sharesFree)
+        {
+            var (autoLeft, autoRight) = AutoSideMargins();
+            SetSolvedSideMargins(autoLeft ? shift : null, autoRight ? free - shift : null);
+        }
+        else if (shift != 0)
+        {
+            SetSolvedSideMargins(marginLeft + shift, null);
+        }
+    }
+
+    /// <summary>
+    /// How far its side margins put this block from the left of a space that is <paramref name="free"/>
+    /// wider than the block, inside the margins it is specified with: see <see cref="SolveSideMargins"/>.
+    /// <paramref name="sharesFree"/> is whether <c>auto</c> margins take that space.
+    /// </summary>
+    private double ShiftOfSideMargins(double free, double containingWidth, out bool sharesFree)
+    {
+        sharesFree = false;
+
+        // A page of no given width is laid out in unbounded space first, to find the width of its
+        // content, and auto margins are no part of that.
+        if (containingWidth > 90999)
+            return 0;
+
+        var (autoLeft, autoRight) = AutoSideMargins();
+        sharesFree = (autoLeft || autoRight) && free > 0;
+
+        if (sharesFree)
+            return !autoLeft ? 0 : autoRight ? free / 2 : free;
+
+        return LeftMarginGivesWay() ? free : 0;
+    }
+
+    /// <summary>
+    /// Whether this block's margins along the lines are <c>auto</c>. Vertical text is laid out on its
+    /// side, and they are its top and bottom ones: the left and right ones lie across its lines, where
+    /// <c>auto</c> is zero.
+    /// </summary>
+    private (bool Left, bool Right) AutoSideMargins() =>
+        VerticalFlowPrototype.Enabled && IsVerticalWritingMode(ContainingBlock.WritingMode)
+            ? (IsSpecifiedMarginTopAuto, IsSpecifiedMarginBottomAuto)
+            : (IsSpecifiedMarginLeftAuto, IsSpecifiedMarginRightAuto);
+
+    /// <summary>
+    /// Whether it is this block's left margin that gives way where the box is over-constrained, as it
+    /// is in right-to-left text (CSS2.1 §10.3.3; WPT css-anchor-position/anchor-position-borders-002),
+    /// and not the right one.
+    /// </summary>
+    /// <remarks>
+    /// A concrete <c>justify-self</c> aligns the box after this, from its specified margins (see
+    /// <see cref="ApplyBlockJustifySelf"/>).
+    /// </remarks>
+    private bool LeftMarginGivesWay() =>
+        (IsBlock || Display == CssConstants.ListItem)
+        && ContainingBlock.Direction == CssConstants.Rtl
+        && !HasConcreteJustifySelf();
 
     private void RealignRightFloatAfterContentSizing(double widthAtPlacement)
     {
@@ -1122,17 +1144,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             // CSS2.1 §10.3.7 / §10.6.4: an out-of-flow box that was flowed
             // through an inline formatting context takes its *static* position
-            // from the inline cursor recorded at flow time, not from the block
-            // stacking computed above (which does not model inline placement).
+            // from its place on its line, not from the block stacking computed
+            // above (which does not model inline placement).
             // An axis with auto insets keeps this static position; an explicit
             // inset overrides it below. Without this an abspos with auto insets
             // inside inline content would re-flow its own content from the top
             // of its containing block instead of its in-flow line position.
-            if ((Position == CssConstants.Absolute || Position == CssConstants.Fixed)
-                && InlineStaticPosition is { } inlineStatic)
+            if (Position is CssConstants.Absolute or CssConstants.Fixed)
             {
-                left = inlineStatic.X + ActualMarginLeft;
-                top = inlineStatic.Y + ActualMarginTop;
+                left = StaticPositionLeft();
+
+                if (InlineStaticPosition is { } inlineStatic)
+                    top = inlineStatic.Y + ActualMarginTop;
             }
 
             // CSS Flexbox §4.1: a flex container gives an out-of-flow child its static position.
@@ -1350,24 +1373,31 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // margin box of any floats in the same BFC.  Shift the
             // block right past left floats and narrow it to avoid
             // right floats.  If it cannot fit beside the floats,
-            // clear below them.
+            // clear below them.  Nor must that of a replaced element,
+            // or a form control, which browsers lay out like one.
             WidthBesideFloats = null;
             LeftBesideFloats = null;
 
-            if (Float == CssConstants.None && Position != CssConstants.Absolute && Position != CssConstants.Fixed
-                && CssBoxHelper.EstablishesBfc(this))
+            if (Float == CssConstants.None && Position != CssConstants.Absolute && Position != CssConstants.Fixed)
             {
-                // An in-flow table is sized by the table algorithm only after it is placed, so it
-                // has no width here yet. It goes where the floats leave any room, and
-                // LayoutBlockChildren moves it on down if the algorithm makes it wider than that.
-                double boxWidth = Display == CssConstants.Table ? 0 : Size.Width;
+                bool isReplaced = TryGetNaturalReplacedSize(out _);
 
-                // The height it is given, or a line's where its content will give it one.
-                if (!TryGetDefiniteSpecifiedBorderBoxHeight(out double boxHeight))
-                    boxHeight = Math.Max(Size.Height, GetEmHeight());
+                if (isReplaced || IsFormControl || CssBoxHelper.EstablishesBfc(this))
+                {
+                    // An in-flow table is sized by the table algorithm only after it is placed, so it
+                    // has no width here yet. It goes where the floats leave any room, and
+                    // LayoutBlockChildren moves it on down if the algorithm makes it wider than that.
+                    double boxWidth = Display == CssConstants.Table ? 0 : Size.Width;
 
-                PlaceBesideFloats(boxWidth, boxHeight,
-                    Width == CssConstants.Auto || string.IsNullOrEmpty(Width) || StretchesAcross, ref left, ref top);
+                    // The height it is given, or a line's where its content will give it one. That it had in
+                    // the last layout, at another width, put it elsewhere than a first layout at this one.
+                    if (!TryGetDefiniteSpecifiedBorderBoxHeight(out double boxHeight))
+                        boxHeight = GetEmHeight();
+
+                    bool narrows = !isReplaced && (Width == CssConstants.Auto || string.IsNullOrEmpty(Width)) || StretchesAcross;
+
+                    PlaceBesideFloats(boxWidth, boxHeight, narrows, ref left, ref top);
+                }
             }
 
             Location = new PointF((float)left, (float)top);
@@ -1540,25 +1570,28 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     internal double? LeftBesideFloats { get; private set; }
 
     /// <summary>
-    /// Whether this box's left margin was <c>auto</c> when <see cref="ResolveBlockUsedWidth"/>
-    /// resolved it against the containing block, which rewrites it to the length it came to.
-    /// </summary>
-    private bool _usedMarginLeftWasAuto;
-
-    /// <summary>
-    /// Whether this box's right margin was <c>auto</c>; see <see cref="_usedMarginLeftWasAuto"/>.
-    /// </summary>
-    private bool _usedMarginRightWasAuto;
-
-    /// <summary>
     /// CSS2.1 §9.5: the border box of a box in normal flow that establishes a new block formatting
     /// context must not overlap the margin box of any floats in the same one, and if necessary it
     /// is placed below them. From <paramref name="top"/> down, places the border box,
-    /// <paramref name="boxWidth"/> wide or of an auto width, beside the floats before it where it
-    /// fits, narrowing it there if its width is auto, and at its container's left below them where
-    /// nothing is beside it.
+    /// <paramref name="boxWidth"/> wide with no float beside it, where it fits beside the floats
+    /// before it, or below them. With <paramref name="narrows"/>, it is no wider there than the room
+    /// they leave it, down to <see cref="NarrowestBesideFloats"/>.
     /// </summary>
-    private void PlaceBesideFloats(double boxWidth, double boxHeight, bool autoWidth, ref double left, ref double top)
+    /// <remarks>
+    /// Only the border box may not overlap a float's margin box: the box's own margins may lie under the
+    /// float. Counting the margin on top of the float's edge put a main column with <c>margin-left:
+    /// 220px</c> beside a 200px float 420px in, where browsers put it 220px in, the classic sidebar layout
+    /// 200px narrower than it is.
+    /// <para>
+    /// What the box leaves of the room goes to its <c>auto</c> margins, and where there are none, or no
+    /// room for them, one margin gives way, as with no float beside it (CSS2.1 §10.3.3; see
+    /// <see cref="SolveSideMargins"/>): after a 100px left float, a 300px wide box with <c>margin: 0
+    /// auto</c> was centred in the page, 362px in, where browsers centre it in the 924px beside the float,
+    /// 412px in. So the margin that gives way counts for nothing in whether the box fits: a 300px box
+    /// after a 100px left float in 400px went below the float for a <c>margin-right</c> of 10px.
+    /// </para>
+    /// </remarks>
+    private void PlaceBesideFloats(double boxWidth, double boxHeight, bool narrows, ref double left, ref double top)
     {
         WidthBesideFloats = null;
         LeftBesideFloats = null;
@@ -1568,119 +1601,115 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (!anyFloat)
             return;
 
+        // A box with no height, as a table with nothing displayed in it has none, is beside the floats
+        // that its top is beside.
+        boxHeight = Math.Max(boxHeight, 1);
+
         double containerLeft = ContainingBlock.Location.X + ContainingBlock.ActualPaddingLeft + ContainingBlock.ActualBorderLeftWidth;
         double containerRight = ContainingBlock.ClientLeft + ContainingBlock.AvailableWidth;
+        double containingWidth = containerRight - containerLeft;
 
-        // CSS2.1 §10.3.3: auto margins take the space left over, and beside floats that is what
-        // the floats leave of the line (§9.5), not the whole containing block. The box is placed
-        // in that space with its auto margins as nothing, and they take what it leaves after:
-        // after a 100px left float, a 300px wide box with `margin: 0 auto` was centred in the
-        // page, 362px in, where browsers centre it in the 924px beside the float, 412px in. A
-        // table has no width yet; ResolveTableAutoMargins centres it once it has one.
-        bool autoLeft = IsSpecifiedMarginLeftAuto || _usedMarginLeftWasAuto;
-        bool autoRight = IsSpecifiedMarginRightAuto || _usedMarginRightWasAuto;
-        double marginLeft = autoLeft ? 0 : ActualMarginLeft;
-        double marginRight = autoRight ? 0 : ActualMarginRight;
+        // A table has no width yet; ResolveTableAutoMargins places it once it has one.
+        bool isTable = Display == CssConstants.Table;
+        double narrowest = narrows && !isTable ? NarrowestBesideFloats(containingWidth) : boxWidth;
+
+        // As they are specified: they were solved for the whole containing block.
+        SetSolvedSideMargins(null, null);
+        double marginLeft = ActualMarginLeft, marginRight = ActualMarginRight;
 
         // Try to fit beside floats; if not possible, clear
         // below them.  Each iteration advances past at least
         // one float's bottom edge.
         for (int bfcIter = 0; bfcIter <= precedingFloats.Count; bfcIter++)
         {
-            double leftEdge = containerLeft + marginLeft;
-            double rightEdge = containerRight - marginRight;
-            bool besideFloat = false;
+            // What the floats at this height leave of the line, and where the first of them ends.
+            double spaceLeft = containerLeft, spaceRight = containerRight, nextTop = double.MaxValue;
 
             foreach (var fb in precedingFloats)
             {
                 double fbBottom = fb.ActualBottom + fb.ActualMarginBottom;
 
-                // Only the border box may not overlap the float's margin box; this
-                // box's own margin may lie under the float. Counting the margin on
-                // top of the float's edge put a main column with margin-left:
-                // 220px beside a 200px float 420px in, where browsers put it 220px
-                // in, the classic sidebar layout 200px narrower than it is.
-                if (top < fbBottom && top + boxHeight > fb.Location.Y - fb.ActualMarginTop)
-                {
-                    besideFloat = true;
+                if (top >= fbBottom || top + boxHeight <= fb.Location.Y - fb.ActualMarginTop)
+                    continue;
 
-                    if (fb.Float == CssConstants.Left)
-                        leftEdge = Math.Max(leftEdge, fb.Location.X + fb.Size.Width + fb.ActualMarginRight);
-                    else if (fb.Float == CssConstants.Right)
-                        rightEdge = Math.Min(rightEdge, fb.Location.X - fb.ActualMarginLeft);
-                }
+                nextTop = Math.Min(nextTop, fbBottom);
+
+                if (fb.Float == CssConstants.Left)
+                    spaceLeft = Math.Max(spaceLeft, fb.Location.X + fb.Size.Width + fb.ActualMarginRight);
+                else if (fb.Float == CssConstants.Right)
+                    spaceRight = Math.Min(spaceRight, fb.Location.X - fb.ActualMarginLeft);
             }
 
-            double availableWidth = rightEdge - leftEdge;
+            bool floatAtLeft = spaceLeft > containerLeft, floatAtRight = spaceRight < containerRight;
+            bool besideFloat = floatAtLeft || floatAtRight;
 
-            // A box with a width of its own goes beside the floats only where it
-            // fits; one with an auto width is narrowed to the space. The first
-            // went beside them whenever any space was left, and overflowed it:
-            // after a 100px float, a block with width: 100% and overflow: hidden
-            // ran 100px past its container's right edge, where browsers place it
-            // below the float.
-            if (availableWidth + 0.01 >= boxWidth || (autoWidth && availableWidth >= 0))
+            // A negative margin reaches out of the container only where no float is beside the box.
+            double leftEdge = containerLeft + marginLeft, rightEdge = containerRight - marginRight;
+
+            if (besideFloat)
             {
-                left = leftEdge;
-
-                if (availableWidth < Size.Width && autoWidth)
-                    Size = new SizeF((float)availableWidth, Size.Height);
-
-                if ((autoLeft || autoRight) && Display != CssConstants.Table && availableWidth > boxWidth)
-                    left = PlaceInSpaceByAutoMargins(leftEdge, availableWidth - boxWidth, autoLeft, autoRight, containerLeft, containerRight, boxWidth);
-
-                if (besideFloat)
-                {
-                    WidthBesideFloats = availableWidth;
-                    LeftBesideFloats = leftEdge;
-                }
-
-                break;
+                leftEdge = Math.Max(spaceLeft, leftEdge);
+                rightEdge = Math.Min(spaceRight, rightEdge);
             }
+
+            double room = Math.Max(0, rightEdge - leftEdge);
+            double width = Math.Max(Math.Min(boxWidth, room), narrowest);
+            bool sharesFree = false;
+            double shift = isTable ? 0 : ShiftOfSideMargins(rightEdge - leftEdge - width, containingWidth, out sharesFree);
+            left = leftEdge + shift;
+
+            bool fits = !besideFloat
+                || width <= spaceRight - spaceLeft + 0.01
+                    && (!floatAtLeft || left >= spaceLeft - 0.01)
+                    && (!floatAtRight || left + width <= spaceRight + 0.01);
 
             // Cannot fit beside floats — move down past the one that ends first
             // and try again, as the space beside the rest may be wide enough.
             // Going below all of them at once skipped that space: a 320px block
             // after a 20px-tall left float and a 40px-tall right one, in 500px,
             // went 40px down, where browsers put it 20px down, beside the second.
-            double nextTop = double.MaxValue;
-
-            foreach (var fb in precedingFloats)
+            if (!fits && nextTop > top)
             {
-                double fbBottom = fb.ActualBottom + fb.ActualMarginBottom;
-
-                if (top < fbBottom && top + boxHeight > fb.Location.Y - fb.ActualMarginTop)
-                    nextTop = Math.Min(nextTop, fbBottom);
+                top = nextTop;
+                continue;
             }
 
-            // Wider than its container: with no float beside it any more, it goes where it
-            // would with no floats at all, and overflows.
-            if (nextTop == double.MaxValue || nextTop <= top)
+            if (!isTable)
+                Size = new SizeF((float)width, Size.Height);
+
+            if (sharesFree || shift != 0)
+                SetSolvedSideMargins(left - containerLeft, containerRight - left - width);
+
+            if (nextTop != double.MaxValue)
             {
-                left = leftEdge;
-                break;
+                WidthBesideFloats = room;
+                LeftBesideFloats = leftEdge;
             }
 
-            top = nextTop;
+            break;
         }
     }
 
     /// <summary>
-    /// Where a box <paramref name="free"/> narrower than the space from <paramref name="spaceLeft"/>
-    /// goes in it by its auto margins: in the middle where both are auto, and against the right
-    /// where the left one alone is. The margins are rewritten to what they come to between the box
-    /// and its containing block's content edges.
+    /// How narrow floats beside it can make this box, whose width is <c>auto</c> or stretches: down to its
+    /// <c>min-width</c>, and, where it is a form control, as wide as its content, to its longest word.
     /// </summary>
-    private double PlaceInSpaceByAutoMargins(double spaceLeft, double free, bool autoLeft, bool autoRight,
-        double containerLeft, double containerRight, double boxWidth)
+    private double NarrowestBesideFloats(double containingWidth)
     {
-        double left = spaceLeft + (autoLeft && autoRight ? free / 2 : autoLeft ? free : 0);
+        double content = 0;
 
-        MarginLeft = (left - containerLeft).ToString("F4", CultureInfo.InvariantCulture) + "px";
-        MarginRight = (containerRight - left - boxWidth).ToString("F4", CultureInfo.InvariantCulture) + "px";
-        InvalidateActualMargins();
+        if (IsFormControl && (Width == CssConstants.Auto || string.IsNullOrEmpty(Width)))
+        {
+            GetMinMaxWidth(out content, out _);
 
-        return left;
+            if (double.IsNaN(content))
+                content = 0;
+        }
+
+        // A min-width that stretches is the room there is.
+        return IsStretch(SpecifiedMinWidth)
+            ? Math.Max(content, ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth)
+            : HoldToWidthLimits(content, containingWidth);
     }
 
     /// <summary>
@@ -1814,7 +1843,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (Display == CssConstants.Table && WidthBesideFloats is double space && Size.Width > space + 0.01)
             {
                 double left = Location.X, top = Location.Y;
-                PlaceBesideFloats(Size.Width, Size.Height, autoWidth: false, ref left, ref top);
+                PlaceBesideFloats(Size.Width, Size.Height, narrows: false, ref left, ref top);
 
                 Location = new PointF((float)left, (float)top);
                 ActualBottom = top;
@@ -2234,16 +2263,21 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // the anonymous block a block-inside-inline split leaves around a `display: block` <img>
         // and so treated its `max-height: 100%` as `none` (WPT
         // css-sizing/block-image-percentage-max-height-inside-inline).
+        HeightBeforeItsLimits = ActualBottom - Location.Y;
+
         var bounds = ResolveBlockSizeBounds();
         if (bounds.IsUnconstrained)
             return;
 
-        double contentHeight = ActualBottom - Location.Y
-            - ActualPaddingTop - ActualPaddingBottom - ActualBorderTopWidth - ActualBorderBottomWidth;
-        double clamped = bounds.Clamp(contentHeight);
+        // Under `box-sizing: border-box` the limits are the border box's, and the height was held to
+        // them without its padding and borders: 20px tall with 10px of padding, a box with
+        // `min-height: 15px` was made 15px tall.
+        double edges = ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
+        double contentHeight = ActualBottom - Location.Y - edges;
+        double clamped = ToContentBoxBounds(bounds, edges).Clamp(contentHeight);
 
         if (clamped != contentHeight)
-            ActualBottom = Location.Y + ResolveSpecifiedHeightToBorderBox(clamped);
+            ActualBottom = Location.Y + clamped + edges;
     }
 
     /// <summary>
@@ -2451,6 +2485,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             bool hasTop = Top != null && Top != CssConstants.Auto;
             bool hasBottom = Bottom != null && Bottom != CssConstants.Auto;
 
+            // The box was put at its static position as wide as it was then, and a table, for one, has
+            // another width now. A flex container puts its children in their places itself, by their
+            // align-self in a column (OutOfFlowFlexChildLeft), and their justify-self says nothing (CSS
+            // Flexbox §4.1).
+            if (!hasLeft && !hasRight && ParentBox is { } parent && !parent.IsFlexContainer())
+            {
+                double dx = StaticPositionLeft() - Location.X;
+
+                if (Math.Abs(dx) > 0.01)
+                    OffsetLeft(dx);
+            }
+
             if ((!hasLeft && hasRight) || (!hasTop && hasBottom))
             {
                 double cbPadLeft, cbPadTop, cbPadWidth, cbPadHeight;
@@ -2547,12 +2593,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // and align-self (block).
                 bool cbVertical = cb.WritingMode == "vertical-rl" || cb.WritingMode == "vertical-lr";
 
-                // A flex container's child has its static position across the page from the container
-                // already (OutOfFlowFlexChildLeft), by its align-self in a column, and its justify-self
-                // says nothing (CSS Flexbox §4.1). Aligned here as a block's child is, one with
-                // `align-self: end` in a right-to-left column stood at the column's start.
-                bool hasFlexStaticLeft = ParentBox is { } flexContainer && flexContainer.IsFlexContainer();
-
                 float newX = Location.X, newY = Location.Y;
 
                 // When align-self resolves the block axis to a non-stretch value,
@@ -2563,7 +2603,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 double? alignBlockBorderBoxHeight = null;
 
                 // justify-self controls the inline axis:
-                //   horizontal-tb → horizontal (L/R insets)
+                //   horizontal-tb → horizontal (L/R insets; with neither, the
+                //     box is aligned at its static position already)
                 //   vertical-rl/lr → vertical (T/B insets)
                 if (jsPostNonDefault)
                 {
@@ -2599,12 +2640,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                         // axis — its inline axis when horizontal-tb (right under rtl), or
                         // its block axis when vertical (vertical-rl starts on the right).
                         bool startIsLow = cb.Direction != "rtl";
-                        bool itemStartIsHigh = WritingMode switch
-                        {
-                            "vertical-rl" => true,
-                            "vertical-lr" => false,
-                            _ => Direction == "rtl",
-                        };
+                        bool itemStartIsHigh = StartsAtRight;
 
                         double dx = ResolveAbsposSelfAlignment(
                             jsPost, imcbLeft, imcbWidth, cbPadLeft, cbPadWidth,
@@ -2651,50 +2687,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                         newY = (float)(imcbTop + dy + ActualMarginTop);
                     }
-                    else if (!cbVertical && !hasL && !hasR && ParentBox != null && !hasFlexStaticLeft)
-                    {
-                        // Inline insets are auto → the box is at its static
-                        // position; justify-self aligns it within the
-                        // static-position rectangle, whose inline extent is the
-                        // in-flow parent's content box (CSS Position 3
-                        // §abspos-alignment). The box keeps its own inline size.
-                        double rectStart = ParentBox.ClientLeft;
-                        double rectWidth = ParentBox.ClientRight - ParentBox.ClientLeft;
-                        double marginBoxWidth = Size.Width + ActualMarginLeft + ActualMarginRight;
-                        bool isRtl = Direction == "rtl";
-                        bool startIsLow = cb.Direction != "rtl";
-
-                        double dx = ResolveAbsposSelfAlignment("unsafe " + StripSafeUnsafe(jsPost),
-                            rectStart, rectWidth, rectStart, rectWidth,
-                            marginBoxWidth, isRtl, startIsLow);
-
-                        newX = (float)(rectStart + dx + ActualMarginLeft);
-                    }
-                }
-                else if (!cbVertical && !hasL && !hasR && ParentBox != null && !hasFlexStaticLeft
-                         && cb.Direction == "rtl")
-                {
-                    // justify-self:auto (default) + auto inline insets → the box
-                    // rests at its static position: the inline-START edge of the
-                    // static-position rectangle (the in-flow parent's content
-                    // box). That start edge follows the containing block's
-                    // direction — for ltr it is the left edge (already set by
-                    // base layout), for rtl it is the RIGHT edge. Without this,
-                    // abspos items in rtl containers render flush-left, shifted
-                    // left by the free inline width
-                    // (WPT css-align/abspos/*-rtl-*, issue #1131).
-                    double rectStart = ParentBox.ClientLeft;
-                    double rectWidth = ParentBox.ClientRight - ParentBox.ClientLeft;
-
-                    // Use the physical width for a box the rotation will transpose
-                    // (its physical width is the logical height).
-                    double boxW = WillBeVerticalTransposed() ? GetShrinkToFitHeight() : Size.Width;
-                    double marginBoxWidth = boxW + ActualMarginLeft + ActualMarginRight;
-                    double dx = ResolveAbsposSelfAlignment(
-                        "unsafe start", rectStart, rectWidth, rectStart, rectWidth,
-                        marginBoxWidth, isRtl: true, startIsLow: false);
-
-                    newX = (float)(rectStart + dx + ActualMarginLeft);
                 }
                 else if (cbVertical && !hasT && !hasB && cb.Direction == "rtl")
                 {
@@ -2801,12 +2793,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                         // right/high edge, vertical-lr on the left/low edge); for a
                         // horizontal-tb item it is the inline axis, whose start is the
                         // right/high edge under direction:rtl.
-                        bool itemStartIsHigh = WritingMode switch
-                        {
-                            "vertical-rl" => true,
-                            "vertical-lr" => false,
-                            _ => Direction == "rtl",
-                        };
+                        bool itemStartIsHigh = StartsAtRight;
                         double dx = ResolveAbsposSelfAlignment(
                             asPost, imcbLeft, imcbWidth, cbPadLeft, cbPadWidth,
                             boxWidth, isRtl: !startIsLow, startIsLow,
@@ -2814,11 +2801,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                         newX = (float)(imcbLeft + dx + ActualMarginLeft);
                     }
-                    else if (!cbVertical && !hasT && !hasB)
+                    else if (!cbVertical && !hasT && !hasB && InlineStaticPosition is not { IsAligned: false })
                     {
                         // Block insets are auto → the box is at its static
                         // position; align-self aligns it within the
-                        // static-position rectangle, which has ZERO block size
+                        // static-position rectangle, which is as tall as the line
+                        // the box is on, and otherwise has ZERO block size
                         // at the static position (free space = −margin-box
                         // height), so start keeps the box put while center/end
                         // pull it up by half / all of its height (CSS Position 3
@@ -2830,15 +2818,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                         double marginBoxStart = Location.Y - ActualMarginTop;
                         double marginBoxHeight = Size.Height + ActualMarginTop + ActualMarginBottom;
+                        double rectHeight = InlineStaticPosition?.Height ?? 0;
                         double dy = ResolveAbsposSelfAlignment(
                             "unsafe " + StripSafeUnsafe(asPost),
-                            marginBoxStart, 0, marginBoxStart, 0,
+                            marginBoxStart, rectHeight, marginBoxStart, rectHeight,
                             marginBoxHeight, false, startIsLow: true);
 
                         newY = (float)(marginBoxStart + dy + ActualMarginTop);
                     }
                 }
-                else if (cbVertical && !hasL && !hasR && ParentBox != null
+                else if (cbVertical && !hasL && !hasR
                          && cb.WritingMode == "vertical-rl")
                 {
                     // align-self:auto (default) + auto block insets (left/right):
@@ -2851,10 +2840,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     // is needed there.) The inline (vertical) axis is handled by
                     // the justify-self branch above. Mirrors the rtl inline-axis
                     // static-position fix (WPT css-align/abspos/justify-self-*-vrl-*,
-                    // issue #1131). Widths resolve top-down, so ParentBox's
+                    // issue #1131). Widths resolve top-down, so the block's
                     // horizontal extent is reliable here (unlike its vertical one).
-                    double rectStart = ParentBox.ClientLeft;
-                    double rectWidth = ParentBox.ClientRight - ParentBox.ClientLeft;
+                    double rectStart = ContainingBlock.ClientLeft;
+                    double rectWidth = ContainingBlock.ClientRight - ContainingBlock.ClientLeft;
                     double marginBoxWidth = Size.Width + ActualMarginLeft + ActualMarginRight;
                     double dx = ResolveAbsposSelfAlignment(
                         "unsafe start", rectStart, rectWidth, rectStart, rectWidth,
@@ -3369,6 +3358,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (cb?.ParentBox == null || cb.HasDefiniteAspectRatioBlockHeight() || cb.TryGetInsetDerivedContentHeight(out _))
             return false;
 
-        return cb.Height == CssConstants.Auto || string.IsNullOrEmpty(cb.Height);
+        return cb.HasIndefiniteHeight;
     }
 }

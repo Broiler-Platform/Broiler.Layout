@@ -286,7 +286,9 @@ public sealed class RootFontSizeTests
     [InlineData("16px", "1.6rem", 25.6)]
     [InlineData("2rem", "1.5rem", 48)]
     [InlineData("calc(.5rem + .2vw)", "1.5rem", 15)]
-    [InlineData("large", "1rem", 56.0 / 3)]
+    [InlineData("16px", "1.17rem", 18.72)]
+    [InlineData("large", "1rem", 18)]
+    [InlineData("smaller", "1rem", 40.0 / 3)]
     [InlineData("0", "1rem", 0)]
     public void Text_Goes_By_The_Root_Too(string rootFontSize, string fontSize, double expected)
     {

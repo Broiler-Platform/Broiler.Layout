@@ -116,8 +116,8 @@ internal partial class CssBox
     /// </summary>
     private double StretchMargins(bool isWidth)
     {
-        double start = isWidth ? _usedMarginLeftWasAuto ? 0 : StretchMarginLeft : StretchMarginTop;
-        double end = isWidth ? _usedMarginRightWasAuto ? 0 : StretchMarginRight : StretchMarginBottom;
+        double start = isWidth ? StretchMarginLeft : StretchMarginTop;
+        double end = isWidth ? StretchMarginRight : StretchMarginBottom;
 
         // A block-level image is inline by now, in an anonymous block the host wrapped it in.
         bool isInlineLevel = CssBoxHelper.IsAtomicInlineLevel(Display)
@@ -154,18 +154,7 @@ internal partial class CssBox
     /// </summary>
     private double StretchInsets(bool isWidth)
     {
-        double left, top, width, height;
-
-        if (Position == CssConstants.Fixed)
-        {
-            var viewport = FixedPositioningViewport();
-            (left, top, width, height) = (viewport.X, viewport.Y, viewport.Width, viewport.Height);
-        }
-        else
-        {
-            GetAbsoluteContainingBlockPaddingBox(FindPositionedContainingBlock(), out left, out top, out width, out height);
-        }
-
+        var (left, top, width, height) = PositionedContainingBlockBox();
         string? start = isWidth ? Left : Top;
         string? end = isWidth ? Right : Bottom;
         bool hasStart = start is not (null or CssConstants.Auto);
@@ -176,12 +165,11 @@ internal partial class CssBox
             return (hasStart ? ParseUsedLength(start, size) : 0) + (hasEnd ? ParseUsedLength(end, size) : 0);
 
         // As ComputeStaticAndFloatPosition finds it: the width is asked before the box is placed there,
-        // and the height after.
+        // and the height after. In right-to-left text it ends there, and what lies after is taken.
         if (isWidth)
         {
-            return InlineStaticPosition is { } inline
-                ? inline.X - left
-                : ContainingBlock.Location.X + ContainingBlock.ActualBorderLeftWidth + ContainingBlock.ActualPaddingLeft - left;
+            var (staticLeft, staticRight, isRightToLeft) = StaticPositionSides();
+            return isRightToLeft ? left + width - staticRight : staticLeft - left;
         }
 
         return Location.Y - ActualMarginTop - top;

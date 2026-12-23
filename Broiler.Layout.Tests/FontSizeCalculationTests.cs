@@ -12,10 +12,10 @@ namespace Broiler.Layout.Tests;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The first length in the value that an expression knew was taken for all of it, and it knew neither <c>rem</c> nor
-/// <c>vw</c>: <c>calc(1rem + 4px)</c> was 4px, and <c>html { font-size: calc(8px + 0.25vw) }</c> 8px, with every
-/// <c>rem</c> of the page. A calculation with a single unit, such as <c>calc(10px * 2)</c>, arrives here as the
-/// length it comes to: Broiler.CSS sees to that.
+/// <see cref="RelativeFontSizeTests"/> has those that go by the parent. These are about the root: a <c>rem</c> in a font
+/// size was 16px, whatever that of the root was, and with <c>html { font-size: calc(8px + 0.25vw) }</c>, a <c>rem</c>
+/// anywhere on the page is known no sooner than the viewport. A calculation with a single unit, such as
+/// <c>calc(10px * 2)</c>, arrives here as the length it comes to: Broiler.CSS sees to that.
 /// </para>
 /// <para>
 /// The boxes get their styles before a viewport is set, as in Broiler.HTML, and are asked for their font size after
@@ -60,7 +60,7 @@ public sealed class FontSizeCalculationTests
     [InlineData("calc(1em + 4px)", 20)]
     [InlineData("calc(100% + 4px)", 20)]
     [InlineData("calc(1rem + 1em)", 32)]
-    // Without a calculation. One in rem was copied by the boxes inside, for which it is one of the root: 25px here.
+    // Without a calculation.
     [InlineData("1.25rem", 20)]
     [InlineData("1.25em", 20)]
     [InlineData("125%", 20)]
@@ -80,8 +80,8 @@ public sealed class FontSizeCalculationTests
     }
 
     /// <summary>
-    /// A size in <c>em</c> or percent used to be taken at once, by the size the parent had then. With no viewport,
-    /// that is 8px here, and an <c>h1</c> was 16px.
+    /// With no viewport, the size of the root is 8px here. One that goes by it, in <c>rem</c> or by way of the parent,
+    /// may not be taken before there is one.
     /// </summary>
     [Theory]
     [InlineData("2em", 20)]
@@ -98,25 +98,6 @@ public sealed class FontSizeCalculationTests
         AssertFontSize(expected / 2, half);
         AssertFontSize((expected / 2) + 8, ofHalf);
         AssertFontSize(expected, heading);
-    }
-
-    /// <summary>
-    /// A size that is known in between is that of what is inside, which takes its size at once then. That must not
-    /// leave the boxes around it with the font they would have without a viewport.
-    /// </summary>
-    [Theory]
-    [InlineData("20px", 10)]
-    [InlineData("medium", 8)]
-    public void What_Has_A_Known_Size_Between_Does_Not_Wait(string fontSize, double expected)
-    {
-        var body = Styled(Root("calc(8px + 0.25vw)"));
-        var known = Styled(body, fontSize);
-        var half = Styled(known, "50%");
-
-        Assert.EndsWith("pt", half.FontSize);
-        AssertFontSize(expected, half);
-        AssertFontSize(2 * expected, known);
-        AssertFontSize(10, body);
     }
 
     /// <summary>What a box inherits is the size, and not the calculation, which would add 4px at every level.</summary>
@@ -162,27 +143,6 @@ public sealed class FontSizeCalculationTests
         AssertFontSize(20, Styled(inherits));
     }
 
-    /// <summary>
-    /// Where a block splits an inline box, each part is a box with all of its style, as the box itself is, and may
-    /// have another of the parts around it.
-    /// </summary>
-    [Fact]
-    public void A_Part_Of_A_Box_Has_The_Size_Of_The_Box()
-    {
-        var body = Styled(Root("16px"));
-        var whole = Styled(body, "calc(1em + 4px)");
-        var part = Box(whole);
-        part.InheritStyle(whole, everything: true);
-        var inherited = Styled(whole);
-        var partOfInherited = Box(part);
-        partOfInherited.InheritStyle(inherited, everything: true);
-
-        AssertFontSize(20, part);
-        AssertFontSize(20, partOfInherited);
-        AssertFontSize(20, Styled(part));
-        AssertFontSize(20, whole);
-    }
-
     /// <summary>The marker is in no box, and has the size of its item.</summary>
     [Theory]
     [InlineData("calc(1em + 4px)", 20)]
@@ -218,20 +178,6 @@ public sealed class FontSizeCalculationTests
         AssertFontSize(30, frame);
     }
 
-    /// <summary>A size set anew counts for the boxes inside, too: those that inherit it get their styles again.</summary>
-    [Fact]
-    public void Another_Size_Later_Counts_For_What_Is_Inside()
-    {
-        var body = Styled(Root("16px"), "calc(1rem + 4px)");
-        var twice = Styled(body, "2em");
-        AssertFontSize(40, twice);
-
-        body.FontSize = "calc(1rem + 1vw)";
-
-        AssertFontSize(48, twice);
-        AssertFontSize(24, body);
-    }
-
     /// <summary><c>zoom</c> scales the font, and not the size that those inside go by, which have it in theirs.</summary>
     [Fact]
     public void The_Zoom_Counts_Once()
@@ -256,33 +202,28 @@ public sealed class FontSizeCalculationTests
     }
 
     /// <summary>
-    /// Paint has no box to ask for the sizes that a calculation goes by, and is given what it comes to. It gets
-    /// other sizes as they are declared.
+    /// Paint has no box to ask for the sizes that this one goes by, and is given what it comes to, also on the root of a
+    /// document, and in a frame.
     /// </summary>
     [Theory]
-    [InlineData("calc(1rem + 4px)", "14px")]
-    [InlineData("calc(1em + 1vw)", "28px")]
-    [InlineData("1.5em", "30px")]
-    [InlineData("12.5px", "12.5px")]
-    [InlineData("medium", "medium")]
-    public void Paint_Gets_Pixels(string fontSize, string expected)
+    [InlineData("calc(1rem + 4px)", "10.5pt")]
+    [InlineData("calc(1em + 1vw)", "21.0pt")]
+    [InlineData("1.5rem", "11.25pt")]
+    [InlineData("1.5em", "22.5pt")]
+    public void Paint_Gets_A_Length(string fontSize, string expected)
     {
-        var box = Styled(Styled(Root("calc(8px + 0.25vw)"), "calc(1rem + 10px)"), fontSize);
+        var root = Root("calc(8px + 0.25vw)");
+        var parent = Styled(root, "calc(1rem + 10px)");
+        var box = Styled(parent, fontSize);
+        var viewport = Styled(parent);
+        viewport.IsNestedBrowsingContextRoot = true;
+        var html = Styled(viewport, "calc(1rem + 1vw)");
         SetViewport();
 
         Assert.Equal(expected, ComputedStyleBuilder.FromBox(box).FontSize);
-    }
-
-    /// <summary>
-    /// The length parser does not know <c>cqw</c>. Of a calculation with one, the first length that it does know is
-    /// taken, as before, and not the 20px and 24px of Chromium.
-    /// </summary>
-    [Theory]
-    [InlineData("calc(1cqw + 12px)", 12)]
-    [InlineData("calc(1em + 1cqw)", 16)]
-    public void One_That_Cannot_Be_Evaluated_Is_Read_As_Before(string fontSize, double expected)
-    {
-        AssertFontSize(expected, Styled(Styled(Root("16px")), fontSize));
+        Assert.Equal("7.5pt", ComputedStyleBuilder.FromBox(root).FontSize);
+        Assert.Equal("18.0pt", ComputedStyleBuilder.FromBox(html).FontSize);
+        Assert.Equal("18.0pt", ComputedStyleBuilder.FromBox(Styled(html)).FontSize);
     }
 
     /// <summary>The root element of a page whose fonts have the size asked for, with no viewport set yet.</summary>
