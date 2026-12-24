@@ -291,7 +291,22 @@ public sealed class StretchedGridTests
     [InlineData("display:flex;aspect-ratio:40", "display:flex")]
     [InlineData("display:flex;aspect-ratio:40", "display:table", "display:table-row", "display:table-cell")]
     [InlineData("display:flex;writing-mode:horizontal-tb", "display:flex;flex-direction:column;writing-mode:vertical-rl")]
-    public void Nests_Do_Not_Double_The_Work_Per_Level(params string[] styles)
+    public void Nests_Do_Not_Double_The_Work_Per_Level(params string[] styles) =>
+        AssertDoesNotDouble("width:3px;height:", styles);
+
+    /// <summary>
+    /// The same where a table makes the row taller than its ratio does. It is laid out before the grid for that.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void Nor_Do_They_Beside_A_Table_That_Makes_The_Row_Taller() =>
+        AssertDoesNotDouble("width:3px;display:table;min-height:", "display:flex;aspect-ratio:40", "display:grid");
+
+    /// <summary>
+    /// Nests boxes with <paramref name="styles"/> five times and ten times, and compares how many boxes that lays out. Beside each
+    /// one in a flex container or a grid, before it or after it, is a box with the style <paramref name="beside"/>, which a height
+    /// in px completes.
+    /// </summary>
+    private static void AssertDoesNotDouble(string beside, params string[] styles)
     {
         foreach (bool isBefore in new[] { true, false })
         {
@@ -315,7 +330,7 @@ public sealed class StretchedGridTests
                 }
 
                 // It is taller than what is beside it, and those further in are lower.
-                string? other = parent.Display is "flex" or "grid" ? $"width:3px;height:{60 + 9 * (depth - level / styles.Length)}px" : null;
+                string? other = parent.Display is "flex" or "grid" ? $"{beside}{60 + 9 * (depth - level / styles.Length)}px" : null;
 
                 if (isBefore && other is not null)
                     Styled(parent, other);
