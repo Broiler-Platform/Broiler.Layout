@@ -18,8 +18,8 @@ namespace Broiler.Layout.Tests;
 /// </para>
 /// <para>
 /// The markup is what Broiler.HTML makes of the element, which has the size that its attributes say, or the ratio of its
-/// <c>viewBox</c>, in its style by then. It also hides what does not fit in an <c>&lt;svg&gt;</c> (<see cref="Lay"/>). All sizes are
-/// Chromium 159's.
+/// <c>viewBox</c>, in its style by then. It also hides what does not fit in an <c>&lt;svg&gt;</c>, and makes an inline-block of
+/// every <c>&lt;video&gt;</c>, wherever it is (<see cref="Lay"/>). All sizes are Chromium 159's.
 /// </para>
 /// </remarks>
 public sealed class ReplacedContentSizeTests
@@ -273,6 +273,35 @@ public sealed class ReplacedContentSizeTests
     }
 
     /// <summary>
+    /// A video that floats or is an item is a block, whatever the host makes of it. As a float and in an inline grid it was 0px
+    /// wide, with any <c>width</c>. A column left the room for text below its baseline under it, as a line does.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("", "float:left", 16, 0)]
+    [InlineData("display:inline-grid", "", 40, 30)]
+    [InlineData("display:grid", "", 40, 30)]
+    [InlineData("display:flex;flex-direction:column", "", 40, 30)]
+    [InlineData("display:flex;flex-direction:column;align-items:center", "", 40, 30)]
+    [InlineData("display:inline-flex;flex-direction:column", "", 40, 30)]
+    public void A_Video_Is_A_Block_Where_It_Floats_Or_Is_An_Item(string container, string style, double height, double next)
+    {
+        string after = next > 0 ? "<div style='height:10px'></div>" : "<div>aa</div>";
+        var video = Lay("200px", container, "video", $"display:block;width:60px;height:30px;{style}", after);
+
+        Assert.Equal("60x30", SizeOf(video));
+        Assert.Equal(height, Math.Round(video.ParentBox!.Size.Height, 1));
+        Assert.Equal(next, Math.Round(video.ParentBox!.Boxes[1].Location.Y - video.Location.Y, 1));
+    }
+
+    /// <summary>So a column with nothing but a video in it is as high as that.</summary>
+    [Fact(Timeout = 600000)]
+    public void A_Column_Is_As_High_As_The_Video_In_It()
+    {
+        var video = Lay("200px", "display:flex;flex-direction:column", "video", "display:block;width:60px;height:30px");
+        Assert.Equal("200x30", SizeOf(video.ParentBox!));
+    }
+
+    /// <summary>
     /// It has that height in every kind of container, which does not stretch it, and what is next in a column starts below it. A
     /// column with a height finds the height of an item in another way.
     /// </summary>
@@ -509,6 +538,9 @@ public sealed class ReplacedContentSizeTests
             box.Overflow = CssConstants.Hidden;
 
         FlexGridItemBlockification.Generate(page.Root);
+
+        if (element.StartsWith("video", StringComparison.Ordinal))
+            box.Display = CssConstants.InlineBlock;
 
         page.Layout();
         string size = Boxes(box);

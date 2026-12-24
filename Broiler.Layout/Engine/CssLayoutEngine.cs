@@ -546,7 +546,7 @@ internal static class CssLayoutEngine
                 // of 14px text 35.4px tall, where browsers make it 32px.
                 if (blockBox.Kind == BoxKind.Anonymous
                     && IsBaselineAligned(rect.Key)
-                    && ((rect.Key.Display == CssConstants.InlineBlock && LastLineBaseline(rect.Key) == null)
+                    && ((rect.Key.Display == CssConstants.InlineBlock && !rect.Key.IsBlockifiedByItsPlace && LastLineBaseline(rect.Key) == null)
                         || rect.Key.Display is "inline-flex" or "inline-grid" or CssConstants.InlineTable))
                 {
                     double boxBaseline = AtomicInlineFirstBaseline(rect.Key)
@@ -2684,7 +2684,7 @@ internal static class CssLayoutEngine
         // An inline flex or grid container with an item has the descent below the item's baseline
         // (FlexOrGridBaseline).
         if (IsBaselineAligned(b)
-            && ((b.Display == CssConstants.InlineBlock && LastLineBaseline(b) == null)
+            && ((b.Display == CssConstants.InlineBlock && !b.IsBlockifiedByItsPlace && LastLineBaseline(b) == null)
                 || b.Display is "inline-flex" or "inline-grid" or CssConstants.InlineTable))
         {
             double boxBaseline = AtomicInlineFirstBaseline(b) ?? b.ActualBottom + b.ActualMarginBottom;

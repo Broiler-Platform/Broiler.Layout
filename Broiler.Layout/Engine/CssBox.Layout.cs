@@ -208,7 +208,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // it report the static line-box rectangle instead of its inset box.
         bool isOutOfFlow = Position == CssConstants.Absolute || Position == CssConstants.Fixed;
 
-        if (IsBlock || isOutOfFlow || IsBlockifiedFloatedReplaced || Display == CssConstants.ListItem || Display == CssConstants.Table || Display == CssConstants.InlineTable || Display == CssConstants.TableCell || Display == CssConstants.TableCaption)
+        if (IsBlock || isOutOfFlow || IsBlockifiedFloatedReplaced || IsBlockifiedByItsPlace || Display == CssConstants.ListItem || Display == CssConstants.Table || Display == CssConstants.InlineTable || Display == CssConstants.TableCell || Display == CssConstants.TableCaption)
         {
             // Because their width and height are set by CssTable.
             //

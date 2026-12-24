@@ -36,6 +36,18 @@ internal partial class CssBox
     private bool TellsItsSizeByAttributes =>
         (IsSvg || IsFrameOrVideo) && LayoutEnvironment is not null && !HasVerticalLines();
 
+    /// <summary>
+    /// Whether this is one of those boxes, an inline-block, and a block where it is: a float (CSS 2.1 §9.7), or an item of a flex
+    /// container or a grid (CSS Flexbox §4, CSS Grid §6).
+    /// </summary>
+    /// <remarks>
+    /// The host makes an inline-block of every video, after it has made blocks of these. What lays a line out gives it its width.
+    /// Laid out as a float or an item, it got none, and no height by its ratio.
+    /// </remarks>
+    internal bool IsBlockifiedByItsPlace =>
+        Display == CssConstants.InlineBlock && TellsItsSizeByAttributes
+        && (Float != CssConstants.None || ParentBox is { Display: "flex" or "inline-flex" or "grid" or "inline-grid" });
+
     /// <inheritdoc/>
     /// <remarks>
     /// It is what the ratio of the element makes of its height. Without either, it is what the <c>width</c> attribute of an
