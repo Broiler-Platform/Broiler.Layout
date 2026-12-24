@@ -122,6 +122,12 @@ internal partial class CssBox
             || name.Equals("textarea", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
+    /// Whether this box is a <c>&lt;button&gt;</c>, the one form control that holds content of the page: its text wraps,
+    /// and gives it its height.
+    /// </summary>
+    private bool IsButton => string.Equals(HtmlTag?.Name, "button", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Whether this box is the rendered legend of the fieldset it is a child of.
     /// </summary>
     /// <remarks>
