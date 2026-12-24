@@ -3913,8 +3913,12 @@ internal static class CssLayoutEngine
                     return filled;
             }
 
-            if (IsOutOfLines(parent) || (parent.Display != CssConstants.Inline && !IsAnonymousOrSplitBlock(parent)))
+            // What is loose in a flex or grid container is an item with lines of its own.
+            if (IsOutOfLines(parent) || (parent.Display != CssConstants.Inline && !IsAnonymousOrSplitBlock(parent))
+                || (parent.ParentBox is { } container && InlineFloats.IsFlexOrGridContainer(container)))
+            {
                 break;
+            }
 
             isFlowed &= parent != lineOwner;
         }
