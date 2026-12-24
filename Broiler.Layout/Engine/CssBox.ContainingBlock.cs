@@ -1382,6 +1382,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return basis > 0;
         }
 
+        // That of an item of a grid is its grid area.
+        if (IsSizedByItsGridArea)
+            return TryGetHeightOfItsGridArea(out basis);
+
         for (var cb = ContainingBlock; cb != null; cb = cb.ContainingBlock)
         {
             // The initial containing block is the viewport, which is always definite (§10.5).
@@ -1401,6 +1405,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // is the item, and its percentage one of the column.
             if (cb.IsAnonymousColumnItem)
                 continue;
+
+            // One around an image that is an item of a grid is in a grid area. And an item with a percentage height of its own
+            // has none before that is known: the grid states it as a length then.
+            if (cb.IsSizedByItsGridArea && (cb.HtmlTag is null || cb.Height.Contains('%')))
+                return cb.HtmlTag is null && cb.TryGetHeightOfItsGridArea(out basis);
 
             bool heightIsAuto = cb.HasIndefiniteHeight;
 
@@ -1448,4 +1457,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return false;
     }
 
+    /// <summary>
+    /// The height of the grid area of this item, which its percentages refer to (CSS Grid §6.2), or
+    /// <see langword="false"/> before the grid has sized its rows. They count for nothing then.
+    /// </summary>
+    private bool TryGetHeightOfItsGridArea(out double height)
+    {
+        height = GridAreaHeight ?? 0;
+        return GridAreaHeight is not null;
+    }
 }

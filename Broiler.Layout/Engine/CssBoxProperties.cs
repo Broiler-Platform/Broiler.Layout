@@ -907,6 +907,12 @@ internal abstract partial class CssBoxProperties
     internal double? GridAreaWidth { get; set; }
 
     /// <summary>
+    /// The height of this box's grid area while the grid, which has sized its rows, places the box in it, and null at any
+    /// other time.
+    /// </summary>
+    internal double? GridAreaHeight { get; set; }
+
+    /// <summary>
     /// CSS Grid Level 2 §7.3 (subgrid): when this box is a grid item whose
     /// <c>grid-template-columns</c> is <c>subgrid</c>, the parent grid's
     /// track-sizing pass records here the sizes (px) of the parent tracks this

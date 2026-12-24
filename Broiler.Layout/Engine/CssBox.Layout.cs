@@ -3451,7 +3451,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// A percentage <c>top</c> or <c>bottom</c> whose containing block's height depends on its content
     /// is <c>auto</c>, as Chromium resolves it (<see cref="RelativeInsetPercentageResolvesToAuto"/>).
     /// Measured in Chromium: <c>left: 50%</c> in a 200px-wide containing block moves the box 100px,
-    /// <c>top: 50%</c> in a 100px-tall one 50px, and in one of <c>auto</c> height not at all.
+    /// <c>top: 50%</c> in a 100px-tall one 50px, and in one of <c>auto</c> height not at all. That of an item of a
+    /// grid refers to its grid area (CSS Grid §6.2), where the grid places it.
     /// </para>
     /// </remarks>
     internal (double X, double Y) RelativePositionOffset()
@@ -3480,7 +3481,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         var vertical = hasTop ? Top : hasBottom ? Bottom : null;
         if (vertical is not null && !RelativeInsetPercentageResolvesToAuto(vertical))
         {
-            var offset = ParseUsedLength(vertical, PercentageHeightContainingBlockHeight());
+            var offset = ParseUsedLength(vertical, GridAreaHeight ?? PercentageHeightContainingBlockHeight());
             dy = hasTop ? offset : -offset;
         }
 
@@ -3515,7 +3516,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private bool RelativeInsetPercentageResolvesToAuto(string inset)
     {
-        if (!inset.Contains('%'))
+        if (!inset.Contains('%') || GridAreaHeight is not null)
             return false;
 
         var cb = PercentageHeightContainingBlock;

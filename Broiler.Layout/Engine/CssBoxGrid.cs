@@ -1092,11 +1092,16 @@ internal partial class CssBox
         // `stretch` size always fills it, and a percentage is one of it, regardless.
         bool heightFills = ItemFillsAreaHeight(item);
         bool isLaidOutHere = item.IsLaidOutInItsGridArea;
+        item.GridAreaHeight = areaHeight;
         item.TrySizeCanvasItem(areaWidth, areaHeight);
 
-        // Rows with sizes of their own did not ask for its height.
-        if (isLaidOutHere && item._gridItemLayout!.ContentHeight == null && (!heightFills || item.HasCaptionsBesideItsLimits))
+        // Rows with sizes of their own did not ask for its height. And a percentage of an image had no area to refer to.
+        if (isLaidOutHere
+            && (item._gridItemLayout!.ContentHeight == null && (!heightFills || item.HasCaptionsBesideItsLimits)
+                || !heightFills && CssLayoutEngine.BlockLevelImageOf(item) is { } image && HasAPercentageForItsHeight(image)))
+        {
             FindItemContentHeight(item, areaLeft, areaTop, areaWidth);
+        }
 
         double newWidth = ItemWidthInArea(item, areaWidth);
         // A replaced item with a definite block-size measured its height onto its
@@ -1171,6 +1176,8 @@ internal partial class CssBox
         // What its bottom edge places went by the height its content gave it.
         if (isLaidOutHere && item._gridItemLayout!.IsLaidOut && Math.Abs(newHeight - heightBefore) > 0.5)
             item.LayOutAbsposAgainstResolvedHeight(LayoutEnvironment);
+
+        item.GridAreaHeight = null;
     }
 
     /// <summary>

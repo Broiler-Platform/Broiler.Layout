@@ -71,10 +71,11 @@ internal partial class CssBox
     /// How tall an item is by its content in an area <paramref name="AreaWidth"/> wide, <paramref name="Width"/> wide itself and
     /// with its top at <paramref name="Top"/>.
     /// </summary>
+    /// <param name="AreaHeight">How tall the area is, where that was known, for the percentages of an image.</param>
     /// <param name="LeastHeight">What <see cref="CssBox.LeastHeight"/> was, for a table.</param>
     /// <param name="CaptionsHeight">What <see cref="CssBox.CaptionsHeight"/> was, for a table.</param>
     private readonly record struct ItemContentHeight(
-        double AreaWidth, double Width, double Top, double Height, double LeastHeight, double CaptionsHeight);
+        double AreaWidth, double? AreaHeight, double Width, double Top, double Height, double LeastHeight, double CaptionsHeight);
 
     /// <summary>What the layout in progress of a grid is part of.</summary>
     /// <param name="PageLayout">The layout of the page, null outside one.</param>
@@ -334,6 +335,7 @@ internal partial class CssBox
 
         int known = layout.ContentHeights.FindIndex(found =>
             Math.Abs(found.Width - width) < 0.01 && Math.Abs(found.AreaWidth - areaWidth) < 0.01
+            && found.AreaHeight == item.GridAreaHeight
             && (Math.Abs(found.Top - top) < 0.01
                 || !IsAcrossPages(found.Top, found.Height) && !IsAcrossPages(top, found.Height)));
 
@@ -341,7 +343,8 @@ internal partial class CssBox
         {
             LayOutItem(item, left, top, width, height: null, forItsHeightAlone: true);
             known = layout.ContentHeights.Count;
-            layout.ContentHeights.Add(new(areaWidth, width, top, item.Size.Height, item.LeastHeight, item.CaptionsHeight));
+            layout.ContentHeights.Add(
+                new(areaWidth, item.GridAreaHeight, width, top, item.Size.Height, item.LeastHeight, item.CaptionsHeight));
         }
 
         var content = layout.ContentHeights[known];
@@ -368,7 +371,7 @@ internal partial class CssBox
         if (layout.IsLaidOut && !item.HasUnfinishedContent && Math.Abs(item.Size.Width - borderBoxWidth) < 0.5
             && (layout.StatedHeight is { } stated
                 ? Math.Abs(stated - borderBoxHeight) < 0.01
-                : !ItemReadsItsHeight(item, borderBoxHeight, layout.ContentHeight)))
+                : !ItemReadsItsHeight(item, borderBoxHeight, layout.ContentHeight, isDefinite)))
             return;
 
         if (_gridLayoutContext.ProvisionalBox is { } provisional)
@@ -452,7 +455,8 @@ internal partial class CssBox
     /// of a table; a percentage height of a box in the item refers to it (CSS2.1 §10.5), a grid item that fills its
     /// area having a definite height (CSS Grid §6.2). Anything else stands at the item's top however tall it is.
     /// </remarks>
-    private static bool ItemReadsItsHeight(CssBox item, double height, double? contentHeight)
+    /// <param name="isDefinite">See <see cref="FinishItemLayout"/>.</param>
+    private static bool ItemReadsItsHeight(CssBox item, double height, double? contentHeight, bool isDefinite)
     {
         bool isContainer = item.IsFlexContainer() || item.Display is "grid" or "inline-grid";
 
@@ -484,8 +488,7 @@ internal partial class CssBox
             if (child.Display == CssConstants.None || child.Position is CssConstants.Absolute or CssConstants.Fixed)
                 continue;
 
-            if (IsPercentage(child.HeightOnThePage)
-                || IsPercentage(child.MinHeightOnThePage) || IsPercentage(child.MaxHeightOnThePage))
+            if (HasAPercentageForItsHeight(child))
                 return true;
 
             // A column's items flex into it from a percentage of its height, too, but 0% of it, as `flex: 1`
@@ -497,7 +500,9 @@ internal partial class CssBox
                 return true;
         }
 
-        return false;
+        // What is in an anonymous block, as an image is, or in an inline box, refers to it as well. An image does not shrink
+        // in a column, though: as tall as that by `height: 100%`, it would leave no room for the text of a card.
+        return isDefinite && !isColumn && FindReferencesToTheHeightOf(item) == HeightReferences.Unresolved;
     }
 
     private static bool IsPercentage(string? size) => size != null && size.Contains('%');

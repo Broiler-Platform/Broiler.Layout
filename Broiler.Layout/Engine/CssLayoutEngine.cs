@@ -83,37 +83,6 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
-    /// Whether the block-size basis a percentage on <paramref name="box"/> would resolve against
-    /// lies beyond a grid area — in which case there is no basis to use here.
-    /// </summary>
-    /// <remarks>
-    /// A grid item's block size comes from the track that holds it, and its descendants' percentage
-    /// heights resolve against that grid area. Broiler does not model a grid area as a containing
-    /// block, so the basis walk goes straight past the grid to the next ancestor that states a
-    /// height — which is a different, usually larger, number. An `img { height: 100% }` in a `1fr`
-    /// row of a 200px grid would resolve to 200 rather than to the row's 100
-    /// (css-grid/replaced-element-percentage-height-in-grid-nested-in-flex-001). Declining leaves
-    /// the image at its natural size, which is what it had before any of this resolved at all.
-    /// </remarks>
-    private static bool PercentageBlockBasisCrossesAGridArea(CssBox box)
-    {
-        for (var cb = box.ContainingBlock; cb?.ParentBox != null; cb = cb.ContainingBlock)
-        {
-            bool heightIsAuto = cb.HasAutoHeight;
-
-            // A stated, non-percentage height is the basis the walk would stop at, so nothing
-            // beyond it matters. So is one that an aspect ratio gives the box.
-            if (!heightIsAuto && !cb.Height.Contains('%') || cb.HasDefiniteAspectRatioBlockHeight())
-                return false;
-
-            if (cb.ParentBox.Display is "grid" or "inline-grid")
-                return true;
-        }
-
-        return false;
-    }
-
-    /// <summary>
     /// Measures an image as it is laid out. A percentage of its width refers to its containing block's, also where that
     /// is 0.
     /// </summary>
@@ -245,7 +214,6 @@ internal static class CssLayoutEngine
             !hasImageTagHeight
             && box.Height is { Length: > 0 } blockSize
             && blockSize.Contains('%')
-            && !PercentageBlockBasisCrossesAGridArea(box)
             && box.TryResolveSpecifiedReplacedContentHeight(out percentHeightPx);
 
         bool hasStatedHeight = hasImageTagHeight || hasPercentageHeight;
