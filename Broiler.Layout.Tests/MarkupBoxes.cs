@@ -48,6 +48,31 @@ internal static class MarkupBoxes
     /// <summary>The words in <paramref name="box"/>, in document order.</summary>
     internal static IEnumerable<CssRect> WordsIn(CssBox box) => InDocumentOrder(box).SelectMany(b => b.Words);
 
+    /// <summary>
+    /// The lines of text in <paramref name="block"/>, each as where it begins, from the left and the top of the block's content, and
+    /// its words, with a space where there is a gap between two: <c>0,0 aa bb | 0,16 cc</c>. What is not displayed is left out.
+    /// </summary>
+    internal static string Lines(CssBox block)
+    {
+        var lines = new List<string>();
+        double top = double.NaN, end = 0;
+
+        foreach (var word in Displayed(block).SelectMany(box => box.Words).Where(word => !word.IsLineBreak && !word.IsSpaces))
+        {
+            if (Math.Abs(word.Top - top) < 0.05)
+                lines[^1] += (word.Left - end > 0.05 ? " " : "") + word.Text;
+            else
+                lines.Add($"{LayoutTestPage.Rounded(word.Left - block.ClientLeft)},{LayoutTestPage.Rounded(word.Top - block.ClientTop)} {word.Text}");
+
+            (top, end) = (word.Top, word.Left + word.Width);
+        }
+
+        return string.Join(" | ", lines);
+
+        static IEnumerable<CssBox> Displayed(CssBox box) =>
+            box.Display == CssConstants.None ? [] : box.Boxes.SelectMany(Displayed).Prepend(box);
+    }
+
     /// <summary><paramref name="box"/> and the boxes in it, in document order.</summary>
     internal static IEnumerable<CssBox> InDocumentOrder(CssBox box) => box.Boxes.SelectMany(InDocumentOrder).Prepend(box);
 
