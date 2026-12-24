@@ -4013,8 +4013,9 @@ internal static class CssLayoutEngine
     /// <summary>
     /// Where the baseline of an inline flex or grid container lies: its first item's first
     /// baseline, or that of the item its reversed order puts first
-    /// (<see cref="CssBox.FlexBaselineItem"/>); or, where the item has no line of text in it, the
-    /// item's bottom border edge. Null for any other box, and for a container with no item, whose
+    /// (<see cref="CssBox.FlexBaselineItem"/>), which for a table is that of its first row
+    /// (<see cref="TableBaseline"/>); or, where the item has no line of text in it, the item's
+    /// bottom border edge. Null for any other box, and for a container with no item, whose
     /// baseline is its bottom margin edge (<see cref="CssBox.UsesBottomMarginEdgeBaseline"/>).
     /// </summary>
     /// <remarks>
@@ -4035,20 +4036,20 @@ internal static class CssLayoutEngine
         if ((box.FlexBaselineItem ?? FirstFlexOrGridItem(box)) is not { } item)
             return null;
 
-        return FirstLineBaseline(item) ?? item.ActualBottom;
+        return TableBaseline(item) ?? FirstLineBaseline(item) ?? item.ActualBottom;
     }
 
     /// <summary>
     /// Where the baseline of an inline flex, grid or table container lies: its first item's (see
-    /// <see cref="FlexOrGridBaseline"/>) or its first row's (see <see cref="InlineTableBaseline"/>).
+    /// <see cref="FlexOrGridBaseline"/>) or its first row's (see <see cref="TableBaseline"/>).
     /// Null for any other box, and for one with no item or row.
     /// </summary>
     internal static double? AtomicInlineFirstBaseline(CssBox box) =>
-        FlexOrGridBaseline(box) ?? InlineTableBaseline(box);
+        FlexOrGridBaseline(box) ?? (box.Display == CssConstants.InlineTable ? TableBaseline(box) : null);
 
     /// <summary>
-    /// Where the baseline of an inline table lies: its first row's. Null for any other box, and for
-    /// a table with no row.
+    /// Where the baseline of a table lies: its first row's. Null for any other box, and for a table
+    /// with no row.
     /// </summary>
     /// <remarks>
     /// CSS 2.1 §10.8.1: the baseline of an <c>inline-table</c> is the baseline of its first row,
@@ -4058,9 +4059,9 @@ internal static class CssLayoutEngine
     /// so text beside an inline table stands on its first row's bottom. The first row is the header
     /// group's first, wherever the header group is, and the footer group's last of all.
     /// </remarks>
-    internal static double? InlineTableBaseline(CssBox box)
+    internal static double? TableBaseline(CssBox box)
     {
-        if (box.Display != CssConstants.InlineTable || FirstTableRow(box) is not { } row)
+        if (box.Display is not (CssConstants.Table or CssConstants.InlineTable) || FirstTableRow(box) is not { } row)
             return null;
 
         double? baseline = null;
