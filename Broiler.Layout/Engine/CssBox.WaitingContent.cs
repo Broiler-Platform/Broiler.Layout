@@ -109,9 +109,9 @@ internal partial class CssBox
     /// <remarks>
     /// Not so an inline-block, an inline table or a list item, which is aligned by the lines in it; a grid, which
     /// makes an item wider without laying it out again; <c>line-clamp</c>, which counts the lines of all that is
-    /// in a box; nor <c>column-count</c>, which cuts that into columns. And a positioned box can be laid out again
-    /// after all these are. A row that aligned its items or its cells by their baselines would not either, but none
-    /// does yet: they stand at the start or at the end of their line.
+    /// in a box; nor <c>column-count</c>, which cuts that into columns. And a positioned box is laid out after all
+    /// of these. A row that aligned its items or its cells by their baselines would not either, but none does yet:
+    /// they stand at the start or at the end of their line.
     /// </remarks>
     private bool GoesOnlyByTheSizeOf(CssBox child) =>
         child.Position is not (CssConstants.Absolute or CssConstants.Fixed)
@@ -213,9 +213,6 @@ internal partial class CssBox
                 CssLayoutEngine.LayOutOnLines(g, this);
             else
                 LayoutBlockChildren(g);
-
-            Size = size;
-            LayOutAbsposAgainstResolvedHeight(g);
         }
         catch (Exception ex)
         {

@@ -852,14 +852,6 @@ internal abstract partial class CssBoxProperties
     internal bool AbsposLocationFinalized { get; set; }
 
     /// <summary>
-    /// The height of its containing block's padding box this absolutely positioned box was last
-    /// placed against, or null before it was. A containing block whose height comes from its content
-    /// has none yet while the box is laid out, and lays the box out again once it has
-    /// (<c>CssBox.LayOutAbsposAgainstResolvedHeight</c>). Of one with vertical text, the width.
-    /// </summary>
-    internal double? AbsposContainingBlockHeight { get; set; }
-
-    /// <summary>
     /// The static position (CSS2.1 §10.3.7 / §10.6.4) an out-of-flow box would
     /// occupy in its inline formatting context: its place on its line. Recorded by
     /// the inline layout (<see cref="InlineStaticPositions"/>) so that when the box's
@@ -891,11 +883,6 @@ internal abstract partial class CssBoxProperties
     /// block. Null for every other box.
     /// </summary>
     internal GridAreaLines? AbsposGridLines { get; set; }
-
-    /// <summary>
-    /// <see cref="AbsposGridLines"/> as they were on the page when this box was last placed.
-    /// </summary>
-    internal GridAreaLines? PlacedBetweenGridLines { get; set; }
 
     /// <summary>
     /// When this box is an in-flow grid item, the width of the grid area the grid container's
@@ -1242,7 +1229,16 @@ internal abstract partial class CssBoxProperties
     public string Appearance { get; set; } = "auto";
     public string EmptyCells { get; set; } = "show";
     public string CaptionSide { get; set; } = "top";
-    public string Float { get; set; } = "none";
+
+    /// <summary>The computed <c>float</c>, which is <c>none</c> for an absolutely or fixed positioned box (CSS2.1 §9.7).</summary>
+    public string Float
+    {
+        get => Position is CssConstants.Absolute or CssConstants.Fixed ? CssConstants.None : _float;
+        set => _float = value;
+    }
+
+    private string _float = CssConstants.None;
+
     public string Clear { get; set; } = "none";
     public string Position { get; set; } = "static";
 

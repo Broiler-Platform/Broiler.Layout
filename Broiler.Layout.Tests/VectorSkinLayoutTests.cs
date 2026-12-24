@@ -84,6 +84,8 @@ public sealed class VectorSkinLayoutTests
 
         FlexGridItemBlockification.Generate(root);
 
+        Assert.Equal(CssConstants.None, container.Boxes[0].Float);
+        container.Boxes[0].Position = "static";
         Assert.Equal(CssConstants.Left, container.Boxes[0].Float);
     }
 

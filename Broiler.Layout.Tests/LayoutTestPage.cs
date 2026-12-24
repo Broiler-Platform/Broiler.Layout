@@ -52,6 +52,9 @@ internal sealed class LayoutTestPage
     /// <summary>The size of the view, 1024×768px unless this is set.</summary>
     internal SizeF View { set => _environment.ViewportSize = value; }
 
+    /// <summary>How far right and down what is on the page reaches, after a layout of it.</summary>
+    internal SizeF Extent => _environment.ActualSize;
+
     /// <summary>Where the font draws a text (<see cref="ILayoutEnvironment.MeasureInk"/>), which it cannot tell unless this is set.</summary>
     internal Func<string, RectangleF> Ink { set => _environment.Ink = value; }
 
@@ -237,21 +240,23 @@ internal sealed class LayoutTestPage
     /// <summary>Lays the page out, and fails if layout reports an error, which it goes on after.</summary>
     internal void Layout()
     {
+        _environment.ActualSize = SizeF.Empty;
         Root.PerformLayout(_environment);
         Assert.Empty(_environment.Errors);
     }
 
     /// <summary>
     /// Fails if a box on the page still waits for a layout at the height its flex container has settled on
-    /// (<see cref="CssBox.NeedsLayoutAtItsHeight"/>), or something in it for any at all
-    /// (<see cref="CssBox.HasWaitingContent"/>, <see cref="CssBox.HasUnfinishedContent"/>). After a layout of the page
-    /// none does.
+    /// (<see cref="CssBox.NeedsLayoutAtItsHeight"/>), or it or something in it for any at all
+    /// (<see cref="CssBox.WaitsToBeLaidOut"/>, <see cref="CssBox.HasWaitingContent"/>,
+    /// <see cref="CssBox.HasUnfinishedContent"/>). After a layout of the page none does.
     /// </summary>
     internal void AssertNothingWaits(string where = "") => AssertNothingWaits(Root, where);
 
     private static void AssertNothingWaits(CssBox box, string where)
     {
         Assert.False(box.NeedsLayoutAtItsHeight, "a box waits for a layout at its height" + where);
+        Assert.False(box.WaitsToBeLaidOut, "a positioned box waits to be laid out" + where);
         Assert.False(box.HasWaitingContent, "what is in a column waits to be laid out" + where);
         Assert.False(box.HasUnfinishedContent, "something in a box waits to be finished" + where);
 

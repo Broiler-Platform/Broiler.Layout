@@ -82,13 +82,13 @@ public sealed class NestedTableTests
     /// <summary>
     /// What is in a cell that awaits its row is laid out for that and at the height of the row, but the latter only in the last
     /// layout of the boxes around. There is another before that for a column that stretches an item with an inline table, for a
-    /// positioned box that goes by the height of the block it is in, for a cell around a grid or an inline block, and for an item
-    /// that a row stretches around something that refers to its height.
+    /// cell around a grid or an inline block, and for an item that a row stretches around something that refers to its height, but
+    /// not for a positioned box that goes by the height of the block it is in.
     /// </summary>
     [Theory(Timeout = 600000)]
     [InlineData(2, "", "")]
     [InlineData(3, "display:inline-table", Column, "")]
-    [InlineData(3, "", "position:relative;height:100px", "position:absolute;bottom:0")]
+    [InlineData(2, "", "position:relative;height:100px", "position:absolute;bottom:0")]
     [InlineData(3, "", "display:table;height:200px", "display:table-row", "display:table-cell", "display:grid;height:100%", "")]
     [InlineData(3, "", "display:table;height:200px", "display:table-row", "display:table-cell", "display:inline-block;height:100%")]
     [InlineData(3, "", "display:flex", "", "height:100%")]

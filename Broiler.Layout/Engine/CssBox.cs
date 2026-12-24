@@ -27,9 +27,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// (<see cref="IsNestedViewportRoot"/>), the frame content-box size (the
     /// sub-viewport dimensions). Stored explicitly because the box's used
     /// <see cref="Size"/> is transiently 0 while its own subtree lays out
-    /// (block heights resolve bottom-up, after out-of-flow descendants are placed),
-    /// so a fixed descendant reading <c>Size.Height</c> for its viewport basis would
-    /// see 0. The origin is the live <see cref="Location"/>, the frame content origin.
+    /// (block heights resolve bottom-up), so a descendant reading <c>Size.Height</c>
+    /// for its viewport basis would see 0. The origin is the live
+    /// <see cref="Location"/>, the frame content origin.
     /// </summary>
     internal SizeF NestedViewportSize;
 
@@ -567,7 +567,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     public void PerformLayout(ILayoutEnvironment g)
     {
-        if (WaitsForItsInline())
+        if (IsLeftForLast())
             return;
 
         if (_layoutDepth++ == 0)
@@ -639,6 +639,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             {
                 ApplyVerticalWritingModeFlow();
             }
+
+            LayOutOutOfFlowBoxes(g);
 
             // RF-BRIDGE-1b Track 3.2: after the main document is laid out, lay out any
             // materialised nested browsing contexts (an <iframe>/<object>/<frame> whose
@@ -754,6 +756,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         try
         {
             subdocRoot.PerformLayoutImp(g);
+            subdocRoot.LayOutOutOfFlowBoxes(g);
         }
         finally
         {

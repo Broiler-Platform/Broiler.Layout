@@ -158,8 +158,8 @@ internal partial class CssBox
     }
 
     /// <summary>
-    /// Finishes this cell, which its table has made as tall as its row: gives the percentages in it their size, aligns its
-    /// content, and places what is positioned against it.
+    /// Finishes this cell, which its table has made as tall as its row: gives the percentages in it their size, and aligns its
+    /// content.
     /// </summary>
     internal void FinishInItsRow(ILayoutEnvironment g)
     {
@@ -179,7 +179,6 @@ internal partial class CssBox
         }
 
         AlignContentInItsRow(height - _heightForItsContent);
-        LayOutAbsposAgainstResolvedHeight(g);
     }
 
     /// <summary>
@@ -282,14 +281,9 @@ internal partial class CssBox
             return;
 
         foreach (CssBox child in Boxes)
-        {
-            // What its own `top` or `bottom` places does not go with the content.
-            bool placesItself = child.Position is CssConstants.Absolute or CssConstants.Fixed
-                && !(child.Top is null or CssConstants.Auto && child.Bottom is null or CssConstants.Auto);
+            child.OffsetTopInFlow(room * part);
 
-            if (!placesItself)
-                child.OffsetTopInFlow(room * part);
-        }
+        MoveBaselines(room * part);
     }
 
     /// <summary>
@@ -317,8 +311,8 @@ internal partial class CssBox
 
     /// <summary>
     /// Whether a percentage in <paramref name="box"/>, which is this cell or a box in it without a height of its own to
-    /// refer to, is one of the height of this cell. What is positioned against the cell is placed by it in the end
-    /// (<see cref="LayOutAbsposAgainstResolvedHeight"/>), and is none.
+    /// refer to, is one of the height of this cell. What is positioned against the cell is laid out last
+    /// (<see cref="LayOutOutOfFlowBoxes"/>), and is none.
     /// </summary>
     private bool RefersToItsHeight(CssBox box, bool hasOwnHeight)
     {

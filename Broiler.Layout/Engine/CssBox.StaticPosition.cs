@@ -21,16 +21,17 @@ internal partial class CssBox
     /// </remarks>
     private (double Left, double Right, bool StartsAtRight) StaticPositionSides()
     {
+        if (StaticPositionInVerticalText() is var (side, _, isAtRight))
+            return (side, side, isAtRight);
+
         var block = ContainingBlock;
+        double moved = _movedWhileWaiting.Along;
 
         if (InlineStaticPosition is { } place && !InlineFloats.IsFlexOrGridContainer(block))
-            return (place.X, place.X, place.IsRightToLeft);
+            return (place.X + moved, place.X + moved, place.IsRightToLeft);
 
-        // In vertical text the direction is down the page. And a page of no given width is laid out in
-        // unbounded space first, where nothing is at the right.
-        bool startsAtRight = block.Direction == CssConstants.Rtl
-            && !IsVerticalWritingMode(block.WritingMode)
-            && block.ActualRight < 90999;
+        // A page of no given width is laid out in unbounded space first, where nothing is at the right.
+        bool startsAtRight = block.Direction == CssConstants.Rtl && block.ActualRight < 90999;
 
         if (GridOfOutOfFlowChild is { } grid)
         {
@@ -38,7 +39,44 @@ internal partial class CssBox
             return (area.Left, area.Right, startsAtRight);
         }
 
-        return (block.ClientLeft, block.ClientRight, startsAtRight);
+        return (block.ClientLeft + moved, block.ClientRight + moved, startsAtRight);
+    }
+
+    /// <summary>
+    /// The static position of this box in vertical text, and null in any other: across the page the side where the next line or block
+    /// would begin, and whether that is its right one, and down the page where the text before it on its line ends. In a flex container
+    /// or a grid it is where these have their first item.
+    /// </summary>
+    /// <remarks>
+    /// The block has been laid out on its side, and turned without this box (<see cref="TransformVerticalSubtree"/>).
+    /// </remarks>
+    private (double Side, double Top, bool IsAtRight)? StaticPositionInVerticalText()
+    {
+        var block = InlineStaticPosition?.Block ?? ContainingBlock;
+
+        if (!IsVerticalWritingMode(block.WritingMode))
+            return null;
+
+        bool isAtRight = block.IsMirroredVerticalWritingMode();
+
+        if (block.IsFlexContainer())
+            return (isAtRight ? block.ClientRight : block.ClientLeft, block.ClientTop, isAtRight);
+
+        if (InlineFloats.IsFlexOrGridContainer(block))
+        {
+            var area = block.AreaOfOnlyItem(this);
+            return (isAtRight ? area.Right : area.Left, area.Top, isAtRight);
+        }
+
+        // The place on its line was noted while the block was on its side: lines ran along it, and went down.
+        if (InlineStaticPosition is { } place)
+            return (isAtRight ? block.ActualRight - place.FromTop : block.Location.X + place.FromTop, block.Location.Y + place.FromLeft, isAtRight);
+
+        double side = LayoutBoxUtils.GetPreviousInFlowSibling(this) is { } before
+            ? isAtRight ? before.OuterLeft : before.OuterRight
+            : isAtRight ? block.ClientRight : block.ClientLeft;
+
+        return (side, block.ClientTop, isAtRight);
     }
 
     /// <summary>
@@ -68,39 +106,12 @@ internal partial class CssBox
     }
 
     /// <summary>
-    /// Lays out what is positioned against this box and goes by its height, and aligns the out-of-flow children
-    /// of a grid at their static position in it, now that it has one. For a box on a line, or in a flex container
-    /// that lays it out as if it was on one (<see cref="CssLayoutEngine.FlowInlineBlock"/>).
-    /// </summary>
-    internal void FinishOutOfFlowChildren(ILayoutEnvironment g)
-    {
-        LayOutAbsposAgainstResolvedHeight(g);
-        AlignOutOfFlowGridChildren();
-    }
-
-    /// <summary>
-    /// Aligns the out-of-flow children of this grid that are at their static position in its height, now that
-    /// it has one (CSS Grid §9.2).
-    /// </summary>
-    private void AlignOutOfFlowGridChildren()
-    {
-        if (Display is not ("grid" or "inline-grid"))
-            return;
-
-        foreach (var child in Boxes)
-        {
-            if (child.Display != CssConstants.None && child.GridOfOutOfFlowChild is not null)
-                child.AlignInItsGridAreaHeight();
-        }
-    }
-
-    /// <summary>
     /// Moves this out-of-flow child of a grid, laid out already, to where its alignment has it down the page
     /// while its <c>top</c> and <c>bottom</c> are both <c>auto</c>.
     /// </summary>
     private void AlignInItsGridAreaHeight()
     {
-        if (_waitsSince != null || GridOfOutOfFlowChild is not { } grid
+        if (GridOfOutOfFlowChild is not { } grid
             || Top is not (null or CssConstants.Auto) || Bottom is not (null or CssConstants.Auto))
         {
             return;

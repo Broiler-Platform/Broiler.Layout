@@ -528,8 +528,8 @@ internal partial class CssBox
         ActualRight = CalculateActualRight();
         Size = new SizeF(Size.Width, (float)borderBoxHeight);
 
-        // The absolutely positioned children are laid out in their areas once the grid has its height
-        // (LayOutAbsposAgainstResolvedHeight), which can be another than its rows make up.
+        // The absolutely positioned children are laid out in their areas last, once the grid has its height, which can be another
+        // than its rows make up.
         if (absposItems != null)
             FindAbsposGridLines(absposItems,
                 new GridAxisPositions(colStartEdge, colEndEdge, colSizes.Length, colGap, colLinesLeft),
@@ -1293,7 +1293,6 @@ internal partial class CssBox
 
         MoveItemTo(item, targetLeft, targetTop);
 
-        double heightBefore = item.Size.Height;
         item.Size = new SizeF((float)newWidth, (float)newHeight);
         item.ActualRight = item.Location.X + newWidth;
         item.ActualBottom = item.Location.Y + newHeight;
@@ -1309,10 +1308,6 @@ internal partial class CssBox
         // single border box — clear the stale inline rects and let paint fall
         // back to Location+Size.
         item.RectanglesReset();
-
-        // What its bottom edge places went by the height its content gave it.
-        if (isLaidOutHere && item._gridItemLayout!.IsLaidOut && Math.Abs(newHeight - heightBefore) > 0.5)
-            item.LayOutAbsposAgainstResolvedHeight(LayoutEnvironment);
     }
 
     /// <summary>

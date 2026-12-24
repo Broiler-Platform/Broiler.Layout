@@ -383,10 +383,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // box always sized and placed against the viewport, so WPT css-contain/contain-paint-012
             // (a `width/height: 100%` fixed child under a `transform: translateX(0)` 100x100 block)
             // painted green over the whole page instead of a 100px square.
-            // Reuse the abspos padding-box resolution rather than recomputing it: heights resolve
-            // bottom-up, so a containing block's ActualBottom is often still unsettled while its
-            // out-of-flow children are being placed, and that method already recovers the height
-            // from a definite specified one (and handles grid areas and the vertical-flow frame).
+            // Reuse the abspos padding-box resolution rather than recomputing it: that method
+            // handles grid areas.
             //
             // Not for a box in the top layer, which no ancestor captures (see
             // FindPositionedContainingBlock): a modal dialog in a transformed container of definite size
@@ -502,17 +500,17 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// The lines this absolutely positioned child of a grid is placed between (<see cref="CssBoxProperties.AbsposGridLines"/>),
-    /// as they are on the page. A grid with vertical text finds them while it is laid out on its side: its columns run
-    /// down the page and its rows across it, as <see cref="TransformVerticalSubtree"/> turns them.
+    /// as they are on the page. A grid with vertical text has found them while it was laid out on its side: its columns run
+    /// down the page and its rows across it, as <see cref="TransformVerticalSubtree"/> has turned them.
     /// </summary>
     private GridAreaLines? GridLinesOnThePage
     {
         get
         {
-            if (AbsposGridLines is not { } lines || ParentBox is not { IsOnItsSideForNow: true } grid)
+            if (AbsposGridLines is not { } lines || ParentBox is not { } grid || !grid.WillBeVerticalTransposed())
                 return AbsposGridLines;
 
-            double width = grid.ActualBottom - grid.Location.Y, height = grid.Size.Width;
+            var (width, height) = (grid.Size.Width, grid.Size.Height);
             var (left, right) = grid.IsMirroredVerticalWritingMode()
                 ? (width - lines.Bottom, width - lines.Top)
                 : (lines.Top, lines.Bottom);
@@ -588,97 +586,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         cbPadLeft = cb.Location.X + cb.ActualBorderLeftWidth;
         cbPadTop = cb.Location.Y + cb.ActualBorderTopWidth;
 
-        // The containing block is a vertical writing-mode box the BROILER_VERTICAL_FLOW prototype is
-        // currently laying out in a *logical* horizontal frame (InVerticalFrameLayout), transposing to
-        // physical only in a later post-pass (see CssBox.WritingMode ApplyVerticalWritingModeFlow). The
-        // guard is the frame-layout flag, not just WillBeVerticalTransposed(): a vertical box whose
-        // physical Size is already set (e.g. the native anchor-placement pass) must NOT be un-swapped.
-        if (cb.IsOnItsSideForNow)
-        {
-            // In the logical frame cb.Size.Width is the logical inline extent (physically its height),
-            // and — because the prototype reuses the horizontal layout code by swapping the box's
-            // width/height — its `Width`/`Height` CSS strings are swapped too (physical width is
-            // `Height`). Absolutely positioned insets/sizes resolve in *physical* coordinates and the
-            // abspos box is left untransposed, so use the physical extents — otherwise left/right and
-            // top/bottom resolve against the swapped axis (WPT css-writing-modes
-            // abs-pos-non-replaced-v{lr,rl}-*). The origin above is already physical (a rotation root
-            // keeps its own physical Location).
-
-            // Physical height = the logical inline extent (Size.Width), which resolves top-down.
-            cbPadHeight = cb.Size.Width - cb.ActualBorderTopWidth - cb.ActualBorderBottomWidth;
-
-            // Physical width = the logical block extent (ActualBottom − Location.Y). Abspos children
-            // are placed before the CB's block size resolves, so that is usually still 0 here, or in a
-            // grid what is in it so far; fall back to the CB's definite specified physical width — which
-            // the prototype's swap stores in `Height`.
-            cbPadWidth = (cb.ActualBottom - cb.Location.Y) - cb.ActualBorderLeftWidth - cb.ActualBorderRightWidth;
-            if ((cbPadWidth <= 0 || cb._awaitsItsHeight)
-                && cb.Height != CssConstants.Auto && !string.IsNullOrEmpty(cb.Height) && !cb.Height.Contains('%'))
-            {
-                // The box's height in this frame, and so the one that its padding across the page goes with.
-                double cssPhysicalWidth = cb.ParseUsedHeight(cb.Height, 0);
-                double candidate = cb.ResolveSpecifiedHeightToBorderBox(cssPhysicalWidth)
-                    - cb.ActualBorderLeftWidth - cb.ActualBorderRightWidth;
-                if (candidate > cbPadWidth)
-                    cbPadWidth = candidate;
-            }
-            return;
-        }
-
         cbPadWidth = CssLayoutEngineTable.GetPaddingBoxWidth(cb);
         cbPadHeight = (cb.ActualBottom - cb.Location.Y) - cb.ActualBorderTopWidth - cb.ActualBorderBottomWidth;
-
-        // Block-axis self-alignment of an absolutely positioned descendant can
-        // run before the containing block has resolved its own block size:
-        // heights resolve bottom-up, yet abspos children are positioned during
-        // the CB's layout, so cb.ActualBottom may still equal cb.Location.Y and
-        // cbPadHeight collapses to ~0 — leaving align-self with no IMCB to work
-        // within (the box stays at its static position).  Widths resolve
-        // top-down, so cbPadWidth is already correct; this only patches the
-        // height.  When the CB carries a definite (non-percentage) specified
-        // height, derive the padding-box height from it directly.
-        if (cbPadHeight <= 0
-            && cb.Height != CssConstants.Auto && !string.IsNullOrEmpty(cb.Height)
-            && !cb.Height.Contains('%'))
-        {
-            double cssHeight = cb.ParseUsedHeight(cb.Height, 0);
-            double borderBoxHeight = cb.ResolveSpecifiedHeightToBorderBox(cssHeight);
-            double candidate = borderBoxHeight - cb.ActualBorderTopWidth - cb.ActualBorderBottomWidth;
-
-            if (candidate > cbPadHeight)
-                cbPadHeight = candidate;
-        }
-
-        // Same collapse, but the CB is itself an absolutely-positioned box with an *auto* height
-        // sized by its own insets (both top and bottom set) — so the definite-height branch above
-        // does not apply. Its used block size is CB-of-CB height − its top/bottom insets, and that is
-        // determinate even though ActualBottom has not settled: derive the padding-box height from it.
-        // Recurses up the abspos chain until a definite- or viewport-sized ancestor is reached (each
-        // step drops to the definite/ICB branch), fixing nested `position:absolute; inset:0` boxes,
-        // which otherwise collapse to zero height (WPT css-view-transitions nested tests).
-        if (cbPadHeight <= 0
-            && (cb.Position == CssConstants.Absolute || cb.Position == CssConstants.Fixed)
-            && (string.IsNullOrEmpty(cb.Height) || cb.Height == CssConstants.Auto) && !cb.IsTable
-            && cb.Top is not (null or CssConstants.Auto)
-            && cb.Bottom is not (null or CssConstants.Auto))
-        {
-            var cbCb = cb.FindPositionedContainingBlock();
-            if (!ReferenceEquals(cbCb, cb))
-            {
-                cb.GetAbsoluteContainingBlockPaddingBox(cbCb, out _, out _, out _, out double cbCbPadHeight);
-                if (cbCbPadHeight > 0)
-                {
-                    double cbTop = cb.ParseUsedLength(cb.Top, cbCbPadHeight);
-                    double cbBottom = cb.ParseUsedLength(cb.Bottom, cbCbPadHeight);
-                    double candidate = cbCbPadHeight - cbTop - cbBottom
-                        - cb.ActualMarginTop - cb.ActualMarginBottom
-                        - cb.ActualBorderTopWidth - cb.ActualBorderBottomWidth;
-
-                    if (candidate > cbPadHeight)
-                        cbPadHeight = candidate;
-                }
-            }
-        }
     }
 
     /// <summary>
@@ -918,12 +827,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// red where the test says "you should see no red".
     /// </para>
     /// <para>
-    /// Read at measurement time, before block sizes resolve bottom-up, so the containing block's
-    /// extent comes from <see cref="GetAbsoluteContainingBlockPaddingBox"/> — which already walks
-    /// up a chain of inset-sized ancestors — rather than from a <see cref="CssBoxProperties.Size"/>
-    /// that has not settled. A box whose own used height is over-constrained to nothing returns
-    /// <see langword="false"/>: a zero block size is indistinguishable here from one that has not
-    /// been computed, and every caller treats it as indefinite anyway.
+    /// The containing block has its size, as the box is laid out last (CssBox.OutOfFlow.cs). A box
+    /// whose own used height is over-constrained to nothing returns <see langword="false"/>: a zero
+    /// block size is indistinguishable here from one that has not been computed, and every caller
+    /// treats it as indefinite anyway.
     /// </para>
     /// <para>
     /// Auto margins are not the §10.6.4 centring case: that applies only when none of the three of
@@ -1015,134 +922,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     private static bool HasStretchKeyword(string? alignment) =>
         string.Equals(alignment?.Trim(), "stretch", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// Lays out again, once this box's height is known, the absolutely positioned boxes it is the
-    /// containing block of whose height or place depends on that height and that were placed against
-    /// another (CSS2.1 §10.6.4, §10.5, §9.3.2).
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// An absolutely positioned box is laid out where it stands among its containing block's
-    /// descendants, while the containing block is still laying them out. When the containing block's
-    /// height comes from its content, it has none yet: a box with <c>top: 0; bottom: 0</c> and an auto
-    /// height was as tall as nothing, one with <c>bottom: 0</c> stood above its containing block, and
-    /// <c>top: 50%</c> or <c>height: 50%</c> came to nothing. reCAPTCHA marks a selected image tile with
-    /// a tick drawn by a box with all four insets 0 over the tile, and no tick was drawn.
-    /// <see cref="GetAbsoluteContainingBlockPaddingBox"/> finds the height early where a containing
-    /// block's specified height or its own insets give it; this covers the rest.
-    /// </para>
-    /// <para>
-    /// The boxes are found by a walk that stops at every positioned box, the containing block of the
-    /// absolutely positioned boxes inside it, so a layout walks each box once. Only a box whose
-    /// <c>bottom</c> is set, or whose <c>top</c>, <c>height</c>, <c>min-height</c> or <c>max-height</c>
-    /// is a percentage, depends on the height, and only one placed against another height, or one whose
-    /// first layout left a grid in it unfinished, is laid out again. So is a child of a grid that was not
-    /// placed between the grid lines it names, which the grid only has once its tracks are sized.
-    /// </para>
-    /// <para>
-    /// A box with vertical text is laid out on its side, and the height it has there is its width on the page,
-    /// which is what the boxes in it are placed against. So those with a <c>right</c>, or with a percentage for
-    /// their <c>left</c> or their width, are laid out again for that.
-    /// </para>
-    /// </remarks>
-    internal void LayOutAbsposAgainstResolvedHeight(ILayoutEnvironment g)
-    {
-        // What waits in a column is laid out later, in its height.
-        if (!PlacesAbsposByItsHeight || HasWaitingContent)
-            return;
-
-        List<CssBox>? stale = null;
-        CollectAbsposPlacedAgainstAnotherHeight(this, ref stale);
-        if (stale is null)
-            return;
-
-        foreach (var box in stale)
-            box.LayOutIn(g, block: this);
-    }
-
-    /// <summary>
-    /// Lays this positioned box out as a part of the layout of <paramref name="block"/>, which it is in and which has laid out the
-    /// boxes between the two by now.
-    /// </summary>
-    internal void LayOutIn(ILayoutEnvironment g, CssBox block)
-    {
-        _laidOutIn = block;
-        PerformLayout(g);
-        _laidOutIn = null;
-    }
-
-    /// <summary>
-    /// Whether this box is the containing block of the absolutely positioned boxes in it, and has no height
-    /// before its content is laid out. The initial containing block's is the viewport's, known from the start.
-    /// </summary>
-    private bool PlacesAbsposByItsHeight =>
-        ParentBox is not null
-        && (IsPositioned
-            || IsNestedViewportRoot
-            || NativeAnchorPlacement.Enabled && EstablishesNonPositionAbsPosContainingBlock());
-
-    /// <summary>
-    /// While this absolutely positioned box is laid out again for the height of its containing block, that
-    /// block, or while it is after the lines it is on or the inline element it is placed by, the block around
-    /// those (<see cref="LayOutIn"/>, <see cref="LayOutAfterItsInline"/>). The boxes between the two have been
-    /// laid out by then, and are not again after it.
-    /// </summary>
-    private CssBox? _laidOutIn;
-
-    private void CollectAbsposPlacedAgainstAnotherHeight(CssBox parent, ref List<CssBox>? stale)
-    {
-        foreach (var child in parent.Boxes)
-        {
-            if (child.Position == CssConstants.Absolute)
-            {
-                bool isStale = child.HasUnfinishedContent || child.GridLinesOnThePage != child.PlacedBetweenGridLines;
-
-                if (child.AbsposContainingBlockHeight is { } placedAgainst
-                    && (isStale || child.DependsOnContainingBlockHeight())
-                    && ReferenceEquals(child.FindPositionedContainingBlock(), this))
-                {
-                    child.GetAbsoluteContainingBlockPaddingBox(this, out _, out _, out double width, out double height);
-                    if (isStale || Math.Abs((IsOnItsSideForNow ? width : height) - placedAgainst) > 0.01)
-                        (stale ??= []).Add(child);
-                }
-
-                continue;
-            }
-
-            if (child.IsPositioned || child.HasWaitingContent)
-                continue;
-
-            CollectAbsposPlacedAgainstAnotherHeight(child, ref stale);
-        }
-    }
-
-    /// <summary>
-    /// Whether this absolutely positioned box's height or place depends on its containing block's
-    /// height: its <c>bottom</c> is set, or its <c>top</c>, <c>height</c>, <c>min-height</c> or
-    /// <c>max-height</c> is a percentage. Or the same of its width, where that containing block is laid out
-    /// on its side.
-    /// </summary>
-    private bool DependsOnContainingBlockHeight()
-    {
-        if (InVerticalFrameLayout && FindPositionedContainingBlock().IsOnItsSideForNow)
-        {
-            return Right is not (null or CssConstants.Auto)
-                || IsPercentage(Left) || IsPercentage(WidthOnThePage) || IsPercentage(MinWidth) || IsPercentage(MaxWidth);
-        }
-
-        return Bottom is not (null or CssConstants.Auto)
-            || Top is not null && Top.Contains('%')
-            || Height is not null && Height.Contains('%')
-            || MinHeight is not null && MinHeight.Contains('%')
-            || MaxHeight is not null && MaxHeight.Contains('%');
-    }
-
-    /// <summary>
-    /// Whether this box is laid out on its side in the layout in progress, and not turned yet: its height there
-    /// is the width it will have on the page.
-    /// </summary>
-    private bool IsOnItsSideForNow => InVerticalFrameLayout && WillBeVerticalTransposed();
 
     /// <summary>
     /// CSS2.1 §10.7 over the §10.6.4 result: <c>min-height</c> and <c>max-height</c> clamp the
@@ -1257,8 +1036,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // box, unlike a percentage-height one, is not pre-resolved into
         // Size.Height (see the §10.5 pre-resolution in the layout pass). Reading
         // Size.Height here would then yield 0 and collapse every percentage-height
-        // child. Derive the basis straight from the specification instead, the
-        // same way the abspos IMCB fallback does for a definite containing block.
+        // child. Derive the basis straight from the specification instead.
         if (flowCb != null && flowCb.Height != CssConstants.Auto && !string.IsNullOrEmpty(flowCb.Height)
             && !flowCb.Height.Contains('%'))
         {

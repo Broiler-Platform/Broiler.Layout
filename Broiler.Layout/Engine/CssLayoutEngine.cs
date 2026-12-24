@@ -877,10 +877,9 @@ internal static class CssLayoutEngine
         // descendant of this inline formatting context was flowed by FlowBox only
         // to establish its static line-box rectangle; it never received its own
         // PerformLayout, so its used size and inset-based position are unresolved.
-        // Now that the context's line rectangles are assigned (so an inline
-        // containing block such as a position:relative <span> has real geometry),
-        // lay those boxes out. Without this an abspos inside an inline CB reports
-        // its static line position instead of its top/left inset box.
+        // Now that the context's line rectangles are assigned, those boxes are left
+        // for last (CssBox.OutOfFlow.cs). Without this an abspos inside an inline CB
+        // reports its static line position instead of its top/left inset box.
         LayoutOutOfFlowInlineDescendants(g, blockBox);
     }
 
@@ -1000,37 +999,42 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
-    /// Lays out the absolutely/fixed positioned boxes that hang off an inline
-    /// formatting context established by <paramref name="ifcRoot"/>. FlowBox
+    /// Leaves the absolutely/fixed positioned boxes that hang off an inline
+    /// formatting context established by <paramref name="ifcRoot"/> for last
+    /// (CssBox.OutOfFlow.cs), now that its lines are placed. FlowBox
     /// descends the inline subtree to establish each out-of-flow box's static
-    /// position but does not run its block layout (size + inset position); this
-    /// walk does, mirroring how the block path lays out its out-of-flow children
+    /// position but does not call its layout; this
+    /// walk does, mirroring how the block path comes to its out-of-flow children
     /// via <see cref="CssBox.PerformLayout"/>. It descends only through in-flow,
     /// non-atomic inline boxes — the boxes FlowBox itself entered — because
     /// floats, atomic inlines (inline-block/-flex/-grid/-table), and block-level
-    /// boxes run their own layout, which already resolves their out-of-flow
+    /// boxes run their own layout, which comes to their out-of-flow
     /// descendants.
     /// </summary>
     private static void LayoutOutOfFlowInlineDescendants(ILayoutEnvironment g, CssBox ifcRoot)
     {
         foreach (var child in ifcRoot.Boxes)
-            LayoutOutOfFlowInlineDescendantsCore(g, ifcRoot, child, inPositionedInline: false);
+            LayoutOutOfFlowInlineDescendantsCore(g, child, inPositionedInline: false, isOnItsLines: true);
     }
 
     /// <param name="inPositionedInline">
     /// Whether the nearest positioned box around <paramref name="box"/> on the lines is an inline one.
     /// </param>
+    /// <param name="isOnItsLines">Whether nothing but inline boxes is around <paramref name="box"/> in the block of the lines.</param>
     private static void LayoutOutOfFlowInlineDescendantsCore(
-        ILayoutEnvironment g, CssBox ifcRoot, CssBox box, bool inPositionedInline)
+        ILayoutEnvironment g, CssBox box, bool inPositionedInline, bool isOnItsLines)
     {
         if (box.Display == CssConstants.None)
             return;
 
-        if (box.Position == CssConstants.Absolute || box.Position == CssConstants.Fixed)
+        if (box.IsOutOfFlow)
         {
             // PerformLayout resolves the box's own size + inset position and
-            // recurses into its subtree, so do not descend past it here.
-            box.LayOutIn(g, block: ifcRoot);
+            // recurses into its subtree, so do not descend past it here. One that
+            // its own block has come to waits already, and may have been moved since.
+            if (isOnItsLines || !box.WaitsToBeLaidOut)
+                box.PerformLayout(g);
+
             return;
         }
 
@@ -1040,20 +1044,18 @@ internal static class CssLayoutEngine
         // a block-in-inline split) run their own CreateLineBoxes, so excluding
         // IsBlock avoids laying their out-of-flow descendants out twice.
         //
-        // But a positioned inline box around them is the containing block of what is out of the flow
-        // in them (CSS2.1 §10.1), and has its place only now that its line is aligned. An icon at the
-        // top of a link, in a block in an inline-block there, went down to the line's baseline with
-        // the inline-block.
+        // But a block that the host has left in an inline box has none, where the lines go through it. In a positioned
+        // inline box, that has the containing block of what is out of the flow in the block: an icon at the top of a
+        // link, in a block in an inline-block there.
         if (box.IsPositioned)
             inPositionedInline = box.Display == CssConstants.Inline;
 
-        if (!inPositionedInline && (box.Float != CssConstants.None || box.IsBlock))
-            return;
+        bool isInline = box.Display == CssConstants.Inline && box.Float == CssConstants.None;
 
-        if (inPositionedInline || box.Display == CssConstants.Inline || box.Kind == BoxKind.Anonymous)
+        if (inPositionedInline || isInline || box.Kind == BoxKind.Anonymous && box.Float == CssConstants.None && !box.IsBlock)
         {
             foreach (var child in box.Boxes)
-                LayoutOutOfFlowInlineDescendantsCore(g, ifcRoot, child, inPositionedInline);
+                LayoutOutOfFlowInlineDescendantsCore(g, child, inPositionedInline, isOnItsLines && isInline);
         }
     }
 
@@ -2580,12 +2582,8 @@ internal static class CssLayoutEngine
         }
         else if (b.Boxes.Count > 0)
         {
-            b.BeginLayoutOfChildren();
-
             foreach (var child in b.Boxes)
                 child.PerformLayout(g);
-
-            b.EndLayoutOfChildren(g);
 
             // An inline-block, and a flex or grid item, establishes a block formatting context
             // (CSS2.1 §9.4.1, CSS Flexbox §3), so its content box ends at the bottom margin edge of
@@ -2733,12 +2731,6 @@ internal static class CssLayoutEngine
 
         b.ActualBottom = b.Location.Y + ibHeight;
         b.Size = new SizeF(b.Size.Width, (float)ibHeight);
-
-        // As for a block (CssBox.PerformLayoutImp), once the box has its height: what is positioned
-        // against it, and was laid out with its content before, may depend on that. A box with
-        // `bottom: 0` in a child of an inline-block stood above the inline-block's top.
-        if (!b.WaitsForItsColumn)
-            b.FinishOutOfFlowChildren(g);
 
         // --- Rotate a vertical writing-mode inline-block into physical space ---
         // An inline-block that is a vertical writing-mode root lays its content
@@ -4638,7 +4630,8 @@ internal static class CssLayoutEngine
         if (line.Baseline is not double lineBaseline || LineBoxAlignedRoot(box, line.OwnerBox) != null)
             return null;
 
-        var (top, bottom) = ContentAreaOn(lineBaseline, box);
+        // The baseline of the line does not move with a relative offset of the box.
+        var (top, bottom) = ContentAreaOn(lineBaseline + box.RelativeShiftDown - line.OwnerBox.RelativeShiftDown, box);
         return (top - box.ActualPaddingTop, bottom + box.ActualPaddingBottom);
     }
 

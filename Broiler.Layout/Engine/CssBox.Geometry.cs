@@ -237,24 +237,35 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             // CSS2.1 §9.6.1: position:fixed elements are positioned relative
             // to the viewport and must not be shifted by ancestor offsets
-            // (e.g. a parent's position:relative visual offset).
-            if (b.Position != CssConstants.Fixed && !(movedInFlow != null && b.IsPlacedVerticallyOutside(movedInFlow)))
+            // (e.g. a parent's position:relative visual offset). Before it has its
+            // place, one is where the flow has come to it.
+            if ((b.Position != CssConstants.Fixed || b.WaitsToBeLaidOut)
+                && !(movedInFlow != null && b.IsPlacedVerticallyOutside(movedInFlow)))
                 b.OffsetTop(amount, movedInFlow, keepsPlace);
         }
 
         _listItemBox?.OffsetTop(amount, movedInFlow);
 
-        // Where the baselines of the lines the box lays its content out on are moves with that
-        // content. The line-clamp measure reads them once the box's children are placed, and a
-        // child moved after its lines were laid out, by a margin it passed on or by flex or grid
-        // placement, kept baselines where its lines had been.
+        MoveBaselines(amount);
+        MoveAlone(0, amount, keepsPlace);
+    }
+
+    /// <summary>
+    /// Moves the baselines of the lines this box lays its content out on down by <paramref name="amount"/>, with that
+    /// content.
+    /// </summary>
+    /// <remarks>
+    /// The line-clamp measure reads them once the box's children are placed, and what is positioned in an inline element
+    /// goes by them. A child moved after its lines were laid out, by a margin it passed on or by flex or grid placement,
+    /// kept baselines where its lines had been.
+    /// </remarks>
+    private void MoveBaselines(double amount)
+    {
         foreach (CssLineBox line in LineBoxes)
         {
             if (line.Baseline is double baseline)
                 line.Baseline = baseline + amount;
         }
-
-        MoveAlone(0, amount, keepsPlace);
     }
 
     internal void OffsetLeft(double amount) => OffsetLeft(amount, movedInFlow: null);
@@ -284,7 +295,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             // CSS2.1 §9.6.1: position:fixed elements are positioned relative
             // to the viewport and must not be shifted by ancestor offsets.
-            if (b.Position != CssConstants.Fixed && !(movedInFlow != null && b.IsPlacedHorizontallyOutside(movedInFlow)))
+            if ((b.Position != CssConstants.Fixed || b.WaitsToBeLaidOut)
+                && !(movedInFlow != null && b.IsPlacedHorizontallyOutside(movedInFlow)))
                 b.OffsetLeft(amount, movedInFlow, keepsPlace);
         }
 

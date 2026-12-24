@@ -102,9 +102,6 @@ internal partial class CssBox
     // The same, from any box on the page, also one in a frame, which is laid out by itself (CssBox._layoutRoot).
     private object? PageLayout => ParentBox is { } parent ? parent.PageLayout : _pageLayout;
 
-    // Whether this box is being laid out, and will place the boxes that go by its height again once it has one.
-    private bool _awaitsItsHeight;
-
     /// <summary>
     /// Whether the last layout of this box was provisional and left something in it unfinished, the items of a
     /// grid or the column passes of a flex container, for the layout that follows.
@@ -120,18 +117,14 @@ internal partial class CssBox
     /// A grid lays an item out for its height first (<see cref="FinishItemLayout"/> follows), a column flex
     /// container lays one out as wide as its content before it stretches and flexes it
     /// (<see cref="IsLaidOutAgainByItsColumn"/>), a row one before it knows how tall its line is
-    /// (<see cref="IsLaidOutAgainByItsRow"/>), a table lays a cell with percentages of its height in it out
-    /// for its row first (<see cref="FinishInItsRow"/> follows), and a box that goes by the height of its
-    /// containing block is laid out before that has one (<see cref="LayOutAbsposAgainstResolvedHeight"/>). Were a
-    /// grid in the box to finish its items in both layouts, each box around it of this kind would double the
-    /// layouts of what is in it.
+    /// (<see cref="IsLaidOutAgainByItsRow"/>), and a table lays a cell with percentages of its height in it out
+    /// for its row first (<see cref="FinishInItsRow"/> follows). Were a grid in the box to finish its items in
+    /// both layouts, each box around it of this kind would double the layouts of what is in it.
     /// </remarks>
     private bool IsLaidOutProvisionally =>
         _gridItemLayout is { IsForItsHeightAlone: true }
         || _awaitsItsRow
-        || IsLaidOutAgainByItsColumn || IsLaidOutAgainByItsRow
-        || Position == CssConstants.Absolute && DependsOnContainingBlockHeight()
-            && FindPositionedContainingBlock()._awaitsItsHeight;
+        || IsLaidOutAgainByItsColumn || IsLaidOutAgainByItsRow;
 
     /// <summary>
     /// Whether this is an item its grid lays out in its grid area, and not on the grid's lines before that.
@@ -253,9 +246,8 @@ internal partial class CssBox
     /// <para>
     /// What a grid leaves unfinished moves nothing around it, as its rows are sized. But an inline box stands on
     /// a baseline that comes from what is in it, and the line around it is as tall as that makes it: a grid in
-    /// one finishes its items at once, but for a box out of the flow, whose height moves nothing. The cells of a
-    /// row would do the same if they were aligned by their baselines, but they are not yet: they stand at the top
-    /// of their row then.
+    /// one finishes its items at once. The cells of a row would do the same if they were aligned by their
+    /// baselines, but they are not yet: they stand at the top of their row then.
     /// </para>
     /// <para>
     /// A column flex container stacks its items by the heights they have after it stretched them, and does not
@@ -278,14 +270,12 @@ internal partial class CssBox
             var waitedFor = box._hasWaitedFor;
             box = waitedFor ?? box;
 
-            bool isOutOfFlow = box.Position is CssConstants.Absolute or CssConstants.Fixed;
-
             isInAGridItem |= box._gridItemLayout is { IsInProgress: true };
 
-            if (provisionalBox == null && (isOutOfFlow || !setsABaseline) && box.IsLaidOutProvisionally)
+            if (provisionalBox == null && !setsABaseline && box.IsLaidOutProvisionally)
                 provisionalBox = box;
 
-            setsABaseline = !isOutOfFlow && (setsABaseline || box.IsInline);
+            setsABaseline |= box.IsInline;
 
             if (box.LaidOutIn is not { } container)
                 return new GridLayoutContext(box.PageLayout, provisionalBox, isInAGridItem, isLaidOutAgain);
@@ -317,6 +307,9 @@ internal partial class CssBox
     /// <summary>
     /// Records how far right and down in the document <paramref name="boxes"/> reach, with what they hold.
     /// </summary>
+    /// <remarks>
+    /// Those out of the flow are still to be laid out then, and record that by themselves.
+    /// </remarks>
     private void RecordExtents(IReadOnlyList<CssBox> boxes)
     {
         float right = 0, bottom = 0;
@@ -330,7 +323,7 @@ internal partial class CssBox
 
         void Reach(CssBox box)
         {
-            if (box.Display == CssConstants.None || box.Position == CssConstants.Fixed)
+            if (box.Display == CssConstants.None || box.Position == CssConstants.Fixed || box.IsOutOfFlow && box != this)
                 return;
 
             // An inline box is where its lines have it.

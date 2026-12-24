@@ -178,7 +178,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.BoxesLaidOut);
 
         HasUnfinishedContent = false;
-        _awaitsItsHeight = PlacesAbsposByItsHeight;
 
         ResetCollapsedMarginState();
         HeightBeforeItsLimits = HeightBeforeItsRowsFlexed = null;
@@ -279,9 +278,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         ResolveUsedBlockHeight();
         ApplyMinMaxHeightConstraints();
         ApplyFloatExplicitHeight();
-        _awaitsItsHeight = false;
-        LayOutAbsposAgainstResolvedHeight(g);
-        AlignOutOfFlowGridChildren();
         PositionAbsoluteBox();
         ApplyBlockAlignContent();
         ApplyBlockJustifySelf();
@@ -1133,8 +1129,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             double baseTop = ParentBox == null ? Location.Y : ParentBox.ClientTop;
             double advance = flowPrev != null ? flowPrevBottom - baseTop : 0;
 
-            // The parent has its relative offset by now if this box has waited for that (LayOutAfterItsInline), and the
-            // sibling is where it was without it.
+            // The parent has its relative offset by now if this box is out of the flow, and the sibling is where it was without it.
             if (flowPrev != null && ParentBox != null)
                 advance += ParentBox.RelativeShiftDown;
 
@@ -1155,15 +1150,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             {
                 left = StaticPositionLeft();
 
-                if (InlineStaticPosition is { } inlineStatic)
-                    top = inlineStatic.Y + ActualMarginTop;
+                top = StaticPositionInVerticalText() is { } inVerticalText ? inVerticalText.Top + ActualMarginTop
+                    : (InlineStaticPosition is { } inlineStatic ? inlineStatic.Y + ActualMarginTop : top) + _movedWhileWaiting.Down;
             }
 
-            // CSS Flexbox §4.1: a flex container gives an out-of-flow child its static position.
-            // Asked here, every layout of the child finds it there, and not only the container's own
-            // (LayoutOutOfFlowFlexChildren): the line an inline-flex container is on lays the
-            // container's out-of-flow children out again (LayoutOutOfFlowInlineDescendants), and put
-            // them after the items before them, as it would in a block.
+            // CSS Flexbox §4.1: a flex container gives an out-of-flow child its static position
+            // (LayOutOutOfFlowFlexChild). Asked here, the child is laid out there, and not after the
+            // items before it, as it would be in a block.
             if (Position is CssConstants.Absolute or CssConstants.Fixed
                 && ParentBox is { } flexContainer && flexContainer.IsFlexContainer())
             {
@@ -1426,8 +1419,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 var cb = FindPositionedContainingBlock();
 
                 GetAbsoluteContainingBlockPaddingBox(cb, out double cbPadLeft, out double cbPadTop, out double cbPadWidth, out double cbPadHeight);
-                AbsposContainingBlockHeight = cb.IsOnItsSideForNow ? cbPadWidth : cbPadHeight;
-                PlacedBetweenGridLines = GridLinesOnThePage;
 
                 ResolveOverconstrainedAutoMargins(cbPadWidth, cbPadHeight);
 
@@ -2029,7 +2020,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 }
 
                 CssBox? previousInFlow = null;
-                BeginLayoutOfChildren();
                 for (int childIndex = 0; childIndex < Boxes.Count; childIndex++)
                 {
                     var childBox = Boxes[childIndex];
@@ -2061,8 +2051,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     if (childBox.Float != CssConstants.None && PageBreakInside == CssConstants.Avoid)
                         childBox.BreakPage();
                 }
-
-                EndLayoutOfChildren(g);
 
                 // Restore original width after children are laid out.
                 if (isMultiColumn)
@@ -2879,9 +2867,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     // direction — for ltr the top (Broiler's default), for rtl the
                     // inline axis is reversed so the start is the BOTTOM. Use the
                     // CB padding box (cbPadTop/cbPadHeight) for the vertical
-                    // extent: block-axis sizes resolve bottom-up, so ParentBox's
-                    // ActualBottom is not final here, whereas cbPad* carries the
-                    // definite-height patch. Without this, abspos items in
+                    // extent. Without this, abspos items in
                     // vertical-rl+rtl containers render flush-top
                     // (WPT css-align/abspos/*-vrl-rtl-*, issue #1131).
                     double marginBoxHeight = Size.Height + ActualMarginTop + ActualMarginBottom;
@@ -3008,29 +2994,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                         newY = (float)(marginBoxStart + dy + ActualMarginTop);
                     }
-                }
-                else if (cbVertical && !hasL && !hasR
-                         && cb.WritingMode == "vertical-rl")
-                {
-                    // align-self:auto (default) + auto block insets (left/right):
-                    // for a vertical-rl container the BLOCK axis is horizontal and
-                    // flows right-to-left, so the block-START edge is the RIGHT.
-                    // The box rests at that block static position, but Broiler's
-                    // base layout placed it flush-left, so flush it right within
-                    // the parent content box. (vertical-lr keeps the left edge —
-                    // its block start — which is Broiler's default, so no branch
-                    // is needed there.) The inline (vertical) axis is handled by
-                    // the justify-self branch above. Mirrors the rtl inline-axis
-                    // static-position fix (WPT css-align/abspos/justify-self-*-vrl-*,
-                    // issue #1131). Widths resolve top-down, so the block's
-                    // horizontal extent is reliable here (unlike its vertical one).
-                    double rectStart = ContainingBlock.ClientLeft;
-                    double rectWidth = ContainingBlock.ClientRight - ContainingBlock.ClientLeft;
-                    double marginBoxWidth = Size.Width + ActualMarginLeft + ActualMarginRight;
-                    double dx = ResolveAbsposSelfAlignment(
-                        "unsafe start", rectStart, rectWidth, rectStart, rectWidth,
-                        marginBoxWidth, isRtl: true, startIsLow: false);
-                    newX = (float)(rectStart + dx + ActualMarginLeft);
                 }
 
                 if (newX != Location.X || newY != Location.Y)
@@ -3180,14 +3143,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     {
                         foreach (var child in Boxes)
                         {
-                            if (child.Position == CssConstants.Absolute || child.Position == CssConstants.Fixed)
-                                continue;
-
                             if (child.Display == CssConstants.None)
                                 continue;
 
                             child.OffsetTop(shift);
                         }
+
+                        MoveBaselines(shift);
                     }
                 }
             }

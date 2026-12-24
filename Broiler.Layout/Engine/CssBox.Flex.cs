@@ -906,7 +906,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         child.ActualBottom = contentTop;
         child.PerformLayout(g);
 
-        if (child._waitsSince != null)
+        if (child.WaitsToBeLaidOut)
             return;
 
         // §4.1 again, for the axes no inset pinned: the static position is where the child
@@ -944,10 +944,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </remarks>
     private double OutOfFlowFlexChildLeft(CssBox child)
     {
-        // The rotation of vertical text leaves an out-of-flow box where it is on the page
-        // (TransformVerticalSubtree), so the axes of the layout before it are not the box's.
+        // The container was on its side as it laid out its items, and has been turned since. The axes of that
+        // layout are not the box's.
         if (IsVerticalWritingMode(WritingMode))
-            return ClientLeft + child.ActualMarginLeft;
+            return child.StaticPositionLeft();
 
         double contentWidth = Math.Max(0, Size.Width
             - ActualBorderLeftWidth - ActualBorderRightWidth
@@ -4302,12 +4302,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// item no longer reads as one to stretch or to flex.
     /// </para>
     /// <para>
-    /// A positioned box that is laid out again for the height of its containing block
-    /// (<see cref="LayOutAbsposAgainstResolvedHeight"/>) is so after the item it is in: only a later layout
-    /// of the containing block comes back to it. In a <c>top: 0; bottom: 0</c> box in the growing part of a
-    /// page, placed against the page, a row waited for a layout of that part, and a column in it never
-    /// pushed its last item to its bottom. The document in a frame is laid out after the whole page, and in a
-    /// frame in such a part, columns with a <c>min-height</c> did not either.
+    /// A positioned box is laid out last (<see cref="LayOutOutOfFlowBoxes"/>), after the item it is in: no later layout
+    /// comes back to it. In a <c>top: 0; bottom: 0</c> box in the growing part of a page, placed against the page,
+    /// a row waited for a layout of that part, and a column in it never pushed its last item to its bottom. The
+    /// document in a frame is laid out after the whole page, and in a frame in such a part, columns with a
+    /// <c>min-height</c> did not either.
     /// </para>
     /// <para>
     /// An item that is laid out again for its ratio, or for the percentages in it, keeps the height that this layout
@@ -4365,12 +4364,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
-    /// The box whose layout that of this box is a part of: its parent, or the containing block of a positioned box
-    /// that is laid out again for the height of that (<see cref="LayOutAbsposAgainstResolvedHeight"/>), or the block around
-    /// the inline element that one has waited for (<see cref="LayOutAfterItsInline"/>). Null for the
-    /// one that the whole layout is of (<see cref="_layoutRoot"/>).
+    /// The box whose layout that of this box is a part of: its parent. Null for the one that the whole layout is of
+    /// (<see cref="_layoutRoot"/>), and for one out of the flow, which is laid out after all around it.
     /// </summary>
-    private CssBox? LaidOutIn => this == _layoutRoot ? null : _laidOutIn ?? ParentBox;
+    private CssBox? LaidOutIn => this == _layoutRoot || IsOutOfFlow ? null : ParentBox;
 
     /// <summary>
     /// The nearest of this box and the flex items it is in that its column flex container will lay out again at
@@ -4511,10 +4508,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             }
 
             if (changes)
-            {
                 child.Size = new SizeF(child.Size.Width, (float)target);
-                child.LayOutAbsposAgainstResolvedHeight(g);
-            }
         }
     }
 
@@ -4685,7 +4679,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         HeightOfContent = ActualBottom - Location.Y;
         ActualBottom = Location.Y + borderBoxHeight;
-        LayOutAbsposAgainstResolvedHeight(g);
     }
 
     /// <summary>
