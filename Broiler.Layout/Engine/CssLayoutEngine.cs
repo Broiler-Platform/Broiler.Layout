@@ -2301,6 +2301,7 @@ internal static class CssLayoutEngine
         b.WaitsForItsColumn = !b.IsFlowedWithItsContainer && blockbox.FlexesBeforeLayout(b);
         b.ForgetWaitingContent();
         b.LaidOutAtItsHeight = b.Display is "flex" or "inline-flex" && !b.HeightPercentageResolvesToAuto();
+        b.NoteReferencesToItsHeight();
 
         if (!isReplaced)
             PreResolvePercentageHeight(b, containerWidth);

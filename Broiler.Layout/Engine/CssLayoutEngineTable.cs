@@ -1050,7 +1050,12 @@ internal sealed class CssLayoutEngineTable
             currentrow++;
         }
 
-        maxBottom = GiveRowsTheirHeights(rows, maxBottom, starty, verticalSpacing);
+        // A column gives the table the height of all of it. How tall the captions below it are is known once they are
+        // laid out, wherever that is.
+        double captions = _tableBox.HasFlexedHeight ? topCaptionHeight + LayoutBottomCaptions(g, captionWidth, 0) : 0;
+        double leastHeight = _tableBox.LeastTableHeight(captions);
+
+        maxBottom = GiveRowsTheirHeights(rows, maxBottom, starty, leastHeight, verticalSpacing, out double neededBottom);
 
         // Now that every cell is as tall as its row, or as the rows it spans, what depends on that follows.
         foreach (CssBox row in _allRows)
@@ -1086,6 +1091,7 @@ internal sealed class CssLayoutEngineTable
         // CSS2.1 §17.4.1: lay out bottom-side captions below the table box and
         // extend the table's bottom to enclose them.
         double bottomCaptionBottom = LayoutBottomCaptions(g, captionWidth, _tableBox.ActualBottom);
+        _tableBox.CaptionsHeight = topCaptionHeight + bottomCaptionBottom - _tableBox.ActualBottom;
         if (bottomCaptionBottom > _tableBox.ActualBottom)
             _tableBox.ActualBottom = bottomCaptionBottom;
 
@@ -1096,6 +1102,8 @@ internal sealed class CssLayoutEngineTable
         _tableBox.Size = new SizeF(
             (float)(_tableBox.ActualRight - _tableBox.Location.X),
             (float)(_tableBox.ActualBottom - _tableBox.Location.Y));
+
+        _tableBox.LeastHeight = _tableBox.Size.Height - (maxBottom - neededBottom);
 
         PlaceRows(rows, startx, _tableBox.ClientRight - horizontalSpacing);
     }
@@ -1251,7 +1259,10 @@ internal sealed class CssLayoutEngineTable
     /// it was without that height, 14px above its cell.
     /// </remarks>
     /// <param name="bottom">The bottom of the last row as it is laid out.</param>
-    private double GiveRowsTheirHeights(List<TableRow> rows, double bottom, double rowAreaTop, double verticalSpacing)
+    /// <param name="leastHeight">How tall the table is at the least, without its captions.</param>
+    /// <param name="neededBottom">Where the last row would end if that were nothing.</param>
+    private double GiveRowsTheirHeights(
+        List<TableRow> rows, double bottom, double rowAreaTop, double leastHeight, double verticalSpacing, out double neededBottom)
     {
         // What the height of the table has in it besides the rows. Its captions are not in it (§17.4), so it is measured
         // from the top of the rows, below them. That centres a `vertical-align: middle` cell whose table has a tall
@@ -1259,7 +1270,8 @@ internal sealed class CssLayoutEngineTable
         double around = 2 * verticalSpacing
             + _tableBox.ActualBorderTopWidth + _tableBox.ActualPaddingTop
             + _tableBox.ActualPaddingBottom + _tableBox.ActualBorderBottomWidth;
-        double leastBottom = rowAreaTop + _tableBox.LeastTableHeight() - around;
+        double leastBottom = rowAreaTop + leastHeight - around;
+        neededBottom = bottom;
 
         if (rows.Count == 0)
             return Math.Max(bottom, leastBottom);
@@ -1275,6 +1287,7 @@ internal sealed class CssLayoutEngineTable
         }
 
         bottom += rows.Sum(static row => row.Height - (row.Bottom - row.Top));
+        neededBottom = bottom;
 
         if (leastBottom > bottom + 0.01)
         {

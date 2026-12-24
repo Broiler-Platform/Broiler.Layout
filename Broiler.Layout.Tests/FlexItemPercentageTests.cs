@@ -202,6 +202,15 @@ public sealed class FlexItemPercentageTests
             $"<div style='display:flex;{row}'><div id='item' style='width:200px;{item}'><div id='a' style='width:20px;height:50%'></div>"
             + "<div id='b' style='height:30px'></div></div></div>");
 
+    /// <summary>Nor does a row with <c>height: 0</c> give its items any height for it.</summary>
+    [Theory]
+    [InlineData("height:50%")]
+    [InlineData("height:100px;max-height:100%")]
+    public void In_A_Row_Without_Height_It_Is_Nothing(string style) =>
+        AssertBoxes("0,0,20,0 0,0,50,40",
+            $"<div style='display:flex;height:0'><div style='width:50px'><div id='a' style='width:20px;{style}'></div>"
+            + "<div id='b' style='height:40px'></div></div></div>");
+
     /// <summary>
     /// Browsers do not lay an item out again for a <c>stretch</c> size alone, if it has its height already. Where the row
     /// gives it another, or it has a percentage in it as well, the size fills the item.
@@ -215,6 +224,17 @@ public sealed class FlexItemPercentageTests
         AssertBoxes(expected,
             $"<div style='display:flex;{row}'><div style='width:200px'><div id='a' style='width:20px;height:stretch'></div>"
             + $"<div style='height:100px'></div>{more}</div></div>");
+
+    /// <summary>
+    /// One on a line does, too, unless there is a block beside the line: the anonymous block that the line is in then has no
+    /// height for it.
+    /// </summary>
+    [Theory]
+    [InlineData("<span><div id='a' style='display:inline-block;vertical-align:top;width:20px;height:stretch'></div></span>", "0,0,20,120")]
+    [InlineData("<div id='a' style='display:inline-block;vertical-align:top;width:20px;height:stretch'></div><div style='height:10px'></div>", "0,0,20,0")]
+    [InlineData("<span><div id='a' style='width:20px;min-height:stretch'></div></span>", "0,0,20,0")]
+    public void A_Stretch_Size_On_A_Line_Fills_The_Item_Without_A_Block_Beside_It(string content, string expected) =>
+        AssertBoxes(expected, $"<div style='display:flex;min-height:120px'><div style='width:200px'>{content}</div></div>");
 
     /// <summary>
     /// A logo with <c>height: 100%</c> in a bar with a height. The link around it is as wide as that makes the logo, and what
@@ -277,6 +297,15 @@ public sealed class FlexItemPercentageTests
         AssertBoxes(expected,
             $"<div style='{Column}align-items:center;height:200px'><div id='item' style='{item}'>"
             + $"<img id='image' src='200x100' style='display:block;{image}'></img></div></div>");
+
+    /// <summary>
+    /// Only an image makes it so. An item with <c>contain: size</c> has no width by what is in it, before and after.
+    /// </summary>
+    [Fact]
+    public void An_Item_With_Size_Containment_Keeps_Its_Width() =>
+        AssertBoxes("0,0,0,0",
+            $"<div style='{Column}height:60px'><div id='item' style='contain:size;align-self:flex-start'><div style='height:100%'>"
+            + "<div style='width:150px'></div></div></div></div>");
 
     /// <summary>
     /// Of two cards in a row, the shorter one is as tall as the other, and so is what is as tall as the card in it. A link

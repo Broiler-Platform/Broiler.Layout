@@ -691,7 +691,10 @@ internal partial class CssBox
             used = Math.Max(least, Math.Min(used, most));
         }
 
-        return HoldToStretch(item, used, filled, isWidth: false);
+        used = HoldToStretch(item, used, filled, isWidth: false);
+
+        // CSS 2.1 §17.5.3: a table is as tall as its rows need at the least, and runs out of an area that is lower.
+        return item.IsTable && !item.IsLaidOutOnItsSide ? Math.Max(used, item.LeastHeight) : used;
     }
 
     /// <summary>
