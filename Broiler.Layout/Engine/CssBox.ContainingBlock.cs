@@ -534,6 +534,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             cbPadWidth = cb.ActualPaddingLeft + cb.ActualPaddingRight;
             cbPadHeight = 0;
 
+            // Of an element around another inline one, which the block was in, an older host leaves no piece. It is where the
+            // block is.
+            if (cb.SplitFragments == null && BlockTakenOutOf(cb) is { } block)
+                (cbPadLeft, cbPadTop) = (block.ContainingBlock.ClientLeft, block.Location.Y);
+
             // Its text is still to come on that line where the block is only around something positioned.
             if (opened.LastHostingLineBox is { } hosting && CssLayoutEngine.IsBrokenAroundNothing(opened, hosting.OwnerBox))
             {
@@ -659,6 +664,23 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// The block that this box is in, and that the host took out of <paramref name="inline"/>
+    /// (<see cref="SplitPositionedAncestor"/>). Null where it did not break that.
+    /// </summary>
+    private CssBox? BlockTakenOutOf(CssBox inline)
+    {
+        CssBox? block = null;
+
+        for (var box = ParentBox; box != null; box = box.ParentBox)
+        {
+            if (box.SplitPositionedAncestor == inline)
+                block = box;
+        }
+
+        return block;
     }
 
     /// <summary>

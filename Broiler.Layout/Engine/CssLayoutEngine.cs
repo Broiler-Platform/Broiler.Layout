@@ -549,7 +549,7 @@ internal static class CssLayoutEngine
                 // of 14px text 35.4px tall, where browsers make it 32px.
                 if (blockBox.Kind == BoxKind.Anonymous
                     && IsBaselineAligned(rect.Key)
-                    && ((rect.Key.Display == CssConstants.InlineBlock && LastLineBaseline(rect.Key) == null)
+                    && ((rect.Key.Display == CssConstants.InlineBlock && !rect.Key.IsBlockifiedByItsPlace && LastLineBaseline(rect.Key) == null)
                         || rect.Key.Display is "inline-flex" or "inline-grid" or CssConstants.InlineTable))
                 {
                     double boxBaseline = AtomicInlineFirstBaseline(rect.Key)
@@ -867,18 +867,53 @@ internal static class CssLayoutEngine
     /// anonymous block that goes on with the content of the block it is in, after a <c>&lt;br&gt;</c> or a block there.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// CSS Text 3 §8.1: <c>text-indent</c> indents the first formatted line of an element, and that of an
     /// anonymous block only where it is the first child of its parent. Each was indented: in a paragraph
     /// with an indent of 20px, the text after a <c>&lt;br&gt;</c> started 20px in, where browsers start it
     /// at the paragraph's edge. What is loose in a flex or grid container is an item of its own, and
     /// generated content a box like an element's.
+    /// </para>
+    /// <para>
+    /// The parts of an inline element that is broken around a block can be in an anonymous block together, and
+    /// the text in the first of them goes on after what is before that one. In <c>aa&lt;div&gt;bb&lt;/div&gt;
+    /// &lt;b&gt;cc&lt;div&gt;dd&lt;/div&gt;&lt;/b&gt;</c>, "cc" was indented.
+    /// </para>
     /// </remarks>
-    internal static double FirstLineIndent(CssBox blockBox) =>
-        CssBoxHelper.IsAnonymousBlock(blockBox)
-        && blockBox.ParentBox is { } parent && !InlineFloats.IsFlexOrGridContainer(parent)
-        && LayoutBoxUtils.GetPreviousInFlowSibling(blockBox) != null
-            ? 0
-            : blockBox.ActualTextIndent;
+    internal static double FirstLineIndent(CssBox blockBox)
+    {
+        for (var box = blockBox;
+            box.ParentBox is { } parent && IsAnonymousOrSplitBlock(box) && !InlineFloats.IsFlexOrGridContainer(parent);
+            box = parent)
+        {
+            for (int i = box.SiblingIndex - 1; i >= 0; i--)
+            {
+                if (EndsFirstLine(parent.Boxes[i]))
+                    return 0;
+            }
+        }
+
+        return blockBox.ActualTextIndent;
+    }
+
+    /// <summary>
+    /// Whether what comes after <paramref name="box"/> in its block is not on the first line there any more: the box
+    /// has something on a line, or is a <c>&lt;br&gt;</c> or a block, even an empty one.
+    /// </summary>
+    /// <remarks>
+    /// Browsers have the content of a fieldset or a <c>&lt;details&gt;</c> in a box of its own, after the legend or the
+    /// summary. And in an inline element, an empty block that collapses away (CSS 2.1 §8.3.1) and a positioned
+    /// image, which is out of the flow, leave the first line to what comes next, though the element is broken
+    /// around both.
+    /// </remarks>
+    private static bool EndsFirstLine(CssBox box)
+    {
+        if (EndsOnFilledLine(box, isFlowed: false) == null || box.IsOutsideContentOfParent)
+            return false;
+
+        return !box.IsBlockifiedInlineSplit || box.Boxes.Exists(child =>
+            EndsFirstLine(child) && (IsAnonymousOrSplitBlock(child) || !CssBoxHelper.IsEmptyCollapsible(child)));
+    }
 
     /// <summary>
     /// CSS Text 3 §4.1: a forced line break at the <em>end</em> of a block
@@ -2569,6 +2604,7 @@ internal static class CssLayoutEngine
             ? b.ContainedIntrinsicContentHeight
                 + b.ActualBorderTopWidth + b.ActualBorderBottomWidth
                 + b.ActualPaddingTop + b.ActualPaddingBottom
+            : b.TryGetHeightOfReplacedContent(out double heightOfReplacedContent) ? heightOfReplacedContent
             : Math.Max(0, b.ActualBottom - b.Location.Y);
 
         if (isReplaced)
@@ -2581,7 +2617,7 @@ internal static class CssLayoutEngine
         else if (heightIsPercent && isInFlowGridItem || b.IsTable)
         {
             // A table is as tall as its rows, which are as tall as its height by now, or more (CSS2.1 §17.5.3).
-            ibHeight = Math.Max(0, b.ActualBottom - b.Location.Y);
+            ibHeight = contentHeight;
         }
         else if (TryResolveAtomicInlineSpecifiedHeight(b, containerWidth, out double cssHeight))
         {
@@ -2686,7 +2722,7 @@ internal static class CssLayoutEngine
         // An inline flex or grid container with an item has the descent below the item's baseline
         // (FlexOrGridBaseline).
         if (IsBaselineAligned(b)
-            && ((b.Display == CssConstants.InlineBlock && LastLineBaseline(b) == null)
+            && ((b.Display == CssConstants.InlineBlock && !b.IsBlockifiedByItsPlace && LastLineBaseline(b) == null)
                 || b.Display is "inline-flex" or "inline-grid" or CssConstants.InlineTable))
         {
             double boxBaseline = AtomicInlineFirstBaseline(b) ?? b.ActualBottom + b.ActualMarginBottom;
@@ -3889,7 +3925,7 @@ internal static class CssLayoutEngine
     /// element that is broken around a block or a <c>&lt;br&gt;</c>.
     /// </summary>
     private static bool IsAnonymousOrSplitBlock(CssBox box) =>
-        box.Display == CssConstants.Block && (box.HtmlTag == null || box.IsBlockifiedInlineSplit);
+        CssBoxHelper.IsAnonymousBlock(box) || (box.IsBlockifiedInlineSplit && box.Display == CssConstants.Block);
 
     /// <summary>
     /// How far the box's line height reaches above its glyphs (CSS 2.1 §10.8.1): half its leading,

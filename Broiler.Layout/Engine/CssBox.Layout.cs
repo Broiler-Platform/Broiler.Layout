@@ -208,7 +208,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // it report the static line-box rectangle instead of its inset box.
         bool isOutOfFlow = Position == CssConstants.Absolute || Position == CssConstants.Fixed;
 
-        if (IsBlock || isOutOfFlow || IsBlockifiedFloatedReplaced || Display == CssConstants.ListItem || Display == CssConstants.Table || Display == CssConstants.InlineTable || Display == CssConstants.TableCell || Display == CssConstants.TableCaption)
+        if (IsBlock || isOutOfFlow || IsBlockifiedFloatedReplaced || IsBlockifiedByItsPlace || Display == CssConstants.ListItem || Display == CssConstants.Table || Display == CssConstants.InlineTable || Display == CssConstants.TableCell || Display == CssConstants.TableCaption)
         {
             // Because their width and height are set by CssTable.
             //
@@ -2160,6 +2160,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             ActualBottom = Location.Y + containedContentHeight
                 + ActualPaddingTop + ActualPaddingBottom
                 + ActualBorderTopWidth + ActualBorderBottomWidth;
+        }
+        else if (TryGetHeightOfReplacedContent(out double heightOfReplacedContent))
+        {
+            // Nor is there anything in ActualBottom from what is in an <svg>, a frame or a video.
+            ActualBottom = Location.Y + heightOfReplacedContent;
         }
 
         HeightOfContent = ActualBottom - Location.Y;
