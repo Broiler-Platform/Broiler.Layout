@@ -28,7 +28,14 @@ public sealed class ComputedStyle
     public string Position { get; init; } = "static";
     public string Float { get; init; } = "none";
     public string Clear { get; init; } = "none";
+
+    /// <summary>
+    /// The used <c>overflow</c>, as one keyword for both axes: what goes over any edge of the box is cut off, unless this is
+    /// <c>visible</c>. A box that scrolls along one axis does along the other, too (CSS Overflow 3 §3.1). It is
+    /// <c>visible</c> where the viewport has the <c>overflow</c> of an element, and with <c>clip</c> along one axis alone.
+    /// </summary>
     public string Overflow { get; init; } = "visible";
+
     public string Visibility { get; init; } = "visible";
     public string Direction { get; init; } = "ltr";
 

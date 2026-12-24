@@ -197,6 +197,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
 
         HtmlTag = tag;
+        IsRootElement = string.Equals(tag?.Name, "html", StringComparison.OrdinalIgnoreCase);
+        IsBody = string.Equals(tag?.Name, "body", StringComparison.OrdinalIgnoreCase);
+        IsSvg = string.Equals(tag?.Name, "svg", StringComparison.OrdinalIgnoreCase);
+        IsFrameOrVideo = string.Equals(tag?.Name, "iframe", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(tag?.Name, "video", StringComparison.OrdinalIgnoreCase);
         BaseUrl = baseUrl;
 
         // Browsers' default style has `table { box-sizing: border-box }`, which the host's lacks: the sizes
@@ -392,6 +397,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     public HtmlTag? HtmlTag { get; }
 
+    /// <summary>Whether this is the root element's box (see <see cref="CssBoxHelper.IsRootElement"/>).</summary>
+    internal bool IsRootElement { get; }
+
+    /// <summary>Whether this is the box of a <c>&lt;body&gt;</c>.</summary>
+    private bool IsBody { get; }
+
+    /// <summary>Whether this is the box of an <c>&lt;svg&gt;</c>.</summary>
+    private bool IsSvg { get; }
+
+    /// <summary>Whether this is the box of an <c>&lt;iframe&gt;</c> or a <c>&lt;video&gt;</c>.</summary>
+    private bool IsFrameOrVideo { get; }
+
     public bool IsImage => Words.Count == 1 && Words[0].IsImage;
 
     /// <summary>
@@ -416,12 +433,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <remarks>
     /// The spec gives an <c>inline-block</c> the baseline of its <em>last in-flow line box</em>,
     /// and falls back to the bottom margin edge in two cases: it has no in-flow line box, or its
-    /// <c>overflow</c> is not <c>visible</c>. Both are common and neither was modelled — an empty
+    /// <c>overflow</c> is not <c>visible</c>, for which browsers have it that it scrolls along the
+    /// y axis. Both are common and neither was modelled — an empty
     /// <c>inline-block</c> and an inline <c>&lt;svg&gt;</c> (which the parser gives
     /// <c>overflow: hidden</c>) were left at the top of the line instead of standing on its
     /// baseline, so two of different heights came out top-aligned rather than bottom-aligned.
     /// <para>
-    /// An <c>inline-block</c> that does have line boxes and clips nothing is not covered: its
+    /// An <c>inline-block</c> that does have line boxes and does not scroll is not covered: its
     /// baseline is its last line's, which <see cref="CssLayoutEngine.LastLineBaseline"/> finds.
     /// </para>
     /// <para>
@@ -432,7 +450,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </remarks>
     internal bool UsesBottomMarginEdgeBaseline =>
         (Display == CssConstants.InlineBlock
-            && ((!string.IsNullOrEmpty(Overflow) && Overflow != CssConstants.Visible)
+            && (IsScrolled(OverflowY)
                 || (!HasInFlowLineContent(this) && CssLayoutEngine.LastEmptyLineBaseline(this) == null)))
         || (Display is "inline-flex" or "inline-grid" && CssLayoutEngine.FirstFlexOrGridItem(this) == null);
 

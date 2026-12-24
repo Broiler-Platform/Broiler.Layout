@@ -30,6 +30,8 @@ internal abstract partial class CssBoxProperties
     private string _outlineWidth = "medium";
     private string _outlineStyle = "none";
     private string _outlineOffset = "0";
+    private string _overflowX = "visible";
+    private string _overflowY = "visible";
     private string _overflowClipMargin = "0px";
     private string _bottom = "auto";
     private string _color = "black";
@@ -2100,17 +2102,98 @@ internal abstract partial class CssBoxProperties
     public string FontVariant { get; set; } = "normal";
     public string FontWeight { get; set; } = "normal";
     public string ListStyle { get; set; } = string.Empty;
-    public string Overflow { get; set; } = "visible";
 
     /// <summary>
-    /// <c>overflow-x</c>, where it is given by itself, as <see cref="OverflowY"/> is. All that reads them so far is how
-    /// tall an aspect ratio makes a box (<see cref="CssBox.LeastHeightBesideItsRatio"/>), and what a sticky box sticks to;
-    /// the rest of layout goes by <see cref="Overflow"/> alone.
+    /// The <c>overflow</c> along both axes: one keyword where that is the same, and otherwise <see cref="OverflowX"/> and
+    /// <see cref="OverflowY"/> after it. Setting it sets both, as the shorthand does.
     /// </summary>
-    internal string OverflowX { get; set; } = "visible";
+    public string Overflow
+    {
+        get
+        {
+            string x = OverflowX, y = OverflowY;
+            return x == y ? x : $"{x} {y}";
+        }
+        set
+        {
+            var (x, y) = value?.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries) switch
+            {
+                [var both] => (both, both),
+                [var first, var second] => (first, second),
+                _ => (null, null),
+            };
 
-    /// <summary><c>overflow-y</c>, where it is given by itself (see <see cref="OverflowX"/>).</summary>
-    internal string OverflowY { get; set; } = "visible";
+            SetOverflow(ReadOverflow(x), ReadOverflow(y));
+        }
+    }
+
+    /// <summary>
+    /// The <c>overflow</c> along the x axis, as browsers compute it. That goes by the other axis, too: a box cannot scroll
+    /// along one alone.
+    /// </summary>
+    /// <remarks>
+    /// <c>visible</c> is <c>auto</c> beside an axis that scrolls, if only for a script, as with <c>hidden</c> (CSS Overflow 3
+    /// §3.1). <c>clip</c> would be <c>hidden</c> there, but browsers leave it. A table does not scroll: it is <c>hidden</c>
+    /// along both axes, or <c>visible</c>.
+    /// </remarks>
+    internal string OverflowX
+    {
+        get => ComputeOverflow(_overflowX, _overflowY);
+        set => SetOverflow(ReadOverflow(value), _overflowY);
+    }
+
+    /// <summary>The <c>overflow</c> along the y axis (see <see cref="OverflowX"/>).</summary>
+    internal string OverflowY
+    {
+        get => ComputeOverflow(_overflowY, _overflowX);
+        set => SetOverflow(_overflowX, ReadOverflow(value));
+    }
+
+    /// <summary>
+    /// Whether <see cref="OverflowY"/> is <c>auto</c> for <c>overflow-x</c> alone: the box has no other <c>overflow-y</c>
+    /// than <c>visible</c>.
+    /// </summary>
+    private protected bool ScrollsDownForItsOverflowX => IsScrolled(_overflowX) && _overflowY == CssConstants.Visible;
+
+    /// <summary>
+    /// Whether either axis was given an <c>overflow</c> that scrolls (<see cref="IsScrolled"/>). It is kept, as whether a box
+    /// is a scroll container is asked of every box around a float, over and over.
+    /// </summary>
+    private protected bool HasOverflowThatScrolls { get; private set; }
+
+    private void SetOverflow(string x, string y)
+    {
+        (_overflowX, _overflowY) = (x, y);
+        HasOverflowThatScrolls = IsScrolled(x) || IsScrolled(y);
+    }
+
+    private string ComputeOverflow(string axis, string otherAxis)
+    {
+        if (!HasOverflowThatScrolls)
+            return axis;
+
+        if (Display is CssConstants.Table or CssConstants.InlineTable)
+            return axis == CssConstants.Hidden && otherAxis == CssConstants.Hidden ? axis : CssConstants.Visible;
+
+        return axis == CssConstants.Visible ? CssConstants.Auto : axis;
+    }
+
+    /// <summary>
+    /// Whether a box scrolls along an axis with this <c>overflow</c>, if only for a script: whether it is neither
+    /// <c>visible</c> nor <c>clip</c>.
+    /// </summary>
+    internal static bool IsScrolled(string overflow) =>
+        overflow is CssConstants.Hidden or CssConstants.Auto or CssConstants.Scroll;
+
+    /// <summary>The keyword that <paramref name="value"/> is, whatever its case, and <c>visible</c> for anything else.</summary>
+    private static string ReadOverflow(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        CssConstants.Hidden => CssConstants.Hidden,
+        CssConstants.Auto => CssConstants.Auto,
+        CssConstants.Scroll => CssConstants.Scroll,
+        "clip" => "clip",
+        _ => CssConstants.Visible,
+    };
 
     public string ListStylePosition { get; set; } = "outside";
     public string ListStyleImage { get; set; } = string.Empty;
@@ -3822,9 +3905,7 @@ internal abstract partial class CssBoxProperties
         MarginTrim = p.MarginTrim;
         _left = p._left;
         _lineHeight = p._lineHeight;
-        Overflow = p.Overflow;
-        OverflowX = p.OverflowX;
-        OverflowY = p.OverflowY;
+        SetOverflow(p._overflowX, p._overflowY);
         _paddingLeft = p._paddingLeft;
         _paddingBottom = p._paddingBottom;
         _paddingRight = p._paddingRight;

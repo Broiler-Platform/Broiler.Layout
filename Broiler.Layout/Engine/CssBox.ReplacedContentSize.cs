@@ -34,8 +34,7 @@ internal partial class CssBox
     /// until it is turned.
     /// </summary>
     private bool TellsItsSizeByAttributes =>
-        (IsElement(this, "svg") || IsElement(this, "iframe") || IsElement(this, "video"))
-        && LayoutEnvironment is not null && !HasVerticalLines();
+        (IsSvg || IsFrameOrVideo) && LayoutEnvironment is not null && !HasVerticalLines();
 
     /// <inheritdoc/>
     /// <remarks>
@@ -82,21 +81,32 @@ internal partial class CssBox
         if (!TellsItsSizeByAttributes || AppliesSizeContainment)
             return false;
 
+        if (!TryGetHeightOfReplacedRatio(Size.Width, out borderBoxHeight))
+        {
+            borderBoxHeight = ToBorderBoxHeight(
+                TryGetLengthOfAttribute("height", out double height) ? height : ParseUsedHeight(DefaultReplacedHeight, 0));
+        }
+
+        return true;
+    }
+
+    /// <summary>The border-box height that the ratio of such an element makes of a border-box width, if it has one.</summary>
+    private bool TryGetHeightOfReplacedRatio(double borderBoxWidth, out double borderBoxHeight)
+    {
         double ratio = RatioOfReplacedContent(out var edgesInRatio);
-        double height;
+        borderBoxHeight = 0;
 
-        if (ratio > 0)
-            height = Math.Max(0, (Size.Width - ToBorderBoxWidth(0) + edgesInRatio.Width) / ratio - edgesInRatio.Height);
-        else if (!TryGetLengthOfAttribute("height", out height))
-            height = ParseUsedHeight(DefaultReplacedHeight, 0);
+        if (!(ratio > 0))
+            return false;
 
-        borderBoxHeight = ToBorderBoxHeight(height);
+        double width = borderBoxWidth - ToBorderBoxWidth(0) + edgesInRatio.Width;
+        borderBoxHeight = ToBorderBoxHeight(Math.Max(0, width / ratio - edgesInRatio.Height));
         return true;
     }
 
     /// <summary>
     /// The ratio, width to height, of such an element, or 0 for none: the one it declares, that of both attributes, or that of the
-    /// <c>viewBox</c> of an <c>&lt;svg&gt;</c>.
+    /// <c>viewBox</c> of an <c>&lt;svg&gt;</c>. Only one that is declared can be that of the border box.
     /// </summary>
     /// <param name="edgesInRatio">See <see cref="ReplacedBoxSizing.Resolve"/>.</param>
     private double RatioOfReplacedContent(out (double Width, double Height) edgesInRatio)
@@ -104,7 +114,11 @@ internal partial class CssBox
         edgesInRatio = default;
 
         if (TryParseAspectRatio(AspectRatio, out double ratio) && ratio > 0)
-            edgesInRatio = EdgesInDeclaredRatio();
+        {
+            // The host declares the ratio of a viewBox where the height is auto.
+            if (!TryGetSvgViewBoxRatio(out double ratioOfViewBox) || Math.Abs(ratioOfViewBox - ratio) > 1e-6)
+                edgesInRatio = EdgesInDeclaredRatio();
+        }
         else if (TryGetLengthOfAttribute("width", out double width) && TryGetLengthOfAttribute("height", out double height))
             ratio = height > 0 ? width / height : 0;
         else if (!TryGetSvgViewBoxRatio(out ratio))
@@ -122,7 +136,7 @@ internal partial class CssBox
     {
         length = 0;
 
-        if (!IsElement(this, "svg"))
+        if (!IsSvg)
             return false;
 
         string value = GetAttribute(name).Trim();

@@ -102,8 +102,8 @@ internal static class CssLayoutEngine
             bool heightIsAuto = cb.HasAutoHeight;
 
             // A stated, non-percentage height is the basis the walk would stop at, so nothing
-            // beyond it matters.
-            if (!heightIsAuto && !cb.Height.Contains('%'))
+            // beyond it matters. So is one that an aspect ratio gives the box.
+            if (!heightIsAuto && !cb.Height.Contains('%') || cb.HasDefiniteAspectRatioBlockHeight())
                 return false;
 
             if (cb.ParentBox.Display is "grid" or "inline-grid")
@@ -366,7 +366,7 @@ internal static class CssLayoutEngine
             : blockBox.ActualFont.Height;
 
         double firstLineLeft = BandLeftAt(blockBox, starty, firstLineHeight, startx);
-        double curx = firstLineLeft + blockBox.ActualTextIndent;
+        double curx = firstLineLeft + FirstLineIndent(blockBox);
         double cury = starty;
 
         //Reminds the maximum bottom reached
@@ -748,6 +748,7 @@ internal static class CssLayoutEngine
             {
                 lineAboveBottom = lineBottoms[linebox] + linebox.RestackBottom;
                 linebox.SettledBottom = lineAboveBottom;
+                linebox.BelowBaseline = lineAboveBottom - linebox.Baseline;
                 settledBottom = Math.Max(settledBottom, lineAboveBottom);
                 PlaceEmptyInlineBoxesAlignedToLine(linebox, stackedTop, lineAboveBottom);
             }
@@ -827,10 +828,12 @@ internal static class CssLayoutEngine
         // Not where the height is a percentage that comes to auto (§10.5): the box had no height
         // then, and `overflow: hidden` with `height: 100%` hid the text in a block with an auto
         // height, where browsers make the box as tall as its lines.
+        //
+        // Nor where the box is held to the height of its content, all of its lines.
         if (hasExplicitHeight
-            && blockBox.Overflow is CssConstants.Hidden or CssConstants.Auto or CssConstants.Scroll
+            && CssBoxProperties.IsScrolled(blockBox.OverflowY)
             && blockBox.ActualBottom - blockBox.Location.Y > blockBox.ActualHeight
-            && !blockBox.HeightPercentageResolvesToAuto())
+            && !blockBox.HeightPercentageResolvesToAuto() && !blockBox.HasHeightLimitsByContent)
             blockBox.ActualBottom = blockBox.Location.Y + blockBox.ActualHeight;
 
         // The inline boxes an inline-block sits in wrap it only now that the lines are settled,
@@ -855,6 +858,24 @@ internal static class CssLayoutEngine
         // its static line position instead of its top/left inset box.
         LayoutOutOfFlowInlineDescendants(g, blockBox);
     }
+
+    /// <summary>
+    /// How far in the first line of <paramref name="blockBox"/> starts: its <c>text-indent</c>, or 0 where it is an
+    /// anonymous block that goes on with the content of the block it is in, after a <c>&lt;br&gt;</c> or a block there.
+    /// </summary>
+    /// <remarks>
+    /// CSS Text 3 §8.1: <c>text-indent</c> indents the first formatted line of an element, and that of an
+    /// anonymous block only where it is the first child of its parent. Each was indented: in a paragraph
+    /// with an indent of 20px, the text after a <c>&lt;br&gt;</c> started 20px in, where browsers start it
+    /// at the paragraph's edge. What is loose in a flex or grid container is an item of its own, and
+    /// generated content a box like an element's.
+    /// </remarks>
+    internal static double FirstLineIndent(CssBox blockBox) =>
+        CssBoxHelper.IsAnonymousBlock(blockBox)
+        && blockBox.ParentBox is { } parent && !InlineFloats.IsFlexOrGridContainer(parent)
+        && LayoutBoxUtils.GetPreviousInFlowSibling(blockBox) != null
+            ? 0
+            : blockBox.ActualTextIndent;
 
     /// <summary>
     /// CSS Text 3 §4.1: a forced line break at the <em>end</em> of a block
@@ -2423,7 +2444,7 @@ internal static class CssLayoutEngine
                     if (child.IsLaidOutInItsGridArea)
                         continue;
 
-                    child.PerformLayout(g);
+                    child.LayOutBeforeItsGridArea(g);
                     childMaxBottom = Math.Max(childMaxBottom, child.ActualBottom);
                 }
 
@@ -2483,10 +2504,13 @@ internal static class CssLayoutEngine
                 if (child.Display == CssConstants.None)
                     continue;
 
-                // A float's margins never collapse, and the box contains the float (§10.6.7).
+                // A float's margins never collapse, and the box contains the float (§10.6.7), if it does not clamp
+                // its lines (see CssBox.MarginBottomCollapse).
                 if (child.Float != CssConstants.None)
                 {
-                    childMaxBottom = Math.Max(childMaxBottom, child.OuterBottom);
+                    if (b.ResolveLineClamp() is null)
+                        childMaxBottom = Math.Max(childMaxBottom, child.OuterBottom);
+
                     continue;
                 }
 
@@ -2506,6 +2530,11 @@ internal static class CssLayoutEngine
             // block the host wraps it in: an inline-block around one had no height.
             b.ContainDescendantFloats();
         }
+
+        // As for a block (CssBox.PerformLayoutImp): once the lines are there, and before the height is settled. An
+        // inline-block, and an item of a flex column with a width of its own or aligned `flex-start`, showed all of its
+        // lines, whatever its clamp.
+        b.ApplyLineClamp(g);
 
         // --- Compute height ---
         double ibHeight;
@@ -2567,9 +2596,12 @@ internal static class CssLayoutEngine
         // As a block with a ratio, the box is no shorter than its content, unless it has a `min-height` or
         // scrolls (CSS Sizing 4 §5.1): 50px wide with a ratio of 5, and 40px of content, it was 10px tall.
         // With a height in percent of nothing it is that in browsers, too.
-        else if (b.TryGetAspectRatioBlockHeight(out double ratioHeight))
+        // With `fit-content`, `min-content` or `max-content` it is as tall as its ratio has it without a `width`, too.
+        else if (CssBox.IsIntrinsicSizingHeightKeyword(b.Height) || b.TryGetAspectRatioBlockHeight(out _))
         {
-            ibHeight = heightIsPercent ? ratioHeight : Math.Max(ratioHeight, b.LeastHeightBesideItsRatio(contentHeight));
+            double heightByContent = b.HeightByContent(contentHeight);
+
+            ibHeight = heightIsPercent ? heightByContent : Math.Max(heightByContent, b.LeastHeightBesideItsRatio(contentHeight));
             b.NoteHeightOfItsRatio(ibHeight, contentHeight);
         }
         else
@@ -2586,15 +2618,8 @@ internal static class CssLayoutEngine
         // with `height: 1000px; max-height: 60px` stayed 1000px tall while the same declarations on
         // a `display: block` box clamped correctly (WPT issue #1562 problem 30 recorded it as the
         // second of the three gaps behind css-sizing/replaced-max-size-saturation).
-        // Those of a table hold its height (see CssBox.LeastTableHeight), and not the rows, which may need more.
-        var blockBounds = isReplaced || b.IsTable ? ReplacedBoxSizing.Bounds.Unconstrained : b.ResolveBlockSizeBounds();
-        if (!blockBounds.IsUnconstrained)
-        {
-            ibHeight = new ReplacedBoxSizing.Bounds(
-                    b.ResolveSpecifiedHeightToBorderBox(blockBounds.Min),
-                    b.ResolveSpecifiedHeightToBorderBox(blockBounds.Max))
-                .Clamp(ibHeight);
-        }
+        if (!isReplaced)
+            ibHeight = b.HoldToHeightLimits(ibHeight, contentHeight);
 
         b.ActualBottom = b.Location.Y + ibHeight;
         b.Size = new SizeF(b.Size.Width, (float)ibHeight);
@@ -2757,14 +2782,16 @@ internal static class CssLayoutEngine
         // was never moved: an inline-block too wide for the room beside a left float went to the
         // block's left edge, over the float, where browsers put it below the float.
         double lineHeight = blockbox.ActualLineHeight > 0 ? blockbox.ActualLineHeight : blockbox.ActualFont.Height;
-        double bandLeft = BandLeftAt(blockbox, cury, lineHeight, startx) - line.FloatShift;
-
         double lineRight = BandRightAt(blockbox, cury, lineHeight, limitRight) - line.FloatShift;
 
         if (edgeBeforeBox + totalExtent <= lineRight + FitTolerance)
             return;
 
-        bool isFirst = edgeBeforeBox <= bandLeft || !LineHoldsContent(line);
+        // First is what has no word and no other box before it. A box at the line's left edge was taken for it whatever
+        // was there: after an empty inline-block, as one that centres the next box vertically is, or after text that a
+        // negative margin or text-indent takes back to the edge, a box without room stayed on the line, where browsers
+        // put it on the next one.
+        bool isFirst = line.ContentCount == 0;
 
         // The strut's descent below a box on the line it leaves is already in maxbottom (see
         // FlowInlineBlock). It was added here too, below any line an inline-block wrapped from,
@@ -4250,7 +4277,7 @@ internal static class CssLayoutEngine
                 }
 
                 bool countsLines = child.IsBlock
-                    ? string.IsNullOrEmpty(child.Overflow) || child.Overflow is CssConstants.Visible or "clip"
+                    ? !CssBoxProperties.IsScrolled(child.OverflowY)
                     : child.IsInlineNonReplaced;
 
                 if (!countsLines || child.Words.Count > 0 || !HoldsOnlyEmptyLines(child))

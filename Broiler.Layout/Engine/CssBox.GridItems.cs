@@ -142,6 +142,24 @@ internal partial class CssBox
         && IsVerticalWritingMode(WritingMode) == IsVerticalWritingMode(grid.WritingMode);
 
     /// <summary>
+    /// Lays out this child of a grid before the grid has sized its rows. A percentage height is one of its area, which is
+    /// not known yet, and not of the grid: an empty item with <c>height: 100%</c> is not as tall as all of the rows.
+    /// </summary>
+    internal void LayOutBeforeItsGridArea(ILayoutEnvironment g)
+    {
+        if (!IsSizedByItsGridArea || !IsPercentage(HeightOnThePage))
+        {
+            PerformLayout(g);
+            return;
+        }
+
+        var stated = StatedSizes;
+        StateHeight(CssConstants.Auto);
+        PerformLayout(g);
+        StatedSizes = stated;
+    }
+
+    /// <summary>
     /// Starts a layout of this grid's items: none has been laid out in it yet, and the words in them are
     /// measured, for the widths the columns are sized from.
     /// </summary>
@@ -416,11 +434,13 @@ internal partial class CssBox
         if (isContainer && (contentHeight is not { } content || Math.Abs(height - content) > 0.5))
             return true;
 
-        // Its own height was as definite in that layout as it is now.
-        if (IsGiven(item.Height))
+        // Its own height was as definite in that layout as it is now, and so was one that comes from its width by a
+        // ratio, unless a limit has made it another since.
+        bool isHeldToAnother = contentHeight is { } laidOut && Math.Abs(height - laidOut) > 0.5;
+
+        if (!isHeldToAnother && (IsGiven(item.Height) || item.TryGetContentHeightOfItsRatio(out _)))
             return false;
 
-        // One that comes from its width by a ratio was not.
         if (isContainer && (item.HasAreaSizeByRatio
                 || IsPercentage(item.RowGap) || IsPercentage(item.GridTemplateRows) || IsPercentage(item.GridAutoRows)))
             return true;
@@ -786,6 +806,14 @@ internal partial class CssBox
     /// Whether this is a grid item one of whose sizes can follow from the other, by its <c>aspect-ratio</c>.
     /// </summary>
     private bool HasAreaSizeByRatio => IsSizedByItsGridArea && TryParseAspectRatio(AspectRatio, out _);
+
+    /// <summary>
+    /// Whether this grid item, whose width follows from its height (<see cref="ItemWidthFollowsItsHeight"/>), is being laid out
+    /// as wide as its area, before its grid gives it that width.
+    /// </summary>
+    private bool HasWidthOfItsAreaUntilPlaced =>
+        ParentBox is { Display: "grid" or "inline-grid" } grid && StatedSizes.Width is not null
+        && IsNormalAlignment(JustifySelf, grid.JustifyItems);
 
     /// <summary>
     /// Whether the width of <paramref name="item"/>, <paramref name="height"/> tall in its area, follows from

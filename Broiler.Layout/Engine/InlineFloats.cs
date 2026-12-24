@@ -287,7 +287,7 @@ internal static class InlineFloats
         double before = x - line.FlowLeft;
 
         // Nothing is on the line, not even the edge of an inline box.
-        if (line.ContentCount == 0 && Math.Abs(before - (line == block.LineBoxes[0] ? block.ActualTextIndent : 0)) < 0.01)
+        if (line.ContentCount == 0 && Math.Abs(before - (line == block.LineBoxes[0] ? CssLayoutEngine.FirstLineIndent(block) : 0)) < 0.01)
             return null;
 
         double after = 0;

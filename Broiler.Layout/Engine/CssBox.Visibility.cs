@@ -155,19 +155,8 @@ partial class CssBox
             || a.Right <= clip.Left + eps || a.Left >= clip.Right - eps;
     }
 
-    /// <summary>Whether this box clips its content (a scroll/clip container). Recognises the
-    /// two-value <c>overflow</c> shorthand (e.g. <c>hidden scroll</c>, which the cascade stores
-    /// un-normalised) by matching any token, so it is not limited to the single-value forms the
-    /// paint clip check handles.</summary>
-    private bool IsScrollClipContainer()
-    {
-        if (string.IsNullOrEmpty(Overflow) || Overflow == "visible")
-            return false;
-        return Overflow.Contains("hidden", StringComparison.Ordinal)
-            || Overflow.Contains("scroll", StringComparison.Ordinal)
-            || Overflow.Contains("auto", StringComparison.Ordinal)
-            || Overflow.Contains("clip", StringComparison.Ordinal);
-    }
+    /// <summary>Whether this box clips its content (a scroll/clip container), along either axis.</summary>
+    private bool IsScrollClipContainer() => Overflow != CssConstants.Visible;
 
     /// <summary>Whether the anchor (or an ancestor between it and its scroll container) was
     /// clipped out of view by the bridge's scroll simulation (marked

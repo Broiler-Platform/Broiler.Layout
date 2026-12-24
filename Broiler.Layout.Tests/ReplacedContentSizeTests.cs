@@ -1,3 +1,4 @@
+using Broiler.CSS;
 using Broiler.Layout.Engine;
 using static Broiler.Layout.Tests.LayoutTestPage;
 
@@ -17,7 +18,8 @@ namespace Broiler.Layout.Tests;
 /// </para>
 /// <para>
 /// The markup is what Broiler.HTML makes of the element, which has the size that its attributes say, or the ratio of its
-/// <c>viewBox</c>, in its style by then. All sizes are Chromium 159's.
+/// <c>viewBox</c>, in its style by then. It also hides what does not fit in an <c>&lt;svg&gt;</c> (<see cref="Lay"/>). All sizes are
+/// Chromium 159's.
 /// </para>
 /// </remarks>
 public sealed class ReplacedContentSizeTests
@@ -242,6 +244,7 @@ public sealed class ReplacedContentSizeTests
     [Theory(Timeout = 600000)]
     [InlineData(Svg, "width:80px;padding:5px 10px", "100x50", "80x40")]
     [InlineData("svg width='40' height='20' viewBox='0 0 80 20'", "width:80px;padding:5px 10px", "100x50", "80x40")]
+    [InlineData("svg viewBox='0 0 80 40'", "width:80px;padding:5px 10px", "100x50", "80x40")]
     [InlineData(Video, "width:80px;padding:5px 10px", "100x36.7", "80x30")]
     [InlineData(Video, "width:80px;padding:5px 10px;aspect-ratio:2", "100x50", "80x40")]
     [InlineData(Frame, "width:80px;border:2px solid", "84x154", "80x154")]
@@ -250,6 +253,23 @@ public sealed class ReplacedContentSizeTests
     {
         Assert.Equal(contentBox, SizeOf(Lay("200px", "", element, $"display:inline-block;height:max-content;{style}")));
         Assert.Equal(borderBox, SizeOf(Lay("200px", "", element, $"display:inline-block;height:max-content;box-sizing:border-box;{style}")));
+    }
+
+    /// <summary>
+    /// The host has the ratio of a <c>viewBox</c> in the style of an <c>&lt;svg&gt;</c> with a height of <c>auto</c>. It is still
+    /// one of the content then, whatever <c>box-sizing</c> says, unlike one that the author declares.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("2", "80x40")]
+    [InlineData("4", "80x20")]
+    public void The_Ratio_Of_A_ViewBox_Is_One_Of_The_Content(string ratio, string size)
+    {
+        foreach (string display in (string[])["inline-block", "block"])
+        {
+            var box = Lay("200px", "", "svg viewBox='0 0 80 40'",
+                $"display:{display};aspect-ratio:{ratio};width:80px;height:auto;padding:5px 10px;box-sizing:border-box");
+            Assert.Equal((display, size), (display, SizeOf(box)));
+        }
     }
 
     /// <summary>
@@ -467,7 +487,7 @@ public sealed class ReplacedContentSizeTests
     [InlineData(Svg, "width:40px;height:50px", "40x50")]
     [InlineData(Frame, "width:60px;height:150px", "60x150")]
     [InlineData(Frame, "width:60px;height:0", "60x0")]
-    [InlineData(Video, "width:90px;height:50%", "90x40")]
+    [InlineData(Frame, "width:90px;height:50%", "90x40")]
     [InlineData(Svg, "width:40px;height:100%", "40x80")]
     public void Control_Any_Other_Height_Is_As_It_Was(string element, string style, string size)
     {
@@ -484,7 +504,12 @@ public sealed class ReplacedContentSizeTests
         var page = new LayoutTestPage(room);
         var box = MarkupBoxes.Add(page.Block,
             $"<div style='{container}'><{element} style='border:0;{style}'></{element.Split(' ')[0]}>{after}</div>").Boxes[0];
+
+        if (element.StartsWith("svg", StringComparison.Ordinal))
+            box.Overflow = CssConstants.Hidden;
+
         FlexGridItemBlockification.Generate(page.Root);
+
         page.Layout();
         string size = Boxes(box);
 

@@ -491,6 +491,19 @@ internal partial class CssBox
         // equals the plain track sum, so non-percentage grids are unaffected.
         double intrinsicRowHeight = SumTrackSizes(rowSizes, rowGap);
 
+        // An aspect ratio gives a grid a height to size its rows in, but the grid is as tall as they are where that is
+        // more, and what depends on its height is sized again then.
+        if (GrowsWithItsRows(intrinsicRowHeight, ref definiteHeight))
+        {
+            double grownGap = ResolveGridGap(RowGap, definiteHeight);
+
+            if (ResolveTrackSizes(rowSpecs, implicitRow, rowCount, definiteHeight, definite: true, grownGap, definiteHeight,
+                    rowItems, stretchRows, explicitStart: explicitRowStart) is { } grownSizes)
+            {
+                (rowSizes, rowGap) = (grownSizes, grownGap);
+            }
+        }
+
         // CSS Grid §11.7, §11.8: the height that `min-height` gives a grid whose rows make up less is there for
         // them to share, as one that is specified is. A `max-height` holds flexible rows back, and no others.
         // Where the text is vertical, the rows are side by side, and `min-width` and `max-width` do.
@@ -551,6 +564,8 @@ internal partial class CssBox
         // space then or reach out of the grid.
         if (!rowDefinite)
             gridHeight = intrinsicRowHeight;
+        else if (TryGetContentHeightOfItsRatio(out _))
+            gridHeight = definiteHeight;
 
         double borderBoxHeight = ActualPaddingTop + ActualPaddingBottom
             + ActualBorderTopWidth + ActualBorderBottomWidth + gridHeight;
@@ -697,7 +712,7 @@ internal partial class CssBox
         if (item.IsMinWidthOnThePageSpecified && !string.IsNullOrEmpty(minWidth) && minWidth != CssConstants.Auto)
             return item.ResolveSpecifiedWidthToBorderBox(item.ResolveMinWidthLength(0));
 
-        return acrossFlexible || ScrollsItsContent(item)
+        return acrossFlexible || IsScrolled(item.OverflowX)
             ? item.ActualPaddingLeft + item.ActualPaddingRight + item.ActualBorderLeftWidth + item.ActualBorderRightWidth
             : minContent;
     }
@@ -715,7 +730,7 @@ internal partial class CssBox
 
         bool hasMinimum = item.IsMinHeightOnThePageSpecified && !IsAutoSize(item.MinHeightOnThePage);
 
-        if (!hasMinimum && !acrossFlexible && !ScrollsItsContent(item))
+        if (!hasMinimum && !acrossFlexible && !IsScrolled(item.OverflowY))
             return content;
 
         double edges = item.ActualPaddingTop + item.ActualPaddingBottom + item.ActualBorderTopWidth + item.ActualBorderBottomWidth;
@@ -723,9 +738,6 @@ internal partial class CssBox
 
         return Math.Min(content, Math.Max(0, minimum + edges + margins));
     }
-
-    private static bool ScrollsItsContent(CssBox item) =>
-        !string.IsNullOrEmpty(item.Overflow) && item.Overflow is not (CssConstants.Visible or "clip");
 
     /// <summary>
     /// Whether <paramref name="item"/> can be of another height at another width: whether it holds anything,
@@ -1120,7 +1132,8 @@ internal partial class CssBox
         if (isLaidOutHere)
         {
             FinishItemLayout(item, targetLeft, targetTop, newWidth, newHeight,
-                isDefinite: heightFills || item.Height.Contains('%') || item.HasAreaSizeByRatio);
+                isDefinite: heightFills || item.Height.Contains('%')
+                    || item.HasAreaSizeByRatio && !item.TryGetContentHeightOfItsRatio(out _));
         }
         else
         {
@@ -1636,8 +1649,8 @@ internal partial class CssBox
             if (child.IsLaidOutInItsGridArea || child.IsSizedByItsGridArea && !GridItemHeightFollowsItsWidth(child))
                 continue;
 
-            // The approximation has no row that the height of an <svg> could be a percentage of. The browsers' style sheet
-            // makes one a scroll container, but there is nothing in it here that would scroll.
+            // The approximation has no row that the height of an <svg> could be a percentage of. The host makes a scroll
+            // container of it, but there is nothing in it here that would scroll.
             if (child.TellsItsSizeByAttributes && IsPercentage(child.SpecifiedHeight))
                 continue;
 
@@ -1675,7 +1688,7 @@ internal partial class CssBox
                     return false;
             }
 
-            if (!string.IsNullOrEmpty(child.Overflow) && child.Overflow != CssConstants.Visible)
+            if (child.IsScrollContainer)
                 return false;
         }
 

@@ -79,43 +79,49 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </remarks>
     internal void ApplyViewportOverflowPropagation()
     {
-        if (HtmlTag == null || !HtmlTag.Name.Equals("body", StringComparison.OrdinalIgnoreCase))
-            return;
+        // The value goes to the *viewport*, not to the root element's box: Broiler's canvas already
+        // clips there, so the propagation is exactly the removal of the body's own clip. Putting it
+        // on the root box instead would clip at the root's border box, which is not the same
+        // rectangle once the body has margins.
+        if (IsBody && HandsItsOverflowToTheViewport())
+            Overflow = CssConstants.Visible;
+    }
 
-        if (ParentBox is not { HtmlTag: not null } root
-            || !root.HtmlTag.Name.Equals("html", StringComparison.OrdinalIgnoreCase))
-            return;
-
-        if (string.IsNullOrEmpty(Overflow) || Overflow == CssConstants.Visible)
-            return;
+    /// <summary>
+    /// Whether the <c>overflow</c> that this <c>&lt;body&gt;</c> has is the viewport's (see
+    /// <see cref="ApplyViewportOverflowPropagation"/>).
+    /// </summary>
+    private bool HandsItsOverflowToTheViewport()
+    {
+        if (Overflow == CssConstants.Visible || ParentBox is not { IsRootElement: true } root)
+            return false;
 
         // The root's own value wins and is what the viewport already uses; the body's is then not
         // propagated, and (per §3.3) it keeps it.
-        if (!string.IsNullOrEmpty(root.Overflow) && root.Overflow != CssConstants.Visible)
-            return;
+        if (root.Overflow != CssConstants.Visible)
+            return false;
 
         // Only the *first* <body> propagates, and only if it generates a box. A document with two
         // of them (WPT css-overflow/overflow-body-propagation-016) must leave the second one's
         // `overflow: hidden` clipping its own contents — and if the first generates no box, nothing
         // propagates at all rather than the turn passing to the second.
-        foreach (var child in root.Boxes)
-        {
-            if (child.HtmlTag == null
-                || !child.HtmlTag.Name.Equals("body", StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            if (child != this || child.Display == CssConstants.None)
-                return;
-
-            break;
-        }
-
-        // The value goes to the *viewport*, not to the root element's box: Broiler's canvas already
-        // clips there, so the propagation is exactly the removal of the body's own clip. Putting it
-        // on the root box instead would clip at the root's border box, which is not the same
-        // rectangle once the body has margins.
-        Overflow = CssConstants.Visible;
+        return root.Boxes.Find(static box => box.IsBody) == this && Display != CssConstants.None;
     }
+
+    /// <summary>
+    /// Whether this is a <c>&lt;body&gt;</c> that scrolls down in place of the viewport, for no more than its
+    /// <c>overflow-x</c>, as with <c>html, body { height: 100%; overflow-x: hidden }</c>. The one of the root element is the
+    /// viewport's there, so the body keeps its own, and it has a height that is not that of what is in it.
+    /// </summary>
+    /// <remarks>
+    /// A browser scrolls such a body to the end of the page. Here, the page would end with the body, after one view of it. So
+    /// the body is painted as if it cut off nothing, which looks the same in that view, unless the host has scrolled it
+    /// (<see cref="ScrollTopAttr"/>) and there is something above the view to cut off.
+    /// </remarks>
+    internal bool ScrollsInPlaceOfTheViewport =>
+        ScrollsDownForItsOverflowX && IsBody && IsScrollContainer
+        && (!IsAutoSize(Height) && !HeightPercentageResolvesToAuto() || MaxHeight is not (null or "" or CssConstants.None))
+        && string.IsNullOrEmpty(GetAttribute(ScrollTopAttr)) && string.IsNullOrEmpty(GetAttribute(ScrollLeftAttr));
 
     /// <summary>
     /// The height the host's DOM parser gives a <c>&lt;br&gt;</c> it takes to make an empty line
@@ -2055,6 +2061,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     Size = new SizeF(savedWidth, Size.Height);
 
                 ActualRight = CalculateActualRight();
+
+                // A box with `height: 100%` has that height for what is in it, and is no shorter by its content. One that is held
+                // to the height of its content has to find that.
+                if (HasHeightLimitsByContent)
+                    ActualBottom = Location.Y;
+
                 ActualBottom = MarginBottomCollapse();
 
                 if (Display is "grid" or "inline-grid")
@@ -2145,6 +2157,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             ActualBottom = Location.Y + heightOfReplacedContent;
         }
 
+        HeightOfContent = ActualBottom - Location.Y;
+
         // CSS content-box model: 'height' specifies the content height only;
         // padding and border are additive (CSS2.1 §10.6.3). An intrinsic-sizing
         // height keyword (min-/max-/fit-content) is not a length — the content
@@ -2195,11 +2209,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 ActualBottom = Location.Y + ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
             }
         }
-        else if ((Position == CssConstants.Absolute || Position == CssConstants.Fixed)
-            && Top != null && Top != CssConstants.Auto
-            && Bottom != null && Bottom != CssConstants.Auto
-            && (Height == CssConstants.Auto || string.IsNullOrEmpty(Height))
-            && !AlignsBetweenBlockInsets() && !IsTable)
+        else if (GetsItsHeightBetweenInsets && !IsTable)
         {
             // CSS2.1 §10.6.4: For absolutely positioned, non-replaced
             // elements when height is auto and both top and bottom are
@@ -2271,7 +2281,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             ActualBottom = Location.Y + height;
 
-            // What is in a block has found the height already (PreResolveDefiniteHeightForDescendants).
+            // What is in a block stands at its top however tall that is, and percentages in it have it laid out again
+            // by themselves (HoldsUnresolvedPercentages).
             if (IsFlexContainer() || Display is "grid" or "inline-grid")
                 NoteHeightOfItsRatio(height, contentHeight);
         }
@@ -2329,22 +2340,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // the anonymous block a block-inside-inline split leaves around a `display: block` <img>
         // and so treated its `max-height: 100%` as `none` (WPT
         // css-sizing/block-image-percentage-max-height-inside-inline).
-        HeightBeforeItsLimits = HeightBeforeItsRowsFlexed ?? ActualBottom - Location.Y;
-
-        // Those of a table hold its height (see LeastTableHeight), and not the rows, which may need more.
-        var bounds = IsTable ? ReplacedBoxSizing.Bounds.Unconstrained : ResolveBlockSizeBounds();
-        if (bounds.IsUnconstrained)
-            return;
+        double height = ActualBottom - Location.Y;
+        HeightBeforeItsLimits = HeightBeforeItsRowsFlexed ?? height;
 
         // Under `box-sizing: border-box` the limits are the border box's, and the height was held to
         // them without its padding and borders: 20px tall with 10px of padding, a box with
         // `min-height: 15px` was made 15px tall.
-        double edges = ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
-        double contentHeight = ActualBottom - Location.Y - edges;
-        double clamped = ToContentBoxBounds(bounds, edges).Clamp(contentHeight);
+        double held = HoldToHeightLimits(height, HeightOfContent);
 
-        if (clamped != contentHeight)
-            ActualBottom = Location.Y + clamped + edges;
+        if (held != height)
+            ActualBottom = Location.Y + held;
     }
 
     /// <summary>
@@ -2387,13 +2392,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // so without re-clamping here a float with height:100; min-height:200
                 // kept 100 (e.g. a float:left grid whose auto-fill row count already
                 // grew to min-height — WPT css-grid grid-auto-repeat-min-size-001).
-                // height and min/max-height share the box-sizing frame, so clamp the
-                // specified value; ResolveSpecifiedHeightToBorderBox normalizes it.
-                contentHeight = ClampSpecifiedHeightToMinMax(contentHeight);
-
-                double borderBoxHeight = ResolveSpecifiedHeightToBorderBox(contentHeight);
-
-                ActualBottom = Location.Y + borderBoxHeight;
+                ActualBottom = Location.Y + HoldToHeightLimits(ResolveSpecifiedHeightToBorderBox(contentHeight), HeightOfContent);
             }
         }
     }
