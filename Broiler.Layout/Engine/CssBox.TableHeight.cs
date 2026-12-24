@@ -109,7 +109,7 @@ internal partial class CssBox
     }
 
     /// <summary>How tall this cell's border box was in its last layout, as tall as its content.</summary>
-    private double _heightForItsContent;
+    internal double HeightForItsContent { get; private set; }
 
     /// <summary>
     /// Whether this cell has yet to be laid out at the height of its row, because something in it refers to that.
@@ -151,7 +151,7 @@ internal partial class CssBox
             _measuresForAKnownHeight = false;
         }
 
-        _heightForItsContent = ActualBottom - Location.Y;
+        HeightForItsContent = ActualBottom - Location.Y;
 
         if (hasOwnHeight)
             ActualBottom = Math.Max(ActualBottom, Location.Y + ownHeight);
@@ -172,7 +172,7 @@ internal partial class CssBox
             // Where the table alone has a height, browsers do so only for a cell that its row has made taller. Percentages
             // stay `auto` in the cell that the row has its height from, however far down the page it has lost some
             // hundredths of a pixel.
-            bool isKnown = height > 0 && (TryGetOwnHeight(out _) || height > _heightForItsContent + 0.1);
+            bool isKnown = height > 0 && (TryGetOwnHeight(out _) || height > HeightForItsContent + 0.1);
 
             if (isKnown || HasUnfinishedContent || NeedsLayoutAtItsHeight)
             {
@@ -185,7 +185,7 @@ internal partial class CssBox
             }
         }
 
-        AlignContentInItsRow(height - _heightForItsContent);
+        AlignContentInItsRow(height - HeightForItsContent);
         LayOutAbsposAgainstResolvedHeight(g);
     }
 
@@ -208,7 +208,7 @@ internal partial class CssBox
         PerformLayout(g);
         (HeightFromItsRow, _measuresForAKnownHeight) = (null, false);
 
-        _heightForItsContent = ActualBottom - Location.Y;
+        HeightForItsContent = ActualBottom - Location.Y;
         Size = size;
     }
 

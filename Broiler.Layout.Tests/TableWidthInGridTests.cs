@@ -210,43 +210,6 @@ public sealed class TableWidthInGridTests
         Assert.Equal(places, string.Join(' ', found));
     }
 
-    /// <summary>
-    /// An inline grid stands on the line with the first row of a table that is its first item, and so does an inline flex
-    /// container (CSS 2.1 §17.5.3, CSS Grid §10.6): with the text in the row, or with its bottom edge where no cell of it is
-    /// aligned by its baseline. It stood on the first text there, or on the bottom border edge of the table. An x is before it
-    /// on the line, and <paramref name="height"/> is that of the block around both, to half a pixel, as fonts round.
-    /// </summary>
-    [Theory(Timeout = 600000)]
-    [InlineData("", "", "vertical-align:top", "", 16, 3)]
-    [InlineData("", "", "vertical-align:top", "text", 19, 0)]
-    [InlineData("", "", "", "text", 16, 0)]
-    [InlineData("", "padding:5px", "vertical-align:top", "", 20, 0)]
-    [InlineData("", "padding:5px", "vertical-align:top", "text", 26, 0)]
-    [InlineData("height:60px", "", "vertical-align:top", "", 63, 0)]
-    [InlineData("height:60px", "", "vertical-align:top", "text", 63, 0)]
-    [InlineData("height:60px", "", "", "text", 60, 0)]
-    [InlineData("height:60px", "padding:5px", "vertical-align:top", "", 60, 0)]
-    [InlineData("height:60px", "padding:5px", "vertical-align:top", "text", 60, 0)]
-    public void An_Inline_Container_Stands_On_The_First_Row_Of_A_Table(
-        string container, string table, string cell, string text, double height, double top)
-    {
-        string content = text.Length > 0 ? text : "<div style='width:20px;height:10px'></div>";
-
-        foreach (string display in (string[])["inline-grid", "inline-flex"])
-        {
-            var page = new LayoutTestPage("800px");
-            var block = MarkupBoxes.Add(page.Block, $"<div>x<div style='display:{display};{container}'><div style='display:table;{table}'>"
-                + Row($"<div style='display:table-cell;{cell}'>{content}</div>") + "</div></div></div>");
-
-            for (int layout = 0; layout < 2; layout++)
-            {
-                page.Layout();
-                Assert.Equal(height, block.Size.Height, 0.5);
-                Assert.Equal(top, block.Boxes[1].Location.Y, 0.5);
-            }
-        }
-    }
-
     private static string Table(string style, params string[] cells) => $"<div style='display:table;{style}'>{Row(cells)}</div>";
 
     private static string Row(params string[] cells) => $"<div style='display:table-row'>{string.Concat(cells)}</div>";

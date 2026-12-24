@@ -14,9 +14,10 @@ namespace Broiler.Layout.Tests;
 /// <para>
 /// CSS 2.1 §17.2: an <c>inline-table</c> is inline-level; §10.8.1: its baseline is its first row's,
 /// which is that of the row's cells aligned <c>baseline</c>; browsers give a row with no such cell
-/// its bottom edge. The engine counted an inline table as block-level, so a block holding one took
-/// the block path, which wrapped the text around it in anonymous blocks and put the table on a line
-/// of its own: after "Text", the table went below it, where browsers keep it on the line.
+/// its bottom edge, above the padding of its cells (<see cref="TableBaselineTests"/>). The engine
+/// counted an inline table as block-level, so a block holding one took the block path, which wrapped
+/// the text around it in anonymous blocks and put the table on a line of its own: after "Text", the
+/// table went below it, where browsers keep it on the line.
 /// </para>
 /// <para>
 /// Each line here is in a 320px block. Words are 16px tall and 8px wide a letter, a space is 4px,

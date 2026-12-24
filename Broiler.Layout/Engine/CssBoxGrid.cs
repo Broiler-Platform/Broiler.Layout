@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
+using System.Linq;
 
 
 namespace Broiler.Layout.Engine;
@@ -103,6 +104,7 @@ internal partial class CssBox
     private bool TryApplyGridTrackLayout()
     {
         _gridTrackLayoutApplied = false;
+        GridBaselineItem = null;
 
         // A grid can be 0px wide, as one in a cell with `max-width: 0` or in a side panel that is closed. Its columns are as wide
         // as its items need at the least then. The pass left all of those but subgrids to the approximation, and `auto auto` was
@@ -289,6 +291,9 @@ internal partial class CssBox
         if (!TryPlaceGridItems(placements, explicitCols, explicitRows,
                 out int explicitColStart, out int explicitRowStart, out int colCount, out int rowCount))
             return false;
+
+        if (placements.Count > 0)
+            GridBaselineItem = placements.MinBy(static p => (p.PlacedRow, p.PlacedCol)).Item;
 
         int[]? colLinesLeft = CollapseEmptyTracks(colRepeat, placements, areColumns: true, explicitColStart, colSpecs, ref colCount);
         int[]? rowLinesLeft = CollapseEmptyTracks(rowRepeat, placements, areColumns: false, explicitRowStart, rowSpecs, ref rowCount);
@@ -593,6 +598,12 @@ internal partial class CssBox
     /// <c>max-height</c> holds it to, or null where they share nothing like that.
     /// </summary>
     internal double? HeightBeforeItsRowsFlexed { get; set; }
+
+    /// <summary>
+    /// The item whose baseline this grid's is (CSS Grid §10.6): the first in the first of its rows that has any, wherever it is
+    /// in the document. Null before the track pass has placed the items, and where it declines.
+    /// </summary>
+    internal CssBox? GridBaselineItem { get; private set; }
 
     /// <summary>
     /// Whether the track pass has sized the columns of this grid in the layout in progress. An item fills its area then, also one

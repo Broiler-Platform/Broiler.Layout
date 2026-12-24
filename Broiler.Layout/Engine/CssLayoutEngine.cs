@@ -4013,8 +4013,9 @@ internal static class CssLayoutEngine
     /// <summary>
     /// Where the baseline of an inline flex or grid container lies: its first item's first
     /// baseline, or that of the item its reversed order puts first
-    /// (<see cref="CssBox.FlexBaselineItem"/>), which for a table is that of its first row
-    /// (<see cref="TableBaseline"/>); or, where the item has no line of text in it, the item's
+    /// (<see cref="CssBox.FlexBaselineItem"/>), or its rows do
+    /// (<see cref="CssBox.GridBaselineItem"/>). For a table, that is the one of its first row
+    /// (<see cref="TableBaseline"/>); and where the item has no line of text in it, the item's
     /// bottom border edge. Null for any other box, and for a container with no item, whose
     /// baseline is its bottom margin edge (<see cref="CssBox.UsesBottomMarginEdgeBaseline"/>).
     /// </summary>
@@ -4033,7 +4034,9 @@ internal static class CssLayoutEngine
         if (box.Display is not ("inline-flex" or "inline-grid"))
             return null;
 
-        if ((box.FlexBaselineItem ?? FirstFlexOrGridItem(box)) is not { } item)
+        var first = box.Display == "inline-grid" ? box.GridBaselineItem : box.FlexBaselineItem;
+
+        if ((first ?? FirstFlexOrGridItem(box)) is not { } item)
             return null;
 
         return TableBaseline(item) ?? FirstLineBaseline(item) ?? item.ActualBottom;
@@ -4054,10 +4057,13 @@ internal static class CssLayoutEngine
     /// <remarks>
     /// CSS 2.1 §10.8.1: the baseline of an <c>inline-table</c> is the baseline of its first row,
     /// which is that of its cells aligned <c>baseline</c>, each at its first line's, or at the bottom
-    /// of its content where it has none (§17.5.3). A row with no such cell has its bottom edge for
-    /// one, as browsers give it: a <c>&lt;td&gt;</c> is aligned <c>middle</c> unless told otherwise,
-    /// so text beside an inline table stands on its first row's bottom. The first row is the header
-    /// group's first, wherever the header group is, and the footer group's last of all.
+    /// of its content where it has none (§17.5.3), however tall the row is. A row with no such cell,
+    /// or only empty ones, has the lowest bottom content edge of its cells for one, as browsers give
+    /// it: a <c>&lt;td&gt;</c> is aligned <c>middle</c> unless told otherwise, so text beside an inline
+    /// table stands on its first row's bottom, above the padding there. The padding was not counted:
+    /// with 3px of it around the text in the cell, the line was 25.2px tall, and is 22px in browsers.
+    /// The first row is the header group's first, wherever the header group is, and the footer
+    /// group's last of all.
     /// </remarks>
     internal static double? TableBaseline(CssBox box)
     {
@@ -4066,26 +4072,34 @@ internal static class CssLayoutEngine
 
         double? baseline = null;
         double? bottom = null;
+        double leastEdges = double.MaxValue;
 
         foreach (var cell in row.Boxes)
         {
             if (cell.Display != CssConstants.TableCell)
                 continue;
 
-            // A cell spanning rows reaches below this one.
+            double edges = cell.ActualPaddingBottom + cell.ActualBorderBottomWidth;
+            leastEdges = Math.Min(leastEdges, edges);
+
+            // A cell spanning rows reaches below this one, and counts as if it ended with it.
             if (HtmlTableSpans.GetRowSpan(cell) <= 1)
                 bottom = Math.Max(bottom ?? double.MinValue, cell.ActualBottom);
 
-            if (string.IsNullOrEmpty(cell.VerticalAlign) || cell.VerticalAlign == CssConstants.Baseline)
+            if ((string.IsNullOrEmpty(cell.VerticalAlign) || cell.VerticalAlign == CssConstants.Baseline)
+                && !cell.Boxes.TrueForAll(IsCollapsedText))
             {
-                double cellBaseline = FirstLineBaseline(cell)
-                    ?? cell.ActualBottom - cell.ActualPaddingBottom - cell.ActualBorderBottomWidth;
+                double cellBaseline = FirstLineBaseline(cell) ?? cell.Location.Y + cell.HeightForItsContent - edges;
                 baseline = Math.Max(baseline ?? double.MinValue, cellBaseline);
             }
         }
 
-        return baseline ?? bottom;
+        return baseline ?? bottom - leastEdges;
     }
+
+    /// <summary>Whether <paramref name="box"/> is a run of white space that has collapsed.</summary>
+    private static bool IsCollapsedText(CssBox box) =>
+        box.HtmlTag == null && box.Text.Length > 0 && box.Words.Count == 0 && box.Boxes.Count == 0;
 
     /// <summary>The first row a table lays out, or null when it has none.</summary>
     private static CssBox? FirstTableRow(CssBox table)
@@ -5640,7 +5654,7 @@ internal static class CssLayoutEngine
             if (child.Display == CssConstants.None
                 || child.Float != CssConstants.None
                 || child.Position is CssConstants.Absolute or CssConstants.Fixed
-                || (child.HtmlTag == null && child.Text.Length > 0 && child.Words.Count == 0 && child.Boxes.Count == 0))
+                || IsCollapsedText(child))
             {
                 continue;
             }
