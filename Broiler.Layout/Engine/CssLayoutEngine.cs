@@ -1012,13 +1012,14 @@ internal static class CssLayoutEngine
     private static void LayoutOutOfFlowInlineDescendants(ILayoutEnvironment g, CssBox ifcRoot)
     {
         foreach (var child in ifcRoot.Boxes)
-            LayoutOutOfFlowInlineDescendantsCore(g, child, inPositionedInline: false);
+            LayoutOutOfFlowInlineDescendantsCore(g, ifcRoot, child, inPositionedInline: false);
     }
 
     /// <param name="inPositionedInline">
     /// Whether the nearest positioned box around <paramref name="box"/> on the lines is an inline one.
     /// </param>
-    private static void LayoutOutOfFlowInlineDescendantsCore(ILayoutEnvironment g, CssBox box, bool inPositionedInline)
+    private static void LayoutOutOfFlowInlineDescendantsCore(
+        ILayoutEnvironment g, CssBox ifcRoot, CssBox box, bool inPositionedInline)
     {
         if (box.Display == CssConstants.None)
             return;
@@ -1027,7 +1028,7 @@ internal static class CssLayoutEngine
         {
             // PerformLayout resolves the box's own size + inset position and
             // recurses into its subtree, so do not descend past it here.
-            box.PerformLayout(g);
+            box.LayOutIn(g, block: ifcRoot);
             return;
         }
 
@@ -1050,7 +1051,7 @@ internal static class CssLayoutEngine
         if (inPositionedInline || box.Display == CssConstants.Inline || box.Kind == BoxKind.Anonymous)
         {
             foreach (var child in box.Boxes)
-                LayoutOutOfFlowInlineDescendantsCore(g, child, inPositionedInline);
+                LayoutOutOfFlowInlineDescendantsCore(g, ifcRoot, child, inPositionedInline);
         }
     }
 
