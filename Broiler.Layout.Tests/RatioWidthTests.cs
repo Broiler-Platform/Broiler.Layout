@@ -209,7 +209,8 @@ public sealed class RatioWidthTests
     /// <summary>
     /// An item of a flex row asks for that width, and shrinks no further than it by its <c>height</c> or its
     /// <c>min-height</c>. A row with a height of its own gives it to an item that it stretches, which is as good as its own.
-    /// But the lines of a row that wraps are as tall as their items.
+    /// But the lines of a row that wraps are as tall as their items. And with <c>contain: size</c>, which leaves an item no
+    /// content to need room for, it shrinks as if it had no ratio.
     /// </summary>
     [Theory(Timeout = 600000)]
     [InlineData("width:20px", "height:50px", "30x5", "20x50", "100x50")]
@@ -226,6 +227,10 @@ public sealed class RatioWidthTests
     [InlineData("float:left;height:50px", "align-self:flex-start", "30x5", "30x50", "30x15")]
     [InlineData("float:left;height:50px;flex-wrap:wrap", "max-height:10px", "30x5", "20x50", "20x10")]
     [InlineData("width:20px;height:50px", "", "30x5", "20x50", "100x50")]
+    [InlineData("width:60px", "height:50px;contain:size", "30x5", "60x50", "60x50")]
+    [InlineData("width:60px", "min-height:50px;contain:size", "30x5", "60x50", "60x50")]
+    [InlineData("width:60px", "height:50px;contain:inline-size", "30x5", "60x50", "100x50")]
+    [InlineData("width:60px;height:50px", "max-height:10px;contain:size;contain-intrinsic-width:40px", "30x5", "60x50", "20x10")]
     public void An_Item_Of_A_Row_Asks_For_The_Width_By_Its_Ratio(
         string row, string item, string content, string size, string itemSize)
     {

@@ -1332,14 +1332,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // limits of that hold the content size suggestion through the ratio.
         if (child.TryGetRatioForItsWidth(out double ratio))
         {
+            var bounds = child.TransferredWidthBounds();
+
             if (definiteCrossContentHeight is { } contentHeight && !child.HeightPercentageResolvesToAuto())
             {
                 double ofItsHeight = child.TransferredWidth(child.ToBorderBoxHeight(contentHeight), ratio);
-                return (Math.Max(min, ofItsHeight), Math.Max(max, ofItsHeight));
+                bounds = new ReplacedBoxSizing.Bounds(
+                    ofItsHeight, child.AppliesSizeContainment ? ofItsHeight : double.PositiveInfinity);
             }
 
-            var transferredBounds = child.TransferredWidthBounds();
-            (min, max) = (transferredBounds.Clamp(min), transferredBounds.Clamp(max));
+            // An item with `contain: size` has no content that needs the room, and browsers let it get narrower than its ratio
+            // makes it. Its `contain-intrinsic-width`, which is its minimum here, is no more than that width, though.
+            min = child.AppliesSizeContainment ? Math.Min(min, bounds.Max) : bounds.Clamp(min);
+            max = bounds.Clamp(max);
         }
 
         return (min, Math.Max(min, max));
