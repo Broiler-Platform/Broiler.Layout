@@ -27,6 +27,18 @@ internal sealed class CssBoxImage : CssBox
     public object? Image => _imageWord.Image;
 
     /// <summary>
+    /// An image is inline whichever inline-level <c>display</c> it is given: <c>inline-block</c>, <c>inline-flex</c> and the
+    /// like say how a box lays out what is in it, and nothing is in an image (CSS Display 3 §2).
+    /// </summary>
+    /// <remarks>
+    /// Taken for a container, it had no width and was at the left of the page once its line moved it down, as beside a taller
+    /// box, and what goes by its box went wrong with it: <c>overflow: hidden</c> clipped all of it away. The same went for every
+    /// canvas that had been drawn on, as the host makes that an <c>inline-block</c> itself.
+    /// </remarks>
+    protected override string DisplayOfReplacedContent(string display) =>
+        CssBoxHelper.IsAtomicInlineLevel(display) ? CssConstants.Inline : display;
+
+    /// <summary>
     /// Whether this image is block-level: <c>display: block</c> as declared, or as blockification
     /// leaves a flex or grid item. By the time it is laid out its <c>display</c> may read
     /// <c>inline</c>, because the box fix-up that follows blockification wraps such an image in an

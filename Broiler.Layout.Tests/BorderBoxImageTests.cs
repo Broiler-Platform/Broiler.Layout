@@ -260,7 +260,7 @@ public sealed class BorderBoxImageTests
     }
 
     /// <summary>The border box a script reads: that of the box, or where it is inline, its rectangle on the line.</summary>
-    private static RectangleF BoxOf(CssBox box) =>
+    internal static RectangleF BoxOf(CssBox box) =>
         box.Bounds is { Width: 0, Height: 0 } && box.Rectangles.Count > 0 ? box.Rectangles.Values.Single() : box.Bounds;
 
     private static string SizeOf(RectangleF box) => $"{Rounded(box.Width)}x{Rounded(box.Height)}";

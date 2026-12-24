@@ -52,6 +52,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (fragmentParent == null)
             return;
 
+        // Lines of text are not put into columns here, and an image among the text stays with it. It was taken off its line, to
+        // the top of a column and over the text.
+        if (HasOnItsLines(fragmentParent, static word => word.IsImage)
+            && HasOnItsLines(fragmentParent, static word => !word.IsImage && !word.IsSpaces))
+        {
+            return;
+        }
+
         var fragments = new List<CssBox>();
 
         foreach (var child in fragmentParent.Boxes)
@@ -428,6 +436,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// turn a tall box into thousands of boxes.
     /// </summary>
     private const int MaxColumnSlices = 64;
+
+    /// <summary>Whether a word that <paramref name="isWanted"/> takes is on a line of <paramref name="block"/>.</summary>
+    private static bool HasOnItsLines(CssBox block, Predicate<CssRect> isWanted) =>
+        block.LineBoxes.Exists(line => line.Words.Exists(isWanted));
 
     /// <summary>
     /// Whether a box puts anything in a column. The whitespace between two elements does not, and

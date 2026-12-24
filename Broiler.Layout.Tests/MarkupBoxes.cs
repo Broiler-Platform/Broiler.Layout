@@ -15,7 +15,8 @@ namespace Broiler.Layout.Tests;
 /// They are what Broiler.HTML makes of it (its LayoutTreeBuilder), as far as these tests need: a <c>div</c> is a block and
 /// any other element an inline box, but for its <c>style</c>, in longhands; an <c>img</c> is an image if it has a
 /// <c>src</c>, which is not loaded unless it names a size, as <c>40x80</c>; a <c>canvas</c> has the size its <c>width</c> and
-/// <c>height</c> name; a <c>br</c> is a block, too; white space beside a block is dropped; and a run of inline-level boxes
+/// <c>height</c> name, and is an image if it has the bitmap of what was drawn on it, named the same way; a <c>br</c> is a block,
+/// too; white space beside a block is dropped; and a run of inline-level boxes
 /// beside a block is in an anonymous block, with the floats and hidden boxes after its first one, though not in an
 /// inline-block. It does not take apart an inline box that holds a block or a <c>br</c>. The markup is XML, but a
 /// <c>&lt;br&gt;</c> and a <c>&lt;wbr&gt;</c> need no end.
@@ -68,7 +69,8 @@ internal static class MarkupBoxes
             {
                 var attributes = child.Attributes().Where(a => a.Name != "style").ToDictionary(a => a.Name.LocalName, a => a.Value);
                 var tag = new HtmlTag(child.Name.LocalName, false, attributes.Count > 0 ? attributes : null);
-                var box = attributes.ContainsKey("src") ? new CssBoxImage(parent, tag, BaseUrl) : new CssBox(parent, tag, BaseUrl);
+                bool isImage = attributes.ContainsKey("src") || attributes.ContainsKey("data-broiler-canvas-bitmap");
+                var box = isImage ? new CssBoxImage(parent, tag, BaseUrl) : new CssBox(parent, tag, BaseUrl);
                 box.InheritStyle();
                 box.Display = tag.Name is "div" or "br" ? CssConstants.Block : CssConstants.Inline;
                 box.WordSpacing = parent.WordSpacing;

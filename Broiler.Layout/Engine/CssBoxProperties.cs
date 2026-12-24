@@ -1210,7 +1210,15 @@ internal abstract partial class CssBoxProperties
     internal const string InitialColor = "black";
 
     public string Content { get; set; } = "normal";
-    public string Display { get; set; } = "inline";
+
+    /// <summary>The <c>display</c> this box is laid out by: the declared one, but for an image (<see cref="CssBoxImage"/>).</summary>
+    public string Display { get => _display; set => _display = DisplayOfReplacedContent(value); }
+
+    private string _display = "inline";
+
+    /// <summary>What <paramref name="display"/> is for a box with replaced content, and itself for any other.</summary>
+    protected virtual string DisplayOfReplacedContent(string display) => display;
+
     public string Direction { get; set; } = "ltr";
     // CSS Basic UI 'appearance'. Defaults to "auto" so a UA-styled control (e.g. a list box) keeps its
     // native rendering unless the author opts out with 'appearance: none'.

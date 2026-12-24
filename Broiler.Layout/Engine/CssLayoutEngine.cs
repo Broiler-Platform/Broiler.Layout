@@ -4312,7 +4312,7 @@ internal static class CssLayoutEngine
     /// <see cref="CssBox.UsesBottomMarginEdgeBaseline"/>). The line is the lowest of the in-flow
     /// line boxes in it and in its in-flow blocks, not in the atomic inlines it holds, whose lines
     /// are their own; its baseline is where its words aligned to the baseline stand on it, a word
-    /// of text its font's ascent below its top and an image at its bottom. A last line with an
+    /// of text its font's ascent below its top and an image at its bottom margin edge. A last line with an
     /// atomic inline on it has that box's baseline among its own, which is not tracked, so it gives
     /// null too, and the inline-block stands as it did before its baseline was tracked at all.
     /// <para>
@@ -4350,9 +4350,14 @@ internal static class CssLayoutEngine
 
     /// <summary>
     /// Where the words aligned to the baseline among <paramref name="words"/> stand, a word of text
-    /// its font's ascent below its top and an image at its bottom; where any of them does when none
-    /// is aligned to it; or null when there are no words in the flow of <paramref name="root"/>.
+    /// its font's ascent below its top and an image at its bottom margin edge; where any other does when none
+    /// is aligned to it; or null when there are none in the flow of <paramref name="root"/> that tell.
     /// </summary>
+    /// <remarks>
+    /// An image that is aligned some other way does not: its bottom is where that has it. A link with nothing but an image
+    /// aligned <c>middle</c> in it stood on the line with the bottom of the image, and not with the baseline of its own line.
+    /// Nothing aligns a block-level one (<see cref="CssBox.IsInlineImage"/>), and its bottom tells.
+    /// </remarks>
     private static double? WordsBaseline(IEnumerable<CssRect> words, CssBox root)
     {
         double aligned = double.MinValue;
@@ -4363,13 +4368,18 @@ internal static class CssLayoutEngine
             if (word.OwnerBox == null || IsInAbsposSubtree(word.OwnerBox, root))
                 continue;
 
+            bool isAligned = IsBaselineAligned(word.OwnerBox);
+
+            if (word.OwnerBox.IsInlineImage && !isAligned)
+                continue;
+
             double wordBaseline = word.Top + (word.IsImage
-                ? word.Height
+                ? word.Height + (word.OwnerBox.IsInlineImage ? ImageWordMarginBottom(word) : 0)
                 : word.OwnerBox.ActualFont.Height * TypicalAscentRatio);
 
             any = Math.Max(any, wordBaseline);
 
-            if (string.IsNullOrEmpty(word.OwnerBox.VerticalAlign) || word.OwnerBox.VerticalAlign == CssConstants.Baseline)
+            if (isAligned)
                 aligned = Math.Max(aligned, wordBaseline);
         }
 
@@ -5239,8 +5249,11 @@ internal static class CssLayoutEngine
 
             // An inline box's text stands half its own leading below the line's top too, where
             // the flow put its words.
+            //
+            // An image that is not on the baseline counts without its bottom margin, which its
+            // alignment below leaves out as well.
             double boxBaseline = lineBox.Rectangles[box].Top + BaselineAscentOf(box, lineBox)
-                + (bottomEdge ? box.ActualMarginBottom : 0)
+                + (bottomEdge && IsBaselineAligned(box) ? box.ActualMarginBottom : 0)
                 + (box.IsInlineNonReplaced ? HalfLeading(box) : 0);
 
             // A box lowered from the baseline, by its own alignment or by an inline box around it,

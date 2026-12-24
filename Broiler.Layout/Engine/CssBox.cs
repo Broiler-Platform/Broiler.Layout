@@ -425,6 +425,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     public bool IsImage => Words.Count == 1 && Words[0].IsImage;
 
     /// <summary>
+    /// Whether this is an image that its line aligns. A block-level one is on a line only here (see
+    /// <see cref="CssLayoutEngine.BlockLevelImageOf"/>), and nothing aligns it.
+    /// </summary>
+    internal bool IsInlineImage => IsImage && this is not CssBoxImage { IsBlockLevel: true };
+
+    /// <summary>
     /// Whether this is the box of an inline, non-replaced element — a <c>display: inline</c> box
     /// that is neither an image nor a <c>&lt;br&gt;</c> — whose vertical padding and border CSS2.1
     /// §10.6.1 keeps out of its line: they "start at the top and bottom of the content area, and
@@ -441,7 +447,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// Whether this <c>inline-block</c>'s baseline is its bottom margin edge rather than the
-    /// baseline of a line box inside it — CSS2.1 §10.8.1.
+    /// baseline of a line box inside it — CSS2.1 §10.8.1. An image's always is.
     /// </summary>
     /// <remarks>
     /// The spec gives an <c>inline-block</c> the baseline of its <em>last in-flow line box</em>,
@@ -462,7 +468,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </para>
     /// </remarks>
     internal bool UsesBottomMarginEdgeBaseline =>
-        (Display == CssConstants.InlineBlock
+        IsInlineImage
+        || (Display == CssConstants.InlineBlock
             && (IsScrolled(OverflowY)
                 || (!HasInFlowLineContent(this) && CssLayoutEngine.LastEmptyLineBaseline(this) == null)))
         || (Display is "inline-flex" or "inline-grid" && CssLayoutEngine.FirstFlexOrGridItem(this) == null);
