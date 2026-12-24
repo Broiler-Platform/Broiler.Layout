@@ -650,13 +650,10 @@ internal partial class CssBox
             return;
 
         string w = item.Width;
-        if (!string.IsNullOrEmpty(w) && w.EndsWith('%'))
-        {
-            if (item.TryGetWidthByItsHeight(out min))
-                max = min;
-            else
-                item.GetContentMinMaxWidth(out min, out max);
-        }
+        if (IsPercentage(w) && item.TryGetWidthByItsHeight(out min))
+            max = min;
+        else if (!string.IsNullOrEmpty(w) && w.EndsWith('%'))
+            item.GetContentMinMaxWidth(out min, out max);
         else if (item.IsSizedByItsGridArea && IsLength(w))
         {
             max = item.ResolveSpecifiedWidthToBorderBox(item.ParseLengthWithLineHeight(w, 0));
