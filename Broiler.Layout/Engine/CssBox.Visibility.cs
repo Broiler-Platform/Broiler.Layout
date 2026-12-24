@@ -57,7 +57,9 @@ partial class CssBox
             var cb = FindPositionedContainingBlock();
             Func<object?, bool> inScope = scope => scope is CssBox src && IsBoxDescendantOf(src, cb);
             var anchorBox = registry.ResolveScope<CssBox>(ScopedAnchorName(posAnchor), inScope);
-            if (anchorBox == null || !IsAnchorVisibleFor(anchorBox))
+
+            // One that is not there hides nothing (Chromium, measured).
+            if (anchorBox != null && !IsAnchorVisibleFor(anchorBox))
                 PositionHidden = true;
         }
         else if (string.Equals(posVis, "anchors-valid", StringComparison.OrdinalIgnoreCase))

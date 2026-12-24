@@ -49,6 +49,9 @@ internal sealed class LayoutTestPage
 
     internal CssBox Block { get; }
 
+    /// <summary>How far right and down the page goes, by all that is on it.</summary>
+    internal SizeF Extent => _environment.ActualSize;
+
     /// <summary>The size of the view, 1024×768px unless this is set.</summary>
     internal SizeF View { set => _environment.ViewportSize = value; }
 

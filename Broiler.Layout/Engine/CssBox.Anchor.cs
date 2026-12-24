@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.Collections.Generic;
 using Broiler.CSS;
 using Broiler.Layout.IR;
@@ -50,13 +51,76 @@ partial class CssBox
     /// </summary>
     internal static void RunNativeAnchorPlacement(CssBox root)
     {
+        // On a page without any anchor there is still what a box has without one: the fallback of an anchor(), and the
+        // middle of its room for anchor-center.
         var registry = BuildAnchorRegistry(root);
-        if (registry.Count == 0)
+        if (registry.Count == 0 && !AsksForAnAnchor(root))
             return;
         ApplyNativeAnchorPlacement(root, registry);
+        RecordAnchoredExtents(root);
         // position-visibility (P5.8d.2b): hide anchor-positioned targets whose anchor is not
         // visible. Runs after placement so the anchor's final (scroll-shifted) geometry is known.
-        ResolvePositionVisibility(root, registry);
+        if (registry.Count != 0)
+            ResolvePositionVisibility(root, registry);
+    }
+
+    private static bool AsksForAnAnchor(CssBox box)
+    {
+        if (box.GoesByAnchor)
+            return true;
+
+        foreach (var child in box.Boxes)
+        {
+            if (AsksForAnAnchor(child))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether the style of the box has an anchor for its place or its size.</summary>
+    private bool GoesByAnchor =>
+        Position is CssConstants.Absolute or CssConstants.Fixed
+        && (PositionArea != "none" || HasAnchoredInset || IsAnchorCenter(JustifySelf) || IsAnchorCenter(AlignSelf) || HasSizeByAnchor);
+
+    /// <summary>
+    /// Whether the box is laid out before its anchor has a place, so that nobody knows yet how far it goes right and down in
+    /// the document. That is recorded once it is known (<see cref="RecordAnchoredExtents"/>).
+    /// </summary>
+    private bool AwaitsItsAnchor => ParentBox is not null && NativeAnchorPlacement.Enabled && GoesByAnchor;
+
+    /// <summary>
+    /// Records how far right and down in the document the boxes go that an anchor has placed, with what sticks out of them:
+    /// so far the page can be scrolled (Chromium, measured).
+    /// </summary>
+    private static void RecordAnchoredExtents(CssBox box)
+    {
+        if (box.GoesByAnchor && !box.IsFixed && box.LayoutEnvironment is { } environment)
+        {
+            var (right, bottom) = (0f, 0f);
+            Reach(box);
+            environment.ActualSize = CommonUtils.Max(
+                environment.ActualSize, new SizeF(right - environment.RootLocation.X, bottom - environment.RootLocation.Y));
+
+            void Reach(CssBox part)
+            {
+                if (part.Display == CssConstants.None || part.Position == CssConstants.Fixed)
+                    return;
+
+                // An inline box is where its lines have it.
+                if (part.Display != CssConstants.Inline)
+                    (right, bottom) = (Math.Max(right, part.BorderBox.Right), Math.Max(bottom, part.BorderBox.Bottom));
+
+                if (part.IsScrollContainer)
+                    return;
+
+                foreach (var child in part.Boxes)
+                    Reach(child);
+            }
+        }
+
+        foreach (var child in box.Boxes)
+            RecordAnchoredExtents(child);
     }
 
     /// <summary>

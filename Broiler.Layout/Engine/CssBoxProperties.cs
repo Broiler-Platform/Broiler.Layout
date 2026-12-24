@@ -758,6 +758,28 @@ internal abstract partial class CssBoxProperties
         }
     }
 
+    /// <summary>
+    /// The insets of this box as they are written, for a pass that has others in their place and puts these back after it.
+    /// Setting <see cref="Left"/> or <see cref="Top"/> moves a box that is fixed as well.
+    /// </summary>
+    private protected (string Left, string Top, string Right, string Bottom) WrittenInsets
+    {
+        get => (_left, _top, _right, _bottom);
+        set => (_left, _top, _right, _bottom) = value;
+    }
+
+    /// <summary>The limits of its size in the same way. <see cref="SpecifiedMinWidth"/> and the others are what they come to.</summary>
+    private protected (string MinWidth, string MaxWidth, string MinHeight, string MaxHeight) WrittenLimits
+    {
+        get => (_minWidth, _maxWidth, _minHeight, _maxHeight);
+        set
+        {
+            (_minWidth, _maxWidth, _minHeight, _maxHeight) = value;
+            _actualMinWidth = double.NaN;
+            _actualMaxWidth = double.NaN;
+        }
+    }
+
     private string? _statedWidth;
     private string? _statedHeight;
 

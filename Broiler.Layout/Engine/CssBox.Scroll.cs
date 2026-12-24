@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using Broiler.CSS;
@@ -25,6 +26,13 @@ partial class CssBox
 {
     internal const string ScrollTopAttr = "data-broiler-scroll-top";
     internal const string ScrollLeftAttr = "data-broiler-scroll-left";
+
+    /// <summary>
+    /// Where the page itself is scrolled to while a host draws this layout, for the root element: "0 400". Nothing is moved by
+    /// that here, as the host scrolls the page. But how much room there is between an anchor and an edge of the window
+    /// depends on it, and so does which place next to the anchor a box fits in.
+    /// </summary>
+    internal const string PageScrollAttr = "data-broiler-page-scroll";
 
     /// <summary>
     /// Entry point for the scroll post-pass, invoked from <c>PerformLayout</c> at the
@@ -58,6 +66,44 @@ partial class CssBox
         // of any shift an ancestor already applied to it).
         foreach (var child in box.Boxes)
             ApplyScrollSimulation(child);
+    }
+
+    /// <summary>
+    /// How far <paramref name="anchor"/> is from where this layout has it, as seen from this box, where the page is scrolled to
+    /// (<see cref="PageScrollAttr"/>): the page takes it along, unless it sticks to the window, and a box that is fixed there
+    /// stays.
+    /// </summary>
+    private SizeF MovedByPage(CssBox anchor)
+    {
+        if (RootElementBox?.GetAttribute(PageScrollAttr)?.Split(' ') is not [var x, var y])
+            return SizeF.Empty;
+
+        // Two boxes can be the anchors of each other. Then the second one goes by where the first one is without that.
+        var page = new SizeF((float)ParseScrollOffset(x), (float)ParseScrollOffset(y));
+        var followed = new HashSet<CssBox> { this };
+        return Moved(anchor, this);
+
+        // An anchor that is fixed in the window does not take along a box on the page (Chromium, measured).
+        SizeF Moved(CssBox anchor, CssBox box) =>
+            anchor.FindScroller() is null && box.FindScroller() is not null ? SizeF.Empty : MovedOnPage(anchor) - MovedAround(box);
+
+        SizeF MovedAround(CssBox box) =>
+            box.FindContainer() is { } container ? MovedOnPage(container) : box.ParentBox is null ? SizeF.Empty : page;
+
+        SizeF MovedOnPage(CssBox box)
+        {
+            var by = MovedAround(box);
+            if (box.IsSticky && box.HowItSticksToWindow(box._stuckBy) is { } sticky)
+                by += sticky.ShiftIn(new RectangleF(PointF.Empty + page - by, box.LayoutEnvironment.ViewportSize)) - sticky.LaidOutBy;
+
+            if (box is { Anchored: { } anchored, DefaultAnchor: { } with } && followed.Add(box))
+            {
+                int? place = box.AnchoredPlace?.Value;
+                by += anchored.ShiftWith(Moved(with, box), ref place);
+            }
+
+            return by;
+        }
     }
 
     /// <summary>How far to the left and up this box is by now, scrolled by the boxes that do not scroll <paramref name="other"/>.</summary>

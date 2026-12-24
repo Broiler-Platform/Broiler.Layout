@@ -467,6 +467,13 @@ public sealed class AnchoredPositionTests
     public void Without_Such_An_Anchor_It_Stays_In_The_Window(string style) =>
         Assert.All(Boxes(Page(Tall(600) + Button() + Menu(style) + Tall(3000))), static box => Assert.Null(box.Anchored));
 
+    /// <summary>Without any anchor on the page a box has what its style says for that: a fallback, or the middle of its room.</summary>
+    [Theory]
+    [InlineData("top:anchor(bottom, 33px);left:anchor(left, 44px)", 44, 33)]
+    [InlineData("top:20px;left:0;right:0;justify-self:anchor-center", 412, 20)]
+    public void Without_Any_Anchor_It_Has_What_Is_Said_For_That(string style, float left, float top) =>
+        Assert.Equal(new PointF(left, top), Boxes(Page(Tall(600) + Menu("position-anchor:normal;" + style) + Tall(3000))).Single(static box => box.Position == "fixed").Location);
+
     /// <summary>
     /// So such an anchor counts where it is in a list that is not scrolled, unless that scrolls the box as well. Here the
     /// markup says that a list is scrolled by 50px, and the one that it is in by 30px.

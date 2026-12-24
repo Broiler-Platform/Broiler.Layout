@@ -75,18 +75,20 @@ partial class CssBox
         }
 
         var (fallbacks, order) = PositionTryOf(this);
-        if (!isAnchored && fallbacks.Length == 0)
+        if (!isAnchored && !(HasSizeByAnchor && HasContent) && fallbacks.Length == 0)
             return;
 
         // Those that the box cannot have are kept as null, so that a place is known by its number.
         var placing = new AnchoredPlacing(this, registry, flow);
         var own = placing.OwnStyle;
-        var places = new List<(AnchoredPlace? Place, SizeF Size)> { placing.PlaceOf(own) };
-        foreach (string fallback in fallbacks)
-            places.Add(placing.WithFallback(own, fallback) is { } style ? placing.PlaceOf(style) : default);
+        AnchoredStyle?[] styles = [own, .. fallbacks.Select(fallback => placing.WithFallback(own, fallback))];
+        var places = Array.ConvertAll(styles, style => style is null ? default : placing.PlaceOf(style));
+        if (!isAnchored && fallbacks.Length == 0)
+            return;
 
         AnchoredPlace ??= new(int.TryParse(GetAttribute(AnchoredPlaceAttr), NumberStyles.None, CultureInfo.InvariantCulture, out int last) ? last : null);
-        int at = AnchoredPosition.Choose([.. places.Select(static p => p.Place)], SizeF.Empty, AnchoredPlace.Value, order);
+        int at = AnchoredPosition.Choose([.. places.Select(static p => p.Place)], placing.AnchorMoved, AnchoredPlace.Value, order);
+        placing.LayOut(styles[at]!);
         if (at > 0 || isAnchored)
         {
             Size = places[at].Size;
@@ -279,14 +281,17 @@ partial class CssBox
     }
 
     /// <summary>Works out where the styles of a box place it by its anchor.</summary>
-    private sealed class AnchoredPlacing
+    private sealed partial class AnchoredPlacing
     {
         private readonly CssBox _box;
         private readonly AnchorRegistry _registry;
-        private readonly PointF _flow;
+        private PointF _flow;
         private readonly CssBox _block;
         private readonly AnchorRect? _anchor;
         private readonly AnchoredBlock _across, _down;
+
+        /// <summary>How far the anchor has gone, as seen from the box, on a page that is scrolled.</summary>
+        public SizeF AnchorMoved { get; }
 
         /// <param name="flow">Where the layout has had the box until now.</param>
         public AnchoredPlacing(CssBox box, AnchorRegistry registry, PointF flow)
@@ -295,6 +300,10 @@ partial class CssBox
             _block = box.AnchoringBlock;
             _anchor = RectOf(null);
             (_across, _down) = box.AnchoringBlockOnAxes(hasAnchor: _anchor is not null);
+            if (box.FindAnchor(registry, null) is { } anchor)
+                AnchorMoved = box.MovedByPage(anchor);
+            if (box.HasContent)
+                KnowTheFirstLayout();
         }
 
         /// <summary>The style that the box has itself.</summary>
@@ -344,8 +353,15 @@ partial class CssBox
             return style;
         }
 
-        private AnchoredStyle WithRule(AnchoredStyle style, IReadOnlyDictionary<string, string> rule)
+        private AnchoredStyle WithRule(AnchoredStyle style, IReadOnlyDictionary<string, string> declarations)
         {
+            // With one of these words a rule takes back what the style says, and with revert-layer it says nothing.
+            var rule = declarations.Where(static declaration => declaration.Value.Trim() != "revert-layer").ToDictionary(
+                static declaration => declaration.Key,
+                static declaration => declaration.Value.Trim() is not ("unset" or "initial" or "inherit" or "revert") ? declaration.Value
+                    : declaration.Key == "position-area" ? "none"
+                    : declaration.Key.StartsWith("margin", StringComparison.Ordinal) ? "0"
+                    : CssConstants.Auto);
             var insets = SidesIn(rule, "inset");
             var margins = SidesIn(rule, "margin").Select(margin =>
                 margin is null ? null : (double?)(IsAutoLength(margin) ? double.NaN : _box.ParseUsedLength(margin, _across.Length)));
@@ -406,13 +422,15 @@ partial class CssBox
         }
 
         /// <summary>
-        /// Where <paramref name="style"/> places the box, and how large it is there. The place is null if that is another size
-        /// than a box with content is laid out with: that would have to be laid out once more.
+        /// Where <paramref name="style"/> places the box, and how large it is there, for which one with content is laid out so.
+        /// The place is null if that cannot be.
         /// </summary>
         public (AnchoredPlace? Place, SizeF Size) PlaceOf(AnchoredStyle style)
         {
-            var (width, height) = (LengthOf(style, vertical: false), LengthOf(style, vertical: true));
-            if (_box.HasContent && (Math.Abs(width - _box.Size.Width) > 0.5 || Math.Abs(height - _box.Size.Height) > 0.5))
+            bool isLaidOut = LayOut(style);
+            double width = isLaidOut ? _box.Size.Width : LengthOf(style, vertical: false);
+            double height = isLaidOut ? _box.Size.Height : LengthOf(style, vertical: true);
+            if (!isLaidOut && _box.HasContent && (Math.Abs(width - _box.Size.Width) > 0.5 || Math.Abs(height - _box.Size.Height) > 0.5))
                 return default;
 
             var across = AxisOf(style, vertical: false, ref width);
@@ -445,8 +463,7 @@ partial class CssBox
             if (style.Area is { } area && _anchor is { } anchor)
             {
                 var (anchorStart, anchorEnd) = vertical ? (anchor.Top, anchor.Bottom) : (anchor.Left, anchor.Right);
-                var cell = PositionAreaGrid.ComputeCell(
-                    _across.Start, _down.Start, _across.Length, _down.Length, anchor.Left, anchor.Top, anchor.Right, anchor.Bottom, area);
+                var cell = CellOf(area, anchor);
                 double size = vertical ? cell.Height : cell.Width;
                 return new AxisInArea(
                     length + margins, margin, block, self, vertical ? area.Block : area.Inline, anchorStart, anchorEnd,
@@ -475,11 +492,12 @@ partial class CssBox
 
             // Between two insets a box without a size of its own is as long as there is room, unless it is to be somewhere in that.
             if (isBetween && self.Keyword is null or "stretch" && !_box.HasContent && IsAutoLength(vertical ? style.Height : style.Width))
-                length = Math.Max(0, to.At - from.At - margins);
+                length = LengthIn(RoomOf(style, vertical), marginStart, marginEnd)!.Value;
 
             // With neither it is where the flow has it, and without any from an anchor it is where its own insets have it.
-            // The layout has put it there, as far as that is the style that it has laid out, and one that it knows.
-            bool isLaidOut = style.IsOwn && !_box.HasAnchoredInset && !isCentred
+            // The layout has put it there, as far as that is the style that it has laid out, and one that it knows. One that is
+            // aligned between two insets need not fit there.
+            bool isLaidOut = style.IsOwn && !_box.HasAnchoredInset && !isCentred && !(isBetween && !self.IsNormal)
                 || start is null && end is null && IsAutoLength(vertical ? _box.Top : _box.Left) && IsAutoLength(vertical ? _box.Bottom : _box.Right);
             if (isLaidOut)
                 from = new AnchoredEdge((vertical ? _flow.Y : _flow.X) - margin);
@@ -497,6 +515,9 @@ partial class CssBox
             return new AxisByInsets(length + margins, margin, block, self, from, to, at,
                 HasOneAutoMargin: !isLaidOut && isBetween && marginStart is null != marginEnd is null);
         }
+
+        private PositionAreaCell CellOf(PositionAreaValue area, AnchorRect anchor) => PositionAreaGrid.ComputeCell(
+            _across.Start, _down.Start, _across.Length, _down.Length, anchor.Left, anchor.Top, anchor.Right, anchor.Bottom, area);
 
         /// <summary>How far an inset keeps the box from its side of the block, and whether that goes along with the anchor. Null for <c>auto</c>.</summary>
         private (double Length, bool IsAnchored)? InsetOf(string? inset, AnchorInsetProperty side)

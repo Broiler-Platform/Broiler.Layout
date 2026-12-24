@@ -513,14 +513,15 @@ public sealed class NativeAnchorPlacementTests
     }
 
     [Fact(Timeout = 600000)]
-    public void AnchorInset_OpposingButChildful_KeepsSize()
+    public void AnchorInset_OpposingAndChildful_IsLaidOutAgain()
     {
         var (root, _) = AnchorInsetFixture(out var target);
         target.Left = "anchor(--a left)";
         target.Right = "anchor(--a right)";
-        _ = Box(target, new PointF(0, 0), new SizeF(10, 10));  // childful → no resize
+        _ = Box(target, new PointF(0, 0), new SizeF(10, 10));  // childful → its child needs another layout
         RunPass(root);
-        Assert.Equal(30, target.Size.Width, 3);  // laid-out 30 kept (a re-flow would be needed)
+        Assert.Equal(20, target.Size.Width, 3);  // as wide as the anchor, as a childless one
+        Assert.Equal(40, target.Location.X, 3);
     }
 
     // ------------------------------------------------------------------
@@ -582,13 +583,13 @@ public sealed class NativeAnchorPlacementTests
     }
 
     [Fact(Timeout = 600000)]
-    public void AnchorSize_ChildfulBox_KeepsLaidOutSize()
+    public void AnchorSize_ChildfulBox_IsLaidOutAgain()
     {
         var (root, _) = AnchorInsetFixture(out var target);
         target.Width = "anchor-size(--a width)";
-        _ = Box(target, new PointF(0, 0), new SizeF(10, 10));  // has a child → excluded
+        _ = Box(target, new PointF(0, 0), new SizeF(10, 10));  // has a child → that needs another layout
         RunPass(root);
-        Assert.Equal(30, target.Size.Width, 3);  // unchanged (reposition/resize needs a re-flow)
+        Assert.Equal(20, target.Size.Width, 3);  // as a childless one
     }
 
     // ------------------------------------------------------------------

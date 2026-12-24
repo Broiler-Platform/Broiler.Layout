@@ -622,6 +622,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (isVerticalRoot)
                 PushVerticalFrameLayout();
 
+            // Where a box is until its anchor has a place says nothing of how large the page is.
+            var extent = AwaitsItsAnchor ? g.ActualSize : (SizeF?)null;
+
             try
             {
                 PerformLayoutImp(g);
@@ -630,6 +633,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             {
                 if (isVerticalRoot)
                     PopVerticalFrameLayout();
+
+                if (extent is { } before)
+                    g.ActualSize = before;
             }
 
             // Once a vertical-writing-mode root and its whole subtree have been
