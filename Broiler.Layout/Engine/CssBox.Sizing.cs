@@ -185,8 +185,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private static ContentSize? ContentSizeOf(string? size)
     {
-        // Nearly every limit is one of these, or a length.
-        if (size is null or "" or "none" or "0" || char.IsAsciiDigit(size[0]))
+        // Every width is asked, each time it is read. Nearly all of them are shorter than these, or a length.
+        if (size is null || size.Length < "max-content".Length || char.IsAsciiDigit(size[0]))
             return null;
 
         return size.Trim().ToLowerInvariant() switch
@@ -204,11 +204,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <inheritdoc/>
     /// <remarks>
     /// Not for a frame, a video or another replaced box without a natural size here. The host gives it the 300px by 150px that
-    /// browsers do, as its <c>width</c> and <c>height</c>, and held to an empty box, it was 0px wide. An image has one once it
-    /// is loaded, and its limits are read before that, for the block that the box fix-up puts around it.
+    /// browsers do, as its <c>width</c> and <c>height</c>, and measured as the empty box it is here, it was 0px wide
+    /// (<see cref="WidthOfReplacedContent"/> says how wide it is). An image has a natural size once it is loaded, and its limits
+    /// are read before that, for the block that the box fix-up puts around it.
     /// </remarks>
     protected override bool HasContentWidth() =>
-        !IsReplaced || IsImage || IsFormControl || AppliesSizeContainment || TryGetNaturalReplacedSize(out _);
+        !IsReplaced || IsImage || IsFormControl || AppliesSizeContainment || AppliesInlineSizeContainment
+        || TryGetNaturalReplacedSize(out _);
 
     /// <summary>
     /// The border-box width that <paramref name="size"/>, the <c>width</c>, <c>min-width</c> or <c>max-width</c> of this
@@ -670,14 +672,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// Whether the <c>min-height</c> or the <c>max-height</c> of this box goes by its content, as <c>fit-content</c> does.
     /// </summary>
     /// <remarks>
-    /// Such a limit holds nothing for a table or a cell, which is as tall as its rows, or its row; nor for a frame, a video or an
-    /// image, whose content layout does not see, or a field, which is as tall as its lines, whatever text is in it; nor for a
-    /// <c>&lt;fieldset&gt;</c>, as in browsers.
+    /// Such a limit holds nothing for a table or a cell, which is as tall as its rows, or its row; nor for an image, whose content
+    /// layout does not see, or a field, which is as tall as its lines, whatever text is in it; nor for a
+    /// <c>&lt;fieldset&gt;</c>, as in browsers. An <c>&lt;svg&gt;</c>, a frame and a video tell their height
+    /// (<see cref="TryGetHeightOfReplacedContent"/>).
     /// </remarks>
     internal bool HasHeightLimitsByContent =>
         (IsSizeByContent(FrameMinHeight) || IsSizeByContent(FrameMaxHeight))
         && !IsTable && Display != CssConstants.TableCell && !IsFieldset
-        && (AppliesSizeContainment || !IsReplaced && !CssBoxHelper.IsFormControlWithDefaultMinWidth(this));
+        && (AppliesSizeContainment || TellsItsSizeByAttributes
+            || !IsReplaced && !CssBoxHelper.IsFormControlWithDefaultMinWidth(this));
 
     /// <summary>
     /// Whether browsers give this box its width by its aspect ratio, from its height or the limits of that: it has none of its
@@ -1917,6 +1921,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     private bool TryGetHeightOfItsRatio(double borderBoxWidth, out double borderBoxHeight)
     {
         borderBoxHeight = 0;
+
+        // The ratio that such an element has by itself is one of its content, whatever box-sizing says.
+        if (TellsItsSizeByAttributes && !AppliesSizeContainment)
+            return borderBoxWidth > 0 && TryGetHeightOfReplacedRatio(borderBoxWidth, out borderBoxHeight);
 
         if (!TryGetPreferredRatioForBlockTransfer(out double ratio))
             return false;

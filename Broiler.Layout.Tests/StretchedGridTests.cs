@@ -28,6 +28,7 @@ namespace Broiler.Layout.Tests;
 public sealed class StretchedGridTests
 {
     private const string Column = "display:flex;flex-direction:column;";
+    private const string Cell = " > display:table;width:60px > display:table-row > display:table-cell";
 
     /// <summary>
     /// Rows that are 100px tall, and what they are in. Those that are so by a box beside the grid, which is that tall, are
@@ -163,6 +164,7 @@ public sealed class StretchedGridTests
     [InlineData("width:40px;display:grid;align-content:center > 20x10 | width:30px;display:grid;min-height:150px > 20x10 | width:40px;display:grid;align-content:center > 20x10", "200x150 | 0,0 40x150 | 0,70 20x10 | 40,0 30x150 | 40,0 20x10 | 70,0 40x150 | 70,70 20x10")]
     [InlineData("width:40px;display:flex;align-items:center > 20x10 | width:30px;display:flex;min-height:150px > 20x10 | width:40px;display:flex;align-items:center > 20x10", "200x150 | 0,0 40x150 | 0,70 20x10 | 40,0 30x150 | 40,0 20x10 | 70,0 40x150 | 70,70 20x10")]
     [InlineData("width:40px > width:9px;height:50% | width:30px;min-height:150px > width:9px;height:50% | width:40px > width:9px;height:50%", "200x150 | 0,0 40x150 | 0,0 9x75 | 40,0 30x150 | 40,0 9x75 | 70,0 40x150 | 70,0 9x75")]
+    [InlineData("width:40px;display:grid;align-content:center > 20x10 | width:30px;display:table;min-height:150px | width:40px;display:grid;align-content:center > 20x10", "200x150 | 0,0 40x150 | 0,70 20x10 | 40,0 30x150 | 70,0 40x150 | 70,70 20x10")]
     [InlineData("width:40px;display:grid;align-content:center > 20x10 | 9x130 | width:30px;display:grid;min-height:fit-content > 9x150 | width:40px;display:grid;align-content:center > 20x10", "200x150 | 0,0 40x150 | 0,70 20x10 | 40,0 9x130 | 49,0 30x150 | 49,0 9x150 | 79,0 40x150 | 79,70 20x10")]
     public void Its_Row_Can_Be_Taller_Than_The_Ratio_Of_That(string items, string boxes) =>
         AssertBoxes(boxes, "width:300px", "display:flex;width:200px;aspect-ratio:2", items);
@@ -256,7 +258,7 @@ public sealed class StretchedGridTests
 
     /// <summary>
     /// What is in a column with a height is laid out late where a row around it asks for that, and a grid in it is finished
-    /// after. So is one in any box that the row lays out again, and one in a row that stays as tall as it is.
+    /// after. So is one in any box that the row lays out again, and one in a row or a table that stays as tall as it is.
     /// </summary>
     [Theory(Timeout = 600000)]
     [InlineData("display:flex > display:flex", Column + "height:40px", "display:grid > min-height:42px > width:22px;height:100%", "22x40 | 0,0 22x42 | 0,0 22x42 | 0,0 22x42")]
@@ -265,6 +267,9 @@ public sealed class StretchedGridTests
     [InlineData("display:flex", "display:grid;width:60px;max-height:39px", "width:20px;min-height:50% > 9x10 | width:20px > width:9px;height:50% | 20x42", "60x39 | 0,0 20x0 | 0,0 9x10 | 0,0 20x0 | 0,0 9x0 | 0,0 20x42")]
     [InlineData("display:flex", "display:grid;width:60px;grid-template-rows:repeat(auto-fill,30px);align-content:space-between", "width:20px | width:20px;padding:10% 0 > width:9px;height:50%", "60x42 | 0,0 20x30 | 0,30 20x12 | 0,36 9x0")]
     [InlineData("display:flex", "width:60px", "height:50%;width:9px | display:grid;align-content:end;height:40px > 9x9", "60x40 | 0,0 9x20 | 0,20 60x40 | 0,51 9x9")]
+    [InlineData("display:flex" + Cell, "display:grid;grid-template-columns:auto auto", "width:20px;display:flex;align-items:flex-end > 9x9 | 9x30", "60x30 | 0,0 20x30 | 0,21 9x9 | 35.5,0 9x30")]
+    [InlineData("display:flex;height:80px" + Cell, "display:grid;grid-template-columns:auto auto", "width:20px;display:flex;align-items:flex-end > 9x9 | 9x30", "60x30 | 0,0 20x30 | 0,21 9x9 | 35.5,0 9x30")]
+    [InlineData("display:flex > display:flex" + Cell, "display:grid;grid-template-columns:auto auto", "width:20px;display:flex;align-items:flex-end > 9x9 | 9x30", "60x30 | 0,0 20x30 | 0,21 9x9 | 35.5,0 9x30")]
     public void Nothing_In_It_Is_Left_Unfinished(string around, string style, string items, string boxes) =>
         AssertBoxes(boxes, around, style, items);
 
@@ -281,9 +286,10 @@ public sealed class StretchedGridTests
     [InlineData("display:flex", "", "display:flex", "display:grid")]
     [InlineData("display:grid;grid-template-columns:1fr auto", "display:flex;flex-wrap:wrap")]
     [InlineData("display:flex", "display:grid;grid-template-rows:1fr auto;flex:1")]
-    // The ratio makes it lower than what is beside the grid.
+    // The ratio makes the row lower than that box.
     [InlineData("display:flex;aspect-ratio:40", "display:grid")]
     [InlineData("display:flex;aspect-ratio:40", "display:flex")]
+    [InlineData("display:flex;aspect-ratio:40", "display:table", "display:table-row", "display:table-cell")]
     [InlineData("display:flex;writing-mode:horizontal-tb", "display:flex;flex-direction:column;writing-mode:vertical-rl")]
     public void Nests_Do_Not_Double_The_Work_Per_Level(params string[] styles)
     {

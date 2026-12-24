@@ -150,6 +150,8 @@ public sealed class AspectRatioContainerTests
     [InlineData("flex", "flex-wrap:wrap;align-content:flex-start;row-gap:25%", "40x9 | 40x9", "64x64 | 0,0 40x9 | 0,25 40x9")]
     [InlineData("flex", "flex-direction:column", "width:9px;flex:1 > width:5px;height:50%", "64x64 | 0,0 9x64 | 0,0 5x32")]
     [InlineData("flex", "", "width:9px;height:50% | 9x80", "64x80 | 0,0 9x32 | 9,0 9x80", "64x80 | 0,0 9x40 | 9,0 9x80")]
+    // An item that it stretches has it laid out again in a row. That does not stretch it, and percentages stay the same.
+    [InlineData("flex", "", "9x80 | display:flex > 5x5 | width:9px;height:50%", "64x80 | 0,0 9x80 | 9,0 5x80 | 9,0 5x5 | 14,0 9x32", "64x80 | 0,0 9x80 | 9,0 5x80 | 9,0 5x5 | 14,0 9x40")]
     [InlineData("flex", "flex-direction:column", "width:9px;height:50% | 9x80", "64x112 | 0,0 9x32 | 0,32 9x80", "64x80 | 0,0 9x26.7 | 0,26.7 9x53.3")]
     [InlineData("flex", "flex-direction:column;max-height:70px", "9x40 | width:9px;min-height:50%", "64x70 | 0,0 9x38 | 0,38 9x32", "64x64 | 0,0 9x32 | 0,32 9x32")]
     [InlineData("flex", "flex-direction:column;flex-wrap:wrap", "20x80 | width:20px;height:50%", "64x80 | 0,0 20x80 | 32,0 20x32", "64x80 | 0,0 20x80 | 32,0 20x40")]
