@@ -1766,7 +1766,7 @@ internal sealed class CssLayoutEngineTable
 
     /// <summary>
     /// The table's <c>width</c>, or the one that its container states for it while it lays it out, from border edge to
-    /// border edge, where that is a length or a percentage above 0, or a function that comes to one.
+    /// border edge, where that is a length, a percentage or a function.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -1780,30 +1780,31 @@ internal sealed class CssLayoutEngineTable
     /// padding, a <c>&lt;div&gt;</c> with <c>width: 200px</c> was 200px wide, where browsers make it 210px.
     /// </para>
     /// <para>
-    /// A <c>width</c> of 0 counts as none, as it does in the attribute of a <c>&lt;table&gt;</c>. But for a table that
-    /// declares a fixed layout, which takes another width, it is one that its container states: a full flex row
-    /// leaves such a table nothing.
+    /// Zero is a width like any other. The columns get no narrower than they need, so <c>width: 0</c> makes a table as
+    /// narrow as it can be. It counted as none: around two 20px inline-blocks with a space between them, the table was
+    /// 48px wide, where browsers make it 20px wide, with one below the other. HTML passes over the zero of
+    /// <c>&lt;table width="0"&gt;</c>, though, so a host must not hand that on.
     /// </para>
     /// </remarks>
     private bool TryGetWidth(out double width)
     {
         string size = _tableBox.Width;
-        bool isStatedZero = _tableBox.HasFixedTableLayout && CssBox.IsSizeConstraintLength(size) && !size.Contains('(');
 
         width = 0;
-        if (!IsTableWidth(size) && !isStatedZero)
+        if (!IsTableWidth(size))
             return false;
 
         width = _tableBox.ParseUsedWidth(size, GetContainingBlockWidth());
-        if (size.Contains('(') && !(width > 0))
+        if (CssBox.IsFunctionNotRead(size, width))
             return false;
 
         width = _tableBox.ResolveSpecifiedWidthToBorderBox(width);
         return true;
     }
 
-    /// <summary>Whether <paramref name="size"/> is a length or a percentage above 0, or a function, which may come to one.</summary>
-    internal static bool IsTableWidth(string size) => new CssLength(size).Number > 0 || size?.Contains('(') == true;
+    /// <summary>Whether <paramref name="size"/> is a length or a percentage, and no less than 0, or a function, which may come to one.</summary>
+    internal static bool IsTableWidth(string size) => !string.IsNullOrEmpty(size)
+        && (new CssLength(size) is { Number: > 0 } or { Number: 0, HasError: false } || size.Contains('('));
 
     private double GetAvailableTableWidth()
     {
