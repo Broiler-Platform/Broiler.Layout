@@ -1,17 +1,18 @@
 using Broiler.CSS;
+using Broiler.Layout.Diagnostics;
 using Broiler.Layout.Engine;
 using static Broiler.Layout.Tests.LayoutTestPage;
 
 namespace Broiler.Layout.Tests;
 
 /// <summary>
-/// A percentage of the height of a cell is one of the height of its row where the table declares a <c>height</c>, whatever
-/// that comes to, and is <c>auto</c> where neither does.
+/// A percentage of the height of a cell is one of the height of its row where the table has a <c>height</c> of its own, and
+/// is <c>auto</c> where neither has one.
 /// </summary>
 /// <remarks>
 /// <para>
-/// It went by the height that a table has while it is laid out: one that a column flexes had one then in any case, and one
-/// with a percentage of nothing, or with <c>fit-content</c>, had none.
+/// In a flex column it went by the height that the table is laid out with: none while the column measures it, and one in any
+/// case once the column has flexed it.
 /// </para>
 /// <para>
 /// All places are measured in Chromium 159, and asserted after a second layout, too.
@@ -19,23 +20,6 @@ namespace Broiler.Layout.Tests;
 /// </remarks>
 public sealed class TableDeclaredHeightTests
 {
-    /// <summary>
-    /// A box with <c>height: 100%</c> beside a cell with 50px in it. A percentage of nothing and the keywords for the
-    /// height of the content count as a <c>height</c>, and a <c>min-height</c> does not.
-    /// </summary>
-    [Theory(Timeout = 600000)]
-    [InlineData("height:1px", 50)]
-    [InlineData("height:50%", 50)]
-    [InlineData("height:calc(50% + 1px)", 50)]
-    [InlineData("height:fit-content", 50)]
-    [InlineData("height:min-content", 50)]
-    [InlineData("height:max-content", 50)]
-    [InlineData("", 20)]
-    [InlineData("min-height:10px", 20)]
-    public void A_Percentage_Of_Nothing_Is_A_Height_As_Well(string table, int height) =>
-        AssertPlaces($"0,0 20x50(0,0 10x50(0,0 10x{height}(0,0 10x20)) 10,0 10x50(10,0 10x50))",
-            Table(table, Item("height:100%", Item("width:10px;height:20px")), Item("width:10px;height:50px")));
-
     /// <summary>
     /// The height that a column flexes a table to is none that the table declares. So a percentage in its cells is
     /// <c>auto</c> without one, and with one it is of the height that the cell has got.
@@ -47,11 +31,28 @@ public sealed class TableDeclaredHeightTests
     [InlineData("height:120px", "height:1px", "height:100%", 110)]
     [InlineData("height:120px", "height:1px", "height:50%", 55)]
     [InlineData("min-height:120px", "", "height:100%", 40)]
+    [InlineData("height:120px", "height:fit-content", "height:100%", 110)]
+    [InlineData("min-height:120px", "height:1px", "height:100%", 110)]
     [InlineData("min-height:120px", "height:50%", "height:100%", 110)]
     public void A_Table_That_A_Column_Flexes_Goes_By_Its_Own_Height(string column, string table, string box, int height) =>
         AssertPlaces($"0,0 800x120(0,0 30x110(0,0 30x110(0,0 30x{height}(0,0 30x40))) 0,110 10x10)",
             Item("display:flex;flex-direction:column;align-items:flex-start;" + column,
                 Table("flex-grow:1;" + table, Item(box, Item("width:30px;height:40px"))), Item("width:10px;height:10px")));
+
+    /// <summary>
+    /// A box with <c>height: 100%</c> beside a cell with 50px in it fills its row where the column does not flex the table,
+    /// too. The column has laid the table out as tall as it stays when it measured it.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("height:120px", "height:1px", 50)]
+    [InlineData("height:120px", "height:50px", 50)]
+    [InlineData("height:50px", "height:1px", 50)]
+    [InlineData("", "height:1px", 50)]
+    [InlineData("height:120px", "", 20)]
+    public void A_Table_That_A_Column_Does_Not_Flex_Has_Its_Percentages(string column, string table, int height) =>
+        AssertPlaces($"0,0 800x{(column == "height:120px" ? 120 : 50)}(0,0 20x50(0,0 10x50(0,0 10x{height}(0,0 10x20)) 10,0 10x50(10,0 10x50)))",
+            Item("display:flex;flex-direction:column;align-items:flex-start;" + column,
+                Table(table, Item("height:100%", Item("width:10px;height:20px")), Item("width:10px;height:50px"))));
 
     /// <summary>
     /// A pane that scrolls takes the room that its row leaves it. So it does not make a table with <c>height: 1px</c> taller
@@ -88,6 +89,56 @@ public sealed class TableDeclaredHeightTests
         AssertPlaces($"0,0 800x{area}(0,0 100x{height}(0,0 100x{height}(0,0 100x{height}(0,0 30x40))))",
             Item("display:grid;grid-template-columns:100px;" + rows,
                 Table(table + ";width:100px", Item("height:100%;overflow:auto", Item("width:30px;height:40px")))));
+    }
+
+    /// <summary>
+    /// Control, which passes before and after: cells with percentages are laid out for their row, and again at its height. A
+    /// column lays a table with a height out four times, and one of those only measures the table and leaves the second out.
+    /// So ten blocks in such a cell are laid out seven times each at the most, and not eight.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void Control_A_Column_Does_Not_Finish_The_Cells_Of_A_Table_That_It_Measures()
+    {
+        Assert.InRange(Layouts(InAColumn(10)) - Layouts(InAColumn(0)), 10, 7 * 10);
+
+        static Action<CssBox> InAColumn(int blocks) =>
+            Item("display:flex;flex-direction:column;height:120px", Table("height:1px;flex-grow:1",
+                Item("height:100%", [.. Enumerable.Repeat(Item("height:1px"), blocks)]), Item("width:10px;height:50px")));
+    }
+
+    /// <summary>
+    /// Control, which passes before and after: <c>height: 100%</c> of nothing is not known. In browsers, it counts for the
+    /// percentages in a cell all the same. But each cell beside a taller one would be laid out twice for that, and in a nest
+    /// of such tables, everything once more with every level: 429 boxes for twelve tables, and not 63.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void Control_A_Nest_Of_Tables_Is_Not_Laid_Out_Twice_Per_Level()
+    {
+        long six = Layouts(Nest(6)), twelve = Layouts(Nest(12));
+        Assert.True(twelve <= 2 * six, $"{six} boxes laid out for 6 levels, {twelve} for 12");
+
+        static Action<CssBox> Nest(int levels) => levels == 0 ? Item("width:10px;height:10px")
+            : Table("height:100%", Item($"width:5px;height:{30 + 20 * levels}px"), Item("height:100%", Nest(levels - 1)));
+    }
+
+    /// <summary>How many boxes the first layout of a page with <paramref name="content"/> lays out.</summary>
+    private static long Layouts(Action<CssBox> content)
+    {
+        var page = new LayoutTestPage("800px");
+        content(page.Block);
+        LayoutWorkTrace.Enabled = true;
+
+        try
+        {
+            LayoutWorkTrace.Reset();
+            page.Layout();
+            return LayoutWorkTrace.Counts()[LayoutWorkTrace.Counters.BoxesLaidOut];
+        }
+        finally
+        {
+            LayoutWorkTrace.Enabled = false;
+            LayoutWorkTrace.Reset();
+        }
     }
 
     /// <summary>A table with each of <paramref name="content"/> in a cell of its own, beside each other.</summary>

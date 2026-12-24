@@ -213,7 +213,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
         else if (isAutoWidth && SelfAlignmentStretches(child.JustifySelf, JustifyItems))
         {
-            double targetWidth = columnWidth - child.ActualMarginLeft - child.ActualMarginRight;
+            double targetWidth = child.IsHorizontalTable ? TableWidthInArea(child, columnWidth)
+                : columnWidth - child.ActualMarginLeft - child.ActualMarginRight;
 
             if (targetWidth > 0 && Math.Abs(child.Size.Width - targetWidth) > 0.5)
             {
@@ -243,7 +244,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     // layout (not just the table algorithm) so the §10.7 min-height
                     // clamp still applies — a bare table-engine call would drop the
                     // table's min-height and collapse it to content height.
-                    child.StateWidth(child.StatedWidth(targetWidth).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "px");
+                    child.StateWidth(child.StatedWidthOfBorderBox(targetWidth).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "px");
                     child.PerformLayout(child.LayoutEnvironment);
                     child.StatedSizes = stated;
 

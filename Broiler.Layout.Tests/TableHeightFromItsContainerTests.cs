@@ -274,23 +274,31 @@ public sealed class TableHeightFromItsContainerTests
             Style(box.Boxes[1], $"height:{beside}px");
             page.Layout();
 
-            Assert.Equal($"after {before}: 0,0 800x120({TableAt(0, "30 90")} 100,0 20x{beside})", $"after {before}: {Places(page.Block)}");
+            Assert.Equal($"after {before}: 0,0 800x120({TableAt(0, "30 90")} 100,0 20x{beside})", $"after {before}: {PlacesOnThePage(page.Block)}");
         }
     }
 
     /// <summary>
-    /// A table is laid out once more where its container finds the height only by that, which does not double the work at
-    /// every level of a nest. Twice as many levels take four times the layouts at most, and not 4,096 times as many for
-    /// twelve more.
+    /// A table is laid out once more where its container finds the height only by that, and a cell where its row does. That
+    /// does not double the work at every level of a nest: twice as many levels take four times the layouts at most, and not
+    /// 64 times as many for six more.
     /// </summary>
     [Theory(Timeout = 600000)]
     [InlineData("display:flex")]
     [InlineData("display:flex;flex-wrap:wrap")]
+    [InlineData("display:flex;height:100%", "height:100%")]
+    [InlineData("display:flex;min-height:100%", "height:1px")]
+    [InlineData("display:flex;min-height:100%", "", "height:20px")]
     [InlineData("display:grid;grid-template-columns:400px 20px")]
-    public void A_Nest_Of_Tables_Is_Not_Doubled(string container)
+    [InlineData("display:grid;grid-template-columns:400px 20px;height:100%", "height:100%")]
+    [InlineData("display:grid;grid-template-columns:400px 20px;max-height:90%", "height:100%")]
+    [InlineData("display:grid;grid-template:1fr / 400px 20px;min-height:100%", "height:50%", "height:50%")]
+    [InlineData("display:grid;grid-template:200px / 400px 20px;height:100%", "height:300px")]
+    [InlineData("display:grid;grid-template:200px / 400px 20px;height:50%", "", "height:100%")]
+    public void A_Nest_Of_Tables_Is_Not_Doubled(string container, string table = "", string cell = "")
     {
-        long twelve = Layouts(12), twentyFour = Layouts(24);
-        Assert.True(twentyFour <= 4 * twelve && twelve <= 12 * 32, $"{twelve} layouts for 12 levels, {twentyFour} for 24");
+        long six = Layouts(6), twelve = Layouts(12);
+        Assert.True(twelve <= 4 * six && six <= 6 * 50, $"{six} layouts for 6 levels, {twelve} for 12");
 
         long Layouts(int depth)
         {
@@ -299,11 +307,13 @@ public sealed class TableHeightFromItsContainerTests
 
             for (int i = 1; i <= depth; i++)
             {
-                content = Item(container, Item("display:table", Item("display:table-row", Item("display:table-cell", content))),
+                content = Item(container,
+                    Item("display:table;" + table, Item("display:table-row", Item("display:table-cell;" + cell, content),
+                        Item("display:table-cell", Item($"width:20px;height:{5 + 10 * i}px")))),
                     Item($"width:20px;height:{10 + 10 * i}px"));
             }
 
-            content(page.Block);
+            Item("height:1000px", content)(page.Block);
             LayoutWorkTrace.Enabled = true;
 
             try

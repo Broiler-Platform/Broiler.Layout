@@ -27,12 +27,19 @@ internal partial class CssBox
     internal bool IsTable => Display is CssConstants.Table or CssConstants.InlineTable;
 
     /// <summary>
-    /// Whether this table declares a <c>height</c> other than <c>auto</c>. Percentages of the heights of its cells refer to
-    /// those then, once its rows have theirs. So browsers have it for a percentage of nothing and for <c>fit-content</c>,
-    /// too, but not for a <c>min-height</c>, or for the height that its container gives the table
-    /// (<see cref="HasHeightFromItsContainer"/>).
+    /// Whether this table has a height that is known: a length, or a percentage of one that is. Percentages of the heights
+    /// of its cells refer to those then, once its rows have theirs. They do not for a <c>min-height</c>, as in browsers.
     /// </summary>
-    internal bool DeclaresTableHeight => !IsAutoSize(DeclaredHeight);
+    /// <remarks>
+    /// A column and a grid measure the table without its height, and like a row, they lay it out at the one that they give it
+    /// (<see cref="HasHeightFromItsContainer"/>). What counts in browsers is whether the table has a <c>height</c> of its own,
+    /// and not what that comes to.
+    /// </remarks>
+    internal bool HasKnownTableHeight =>
+        HasHeightFromItsContainer || _isMeasuredForItsColumn || _gridItemLayout is { IsInProgress: true }
+            ? !IsAutoSize(OwnHeight)
+            : !HasAutoHeight && !IsIntrinsicSizingHeightKeyword(Height)
+                && (!Height.Contains('%') || TryGetHeightLimitBasis(out _));
 
     /// <summary>
     /// How tall this table is at the least, from border edge to border edge, as its last layout found: as its rows are by
@@ -165,10 +172,17 @@ internal partial class CssBox
             // Where the table alone has a height, browsers do so only for a cell that its row has made taller. Percentages
             // stay `auto` in the cell that the row has its height from, however far down the page it has lost some
             // hundredths of a pixel.
-            bool isKnown = TryGetOwnHeight(out _) || height > _heightForItsContent + 0.1;
+            bool isKnown = height > 0 && (TryGetOwnHeight(out _) || height > _heightForItsContent + 0.1);
 
-            if (isKnown && height > 0 && !IsInACellLaidOutAgain())
-                LayOutAtItsRowsHeight(g, height);
+            if (isKnown || HasUnfinishedContent || NeedsLayoutAtItsHeight)
+            {
+                // That is for the last layout of the table. Done in one that a cell, a flex container or a grid around it follows
+                // with another, it would double the work for each table of a nest with `height: 100%`.
+                if (FindGridLayoutContext().ProvisionalBox is { } provisional)
+                    provisional.HasUnfinishedContent = true;
+                else if (!LeavesHeightsToALaterLayout())
+                    LayOutInItsRow(g, isKnown ? height : null);
+            }
         }
 
         AlignContentInItsRow(height - _heightForItsContent);
@@ -177,9 +191,9 @@ internal partial class CssBox
 
     /// <summary>
     /// Lays this cell out again where it is, with a <c>height</c> that makes it <paramref name="height"/> tall for the
-    /// percentages in it. It keeps the size it has.
+    /// percentages in it, or with none for those to refer to. It keeps the size it has.
     /// </summary>
-    private void LayOutAtItsRowsHeight(ILayoutEnvironment g, double height)
+    private void LayOutInItsRow(ILayoutEnvironment g, double? height)
     {
         SizeF size = Size;
         double edges = ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
@@ -188,9 +202,11 @@ internal partial class CssBox
         Location = PlacedAt;
         Size = new SizeF(size.Width, 0);
 
-        HeightFromItsRow = FormatCssPx(StatedHeight(UsesBorderBoxSizing ? height : Math.Max(0, height - edges)));
+        HeightFromItsRow = height is { } known
+            ? FormatCssPx(StatedHeight(UsesBorderBoxSizing ? known : Math.Max(0, known - edges))) : CssConstants.Auto;
+        _measuresForAKnownHeight = height is null;
         PerformLayout(g);
-        HeightFromItsRow = null;
+        (HeightFromItsRow, _measuresForAKnownHeight) = (null, false);
 
         _heightForItsContent = ActualBottom - Location.Y;
         Size = size;
@@ -355,23 +371,4 @@ internal partial class CssBox
         ScrollsDown && !IsTable
         && Float == CssConstants.None && !StretchesHeight
         && ContainingBlock is { _measuresForAKnownHeight: true };
-
-    /// <summary>
-    /// Whether a cell around the table that this one is in is laid out for its row now, and is sure to be laid out again at
-    /// the row's height, and all in it once more: one with a height of its own.
-    /// </summary>
-    /// <remarks>
-    /// This cell needs no second layout in the first of the other then. With one in both, a nest of tables with
-    /// <c>height: 100%</c>, each in a cell with a height, would take twice the work for each table in it.
-    /// </remarks>
-    private bool IsInACellLaidOutAgain()
-    {
-        for (CssBox? box = ParentBox; box != null; box = box.ParentBox)
-        {
-            if (box._awaitsItsRow && box.TryGetOwnHeight(out _))
-                return true;
-        }
-
-        return false;
-    }
 }

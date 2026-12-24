@@ -40,9 +40,7 @@ internal partial class CssBox
     /// <param name="IsOnALine">
     /// Whether the column was laid out on a line (<c>CssLayoutEngine.FlowInlineBlock</c>), and not as a block.
     /// </param>
-    /// <param name="LeftOutBefore">What <see cref="_leftOut"/> was.</param>
-    private sealed record WaitingContent(
-        double Height, bool IsOnALine, (long LayoutPass, float Width) LeftOutBefore);
+    private sealed record WaitingContent(double Height, bool IsOnALine);
 
     /// <summary>Whether what is in this column was left out of its last layout, and is still to be laid out.</summary>
     internal bool HasWaitingContent => _waitingContent is not null;
@@ -55,12 +53,6 @@ internal partial class CssBox
 
     /// <summary>While what has waited in this column is laid out: the item it has waited for.</summary>
     private CssBox? _hasWaitedFor;
-
-    /// <summary>
-    /// The last layout of the page in which this column left out items that it would have flexed, and how wide
-    /// it was then. See <see cref="LeftItsItemsOutBefore"/>.
-    /// </summary>
-    private (long LayoutPass, float Width) _leftOut;
 
     /// <summary>
     /// Leaves what is in this box out of the layout the box is in, where it can wait for the next one of an item
@@ -78,32 +70,16 @@ internal partial class CssBox
             return false;
         }
 
-        _waitingContent = new(height, isOnALine, _leftOut);
+        _waitingContent = new(height, isOnALine);
         item._holdsWaitingContent = true;
-
-        // On a line, a column does not flex its items where it is stretched after (CssLayoutEngine.LayOutOnLines).
-        if (!isOnALine || ItemLaidOutAgainByAStretch() is null)
-            _leftOut = (LayoutPass, Size.Width);
-
         return true;
     }
-
-    /// <summary>
-    /// Whether the last layout of this item of a column found the height of its content, and did so only because the
-    /// column left the item out of an earlier one (<see cref="LeftItsItemsOutBefore"/>).
-    /// </summary>
-    /// <remarks>
-    /// An item whose content was measured before is laid out at its flexed height alone. This one was laid out without
-    /// a height, so that a percentage of it came to nothing, and is laid out at its flexed height as well, even if that
-    /// is the one measured.
-    /// </remarks>
-    private bool _isMeasuredLate;
 
     /// <summary>Forgets what waits in this box, as another layout of it begins.</summary>
     internal void ForgetWaitingContent()
     {
         _waitingContent = null;
-        _holdsWaitingContent = _isMeasuredLate = false;
+        _holdsWaitingContent = false;
     }
 
     /// <summary>
@@ -223,7 +199,6 @@ internal partial class CssBox
 
         _waitingContent = null;
         _hasWaitedFor = item;
-        _leftOut = waiting.LeftOutBefore;
 
         // Its own can be a percentage of a height that an item around it had in that layout alone.
         StateBorderBoxHeight(ToBorderBoxHeight(waiting.Height));
@@ -248,21 +223,5 @@ internal partial class CssBox
             StatedSizes = stated;
             _hasWaitedFor = null;
         }
-    }
-
-    /// <summary>
-    /// Whether this column would have flexed its items in an earlier layout, in this layout of the page and at
-    /// the width it has now, but it, or a column around it, left them out of that. It would know how tall their
-    /// content makes them by now (<see cref="TryGetContentHeight"/>).
-    /// </summary>
-    private bool LeftItsItemsOutBefore()
-    {
-        for (var box = this; box is not null && box != _layoutRoot; box = box.ParentBox)
-        {
-            if (box._leftOut.LayoutPass == LayoutPass && Math.Abs(box._leftOut.Width - box.Size.Width) < 0.01)
-                return true;
-        }
-
-        return false;
     }
 }

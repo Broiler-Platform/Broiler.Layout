@@ -119,6 +119,28 @@ public sealed class TableInGridAreaTests
             Item("display:grid;height:15px;grid-template-columns:100px", Table(table, Cell(40)), Item("height:5px")));
     }
 
+    /// <summary>
+    /// A pane that scrolls takes the room that its row leaves it where the table has a <c>height</c>, whatever that comes to,
+    /// and so does not make the row of the grid taller. Without one, it is as tall as its content. Here, there are 10px above
+    /// the pane and 40px in it, and 30px in the cell beside them.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("height:100%", 30, 30)]
+    [InlineData("height:50%", 30, 30)]
+    [InlineData("height:1px", 30, 30)]
+    [InlineData("height:fit-content", 30, 30)]
+    [InlineData("min-height:1px", 50, 40)]
+    [InlineData("", 50, 40)]
+    public void A_Pane_In_It_Makes_No_Row_Taller(string table, int height, int pane)
+    {
+        string cells = $"(0,0 50x{height}(0,0 50x10 0,10 50x{pane}(0,10 5x40)) 50,0 50x{height}(50,0 5x30))";
+
+        AssertPlaces($"0,0 100x{height + 5}(0,0 100x{height}{cells} 0,{height} 100x5)",
+            Item("display:grid;width:100px", Table(table,
+                Item("display:table-cell;vertical-align:top", Item("height:10px"), Item("height:100%;overflow:auto", Item("width:5px;height:40px"))),
+                Item("display:table-cell;vertical-align:top", Item("width:5px;height:30px"))), Item("height:5px")));
+    }
+
     private static Action<CssBox> Table(string style, params Action<CssBox>[] cells) =>
         Item("display:table;" + style, Item("display:table-row", cells));
 
