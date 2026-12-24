@@ -147,12 +147,8 @@ internal partial class CssBox
     /// <see cref="LeastHeightBesideItsRatio"/>.
     /// </summary>
     /// <remarks>
-    /// Two things do not count in it. An image or a <c>&lt;canvas&gt;</c> with a percentage for its <c>width</c> or
-    /// <c>max-width</c> can be as narrow as the box makes it (CSS Sizing 3 §5.2.2). Elsewhere, layout counts it whole
-    /// (<see cref="TryGetWidthWhereItGivesWay"/>), but here that would undo the ratio of every box around a picture that is to
-    /// fill it: with <c>img { max-width: 100% }</c>, one with <c>height: 50px; aspect-ratio: 1</c> would be as wide as the
-    /// picture is by nature. And a box with vertical text in one without is measured by the length of its lines
-    /// (<see cref="HoldContributions"/>), which says nothing of how wide they make it.
+    /// A box with vertical text in one without does not count in it (<see cref="IsUnknownBesideARatio"/>): it is measured by
+    /// the length of its lines (<see cref="HoldContributions"/>), which says nothing of how wide they make it.
     /// </remarks>
     private double LeastWidthBesideItsRatio()
     {
@@ -216,16 +212,8 @@ internal partial class CssBox
     }
 
     /// <summary>
-    /// Whether <see cref="LeastWidthBesideItsRatio"/> is being measured of a box around this one, and this is an image or a
-    /// <c>&lt;canvas&gt;</c> that can be narrower in it, down to <paramref name="least"/>, from border edge to border edge.
+    /// Whether <see cref="LeastWidthBesideItsRatio"/> is being measured of a box around this one, which has vertical text.
     /// </summary>
-    internal bool GivesWayToARatio(out double least)
-    {
-        least = 0;
-        return _measuresLeastWidthBesideARatio && TryGetWidthWhereItGivesWay(out least);
-    }
-
-    /// <summary>Whether that is being measured, and this is a box with vertical text that does not count in it.</summary>
     internal bool IsUnknownBesideARatio => _measuresLeastWidthBesideARatio && IsLaidOutOnItsSide;
 
     /// <summary>
