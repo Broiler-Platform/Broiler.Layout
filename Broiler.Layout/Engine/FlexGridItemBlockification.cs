@@ -89,6 +89,9 @@ internal static class FlexGridItemBlockification
         {
             CssBox child = box.Boxes[i];
 
+            // Before anything below asks for its display, or the next fix-up, AnonymousTableBoxes, puts a table around it.
+            child.LeaveOutTheTableOfAReplacedBox();
+
             if (blockifiesChildren && IsInFlowItem(child))
             {
                 // CSS Flexbox §3 / CSS Grid §6: `float` and `clear` have no effect on an item.

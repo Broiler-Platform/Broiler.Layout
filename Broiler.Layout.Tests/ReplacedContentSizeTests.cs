@@ -332,6 +332,32 @@ public sealed class ReplacedContentSizeTests
     }
 
     /// <summary>
+    /// With the <c>display</c> of a table or a part of one, it is a block, and with <c>inline-table</c> it is on a line. It was laid
+    /// out as a table, and as high as its content, whatever its height said.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("table", 0, 50)]
+    [InlineData("table-cell", 0, 50)]
+    [InlineData("table-row", 0, 50)]
+    [InlineData("table-caption", 0, 50)]
+    [InlineData("inline-table", 60, 0)]
+    public void It_Is_No_Table(string display, double nextLeft, double nextTop)
+    {
+        foreach (string element in (string[])[Svg, Frame])
+        {
+            var box = Lay("200px", "line-height:0", element, $"display:{display};width:60px;height:50px;vertical-align:top",
+                after: "<i style='display:inline-block;width:10px;height:10px;vertical-align:top'></i>");
+            var next = MarkupBoxes.Find(box.ParentBox!, "i");
+
+            Assert.Equal((element, "60x50"), (element, SizeOf(box)));
+            Assert.Equal((nextLeft, nextTop), (Math.Round(next.Location.X - box.Location.X, 1), Math.Round(next.Location.Y - box.Location.Y, 1)));
+        }
+
+        Assert.Equal("60x30", SizeOf(Lay("200px", "", Svg, $"display:{display};width:60px;height:max-content")));
+        Assert.Equal("60x150", SizeOf(Lay("200px", "", Frame, $"display:{display};width:60px;height:190px;max-height:max-content")));
+    }
+
+    /// <summary>
     /// It has that height in every kind of container, which does not stretch it, and what is next in a column starts below it. A
     /// column with a height finds the height of an item in another way.
     /// </summary>

@@ -37,6 +37,25 @@ internal partial class CssBox
         (IsSvg || IsFrameOrVideo) && LayoutEnvironment is not null && !HasVerticalLines();
 
     /// <summary>
+    /// Makes one of those boxes with <c>display: table</c> or that of a part of a table a block, and one with <c>inline-table</c>
+    /// an inline-block, as Chromium does: there is nothing in a replaced element that could be a table (CSS Tables 3 §2.1).
+    /// </summary>
+    /// <remarks>
+    /// Laid out as a table, it was as high as its content, and not as its <c>height</c> says: a frame with 30px was 150px high. By
+    /// CSS Display 3 §2.4, one with the display of a part of a table would be on a line.
+    /// </remarks>
+    internal void LeaveOutTheTableOfAReplacedBox()
+    {
+        if (!IsSvg && !IsFrameOrVideo)
+            return;
+
+        if (Display == CssConstants.InlineTable)
+            Display = CssConstants.InlineBlock;
+        else if (Display is CssConstants.Table or CssConstants.TableCell || AnonymousTableBoxes.IsProperTableChild(Display))
+            Display = CssConstants.Block;
+    }
+
+    /// <summary>
     /// Whether this is one of those boxes, an inline-block, and a block where it is: a float (CSS 2.1 §9.7), or an item of a flex
     /// container or a grid (CSS Flexbox §4, CSS Grid §6).
     /// </summary>
