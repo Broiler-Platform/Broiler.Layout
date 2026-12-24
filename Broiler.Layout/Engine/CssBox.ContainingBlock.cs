@@ -867,6 +867,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (containingBlock.TryGetInsetDerivedContentHeight(out _))
             return false;
 
+        // CSS Flexbox §9.8: so does an item that a row with a height stretches.
+        if (containingBlock.TryGetHeightInItsRow(out _))
+            return false;
+
         return containingBlock.HasIndefiniteHeight && !TryGetOwnHeightOfCell(containingBlock, out _);
     }
 
@@ -961,6 +965,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return false;
 
         if (Top is null or CssConstants.Auto || Bottom is null or CssConstants.Auto)
+            return false;
+
+        // Aligned between the two, it is as tall as its content.
+        if (AlignsBetweenBlockInsets())
             return false;
 
         double cbHeight;
@@ -1255,6 +1263,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (flowCb != null && flowCb.TryGetInsetDerivedContentHeight(out double insetHeight))
             return insetHeight;
 
+        // And §9.8 of CSS Flexbox: it is an item that its row gives a height.
+        if (flowCb != null && flowCb.TryGetHeightInItsRow(out double heightInItsRow))
+            return heightInItsRow;
+
         return flowCb?.ContentHeightForPercentages() ?? 0;
     }
 
@@ -1353,8 +1365,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             }
 
             // CSS2.1 §10.6.4: so is an auto block axis an out-of-flow box's own top/bottom pair
-            // solves for — the same exception, and made in the same two places.
-            if (heightIsAuto && cb.TryGetInsetDerivedContentHeight(out basis))
+            // solves for — the same exception, and made in the same two places. And so is that of an
+            // item that a row with a height stretches (CSS Flexbox §9.8).
+            if (heightIsAuto && (cb.TryGetInsetDerivedContentHeight(out basis) || cb.TryGetHeightInItsRow(out basis)))
                 return true;
 
             // A real element with an auto (or already-resolved percentage) height: its used block
