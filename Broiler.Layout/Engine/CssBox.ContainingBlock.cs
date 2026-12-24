@@ -704,9 +704,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             foreach (var (line, rect) in box.Rectangles)
             {
                 // The rectangle has the border in it, at the left of the line the inline starts on and
-                // at the right of the one it ends on, and the padding box does not.
-                double left = rect.Left + (box.FirstHostingLineBox == line ? box.ActualBorderLeftWidth : 0);
-                double right = rect.Right - (box.LastHostingLineBox == line ? box.ActualBorderRightWidth : 0);
+                // at the right of the one it ends on, or from right to left the other way round, and the
+                // padding box does not.
+                var (hasLeft, hasRight) = line.SidesOnLine(box);
+                double left = rect.Left + (hasLeft ? box.ActualBorderLeftWidth : 0);
+                double right = rect.Right - (hasRight ? box.ActualBorderRightWidth : 0);
                 double top = rect.Top + box.ActualBorderTopWidth;
                 double bottom = rect.Bottom - box.ActualBorderBottomWidth;
 
