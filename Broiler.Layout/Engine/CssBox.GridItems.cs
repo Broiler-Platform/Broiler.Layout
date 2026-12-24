@@ -487,6 +487,12 @@ internal partial class CssBox
 
         if (!item.IsSizedByItsGridArea)
         {
+            if (item.TellsItsSizeByAttributes && !IsStretch(item.SpecifiedWidth) && IsPercentageWidth(item.Width))
+            {
+                return item.HoldToWidthLimits(
+                    item.ResolveSpecifiedWidthToBorderBox(item.ParseUsedWidth(item.Width, areaWidth)), areaWidth);
+            }
+
             bool fills = ItemFillsAreaWidth(item);
             double own = fills && filled > 0 ? filled : item.Size.Width;
 
@@ -666,6 +672,25 @@ internal partial class CssBox
     }
 
     /// <summary>
+    /// Gives an <c>&lt;svg&gt;</c>, a frame or a video the size it has in an area <paramref name="areaWidth"/> wide, if its height
+    /// goes by its content (<see cref="TryGetHeightOfReplacedContent"/>). One in percent does for as long as its row has none.
+    /// </summary>
+    private bool TrySizeByContentInArea(double areaWidth)
+    {
+        if (!TellsItsSizeByAttributes || AppliesSizeContainment || IsGiven(SpecifiedHeight))
+            return false;
+
+        Size = new SizeF((float)ParentBox!.ItemWidthInArea(this, areaWidth), Size.Height);
+        TryGetHeightOfReplacedContent(out double height);
+
+        var (least, most) = BorderBoxHeightLimits(this);
+        Size = new SizeF(Size.Width, (float)Math.Max(least, Math.Min(height, most)));
+        ActualRight = Location.X + Size.Width;
+        ActualBottom = Location.Y + Size.Height;
+        return true;
+    }
+
+    /// <summary>
     /// The height of <paramref name="item"/>'s border box in an area <paramref name="areaHeight"/> tall, as
     /// <see cref="ItemWidthInArea"/> has its width. The item has the height its content gave it.
     /// </summary>
@@ -680,12 +705,12 @@ internal partial class CssBox
             if (filled > 0 || item.IsSizedByItsGridArea)
                 used = Math.Max(0, filled);
         }
-        else if (item.IsSizedByItsGridArea && item.SpecifiedHeight?.Contains('%') == true)
+        else if ((item.IsSizedByItsGridArea || item.TellsItsSizeByAttributes) && item.SpecifiedHeight?.Contains('%') == true)
         {
             used = item.ResolveSpecifiedHeightToBorderBox(item.ParseUsedLength(item.Height, areaHeight));
         }
 
-        if (item.IsSizedByItsGridArea || IsVerticalTextHeldInItsArea(item))
+        if (item.IsSizedByItsGridArea || item.TellsItsSizeByAttributes || IsVerticalTextHeldInItsArea(item))
         {
             var (least, most) = BorderBoxHeightLimits(item, areaHeight);
             used = Math.Max(least, Math.Min(used, most));
@@ -793,7 +818,7 @@ internal partial class CssBox
         // Of an item that is measured on the grid's lines, a percentage is known there of the whole grid
         // alone, and is taken for the area's size.
         if (!string.IsNullOrEmpty(size) && size.EndsWith('%'))
-            return !item.IsSizedByItsGridArea && !item.IsCanvasItem(out _);
+            return !item.IsSizedByItsGridArea && !item.IsCanvasItem(out _) && !item.TellsItsSizeByAttributes;
 
         if (!string.IsNullOrEmpty(size) && size != CssConstants.Auto
             || hasAutoMargin && item.IsSizedByItsGridArea || !SelfAlignmentStretches(self, items))

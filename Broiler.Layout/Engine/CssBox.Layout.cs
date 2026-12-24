@@ -2139,6 +2139,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 + ActualPaddingTop + ActualPaddingBottom
                 + ActualBorderTopWidth + ActualBorderBottomWidth;
         }
+        else if (TryGetHeightOfReplacedContent(out double heightOfReplacedContent))
+        {
+            // Nor is there anything in ActualBottom from what is in an <svg>, a frame or a video.
+            ActualBottom = Location.Y + heightOfReplacedContent;
+        }
 
         // CSS content-box model: 'height' specifies the content height only;
         // padding and border are additive (CSS2.1 §10.6.3). An intrinsic-sizing

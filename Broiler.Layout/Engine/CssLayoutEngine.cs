@@ -2487,6 +2487,7 @@ internal static class CssLayoutEngine
             ? b.ContainedIntrinsicContentHeight
                 + b.ActualBorderTopWidth + b.ActualBorderBottomWidth
                 + b.ActualPaddingTop + b.ActualPaddingBottom
+            : b.TryGetHeightOfReplacedContent(out double heightOfReplacedContent) ? heightOfReplacedContent
             : Math.Max(0, b.ActualBottom - b.Location.Y);
 
         if (isReplaced)
@@ -2499,7 +2500,7 @@ internal static class CssLayoutEngine
         else if (heightIsPercent && isInFlowGridItem || b.IsTable)
         {
             // A table is as tall as its rows, which are as tall as its height by now, or more (CSS2.1 §17.5.3).
-            ibHeight = Math.Max(0, b.ActualBottom - b.Location.Y);
+            ibHeight = contentHeight;
         }
         else if (TryResolveAtomicInlineSpecifiedHeight(b, containerWidth, out double cssHeight))
         {
