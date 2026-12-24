@@ -215,14 +215,15 @@ public sealed class FlexColumnAlignmentTests
         });
 
     /// <summary>
-    /// Browsers break the items of a column that wraps into lines at a <c>max-height</c>, with the second of
-    /// these beside the first and nothing that overflows the column, and this engine does not. They stay at
-    /// the top, where the first of them belongs.
+    /// A column that wraps breaks its items into lines at its <c>max-height</c>, where none of these overflows
+    /// it, and is as tall as the longer line, 80px. The item on the other, 40px tall, is centred in that. They
+    /// were on one line, at 0 and 80 (<see cref="FlexColumnWrapTests"/>).
     /// </summary>
     [Fact(Timeout = 600000)]
-    public void Items_That_Would_Wrap_Are_Not_Aligned_By_How_They_Overflow() =>
-        AssertTops("0 80", ["max-height"], [80, 80], column =>
-            (column.FlexWrap, column.JustifyContent) = ("wrap", "center"));
+    public void Items_That_Wrap_Are_Aligned_In_The_Longest_Line() =>
+        AssertTops("0 20", ["max-height"], [80, 40], column =>
+            (column.FlexWrap, column.JustifyContent) = ("wrap", "center"),
+            column => Assert.Equal(80, column.Size.Height - 18, 1));
 
     /// <summary>
     /// Text cannot shrink: three lines of it, 48px, overflow a column with <c>max-height: 40px</c> by
