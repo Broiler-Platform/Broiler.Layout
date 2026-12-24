@@ -362,8 +362,7 @@ internal partial class CssBox
         // content-box height straight from those declarations — Size.Height at this
         // point may be a measurement, not the specified height — so it can drive
         // fr/percentage rows. An indefinite height must not.
-        bool hasHeight = TryGetDefiniteBlockContentHeight(out double definiteHeight);
-        bool rowDefinite = hasHeight || rowSubgrid;
+        bool rowDefinite = TryGetDefiniteBlockContentHeight(out double definiteHeight) || rowSubgrid;
         double rowBasis = rowDefinite ? definiteHeight : 0;
         double rowGap = rowSubgrid && SubgridRowGap.HasValue
             ? SubgridRowGap.Value
@@ -418,6 +417,7 @@ internal partial class CssBox
             if (p.Item.IsLaidOutInItsGridArea)
             {
                 p.Item.GridAreaWidth = colWidth;
+                p.Item.GridAreaHeight = double.NaN;
 
                 // Rows with sizes of their own take nothing from the item. It is laid out once, then, as
                 // tall as they make it: see PlaceItemInArea.
@@ -435,6 +435,7 @@ internal partial class CssBox
                 // Its content was laid out at the width it was measured at; an item that takes its
                 // area's width is laid out again at it before its height sizes the rows.
                 RelayoutItemAtAreaWidth(p.Item, colWidth);
+                TakeHeightWithoutItsArea(p.Item);
             }
 
             double marginY = p.Item.ActualMarginTop + p.Item.ActualMarginBottom;
@@ -472,72 +473,34 @@ internal partial class CssBox
 
             if (h < 0) h = 0;
             if (p.RowSpan == 1) rowHeights[p.PlacedRow] = Math.Max(rowHeights[p.PlacedRow], h);
-            rowItems.Add(new AxisItem(p.PlacedRow, p.RowSpan,
-                GridItemMinimumHeight(p.Item, h, marginY, acrossFlexible: false),
-                GridItemMinimumHeight(p.Item, h, marginY, acrossFlexible: true), h, h));
+            rowItems.Add(RowContribution(p, h, marginY));
         }
 
-        bool stretchRows = IsStretchContentDistribution(AlignContent);
-        double[]? rowSizes = ResolveTrackSizes(rowSpecs, implicitRow, rowCount,
-            rowBasis, hasHeight, rowGap, rowBasis, rowItems, stretchRows,
-            explicitStart: explicitRowStart);
+        bool hasHeight = rowDefinite;
 
-        if (rowSizes == null)
+        if (SizeRows(rowSpecs, implicitRow, rowCount, explicitRowStart, rowItems, ref rowDefinite, ref definiteHeight,
+                ref rowGap, out double intrinsicRowHeight, out double[] rowStartEdge, out double[] rowEndEdge) is not { } rowSizes)
             return false;
 
-        // CSS Grid §7.2.1: percentage rows against an indefinite block size are
-        // sized as 'auto' above (definite=false), producing the grid's intrinsic
-        // block size; they are then resolved against that intrinsic height for
-        // layout while the container keeps the intrinsic height (so a shrunken
-        // percentage row leaves trailing space rather than collapsing the grid).
-        // Mirrors the same-cell stacking path (TryApplyStackingRowTracks). For a
-        // grid with no percentage rows this is a no-op and intrinsicRowHeight
-        // equals the plain track sum, so non-percentage grids are unaffected.
-        double intrinsicRowHeight = SumTrackSizes(rowSizes, rowGap);
+        if (rowDefinite && !hasHeight)
+            HeightBeforeItsRowsFlexed = ToBorderBoxHeight(intrinsicRowHeight);
 
-        // An aspect ratio gives a grid a height to size its rows in, but the grid is as tall as they are where that is
-        // more, and what depends on its height is sized again then.
-        if (GrowsWithItsRows(intrinsicRowHeight, ref definiteHeight))
+        // CSS Grid §12.1: the columns are sized once more where the rows give an item another width to ask for.
+        if (FindImageWidthsInTheRows(placements, colItems, rowStartEdge, rowEndEdge)
+            && ResolveTrackSizes(colSpecs, implicitCol, colCount, contentWidth, definite: true, colGap, contentWidth, colItems,
+                stretchCols, explicitStart: explicitColStart) is { } sizesInTheRows)
         {
-            double grownGap = ResolveGridGap(RowGap, definiteHeight);
+            colSizes = sizesInTheRows;
+            colStartEdge = BuildTrackEdgesAligned(colSizes, colGap, contentWidth, justifyContent, out colEndEdge);
 
-            if (ResolveTrackSizes(rowSpecs, implicitRow, rowCount, definiteHeight, definite: true, grownGap, definiteHeight,
-                    rowItems, stretchRows, explicitStart: explicitRowStart) is { } grownSizes)
+            foreach (var p in placements)
             {
-                (rowSizes, rowGap) = (grownSizes, grownGap);
+                if (p.Item.IsLaidOutInItsGridArea)
+                    p.Item.GridAreaWidth = AreaWidth(p);
+                else
+                    UseGridAreaAsPercentageBasis(p.Item, AreaWidth(p));
             }
         }
-
-        // CSS Grid §11.7, §11.8: the height that `min-height` gives a grid whose rows make up less is there for
-        // them to share, as one that is specified is. A `max-height` holds flexible rows back, and no others.
-        // Where the text is vertical, the rows are side by side, and `min-width` and `max-width` do.
-        if (!rowDefinite)
-        {
-            double edges = ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
-            double held = ToContentBoxBounds(ResolveBlockSizeBounds(), edges).Clamp(intrinsicRowHeight);
-
-            if (Math.Abs(held - intrinsicRowHeight) > 0.01
-                && (held > intrinsicRowHeight || implicitRow.Max.Kind == GridSizeKind.Fr
-                    || rowSpecs.Exists(spec => spec.Max.Kind == GridSizeKind.Fr))
-                && ResolveTrackSizes(rowSpecs, implicitRow, rowCount, held, definite: true, rowGap, held, rowItems,
-                    stretchRows, explicitStart: explicitRowStart) is { } heldSizes)
-            {
-                (rowSizes, rowDefinite, definiteHeight) = (heldSizes, true, held);
-                HeightBeforeItsRowsFlexed = intrinsicRowHeight + edges;
-            }
-        }
-
-        if (!rowDefinite)
-            ResolvePercentRowTracksAgainstIntrinsic(rowSpecs, implicitRow, rowSizes, intrinsicRowHeight);
-
-        // CSS Box Alignment §5 (content distribution): when the tracks do not
-        // fill the container along an axis, justify-content (inline) / align-content
-        // (block) positions or spaces them within the leftover room. The block axis
-        // only has leftover room when the container's block size is definite — or,
-        // for an indefinite height, when a percentage row shrank below the locked
-        // intrinsic height above.
-        double rowContainerSize = rowDefinite ? definiteHeight : intrinsicRowHeight;
-        double[] rowStartEdge = BuildTrackEdgesAligned(rowSizes, rowGap, rowContainerSize, AlignContent, out double[] rowEndEdge);
 
         foreach (var p in placements)
         {
@@ -587,6 +550,83 @@ internal partial class CssBox
 
         _gridTrackLayoutApplied = true;
         return true;
+    }
+
+    /// <summary>
+    /// Sizes the rows of this grid by <paramref name="rowItems"/>, what the items ask of them, and finds where each of them
+    /// starts and ends. Returns null where the pass declines them.
+    /// </summary>
+    /// <param name="rowDefinite">Whether the grid has a height, <paramref name="definiteHeight"/>, to size them in. It has one
+    /// after this, too, if they share what its <c>min-height</c> or <c>max-height</c> holds it to.</param>
+    /// <param name="intrinsicRowHeight">How tall they are together by their items.</param>
+    private double[]? SizeRows(List<GridTrackSpec> rowSpecs, GridTrackSpec implicitRow, int rowCount, int explicitRowStart,
+        List<AxisItem> rowItems, ref bool rowDefinite, ref double definiteHeight, ref double rowGap,
+        out double intrinsicRowHeight, out double[] rowStartEdge, out double[] rowEndEdge)
+    {
+        (intrinsicRowHeight, rowStartEdge, rowEndEdge) = (0, [], []);
+
+        bool stretchRows = IsStretchContentDistribution(AlignContent);
+        double rowBasis = rowDefinite ? definiteHeight : 0;
+        double[]? rowSizes = ResolveTrackSizes(rowSpecs, implicitRow, rowCount,
+            rowBasis, rowDefinite, rowGap, rowBasis, rowItems, stretchRows,
+            explicitStart: explicitRowStart);
+
+        if (rowSizes == null)
+            return null;
+
+        // CSS Grid §7.2.1: percentage rows against an indefinite block size are
+        // sized as 'auto' above (definite=false), producing the grid's intrinsic
+        // block size; they are then resolved against that intrinsic height for
+        // layout while the container keeps the intrinsic height (so a shrunken
+        // percentage row leaves trailing space rather than collapsing the grid).
+        // Mirrors the same-cell stacking path (TryApplyStackingRowTracks). For a
+        // grid with no percentage rows this is a no-op and intrinsicRowHeight
+        // equals the plain track sum, so non-percentage grids are unaffected.
+        intrinsicRowHeight = SumTrackSizes(rowSizes, rowGap);
+
+        // An aspect ratio gives a grid a height to size its rows in, but the grid is as tall as they are where that is
+        // more, and what depends on its height is sized again then.
+        if (GrowsWithItsRows(intrinsicRowHeight, ref definiteHeight))
+        {
+            double grownGap = ResolveGridGap(RowGap, definiteHeight);
+
+            if (ResolveTrackSizes(rowSpecs, implicitRow, rowCount, definiteHeight, definite: true, grownGap, definiteHeight,
+                    rowItems, stretchRows, explicitStart: explicitRowStart) is { } grownSizes)
+            {
+                (rowSizes, rowGap) = (grownSizes, grownGap);
+            }
+        }
+
+        // CSS Grid §11.7, §11.8: the height that `min-height` gives a grid whose rows make up less is there for
+        // them to share, as one that is specified is. A `max-height` holds flexible rows back, and no others.
+        // Where the text is vertical, the rows are side by side, and `min-width` and `max-width` do.
+        if (!rowDefinite)
+        {
+            double edges = ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
+            double held = ToContentBoxBounds(ResolveBlockSizeBounds(), edges).Clamp(intrinsicRowHeight);
+
+            if (Math.Abs(held - intrinsicRowHeight) > 0.01
+                && (held > intrinsicRowHeight || implicitRow.Max.Kind == GridSizeKind.Fr
+                    || rowSpecs.Exists(spec => spec.Max.Kind == GridSizeKind.Fr))
+                && ResolveTrackSizes(rowSpecs, implicitRow, rowCount, held, definite: true, rowGap, held, rowItems,
+                    stretchRows, explicitStart: explicitRowStart) is { } heldSizes)
+            {
+                (rowSizes, rowDefinite, definiteHeight) = (heldSizes, true, held);
+            }
+        }
+
+        if (!rowDefinite)
+            ResolvePercentRowTracksAgainstIntrinsic(rowSpecs, implicitRow, rowSizes, intrinsicRowHeight);
+
+        // CSS Box Alignment §5 (content distribution): when the tracks do not
+        // fill the container along an axis, justify-content (inline) / align-content
+        // (block) positions or spaces them within the leftover room. The block axis
+        // only has leftover room when the container's block size is definite — or,
+        // for an indefinite height, when a percentage row shrank below the locked
+        // intrinsic height above.
+        double rowContainerSize = rowDefinite ? definiteHeight : intrinsicRowHeight;
+        rowStartEdge = BuildTrackEdgesAligned(rowSizes, rowGap, rowContainerSize, AlignContent, out rowEndEdge);
+        return rowSizes;
     }
 
     /// <summary>
@@ -716,6 +756,96 @@ internal partial class CssBox
     }
 
     /// <summary>
+    /// What <paramref name="placement"/>'s item, <paramref name="height"/> tall with its <paramref name="margins"/>, asks of the
+    /// rows it is in.
+    /// </summary>
+    private static AxisItem RowContribution(GridPlacement placement, double height, double margins) =>
+        new(placement.PlacedRow, placement.RowSpan,
+            GridItemMinimumHeight(placement.Item, height, margins, acrossFlexible: false),
+            GridItemMinimumHeight(placement.Item, height, margins, acrossFlexible: true), height, height);
+
+    /// <summary>The image that <paramref name="item"/> is, if its height or a limit of that is a percentage of its rows.</summary>
+    private static CssBoxImage? ImageWithAPercentageOfItsRows(CssBox item) =>
+        CssLayoutEngine.BlockLevelImageOf(item) is { IsInVerticalText: false } image && HasAPercentageForItsHeight(image) ? image : null;
+
+    /// <summary>
+    /// Finds how wide the images are whose heights, or limits of those, are percentages of their rows, now that these are
+    /// sized, and puts that in <paramref name="contributions"/>, what the items ask of their columns. Returns whether any is of
+    /// another width than before.
+    /// </summary>
+    /// <remarks>
+    /// Boxes that hold such images can be of another width, too, and so can those whose aspect ratios make widths of their
+    /// heights. They would have to be measured and laid out again for it.
+    /// </remarks>
+    private bool FindImageWidthsInTheRows(
+        List<GridPlacement> placements, List<AxisItem> contributions, double[] rowStartEdge, double[] rowEndEdge)
+    {
+        bool isAnyOther = false;
+
+        for (int i = 0; i < placements.Count; i++)
+        {
+            var p = placements[i];
+
+            if (ImageWithAPercentageOfItsRows(p.Item) is not { } image)
+                continue;
+
+            p.Item.GridAreaHeight = rowEndEdge[p.PlacedRow + p.RowSpan - 1] - rowStartEdge[p.PlacedRow];
+
+            double width = image.ToBorderBoxWidth(image.ContentWidthWithoutPercentages())
+                + image.ActualMarginLeft + image.ActualMarginRight;
+            var before = contributions[i];
+
+            if (Math.Abs(width - before.MaxContent) < 0.01)
+                continue;
+
+            contributions[i] = new AxisItem(before.Start, before.Span, Math.Min(before.Minimum, width),
+                Math.Min(before.MinimumAcrossFlexible, width),
+                before.MinContent < before.MaxContent ? Math.Min(before.MinContent, width) : width, width);
+            isAnyOther = true;
+        }
+
+        return isAnyOther;
+    }
+
+    /// <summary>
+    /// <see cref="FindImageWidthsInTheRows"/> while the grid is measured by its content, if that takes no layout: where there
+    /// are images alone in the rows that are as tall as their items, or items with nothing in them.
+    /// </summary>
+    /// <remarks>
+    /// Elsewhere an image counts as wide as it is without the percentage. The columns can turn out narrower than the grid then.
+    /// </remarks>
+    private void FindImageWidthsWithoutALayout(List<GridPlacement> placements, List<AxisItem> contributions,
+        List<GridTrackSpec> rowSpecs, GridTrackSpec implicitRow, int rowCount, int explicitRowStart)
+    {
+        if (!placements.Exists(static placement => ImageWithAPercentageOfItsRows(placement.Item) is not null))
+            return;
+
+        bool rowDefinite = TryGetDefiniteBlockContentHeight(out double definiteHeight);
+        double rowGap = ResolveGridGap(RowGap, rowDefinite ? definiteHeight : 0);
+        var rowItems = new List<AxisItem>(placements.Count);
+
+        foreach (var p in placements)
+        {
+            if (!RowNeedsMeasuredHeight(rowSpecs, implicitRow, p.PlacedRow - explicitRowStart, p.RowSpan, rowDefinite))
+                continue;
+
+            double? height = CssLayoutEngine.BlockLevelImageOf(p.Item) is { IsInVerticalText: false } image
+                ? image.ToBorderBoxHeight(image.ContentHeightWithoutPercentages()) + image.ActualMarginTop + image.ActualMarginBottom
+                : HeightWithoutItsArea(p.Item);
+
+            if (height is not { } known)
+                return;
+
+            double margins = p.Item.ActualMarginTop + p.Item.ActualMarginBottom;
+            rowItems.Add(RowContribution(p, Math.Max(0, known + margins), margins));
+        }
+
+        if (SizeRows(rowSpecs, implicitRow, rowCount, explicitRowStart, rowItems, ref rowDefinite, ref definiteHeight, ref rowGap,
+                out _, out double[] rowStartEdge, out double[] rowEndEdge) is not null)
+            FindImageWidthsInTheRows(placements, contributions, rowStartEdge, rowEndEdge);
+    }
+
+    /// <summary>
     /// The least width <paramref name="item"/> asks of tracks with an <c>auto</c> minimum (CSS Grid §6.6): of
     /// an item whose width goes by its area, as an <c>auto</c> one, a percentage and <c>fit-content</c> do, its
     /// <c>min-width</c>, or nothing beyond its padding and border where it scrolls its content or spans several
@@ -746,8 +876,17 @@ internal partial class CssBox
     /// </summary>
     private static double GridItemMinimumHeight(CssBox item, double content, double margins, bool acrossFlexible)
     {
-        if (!item.IsSizedByItsGridArea && !item.TellsItsSizeByAttributes
-            || !string.IsNullOrEmpty(item.Height) && item.Height != CssConstants.Auto && !item.Height.Contains('%')
+        if (!item.IsSizedByItsGridArea && !item.TellsItsSizeByAttributes)
+            return content;
+
+        // The block around an image has none of the image's heights (CssLayoutEngine.WrappedImageOf).
+        if (CssLayoutEngine.BlockLevelImageOf(item) is { IsInVerticalText: false } image)
+        {
+            margins += image.ActualMarginTop + image.ActualMarginBottom;
+            item = image;
+        }
+
+        if (!string.IsNullOrEmpty(item.Height) && item.Height != CssConstants.Auto && !item.Height.Contains('%')
                 && ContentSizeOf(item.Height) != ContentSize.Fit
             || IsIntrinsicSizingHeightKeyword(item.MinHeightOnThePage))
             return content;
@@ -1104,10 +1243,14 @@ internal partial class CssBox
         bool heightFills = ItemFillsAreaHeight(item);
         bool isLaidOutHere = item.IsLaidOutInItsGridArea;
         item.TrySizeCanvasItem(areaWidth, areaHeight);
+        item.GridAreaHeight = areaHeight;
 
-        // Rows with sizes of their own did not ask for its height.
-        if (isLaidOutHere && item._gridItemLayout!.ContentHeight == null && (!heightFills || item.HasCaptionsBesideItsLimits))
+        // Rows with sizes of their own did not ask for its height, and an image can have another in its area.
+        if (isLaidOutHere && (!heightFills || item.HasCaptionsBesideItsLimits)
+            && !FindImageHeightInItsArea(item, areaLeft, areaTop, areaWidth) && item._gridItemLayout!.ContentHeight == null)
+        {
             FindItemContentHeight(item, areaLeft, areaTop, areaWidth);
+        }
 
         double newWidth = ItemWidthInArea(item, areaWidth);
         // A replaced item with a definite block-size measured its height onto its
@@ -1283,7 +1426,8 @@ internal partial class CssBox
         var stated = item.StatedSizes;
         string minWidth = item.SpecifiedMinWidth, maxWidth = item.SpecifiedMaxWidth;
         string minHeight = item.SpecifiedMinHeight, maxHeight = item.SpecifiedMaxHeight;
-        bool hasPercentageLimits = item.IsLaidOutInItsGridArea
+        bool isOfItsArea = item.IsLaidOutInItsGridArea || item.IsEmptyInItsGridArea;
+        bool hasPercentageLimits = isOfItsArea
             && (minWidth.Contains('%') || maxWidth.Contains('%') || minHeight.Contains('%') || maxHeight.Contains('%'));
 
         // The width it is laid out with is stated within both of its limits, so where one of them goes, the other goes with
@@ -1300,7 +1444,7 @@ internal partial class CssBox
         {
             item.StateBorderBoxHeight(height);
         }
-        else if (item.IsLaidOutInItsGridArea && item.HeightOnThePage.Contains('%'))
+        else if (isOfItsArea && item.HeightOnThePage.Contains('%'))
         {
             // It refers to the area's height, which is not known yet, and not to the grid's.
             item.StateHeight(CssConstants.Auto);
@@ -1888,10 +2032,11 @@ internal partial class CssBox
                 collectAbspos: false, out var placements, out _)
             || placements.Count == 0 && colSpecs.Count == 0
             || !TryPlaceGridItems(placements, colSpecs.Count, rowSpecs.Count,
-                out int explicitColStart, out _, out int colCount, out _))
+                out int explicitColStart, out int explicitRowStart, out int colCount, out int rowCount))
             return false;
 
         CollapseEmptyTracks(colRepeat, placements, areColumns: true, explicitColStart, colSpecs, ref colCount);
+        CollapseEmptyTracks(rowRepeat, placements, areColumns: false, explicitRowStart, rowSpecs, ref rowCount);
 
         using var measuring = MeasureContent();
         var items = new List<AxisItem>(placements.Count);
@@ -1900,7 +2045,15 @@ internal partial class CssBox
         if (!AppliesInlineSizeContainment)
         {
             foreach (var placement in placements)
+            {
+                placement.Item.GridAreaHeight = double.NaN;
                 items.Add(ColumnContribution(placement));
+            }
+
+            FindImageWidthsWithoutALayout(placements, items, rowSpecs, implicitRow, rowCount, explicitRowStart);
+
+            foreach (var placement in placements)
+                placement.Item.GridAreaHeight = null;
         }
 
         double[]? Sizes(bool atLeast) => ResolveTrackSizes(colSpecs, implicitCol, colCount,
