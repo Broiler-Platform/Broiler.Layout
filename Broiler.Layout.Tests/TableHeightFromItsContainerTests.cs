@@ -115,6 +115,22 @@ public sealed class TableHeightFromItsContainerTests
         AssertPlaces($"0,0 800x{height}({TableAt(0, "30 10")} 100,0 20x5)",
             Item(container, Table(table, "30px auto"), Item("width:20px;height:5px")));
 
+    /// <summary>
+    /// A row stretches it, or makes it shorter, whatever its <c>aspect-ratio</c> makes of its width, which is 200px here. It is
+    /// that tall where nothing stretches it, and so is a line of a row that wraps with it.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("height:120px", "", "30 90")]
+    [InlineData("max-height:120px", "", "30 90")]
+    [InlineData("max-height:120px", "margin:0 0 20px", "30 70")]
+    [InlineData("max-height:120px", "min-height:150px", "30 120")]
+    [InlineData("max-height:25px", "", "30 10")]
+    [InlineData("max-height:120px", "align-self:flex-start", "30 170")]
+    [InlineData("max-height:120px;flex-wrap:wrap", "", "30 170")]
+    public void A_Row_Stretches_It_Whatever_Its_Ratio(string row, string table, string heights) =>
+        AssertPlaces($"0,0 800x{(row == "max-height:25px" ? 25 : 120)}({TableAt(0, heights)} 100,0 20x5)",
+            Item("display:flex;" + row, Table("aspect-ratio:0.5;" + table, "30px auto"), Item("width:20px;height:5px")));
+
     /// <summary>Each line of a flex row that wraps, and each row of a grid, gives its height to the table in it.</summary>
     [Fact(Timeout = 600000)]
     public void Each_Line_Has_A_Height_Of_Its_Own()

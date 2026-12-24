@@ -4348,16 +4348,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <remarks>
     /// Its rows share the height out (<see cref="TableRowHeights"/>), and the cells are aligned in what they get of it. Resized
     /// alone, a table was as tall as its line and its cells ended where their content did. And it is as tall as its rows need
-    /// at the least (CSS2.1 §17.5.3), also where the line is shorter.
+    /// at the least (CSS2.1 §17.5.3), also where the line is shorter, but no taller than that for its <c>aspect-ratio</c>.
     /// </remarks>
     private void StretchTableAcrossItsLine(ILayoutEnvironment g, FlexItemLayout item, double lineCrossSize)
     {
         var table = item.Box;
-        double height = GetFlexItemOuterHeight(table);
+        double margins = table.ActualMarginTop + table.ActualMarginBottom;
+        double height = table.LeastHeight + margins;
 
         // A `stretch` height has been worked out from the container, which can be taller than the line.
-        if (StretchedFlexItemHeight(table, lineCrossSize, table.CaptionsHeight)
-                + table.ActualMarginTop + table.ActualMarginBottom is { } stretched
+        if (StretchedFlexItemHeight(table, lineCrossSize, table.CaptionsHeight) + margins is { } stretched
             && (stretched > height || table.StretchesHeight && !item.IsLaidOutAtItsStretchedHeight))
         {
             height = stretched;
