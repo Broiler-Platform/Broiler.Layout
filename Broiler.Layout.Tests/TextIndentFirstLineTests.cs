@@ -38,6 +38,43 @@ public sealed class TextIndentFirstLineTests
     [InlineData("aaa<div>bbb</div>ccc<div>ddd<br>eee</div>", "aaa 20, bbb 20, ccc 0, ddd 20, eee 0")]
     public void Nor_Is_A_Line_After_A_Block(string markup, string expected) => AssertLefts(expected, markup);
 
+    /// <summary>
+    /// Browsers have the content of a fieldset or a <c>&lt;details&gt;</c> in a box of its own, after the legend or the first
+    /// summary. It has a first line, too, which was not indented. The last two are controls: after a second summary or another block,
+    /// there is none.
+    /// </summary>
+    [Theory]
+    [InlineData("<fieldset style='display:block'><legend style='display:block'>aaa</legend>bbb<br>ccc</fieldset>", "aaa 20, bbb 20, ccc 0")]
+    [InlineData("<details style='display:block'><summary style='display:block'>aaa</summary>bbb<br>ccc</details>", "aaa 20, bbb 20, ccc 0")]
+    [InlineData("<details style='display:block'><summary style='display:block'>aaa</summary><summary style='display:block'>bbb</summary>ccc</details>", "aaa 20, bbb 20, ccc 0")]
+    [InlineData("<fieldset style='display:block'><div>aaa</div>bbb</fieldset>", "aaa 20, bbb 0")]
+    public void The_Content_After_A_Legend_Or_A_Summary_Has_A_First_Line(string markup, string expected) => AssertLefts(expected, markup);
+
+    /// <summary>
+    /// Broiler.HTML breaks an inline element around a block in it. What is before the block and what is after it are in an anonymous
+    /// block each, and in one more together where the element has other blocks beside it. The first of them is the first there, and
+    /// was indented, whatever is before the element.
+    /// </summary>
+    [Theory]
+    [InlineData("<div>zzz</div>", "zzz 20, aaa 0, bbb 20, ccc 0")]
+    [InlineData("zzz<br>", "zzz 20, aaa 0, bbb 20, ccc 0")]
+    [InlineData("", "aaa 20, bbb 20, ccc 0")] // Control.
+    public void A_Broken_Element_Goes_On_With_What_Is_Before_It(string before, string expected) =>
+        AssertBroken(expected, before, "aaa", "<div>bbb</div>", "ccc");
+
+    /// <summary>
+    /// An empty block in an inline element collapses away, and a positioned image is out of the flow, though the element is broken
+    /// around it, too. The text after them is on the first line, and was not indented. The others are controls.
+    /// </summary>
+    [Theory]
+    [InlineData("", "<div></div>", "ccc 20")]
+    [InlineData("", "<img src='10x10' style='position:absolute'/>", "ccc 20")]
+    [InlineData("aaa", "<div></div>", "aaa 20, ccc 0")]
+    [InlineData("", "<div style='height:10px'></div>", "ccc 0")]
+    [InlineData("", "<div style='display:flow-root'></div>", "ccc 0")]
+    public void What_Collapses_Away_In_An_Element_Leaves_It_The_First_Line(string text, string broken, string expected) =>
+        AssertBroken(expected, "", text, broken, "ccc");
+
     /// <summary>An image that is alone on its line is where a word would be.</summary>
     [Theory]
     [InlineData("aaa<br><img src='32x16'/>", 0)]
@@ -95,6 +132,28 @@ public sealed class TextIndentFirstLineTests
         page.Layout();
 
         Assert.Equal("aaa 20, bbb 20", Lefts(block));
+    }
+
+    /// <summary>
+    /// Asserts where the words are in the boxes that Broiler.HTML makes of <paramref name="before"/> and, after it, an inline
+    /// element with <paramref name="text"/>, <paramref name="broken"/> and <paramref name="after"/> in it, which it breaks around
+    /// the second.
+    /// </summary>
+    private static void AssertBroken(string expected, string before, string text, string broken, string after)
+    {
+        var url = new Uri("file:///text-indent.html");
+        var page = new LayoutTestPage("600px");
+        var block = MarkupBoxes.Add(page.Block, $"<div style='width:160px;text-indent:20px'>{before}</div>");
+        var parts = before.Length == 0 ? block : CssBoxHelper.CreateBlock(block, url);
+
+        MarkupBoxes.Add(CssBoxHelper.CreateBlock(parts, url), $"<b>{text}</b>");
+        var part = CssBoxHelper.CreateBlock(parts, url, new HtmlTag("b", false, null));
+        part.IsBlockifiedInlineSplit = true;
+        MarkupBoxes.Add(part, broken);
+        MarkupBoxes.Add(CssBoxHelper.CreateBlock(parts, url), $"<b>{after}</b>");
+        page.Layout();
+
+        Assert.Equal(expected, Lefts(block));
     }
 
     private static void AssertLefts(string expected, string markup, string style = "display:block") =>

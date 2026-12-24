@@ -106,6 +106,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         fragment.SplitFrom = this;
     }
 
+    /// <summary>
+    /// Gives this box of a broken inline element <paramref name="parent"/> as its parent, without being among the boxes of that, and
+    /// <paramref name="fragments"/> in place of the ones it has (<see cref="BrokenInlineBoxes"/>).
+    /// </summary>
+    internal void ReturnToTree(CssBox parent, IEnumerable<CssBox> fragments)
+    {
+        _parentBox = parent;
+        SplitFragments = null;
+
+        foreach (var fragment in fragments)
+            AddSplitFragment(fragment);
+    }
+
     protected bool _wordsSizeMeasured;
     private CssBox? _listItemBox;
 
