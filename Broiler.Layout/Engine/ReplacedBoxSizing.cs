@@ -50,6 +50,38 @@ internal static class ReplacedBoxSizing
     }
 
     /// <summary>
+    /// The used size of a replaced box, from its stated sizes, or its natural ones in place of those that are auto:
+    /// where only one is stated, the other comes of it through the <paramref name="ratio"/>, and the min/max
+    /// constraints are applied to both.
+    /// </summary>
+    /// <param name="edgesInRatio">What belongs to the box that the ratio is one of, besides these sizes, which are the
+    /// content box's: the padding and the borders, or nothing (<see cref="CssBox.EdgesInDeclaredRatio"/>).</param>
+    internal static void Resolve(
+        ref double width, ref double height,
+        bool widthIsAuto, bool heightIsAuto, double ratio, (double Width, double Height) edgesInRatio,
+        Bounds widthBounds, Bounds heightBounds)
+    {
+        width += edgesInRatio.Width;
+        height += edgesInRatio.Height;
+
+        if (ratio > 0 && widthIsAuto != heightIsAuto)
+        {
+            if (heightIsAuto)
+                height = width / ratio;
+            else
+                width = height * ratio;
+        }
+
+        ApplyMinMax(
+            ref width, ref height, widthIsAuto, heightIsAuto, ratio,
+            new Bounds(widthBounds.Min + edgesInRatio.Width, widthBounds.Max + edgesInRatio.Width),
+            new Bounds(heightBounds.Min + edgesInRatio.Height, heightBounds.Max + edgesInRatio.Height));
+
+        width -= edgesInRatio.Width;
+        height -= edgesInRatio.Height;
+    }
+
+    /// <summary>
     /// Applies the min/max constraints to a tentative <paramref name="width"/>/<paramref name="height"/>.
     /// </summary>
     /// <param name="widthIsAuto">Whether the tentative width was <em>derived</em> (from the intrinsic
@@ -65,7 +97,12 @@ internal static class ReplacedBoxSizing
         if (widthBounds.IsUnconstrained && heightBounds.IsUnconstrained)
             return;
 
-        bool hasRatio = ratio > 0 && !double.IsInfinity(ratio) && width > 0 && height > 0;
+        // The table below compares the constraints with the sizes, and needs both to be something. A stated size
+        // can be nothing, as one under `box-sizing: border-box` no larger than the padding is, and the minimum
+        // that raises it gives the other side, too: `width: 10px; min-width: 100px; padding: 0 10px` is 80px wide
+        // inside, and as tall as the ratio makes that.
+        bool hasRatio = ratio > 0 && !double.IsInfinity(ratio)
+            && (!widthIsAuto || !heightIsAuto || (width > 0 && height > 0));
 
         if (!hasRatio)
         {
@@ -117,8 +154,12 @@ internal static class ReplacedBoxSizing
         Bounds widthBounds, Bounds heightBounds)
     {
         double w = width, h = height;
-        double minW = widthBounds.Min, maxW = widthBounds.Max;
-        double minH = heightBounds.Min, maxH = heightBounds.Max;
+
+        // §10.4 has the table read with "max(min, max)" for each maximum, "so that min ≤ max holds true". Its
+        // rows take that for granted: they gave a 100×50 canvas with `min-width: 120px; max-width: 60px` the
+        // maximum, 60×30, where browsers make it 120×60.
+        double minW = widthBounds.Min, maxW = Math.Max(minW, widthBounds.Max);
+        double minH = heightBounds.Min, maxH = Math.Max(minH, heightBounds.Max);
 
         bool overW = w > maxW, underW = w < minW;
         bool overH = h > maxH, underH = h < minH;

@@ -121,6 +121,72 @@ public sealed class FlexRowWrapTests
         }
     }
 
+    /// <summary>
+    /// The height of a row that wraps is not that of its lines, and gives the items none before those are known: a 16px
+    /// image is stretched to 40px, but is no wider for it, and there is room for it beside one of 30px in 50px. It was
+    /// taken to be 40px wide, and went on a second line. On a row that does not wrap, it is.
+    /// </summary>
+    [Theory]
+    [InlineData("wrap", "0,0,30,40 30,0,16,40")]
+    [InlineData("wrap-reverse", "0,0,30,40 30,0,16,40")]
+    [InlineData("nowrap", "0,0,30,40 30,0,40,40")]
+    public void An_Image_Is_Not_Widened_By_The_Height_Of_A_Row_That_Wraps(string wrap, string expected)
+    {
+        var page = new LayoutTestPage("200px");
+        var row = MarkupBoxes.Add(page.Block, $"<div style='display:flex;flex-wrap:{wrap};width:{(wrap == "nowrap" ? 80 : 50)}px;height:40px'>"
+            + "<img src='30x40' style='display:block'></img><img src='16x16' style='display:block'></img></div>");
+
+        page.Layout();
+
+        Assert.Equal(expected, LayoutTestPage.Boxes([.. row.Boxes]));
+    }
+
+    /// <summary>
+    /// A <c>row-gap</c> in percent is one of the row's height, where that is definite: 10px of 100px. A length for the
+    /// height gave it none.
+    /// </summary>
+    [Theory]
+    [InlineData("", "height:100px", "0 30")]
+    [InlineData("", "height:100px;padding-top:20px;box-sizing:border-box", "0 28")]
+    [InlineData("", "min-height:100px", "0 20")]
+    [InlineData("", "", "0 20")]
+    [InlineData("display:flex;flex-direction:column;height:100px", "flex-grow:1", "0 30")]
+    [InlineData("display:flex;flex-direction:column;min-height:100px", "flex-grow:1", "0 20")]
+    public void A_Gap_In_Percent_Is_One_Of_The_Height(string container, string height, string tops)
+    {
+        var page = new LayoutTestPage("200px");
+        var row = LayoutTestPage.Styled(LayoutTestPage.Styled(page.Block, container),
+            "display:flex;flex-wrap:wrap;width:20px;row-gap:10%;align-content:flex-start;" + height);
+        Item(row, 20, 20);
+        Item(row, 20, 20);
+
+        page.Layout();
+
+        Assert.Equal(tops, Tops(row));
+    }
+
+    /// <summary>
+    /// An item with an <c>aspect-ratio</c> that is stretched across a line gets its width from the height of that where it
+    /// is known, as that of a row that does not wrap is: 60px. In one that wraps, a line is as tall as its items make it,
+    /// and the item as wide as what is in it. It was 60px by 60px there, too, and the next line 60px down.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("nowrap", "0,0,60,60", null)]
+    [InlineData("wrap", "0,0,30,60", null)]
+    [InlineData("wrap", "0,0,30,40", "0,40,190,10")]
+    public void An_Item_With_A_Ratio_Goes_By_The_Height_Of_Its_Line(string wrap, string item, string? next)
+    {
+        var page = new LayoutTestPage("800px");
+        var row = LayoutTestPage.Styled(page.Block, $"display:flex;flex-wrap:{wrap};width:200px;height:60px");
+        LayoutTestPage.Styled(LayoutTestPage.Styled(row, "aspect-ratio:1"), "width:30px;height:20px");
+        if (next is not null)
+            Item(row, 190, 10);
+
+        page.Layout();
+
+        Assert.Equal(next is null ? item : $"{item} {next}", LayoutTestPage.Boxes([.. row.Boxes]));
+    }
+
     /// <summary>Items 60, 60, 60 and 40px wide and 10, 20, 10 and 10px tall, 10px apart and the lines 4px.</summary>
     private static (LayoutTestPage Page, CssBox Row) Row(string direction, string flexDirection, string wrap)
     {

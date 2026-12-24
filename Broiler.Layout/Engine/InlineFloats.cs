@@ -7,15 +7,59 @@ namespace Broiler.Layout.Engine;
 
 /// <summary>
 /// Where the content before a float among a block's inline content left it in the block's last
-/// line layout: the line that content reached, the line's top then, and how much of the line's
-/// width the content takes.
+/// line layout.
 /// </summary>
-/// <remarks>
-/// The top is the line's when the flow reached the float: what comes after the float on the line
-/// can move the line further down, below floats it does not fit beside, the float itself among
-/// them, while the float stays where the line was.
-/// </remarks>
-internal readonly record struct InlineFloatPlacement(CssLineBox Line, double LineTop, double ContentWidth);
+/// <param name="Line">The line that content reached.</param>
+/// <param name="LineTop">
+/// The line's top when the flow reached the float: what comes after the float on the line can move
+/// the line further down, below floats it does not fit beside, the float itself among them, while the
+/// float stays where the line was.
+/// </param>
+/// <param name="LineBottom">How far down the flow had come on the line, and where it ended the line once it had.</param>
+/// <param name="ContentWidth">
+/// How much of the line's width has to be left beside the float: what the content before it takes, and
+/// the right edges of the inline boxes that end with it. Null where nothing comes before it on the line.
+/// </param>
+internal readonly record struct InlineFloatPlacement(CssLineBox Line, double LineTop, double LineBottom, double? ContentWidth);
+
+/// <summary>The highest that the margin box of a float among inline content may be placed.</summary>
+/// <param name="Top">The top of the float's line, or its bottom.</param>
+/// <param name="IsBelowLine">Whether the float goes below its line, which it does not fit beside.</param>
+internal readonly record struct InlineFloatFloor(double Top, bool IsBelowLine);
+
+/// <summary>A float the flow came to on a line (<see cref="CssLineBox.Floats"/>), at <paramref name="x"/>.</summary>
+/// <param name="box">The float.</param>
+/// <param name="line">The line.</param>
+/// <param name="x">Where the flow was along the line.</param>
+/// <param name="before">
+/// The float before the line moved down, and it along (<see cref="InlineFloats.TakeBackAfterEdge"/>). It has as much
+/// before it on the line still, but the flow has gone on.
+/// </param>
+internal sealed class FloatOnLine(CssBox box, CssLineBox line, double x, FloatOnLine? before = null)
+{
+    internal CssBox Box { get; } = box;
+
+    /// <summary>Where the flow was along the line.</summary>
+    internal double X { get; } = x;
+
+    /// <summary>Whether the float goes below the line, and waits for it to end.</summary>
+    internal bool IsBelowLine { get; set; }
+
+    /// <summary>The line's <see cref="CssLineBox.FloatShift"/> without the float.</summary>
+    internal double ShiftBefore { get; } = line.FloatShift;
+
+    /// <summary>How many words and boxes placed whole were on the line (<see cref="CssLineBox.ContentCount"/>).</summary>
+    internal int ContentBefore { get; } = line.ContentCount;
+
+    /// <summary>The line's <see cref="CssLineBox.TrailingSpace"/> when the flow came to the float.</summary>
+    internal double? SpaceBefore { get; } = line.TrailingSpace;
+
+    /// <summary>How many inline boxes the flow had opened on the line (<see cref="CssLineBox.Openings"/>).</summary>
+    internal int OpeningsBefore { get; } = before?.OpeningsBefore ?? line.Openings.Count;
+
+    /// <summary>How many positioned boxes it had come to there (<see cref="CssLineBox.OutOfFlowBoxes"/>).</summary>
+    internal int OutOfFlowBefore { get; } = before?.OutOfFlowBefore ?? line.OutOfFlowBoxes.Count;
+}
 
 /// <summary>
 /// The floats among a block's inline content, and the line each is placed on (CSS 2.1 §9.5.1).
@@ -28,10 +72,20 @@ internal readonly record struct InlineFloatPlacement(CssLineBox Line, double Lin
 /// when it fits in the room that line has left, and below the line when it does not.
 /// </para>
 /// <para>
-/// A block lays its inline content out without its floats, since where each float goes depends on
-/// that content, then places the floats and lays the lines out again beside them. The floats were
-/// placed at the top of the block whatever line their content had reached, and the lines above
-/// them were shortened beside them; and a float inside an inline box was never placed at all.
+/// So does the flow, when it comes to the float (<see cref="Place"/>), and only then does the float
+/// take room from the lines. The lines before it are laid out as if it were not there; the one it is
+/// on ends beside it, and begins beside it if it is at the left (<see cref="CssLineBox.FloatShift"/>).
+/// </para>
+/// <para>
+/// The lines were laid out without the floats first, and each float placed from the line its content
+/// had reached there; then they were laid out again beside all the floats, from the first line on. A
+/// float placed too high the first time, where the content before it did not know of an earlier float
+/// yet, took room from that content. The content then ended where the float left it, further down or
+/// beside the float, the float was placed from there again, and nothing moved any more. In a 500px
+/// block, after a right float of 400px by 20px, "aaaaa bbbbb ccccccc ddddddd" in 8px characters and
+/// 16px lines and then a left float of 80px by 40px, the left float was 20px down, with "ccccccc" and
+/// "ddddddd" beside it, where browsers put "ccccccc" 16px down at the side of the block, and "ddddddd"
+/// with the float on the third line, 32px down.
 /// </para>
 /// </remarks>
 internal static class InlineFloats
@@ -82,68 +136,287 @@ internal static class InlineFloats
         box.Display is "flex" or "inline-flex" or "grid" or "inline-grid";
 
     /// <summary>
-    /// The highest <paramref name="floatBox"/>'s margin box may be placed: the top of the line the
-    /// content before it reached, when the float fits in the room that line has left beside the
-    /// floats before it, or the line's bottom when it does not. Null when the float was not placed
-    /// among inline content in its block's current lines.
+    /// The flow has come to <paramref name="floatBox"/> on <paramref name="line"/>, at
+    /// <paramref name="x"/>, and down to <paramref name="bottom"/>: lays the float out, and places it.
+    /// From here on it takes room from the lines, or, where it goes below this one, once the line has
+    /// ended (<see cref="PlaceBelow"/>).
     /// </summary>
-    internal static double? TopFloor(CssBox floatBox, IReadOnlyList<CssBox> precedingFloats, double contentLeft, double contentRight)
+    /// <param name="isLaidOut">
+    /// Whether the float has been laid out already, on the line before. It also has where the block lays its
+    /// lines out again (<see cref="CssBox.LayOutFloatedChildren"/>).
+    /// </param>
+    /// <param name="before">The float on this line before the line moved down, if it was.</param>
+    internal static void Place(
+        ILayoutEnvironment g, CssBox floatBox, CssLineBox line, double x, double bottom, bool isLaidOut = false, FloatOnLine? before = null)
     {
-        if (floatBox.InlineFloatPlacement is not { } placement)
-            return null;
+        var block = line.OwnerBox;
 
-        double lineTop = placement.LineTop + placement.Line.RestackTop;
+        if (IsFlexOrGridContainer(block) || !IsInInlineContentOf(floatBox, block))
+            return;
 
-        var owner = placement.Line.OwnerBox;
+        isLaidOut |= block.SettledLineHeights != null && floatBox.InlineFloatFloor != null;
+        floatBox.InlineFloatPlacement = null;
+        floatBox.InlineFloatFloor = null;
 
-        if (!IsInInlineContentOf(floatBox, owner) || !owner.LineBoxes.Contains(placement.Line))
-            return null;
+        // A page of no given width is laid out in unbounded space first, to find the width of its
+        // content. The float is placed when its lines are laid out again in that width.
+        if (block.ActualRight >= 90999)
+            return;
 
-        if (placement.ContentWidth <= 0)
-            return lineTop;
+        double top = line.FlowTop ?? block.ClientTop;
 
-        double lineBottom = Math.Max(lineTop, placement.Line.FlowBottom is double flowBottom
-            ? flowBottom + placement.Line.RestackBottom
-            : lineTop);
-        double height = lineBottom - lineTop;
-        var bands = LineFloatBands.Of(precedingFloats);
-        double room = bands.RightAt(lineTop, height, contentRight) - bands.LeftAt(lineTop, height, contentLeft);
-        double width = floatBox.Size.Width + floatBox.ActualMarginLeft + floatBox.ActualMarginRight;
+        // A float after one that goes below the line goes there, too: it may not be higher.
+        floatBox.InlineFloatPlacement = new InlineFloatPlacement(line, top, Math.Max(top, bottom),
+            line.Floats.Exists(earlier => earlier.IsBelowLine) ? double.PositiveInfinity : WidthBeside(floatBox, line, x));
+        LayOut(g, floatBox, block, isLaidOut);
 
-        return placement.ContentWidth + width <= room + 0.01 ? lineTop : lineBottom;
+        var floatOnLine = new FloatOnLine(floatBox, line, x, before) { IsBelowLine = floatBox.InlineFloatFloor is { IsBelowLine: true } };
+        line.Floats.Add(floatOnLine);
+
+        if (floatOnLine.IsBelowLine)
+            return;
+
+        double left = LeftOf(line);
+        block.LineFloatBands = (block.LineFloatBands ?? LineFloatBands.Empty).With(floatBox);
+        line.FloatShift += LeftOf(line) - left;
     }
 
     /// <summary>
-    /// The highest <paramref name="floatBox"/> may be placed from where the content before it left
-    /// it in its block's current lines, beside the floats before it, as <see cref="TopFloor(CssBox,
-    /// IReadOnlyList{CssBox}, double, double)"/> gives it.
+    /// The flow has ended <paramref name="line"/> at <paramref name="bottom"/>: places the floats on it
+    /// that go below it, and they take room from the lines after it.
     /// </summary>
-    internal static double? TopFloor(CssBox floatBox)
+    internal static void PlaceBelow(ILayoutEnvironment g, CssLineBox line, double bottom)
+    {
+        var block = line.OwnerBox;
+        bool moves = false;
+
+        foreach (var floatOnLine in line.Floats)
+        {
+            var floatBox = floatOnLine.Box;
+
+            if (!floatOnLine.IsBelowLine || floatBox.InlineFloatPlacement is not { } placement)
+                continue;
+
+            // The float is below what the flow had put on the line by then. The line may have become
+            // taller since, and an earlier float have moved down with its bottom.
+            moves |= Math.Abs(bottom - placement.LineBottom) > LineFloatBands.LeastOverlap;
+
+            if (moves)
+            {
+                floatBox.InlineFloatPlacement = placement with { LineBottom = Math.Max(placement.LineTop, bottom) };
+                LayOut(g, floatBox, block, isLaidOut: true);
+            }
+
+            block.LineFloatBands = (block.LineFloatBands ?? LineFloatBands.Empty).With(floatBox);
+        }
+    }
+
+    /// <summary>
+    /// Takes back the floats on <paramref name="line"/> that come after what begins the next line, the inline
+    /// box <paramref name="opening"/> or the positioned box <paramref name="outOfFlow"/>
+    /// (<see cref="CssLineBox.StartOfNextLine"/>), and returns them to be placed there.
+    /// </summary>
+    internal static IReadOnlyList<FloatOnLine> TakeBack(CssLineBox line, int opening, int outOfFlow)
+    {
+        int first = line.Floats.Count;
+
+        while (first > 0 && (line.Floats[first - 1].OpeningsBefore > opening || line.Floats[first - 1].OutOfFlowBefore > outOfFlow))
+            first--;
+
+        return TakeBackFrom(line, first);
+    }
+
+    /// <summary>
+    /// Takes back the floats on <paramref name="line"/>, which holds nothing yet and has to move down, that
+    /// come after the left edge of an inline box, and returns them to be placed where it goes. Those that begin
+    /// the line stay.
+    /// </summary>
+    internal static IReadOnlyList<FloatOnLine> TakeBackAfterEdge(CssLineBox line)
+    {
+        int first = line.Floats.FindIndex(floatOnLine => floatOnLine.Box.InlineFloatPlacement is { ContentWidth: not null });
+        return TakeBackFrom(line, first < 0 ? line.Floats.Count : first);
+    }
+
+    /// <summary>Takes back the floats on <paramref name="line"/> from the one at <paramref name="first"/> on.</summary>
+    private static IReadOnlyList<FloatOnLine> TakeBackFrom(CssLineBox line, int first)
+    {
+        if (first == line.Floats.Count)
+            return [];
+
+        var taken = line.Floats.GetRange(first, line.Floats.Count - first);
+        line.Floats.RemoveRange(first, taken.Count);
+        line.FloatShift = taken[0].ShiftBefore;
+
+        for (int i = taken.Count - 1; i >= 0; i--)
+        {
+            if (!taken[i].IsBelowLine)
+                line.OwnerBox.LineFloatBands?.Remove(taken[i].Box);
+        }
+
+        return taken;
+    }
+
+    /// <summary>
+    /// Whether there is a float before what comes next on <paramref name="line"/>, which the line or the one
+    /// after it may have to go below.
+    /// </summary>
+    internal static bool AreBeside(CssLineBox line) =>
+        line.Floats.Count > 0 || line.OwnerBox.LineFloatBands is { IsEmpty: false };
+
+    /// <summary>
+    /// How much of the width of <paramref name="line"/> has to be left beside
+    /// <paramref name="floatBox"/>, which the flow came to at <paramref name="x"/>; null where nothing
+    /// comes before the float on the line.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Browsers count the first line's <c>text-indent</c>, and the margin, border and padding of the
+    /// inline boxes: the left ones of those that begin on the line, and the right ones of those that end
+    /// right after the float, or after more floats. The words alone were counted, and in a 500px block a
+    /// float of 352px was put beside a span with 16px of margin and padding on both sides, holding 128px
+    /// of text and the float, where browsers put it below the line.
+    /// </para>
+    /// <para>
+    /// Only the space that collapses at the end of the line is left out: a float goes beside "foo bar "
+    /// where it fits beside "foo bar", whatever comes after the float.
+    /// </para>
+    /// </remarks>
+    private static double? WidthBeside(CssBox floatBox, CssLineBox line, double x)
+    {
+        var block = line.OwnerBox;
+        double before = x - line.FlowLeft;
+
+        // Nothing is on the line, not even the edge of an inline box.
+        if (line.ContentCount == 0 && Math.Abs(before - (line == block.LineBoxes[0] ? CssLayoutEngine.FirstLineIndent(block) : 0)) < 0.01)
+            return null;
+
+        double after = 0;
+
+        for (var box = floatBox; box.ParentBox is { } parent && parent != block; box = parent)
+        {
+            if (parent.Boxes.FindIndex(box.SiblingIndex + 1, child => !TakesNoRoomOnLine(child)) >= 0)
+                break;
+
+            after += parent.ActualMarginRight + parent.ActualBorderRightWidth + parent.ActualPaddingRight;
+        }
+
+        return Math.Max(0, before - (line.TrailingSpace ?? 0) + after);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="box"/> is nothing on its line: hidden, out of the flow, or white space,
+    /// which collapses beside a float.
+    /// </summary>
+    private static bool TakesNoRoomOnLine(CssBox box) =>
+        box.Display == CssConstants.None
+        || box.Float != CssConstants.None
+        || box.Position is CssConstants.Absolute or CssConstants.Fixed
+        || (box.HtmlTag == null && box.Words.Count == 0 && box.Boxes.Count == 0);
+
+    /// <summary>Where the floats leave <paramref name="line"/> its left edge.</summary>
+    private static double LeftOf(CssLineBox line)
+    {
+        var block = line.OwnerBox;
+        double lineHeight = block.ActualLineHeight > 0 ? block.ActualLineHeight : block.ActualFont.Height;
+
+        return CssLayoutEngine.BandLeftAt(block, line.FlowTop ?? block.ClientTop, lineHeight, block.ClientLeft);
+    }
+
+    private static void LayOut(ILayoutEnvironment g, CssBox floatBox, CssBox block, bool isLaidOut)
+    {
+        if (isLaidOut)
+            floatBox.PlaceFloatAgain(g);
+        else
+            floatBox.PerformLayout(g);
+
+        // CSS2.1 §13.3.1: When page-break-inside:avoid is set on a float's containing block, move the
+        // float to the next page if it would otherwise cross a page boundary.
+        if (block.PageBreakInside == CssConstants.Avoid)
+            floatBox.BreakPage();
+    }
+
+    /// <summary>
+    /// The highest <paramref name="floatBox"/>'s margin box may be placed: the top of the line the
+    /// content before it reached, when the float fits in the room that line has left beside the
+    /// <paramref name="precedingFloats"/>, or the line's bottom when it does not. Null when the float
+    /// was not placed among inline content in its block's current lines.
+    /// </summary>
+    /// <param name="floatBox">The float.</param>
+    /// <param name="precedingFloats">The floats before it that it can meet.</param>
+    /// <param name="lowestTop">
+    /// What else keeps the float down: the lowest of the outer tops of the floats before it (rule 6), and
+    /// the bottom of those it clears. Where that is below the line's top the float is not on the line, and
+    /// browsers put it below the line, as one that is too wide. It was put as high as the floats before it
+    /// let it, beside the line.
+    /// </param>
+    internal static InlineFloatFloor? FloorOf(CssBox floatBox, IReadOnlyList<CssBox> precedingFloats, double lowestTop)
     {
         if (floatBox.InlineFloatPlacement is not { } placement)
             return null;
+
+        var line = placement.Line;
+        var owner = line.OwnerBox;
+
+        if (!IsInInlineContentOf(floatBox, owner) || !owner.LineBoxes.Contains(line))
+            return null;
+
+        double lineTop = placement.LineTop + line.RestackTop;
+
+        if (placement.ContentWidth is not double contentWidth)
+            return new InlineFloatFloor(lineTop, IsBelowLine: false);
 
         var block = floatBox.ContainingBlock;
         double contentLeft = block.Location.X + block.ActualPaddingLeft + block.ActualBorderLeftWidth;
         double contentRight = block.ClientLeft + block.AvailableWidth;
+        var bands = LineFloatBands.Of(precedingFloats);
+        double room = bands.RightAt(lineTop, 0, contentRight) - bands.LeftAt(lineTop, 0, contentLeft);
+        double width = floatBox.Size.Width + floatBox.ActualMarginLeft + floatBox.ActualMarginRight;
 
-        double lineTop = placement.LineTop + placement.Line.RestackTop;
-        return TopFloor(floatBox, CssBoxHelper.CollectPrecedingFloatsInBfc(floatBox, below: lineTop, sizedOnly: true, out _), contentLeft, contentRight);
+        if (contentWidth + width <= room + 0.01 && lowestTop <= lineTop + LineFloatBands.LeastOverlap)
+            return new InlineFloatFloor(lineTop, IsBelowLine: false);
+
+        return new InlineFloatFloor(Math.Max(lineTop, line.SettledBottom ?? placement.LineBottom), IsBelowLine: true);
     }
 
     /// <summary>
-    /// Whether any of <paramref name="floats"/> would be placed elsewhere from where the content
-    /// before it is in its block's current lines than from where that content was when it was
-    /// placed: the lines laid out beside the floats can move a float's content to another line.
+    /// The highest <paramref name="floatBox"/> may be placed from where the content before it left
+    /// it in its block's current lines, beside the floats before it, as <see cref="FloorOf(CssBox,
+    /// IReadOnlyList{CssBox}, double)"/> gives it.
     /// </summary>
-    internal static bool AnyMoved(IReadOnlyList<CssBox> floats)
+    private static InlineFloatFloor? FloorOf(CssBox floatBox)
     {
+        var precedingFloats = CssBoxHelper.CollectFloatsToPlaceBeside(floatBox, out double lowestTop);
+
+        if (floatBox.Clear != CssConstants.None)
+            lowestTop = Math.Max(lowestTop, CssBoxHelper.GetMaxFloatBottom(floatBox));
+
+        return FloorOf(floatBox, precedingFloats, lowestTop);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="block"/>, whose lines have been laid out with <paramref name="floats"/>
+    /// among them, has to lay them out again: a line, or a float placed from one, is not where the flow
+    /// had it.
+    /// </summary>
+    /// <remarks>
+    /// The flow begins each line where it has come to on the one before. Vertical alignment, which comes
+    /// after it, can make a line taller, and the lines below it move down, beside other floats than the
+    /// flow had them.
+    /// </remarks>
+    internal static bool AnyMoved(CssBox block, IReadOnlyList<CssBox> floats)
+    {
+        foreach (var line in block.LineBoxes)
+        {
+            if (line.RestackTop > LineFloatBands.LeastOverlap)
+                return true;
+        }
+
         foreach (var floatBox in floats)
         {
-            double? floor = TopFloor(floatBox);
-
-            if (floor.HasValue != floatBox.InlineFloatTopFloor.HasValue
-                || (floor is double now && floatBox.InlineFloatTopFloor is double placed && Math.Abs(now - placed) > 0.01))
+            // One without a floor has no place yet: the lines were laid out in unbounded space.
+            if (floatBox.InlineFloatFloor is not { } placed
+                || FloorOf(floatBox) is not { } now
+                || Math.Abs(now.Top - placed.Top) > LineFloatBands.LeastOverlap)
             {
                 return true;
             }

@@ -2,6 +2,7 @@ using Broiler.CSS;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 
 namespace Broiler.Layout.Engine;
 
@@ -105,11 +106,14 @@ internal partial class CssBox
     /// Whether this box is a block container — a box that lays its in-flow
     /// content out as block boxes or as lines, which is what a clamp counts.
     /// Excludes the flex, grid and table wrappers, whose children are items or
-    /// internal table boxes rather than inline content.
+    /// internal table boxes rather than inline content, and the form controls that
+    /// show their value, which is no content of the page: a <c>&lt;button&gt;</c> is
+    /// clamped, and an <c>&lt;input&gt;</c> is not (line-clamp-form-input-001).
     /// </summary>
     private bool IsBlockContainer =>
         Display is CssConstants.Block or CssConstants.InlineBlock or "flow-root"
-            or CssConstants.ListItem or CssConstants.TableCell or CssConstants.TableCaption;
+            or CssConstants.ListItem or CssConstants.TableCell or CssConstants.TableCaption
+        && (!IsFormControl || HtmlTag!.Name.Equals("button", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Whether this box is a legacy WebKit flexible box — the opt-in
@@ -233,159 +237,236 @@ internal partial class CssBox
     }
 
     /// <summary>
-    /// Applies this box's clamp, if it has one: discards every line box past the
-    /// limit along with the boxes left empty by doing so, places the block
-    /// ellipsis on the last line kept, and shrinks the auto heights that were
-    /// sized to the discarded content.
+    /// Applies this box's clamp, if it has one: discards everything that comes after
+    /// the last line it keeps, places the block ellipsis on that line, and shrinks
+    /// the auto heights that were sized to the discarded content.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A clamp has one point in the content, after its last line. What is before it
+    /// stays, whether it has lines or not, and what is after it is gone, as if it were
+    /// not there (CSS Overflow 4 §5, <c>continue</c>). Only a line or a block after the
+    /// point makes it one: as many lines as the clamp allows, and nothing else, are not
+    /// clamped.
+    /// </para>
+    /// <para>
+    /// The clamp used to count line boxes instead, also the empty one of a <c>&lt;br&gt;</c>
+    /// that ends a line, or of a block without any text, and to hide the blocks that had no
+    /// line left. Text with a <c>&lt;br&gt;</c> after each line was cut off after half of the
+    /// lines, and a 10px bar before the text took the only one of a clamp to one line.
+    /// </para>
+    /// </remarks>
     internal void ApplyLineClamp(ILayoutEnvironment g)
     {
         if (ResolveLineClamp() is not { } clamp)
             return;
 
-        List<(CssBox Owner, CssLineBox Line)> lines = [];
-        CollectClampedLines(this, lines);
+        // In another width, other lines are left.
+        ShowDiscarded(this);
 
-        if (lines.Count <= clamp.MaxLines)
+        List<ClampedPiece> pieces = [];
+        CollectClampedPieces(this, pieces);
+
+        int last = -1;
+        for (int lines = 0; lines < clamp.MaxLines; lines++)
+        {
+            last = pieces.FindIndex(last + 1, static piece => piece.IsLine);
+            if (last < 0)
+                return;
+        }
+
+        if (!pieces.Skip(last + 1).Any(static piece => piece.IsLine || piece.IsBlock))
             return;
 
-        for (int i = clamp.MaxLines; i < lines.Count; i++)
-            DiscardLineBox(lines[i].Owner, lines[i].Line);
+        foreach (var piece in pieces.Skip(last + 1))
+        {
+            if (piece.Line != null)
+                DiscardLineBox(piece.Box, piece.Line);
+            else
+                piece.Box.ClampedAway = true;
+        }
 
-        MarkFullyClampedSubtree(this);
-
-        var (lastOwner, lastLine) = lines[clamp.MaxLines - 1];
         if (clamp.Ellipsis.Length > 0)
-            PlaceBlockEllipsis(g, lastOwner, lastLine, clamp.Ellipsis);
+            PlaceBlockEllipsis(g, pieces[last].Box, pieces[last].Line!, clamp.Ellipsis);
 
         TrimClampedHeight(this);
     }
 
     /// <summary>
-    /// Collects the line boxes a clamp on <paramref name="root"/> counts, in
-    /// layout order.
+    /// What a clamp keeps or discards as a whole: a line box of <paramref name="Box"/>, or without a
+    /// <paramref name="Line"/> the box itself, which begins there.
+    /// </summary>
+    /// <param name="IsLine">
+    /// Whether the clamp counts it as a line. The line box of a <c>&lt;br&gt;</c> that ends the line before it, or of
+    /// a block with nothing on a line, is none (CSS 2.1 §9.4.2).
+    /// </param>
+    /// <param name="IsBlock">Whether it is a block in the flow, which is content even without a line.</param>
+    private readonly record struct ClampedPiece(CssBox Box, CssLineBox? Line, bool IsLine, bool IsBlock);
+
+    /// <summary>
+    /// Collects what a clamp on <paramref name="root"/> can cut between, in layout order.
     /// </summary>
     /// <remarks>
-    /// Recursion stops at anything that is not part of the container's own block
-    /// flow: out-of-flow boxes (absolute, fixed, floated) are not line boxes of
-    /// this container, and an atomic inline — an inline-block, inline-flex,
-    /// inline-grid or inline-table — occupies a single line of its parent no
-    /// matter how many lines it holds inside, so its own lines are not counted
-    /// and never discarded. Non-atomic inline boxes carry no line boxes at all;
-    /// their words live on the line boxes of the block container that flowed
-    /// them, which is the box being visited.
+    /// The lines are those of the container's own block flow: not those in a box that keeps its lines
+    /// (<see cref="KeepsItsLines"/>), which is one piece, nor in what is positioned or floats. An atomic
+    /// inline — an inline-block, inline-flex, inline-grid or inline-table — occupies a single line of its parent
+    /// no matter how many lines it holds inside, so its own lines are not counted and never discarded. Non-atomic
+    /// inline boxes carry no line boxes at all; their words live on the line boxes of the block container that
+    /// flowed them, which is the box being visited. So do the <c>&lt;br&gt;</c>s and the floats among them.
     /// </remarks>
-    private static void CollectClampedLines(CssBox root, List<(CssBox Owner, CssLineBox Line)> lines)
+    private static void CollectClampedPieces(CssBox root, List<ClampedPiece> pieces)
     {
-        foreach (var lineBox in root.LineBoxes)
-            lines.Add((root, lineBox));
+        foreach (var line in root.LineBoxes)
+            pieces.Add(new ClampedPiece(root, line, IsLine: IsClampedLine(root, line), IsBlock: false));
+
+        if (root.LineBoxes.Count > 0)
+            return;
 
         foreach (var child in root.Boxes)
         {
             if (child.Display == CssConstants.None
                 || child.Position is CssConstants.Absolute or CssConstants.Fixed
-                || child.Float != CssConstants.None
                 || child.IsInline)
             {
                 continue;
             }
 
-            CollectClampedLines(child, lines);
+            pieces.Add(new ClampedPiece(child, null, IsLine: false,
+                IsBlock: child.Float == CssConstants.None && !child.IsBrElement && !CssBoxHelper.IsAnonymousTextBlock(child)));
+
+            if (!KeepsItsLines(child))
+                CollectClampedPieces(child, pieces);
+        }
+    }
+
+    /// <summary>
+    /// Whether layout has found something on <paramref name="line"/> that makes it one, be it only an empty inline box with
+    /// a margin, padding or a border at its sides (CSS 2.1 §9.4.2), or it is an empty one that a forced break makes, and as
+    /// tall as one. The line that is left over after the break at the end of another is neither.
+    /// </summary>
+    private static bool IsClampedLine(CssBox owner, CssLineBox line) =>
+        line.SettledBottom != null || EmptyLineHeight(owner, line) > 0.01;
+
+    /// <summary>
+    /// How tall <paramref name="line"/> is, which has nothing on it to tell by: as tall as the flow made it, or as the
+    /// <c>&lt;br&gt;</c> among blocks that has it.
+    /// </summary>
+    private static double EmptyLineHeight(CssBox owner, CssLineBox line) =>
+        owner.IsBrElement ? owner.Size.Height : line.FlowBottom - line.FlowTop ?? 0;
+
+    /// <summary>
+    /// Whether the lines in <paramref name="box"/>, a block in the flow of a clamped one, are its own and not the clamp's:
+    /// those of an independent formatting context, as in a table, a flex container or a block with
+    /// <c>overflow: hidden</c>, and those of a block with a clamp of its own. A block-level image is on a line in the
+    /// anonymous block around it, but on none of the page's.
+    /// </summary>
+    private static bool KeepsItsLines(CssBox box) =>
+        CssBoxHelper.EstablishesBfc(box) || box.IsFieldset
+        || box.ColumnCount is not (null or "" or CssConstants.Auto) || box.ColumnWidth is not (null or "" or CssConstants.Auto)
+        || box.ResolveLineClamp() is not null
+        || CssLayoutEngine.BlockLevelImageOf(box) is not null;
+
+    /// <summary>
+    /// Shows what the clamp on <paramref name="box"/> has discarded in the layout before, but not what another clamp in it
+    /// has, which has been applied already.
+    /// </summary>
+    private static void ShowDiscarded(CssBox box)
+    {
+        foreach (var child in box.Boxes)
+        {
+            child.ClampedAway = false;
+
+            if (child.ResolveLineClamp() is null)
+                ShowDiscarded(child);
         }
     }
 
     /// <summary>
     /// Detaches one line box from its owner, and from the per-box rectangle maps
     /// <see cref="CssLineBox.AssignRectanglesToBoxes"/> populated, so no part of
-    /// the fragment tree can still reach it.
+    /// the fragment tree can still reach it. The images, the atomic inlines and the
+    /// floats on it are boxes that paint themselves, and are flagged for the fragment
+    /// tree to skip.
     /// </summary>
     private static void DiscardLineBox(CssBox owner, CssLineBox line)
     {
         owner.LineBoxes.Remove(line);
 
         foreach (var box in line.Rectangles.Keys)
-            box.Rectangles.Remove(line);
-    }
-
-    /// <summary>
-    /// Flags every descendant box whose content was wholly discarded, so the
-    /// fragment tree skips it and its subtree. Returns whether
-    /// <paramref name="box"/> still has anything to paint.
-    /// </summary>
-    /// <remarks>
-    /// A box survives when it kept a line of its own, when a descendant did, or
-    /// when it is out-of-flow (the clamp never counted its lines, so it never
-    /// discarded them either). Anything else is what <c>continue: discard</c>
-    /// asks to be dropped: not merely its text, but its background and borders
-    /// too, which is why this hides the box rather than just emptying it.
-    /// </remarks>
-    private static bool MarkFullyClampedSubtree(CssBox box)
-    {
-        bool retained = box.LineBoxes.Count > 0;
-
-        foreach (var child in box.Boxes)
         {
-            if (child.Display == CssConstants.None)
-                continue;
+            box.Rectangles.Remove(line);
 
-            if (child.Position is CssConstants.Absolute or CssConstants.Fixed
-                || child.Float != CssConstants.None
-                || child.IsInline)
-            {
-                // Not clamped away, and not evidence that this box kept a line
-                // either — an inline box's words are on its container's lines,
-                // which are counted where they live.
-                continue;
-            }
-
-            retained |= MarkFullyClampedSubtree(child);
+            if (!box.IsInlineNonReplaced || box.IsReplaced)
+                box.ClampedAway = true;
         }
 
-        if (!retained && box.ParentBox != null)
-            box.ClampedAway = true;
-
-        return retained;
+        foreach (var floatOnLine in line.Floats)
+            floatOnLine.Box.ClampedAway = true;
     }
 
     /// <summary>
-    /// Shrinks the auto heights along the clamped subtree to the content that
-    /// survived. Returns the bottom edge <paramref name="box"/> now occupies.
+    /// Shrinks the heights that go by the content along the clamped subtree to the content that
+    /// survived. Returns the bottom edge <paramref name="box"/> now has where layout placed it
+    /// (<see cref="CssBoxProperties.PlacedAt"/>).
     /// </summary>
     /// <remarks>
-    /// Only auto heights move, and only downwards: an explicit height is the used
+    /// <para>
+    /// Only those heights move, and only downwards: an explicit height is the used
     /// height whether or not the content was clamped (CSS2.1 §10.6.3), and
     /// growing a box here could only ever undo something another layout step
     /// decided.
+    /// </para>
+    /// <para>
+    /// The lines that are left say how far down the inline content goes, and the floats and what is
+    /// positioned have no part in it. Every box in the block was asked where it ends, also a link, an image
+    /// or an inline-block on a line that was gone: a clamp to one line was as tall as three where the third
+    /// began with a link.
+    /// </para>
     /// </remarks>
     private static double TrimClampedHeight(CssBox box)
     {
-        double contentBottom = box.Location.Y + box.ActualPaddingTop + box.ActualBorderTopWidth;
+        double contentBottom = box.ClientTop;
 
         foreach (var lineBox in box.LineBoxes)
-            contentBottom = Math.Max(contentBottom, LineBoxBottom(box, lineBox));
+            contentBottom = Math.Max(contentBottom, ClampedLineBottom(box, lineBox, contentBottom));
+
+        // An offset has moved the lines with the box, and not the place where the box takes its room.
+        double moved = box.Location.Y - box.PlacedAt.Y;
+        contentBottom -= moved;
 
         foreach (var child in box.Boxes)
         {
-            if (child.Display == CssConstants.None || child.ClampedAway)
-                continue;
-
-            if (child.Position is CssConstants.Absolute or CssConstants.Fixed || child.IsInline)
+            if (child.Display == CssConstants.None || child.ClampedAway || child.IsInline
+                || child.Position is CssConstants.Absolute or CssConstants.Fixed
+                || child.Float != CssConstants.None)
             {
-                contentBottom = Math.Max(contentBottom, child.ActualBottom);
                 continue;
             }
 
-            contentBottom = Math.Max(contentBottom, TrimClampedHeight(child));
+            contentBottom = Math.Max(contentBottom, KeepsItsLines(child) ? child.PlacedBottom : TrimClampedHeight(child));
         }
 
-        bool autoHeight = string.IsNullOrEmpty(box.Height) || box.Height == CssConstants.Auto;
         double clampedBottom = contentBottom + box.ActualPaddingBottom + box.ActualBorderBottomWidth;
 
-        if (autoHeight && clampedBottom < box.ActualBottom)
-            box.ActualBottom = clampedBottom;
+        if (IsHeightOfContent(box.Height) && clampedBottom < box.PlacedBottom)
+        {
+            // A min-height or max-height of fit-content goes by what is left, too.
+            box.ActualBottom = clampedBottom + moved;
+            box.HeightOfContent = box.ActualBottom - box.Location.Y;
+            box.ApplyMinMaxHeightConstraints();
+        }
 
-        return box.ActualBottom;
+        return box.PlacedBottom;
     }
+
+    /// <summary>The bottom of <paramref name="line"/>, which begins at <paramref name="top"/> if it has nothing on it.</summary>
+    /// <remarks>
+    /// It is where layout has put it: the line stays as tall as it was, whatever the ellipsis takes the place of, and
+    /// however large its font is. It was measured again from what was on the line, with the ellipsis: a line of 16px text in
+    /// a block with a larger font was too tall, and one with an image was too short by its bottom margin.
+    /// </remarks>
+    private static double ClampedLineBottom(CssBox owner, CssLineBox line, double top) =>
+        line.Baseline + line.BelowBaseline ?? top + EmptyLineHeight(owner, line);
 
     /// <summary>
     /// Places the block ellipsis at the end of the last line a clamp kept.
@@ -397,22 +478,39 @@ internal partial class CssBox
     /// container and expects the ellipsis in teal bold italic. It must also fit:
     /// §4 places it after the last break opportunity on the line that still
     /// leaves room, so trailing words are given back to the discarded content
-    /// until it does (block-ellipsis-001).
+    /// until it does (block-ellipsis-001). The room is the line's own, beside the
+    /// floats it was laid out beside, and a line that runs from right to left has
+    /// its last words and the ellipsis at its left. Both were measured at the right
+    /// edge of the block: beside a float at the right the ellipsis was drawn over
+    /// the float, and a right-to-left line gave back all of its words but the first
+    /// and had the ellipsis past that edge.
     /// </remarks>
     private void PlaceBlockEllipsis(ILayoutEnvironment g, CssBox lineOwner, CssLineBox line, string ellipsis)
     {
         double ellipsisWidth = g.MeasureText(ActualFont, ellipsis).Width;
-        double lineRight = lineOwner.ActualRight - lineOwner.ActualPaddingRight - lineOwner.ActualBorderRightWidth;
+        double lineLeft = lineOwner.ClientLeft + line.FloatsAtLeft;
+        double lineRight = lineOwner.ClientRight - line.FloatsAtRight;
+        bool endsAtLeft = line.IsRightToLeft;
+
+        // After the last word, or where the line starts if it has none.
+        double EllipsisLeft() => endsAtLeft
+            ? (LineContentLeft(line) ?? lineRight) - ellipsisWidth
+            : LineContentRight(line) ?? lineLeft;
+
+        bool Fits() => endsAtLeft
+            ? EllipsisLeft() >= lineLeft - CssLayoutEngine.FitTolerance
+            : EllipsisLeft() + ellipsisWidth <= lineRight + CssLayoutEngine.FitTolerance;
 
         // Trailing collapsible spaces do not hold the ellipsis off the line; drop
         // them first so it lands against the last glyph rather than after a gap.
-        while (line.Words.Count > 0 && line.Words[^1].IsSpaces)
+        // The line break on an empty line stays: it is where the line is aligned.
+        while (line.Words.Count > 1 && line.Words[^1].IsSpaces)
             line.Words.RemoveAt(line.Words.Count - 1);
 
         // Give words back until the ellipsis fits. The last word is always kept:
         // a line with room for nothing but the ellipsis still shows the ellipsis
         // (and dropping everything would leave an empty line box behind).
-        while (line.Words.Count > 1 && LineContentRight(line) + ellipsisWidth > lineRight)
+        while (line.Words.Count > 1 && !Fits())
         {
             line.Words.RemoveAt(line.Words.Count - 1);
 
@@ -420,19 +518,17 @@ internal partial class CssBox
                 line.Words.RemoveAt(line.Words.Count - 1);
         }
 
-        double left = LineContentRight(line);
-
         // The ellipsis is an inline box of the container's, and stands on the line's baseline in
         // the container's font. It stood at the top of the line's last word, which is the same
         // place only for a word in that font on the baseline: after one aligned `text-bottom` in
         // a 10px font it stood 1px low, and made the line it ends 1px taller.
         double top = line.Baseline is double baseline
             ? baseline - ActualFont.Height * CssLayoutEngine.TypicalAscentRatio
-            : line.Words.Count > 0 ? line.Words[^1].Top : line.LineBottom - ActualFont.Height;
+            : line.Words.Count > 0 ? line.Words[^1].Top : EmptyLineTextTop(lineOwner, line);
 
         var word = new CssRectWord(this, ellipsis, hasSpaceBefore: false, hasSpaceAfter: false)
         {
-            Left = left,
+            Left = EllipsisLeft(),
             Top = top,
             Width = ellipsisWidth,
             Height = ActualFont.Height,
@@ -442,74 +538,23 @@ internal partial class CssBox
     }
 
     /// <summary>
-    /// The bottom edge of one line box, measured the way
-    /// <see cref="CssLayoutEngine.CreateLineBoxes"/> measures it when it sizes a
-    /// block to its lines: the lowest inline content, but never less than the
-    /// line's own top plus the block's line height (CSS2.1 §10.8 — the strut
-    /// keeps a line box as tall as <c>line-height</c> even when its glyphs are
-    /// shorter). Measuring only the content is what leaves a clamped block a
-    /// half-leading too short.
+    /// Where text in this box's font is on <paramref name="line"/>, the last of <paramref name="lineOwner"/>'s that is left,
+    /// if it has nothing on it: below the lines above it, by half of the leading.
     /// </summary>
-    private static double LineBoxBottom(CssBox owner, CssLineBox line)
+    private double EmptyLineTextTop(CssBox lineOwner, CssLineBox line)
     {
-        double bottom = 0;
-        double top = double.MaxValue;
-        double inlineBoxBottom = 0;
-        double inlineBoxTop = double.MaxValue;
+        double top = lineOwner.ClientTop;
 
-        foreach (var (box, rect) in line.Rectangles)
-        {
-            // An inline, non-replaced box reaches as far as its words, measured below: its
-            // vertical padding and border are not part of the line (CSS2.1 §10.6.1). As in
-            // CreateLineBoxes, its rectangle measures the line only when no word is on it.
-            if (box.IsInlineNonReplaced)
-            {
-                inlineBoxBottom = Math.Max(inlineBoxBottom, rect.Bottom);
-                inlineBoxTop = Math.Min(inlineBoxTop, rect.Top);
-                continue;
-            }
+        foreach (var above in lineOwner.LineBoxes.TakeWhile(above => above != line))
+            top = Math.Max(top, ClampedLineBottom(lineOwner, above, top));
 
-            bottom = Math.Max(bottom, rect.Bottom);
-            top = Math.Min(top, rect.Top);
-        }
-
-        // A word of text starts and ends where its inline box does, half the box's leading above
-        // its glyphs and the rest below.
-        foreach (var word in line.Words)
-        {
-            bottom = Math.Max(bottom, CssLayoutEngine.WordLayoutBottom(word));
-            top = Math.Min(top, CssLayoutEngine.WordLayoutTop(word));
-        }
-
-        if (top == double.MaxValue)
-        {
-            bottom = Math.Max(bottom, inlineBoxBottom);
-            top = inlineBoxTop;
-        }
-
-        if (owner.ActualLineHeight > 0 && top < double.MaxValue)
-            bottom = Math.Max(bottom, top + owner.ActualLineHeight);
-
-        // The strut ends its descent below the line's baseline, as CreateLineBoxes measures it.
-        if (owner.ActualLineHeight > 0 && top < double.MaxValue && line.Baseline is double baseline)
-            bottom = Math.Max(bottom, baseline + CssLayoutEngine.StrutDescent(owner));
-
-        // A line holding an inline box with a taller line height is as tall as its inline boxes
-        // together, as CreateLineBoxes measures it.
-        if (top < double.MaxValue)
-            bottom = Math.Max(bottom, CssLayoutEngine.TallInlineBoxLineBottom(owner, line, top));
-
-        return bottom;
+        double lineHeight = lineOwner.ActualLineHeight > 0 ? lineOwner.ActualLineHeight : lineOwner.ActualFont.Height;
+        return top + (lineHeight - ActualFont.Height) / 2;
     }
 
-    /// <summary>The right edge of the words currently on <paramref name="line"/>.</summary>
-    private static double LineContentRight(CssLineBox line)
-    {
-        double right = 0;
+    /// <summary>The left edge of the words currently on <paramref name="line"/>, null if there are none.</summary>
+    private static double? LineContentLeft(CssLineBox line) => line.Words.Count > 0 ? line.Words.Min(word => word.Left) : null;
 
-        foreach (var word in line.Words)
-            right = Math.Max(right, word.Right);
-
-        return right;
-    }
+    /// <summary>The right edge of the words currently on <paramref name="line"/>, null if there are none.</summary>
+    private static double? LineContentRight(CssLineBox line) => line.Words.Count > 0 ? line.Words.Max(word => word.Right) : null;
 }
