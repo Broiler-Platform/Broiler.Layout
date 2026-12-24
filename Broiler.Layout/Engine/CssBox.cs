@@ -199,12 +199,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         HtmlTag = tag;
         IsRootElement = string.Equals(tag?.Name, "html", StringComparison.OrdinalIgnoreCase);
         IsBody = string.Equals(tag?.Name, "body", StringComparison.OrdinalIgnoreCase);
+        IsTableElement = string.Equals(tag?.Name, "table", StringComparison.OrdinalIgnoreCase);
         BaseUrl = baseUrl;
 
         // Browsers' default style has `table { box-sizing: border-box }`, which the host's lacks: the sizes
         // of a <table> count its border and padding unless its own style says otherwise, and those of
         // another box with `display: table` do not.
-        if (string.Equals(tag?.Name, "table", StringComparison.OrdinalIgnoreCase))
+        if (IsTableElement)
             BoxSizing = "border-box";
     }
 
@@ -399,6 +400,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>Whether this is the box of a <c>&lt;body&gt;</c>.</summary>
     private bool IsBody { get; }
+
+    /// <summary>Whether this is the box of a <c>&lt;table&gt;</c>, whatever its <c>display</c>.</summary>
+    internal bool IsTableElement { get; }
 
     public bool IsImage => Words.Count == 1 && Words[0].IsImage;
 

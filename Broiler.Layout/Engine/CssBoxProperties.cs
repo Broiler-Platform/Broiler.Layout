@@ -56,7 +56,8 @@ internal abstract partial class CssBoxProperties
     private string _backgroundClip = "border-box";
     private string _clipPath = "none";
     private string _clip = "auto";
-    private string _textIndent = "0";
+    private const string InitialTextIndent = "0";
+    private string _textIndent = InitialTextIndent;
     private string _textDecorationColor = "currentcolor";
     private string _top = "auto";
     private string _wordSpacing = "normal";
@@ -3282,6 +3283,17 @@ internal abstract partial class CssBoxProperties
         }
     }
 
+    /// <summary>
+    /// The <c>text-indent</c> of this box as it counts in a width that goes by the content. A percentage in it is one of the
+    /// width that is being measured, and counts for nothing (CSS Text 3 §8.1).
+    /// </summary>
+    /// <remarks>
+    /// Not <see cref="ActualTextIndent"/>, which keeps what a percentage first comes to: the box does not have its width yet
+    /// when it is measured, and would be laid out with a percentage of none.
+    /// </remarks>
+    internal double ContributedTextIndent =>
+        IsPercentageDependent(TextIndent) ? ParseLengthWithLineHeight(TextIndent, 0) : ActualTextIndent;
+
     public double ActualBorderSpacingHorizontal
     {
         get
@@ -3844,8 +3856,18 @@ internal abstract partial class CssBoxProperties
         // the reset there would throw away the author values the original had ended up with.
         if (!everything)
         {
-            if (this is CssBox self && TableFontInheritanceQuirk.AppliesTo(self))
-                TableFontInheritanceQuirk.Apply(self);
+            if (this is CssBox self)
+            {
+                if (TableFontInheritanceQuirk.AppliesTo(self))
+                    TableFontInheritanceQuirk.Apply(self);
+
+                // HTML Rendering §Tables, §Form controls: in any mode, `text-indent` starts anew in a <table>, an <input>, a
+                // <select>, a <button> and a <textarea>. Browsers' default style has that, and the host's lacks it. In a
+                // paragraph with an indent of 50px, the text in a button and in each cell of a table began 50px in, out of a
+                // narrow one, and now that the indent counts in their widths, all would be 50px wider than browsers make them.
+                if (_textIndent != InitialTextIndent && (self.IsFormControl || self.IsTableElement))
+                    _textIndent = InitialTextIndent;
+            }
 
             return;
         }

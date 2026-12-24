@@ -50,6 +50,18 @@ internal sealed class ContentLines
     // Whether the line ends before anything in the flow comes next: see StartAnonymousBlock.
     private bool _endsBeforeContent;
 
+    // How far in the line starts by the `text-indent` of its block, until it breaks (see IndentFirstLine), whether that counts by
+    // now, with something on the line, and whether the line may break right there, after the floats that it begins with.
+    private double _indent;
+    private bool _isIndented;
+    private bool _breaksAfterFloats;
+
+    // Whether any line has started further out than the others in its block, by an indent of less than nothing.
+    private bool _wasOutdented;
+
+    // How many inline boxes the line is in, besides the text in them.
+    private int _inlineBoxes;
+
     // The floats on the line, and the widest row of them that a later one cleared.
     private double _leftFloats;
     private double _rightFloats;
@@ -59,8 +71,11 @@ internal sealed class ContentLines
     private double _widest;
     private double _widestPiece;
 
-    /// <summary>Whether there is nothing on the line yet but floats beside it.</summary>
-    internal bool HoldsOnlyFloats => !_holdsContent && _lastFloat != CssConstants.None;
+    /// <summary>
+    /// Whether there is nothing on the line yet but floats beside it. An empty inline box is nothing, either, unless the line is
+    /// indented with it.
+    /// </summary>
+    internal bool HoldsOnlyFloats => !_holdsContent && !_isIndented && _lastFloat != CssConstants.None;
 
     /// <summary>
     /// Puts <paramref name="word"/> on the line, <paramref name="width"/> wide, or <paramref name="least"/> in the piece that
@@ -70,7 +85,7 @@ internal sealed class ContentLines
     {
         if (word.IsLineBreak)
         {
-            EndLine();
+            AddLineBreak();
             return;
         }
 
@@ -96,8 +111,7 @@ internal sealed class ContentLines
     /// <param name="isAlone">Whether the box holds nothing else.</param>
     internal void AddSpace(CssBox box, double width, bool isAlone = false)
     {
-        if (_endsBeforeContent)
-            EndLine();
+        EndWaitingLine();
 
         if (!CssLayoutEngine.CollapsesSpaces(box))
         {
@@ -125,8 +139,7 @@ internal sealed class ContentLines
     /// </summary>
     private void AddKeptSpace(CssBox box, double width)
     {
-        if (_endsBeforeContent)
-            EndLine();
+        EndWaitingLine();
 
         if (_holdsContent && _breaks.MayBreakBeforeKeptSpace(box))
             BreakLine();
@@ -148,10 +161,9 @@ internal sealed class ContentLines
 
     private void AddContent(double least, double greatest, CssRect? word, CssBox around)
     {
-        if (_endsBeforeContent)
-            EndLine();
+        ComeToLine();
 
-        if (_holdsContent && _breaks.MayBreakBefore(word))
+        if (_holdsContent && _breaks.MayBreakBefore(word) && !FitsInOutdent(word, least))
             BreakLine();
 
         bool startsPiece = _piece == _start;
@@ -170,11 +182,20 @@ internal sealed class ContentLines
         _breaks.Pass(word, around);
     }
 
+    /// <summary>
+    /// Whether <paramref name="word"/> ends before the edge of its block, on a line that starts further out than that. However
+    /// narrow the block is, the line has room for it then, and does not break before it. Browsers go by that within one text,
+    /// but break the line from one text to the next.
+    /// </summary>
+    private bool FitsInOutdent(CssRect? word, double width) =>
+        _indent < 0 && word != null && word.OwnerBox == _text && _width + width <= _start;
+
     /// <summary>Breaks the line at the last place it could, and starts a piece with what has begun since.</summary>
     private void BreakLine()
     {
         EndPiece(_breaks.IsAtEndOfText);
         _piece = _start + _begun;
+        _indent = 0;
     }
 
     /// <summary>Ends the last piece, before what has begun since the line could break.</summary>
@@ -182,14 +203,14 @@ internal sealed class ContentLines
     /// <remarks>
     /// Chromium takes that text for one word, as wide as its widest, and adds what ends after it to that. With 7px of
     /// padding at its right, a link of "aa bbbbb cc" makes a box 47px wide at least, though it is "cc" that has the padding
-    /// beside it.
+    /// beside it. Not so on a line that starts further out than its block, which it breaks word by word.
     /// </remarks>
     private void EndPiece(bool endsText)
     {
         double end = _piece - _begun - (_trailingSpace ?? 0);
         _widestPiece = Math.Max(_widestPiece, Math.Max(_start, end));
 
-        if (endsText)
+        if (endsText && _indent >= 0)
             _widestPiece = Math.Max(_widestPiece, _widestOfText + end - _wordEnd);
     }
 
@@ -204,6 +225,7 @@ internal sealed class ContentLines
 
         _begun += double.IsNaN(left) ? 0 : left;
         _breaks.Enter();
+        _inlineBoxes++;
     }
 
     /// <summary>
@@ -219,6 +241,7 @@ internal sealed class ContentLines
 
         _begun = 0;
         _breaks.Leave(box);
+        _inlineBoxes--;
     }
 
     /// <summary>Whether <paramref name="box"/> is the text in an element, and no element of its own.</summary>
@@ -238,8 +261,7 @@ internal sealed class ContentLines
 
     private void Add(double least, double greatest)
     {
-        if (_endsBeforeContent)
-            EndLine();
+        ComeToLine();
 
         // Text that was never measured, as that of an <object> in inline boxes (Acid2), has no width. It takes no
         // room, and the rest of the line still does.
@@ -249,6 +271,55 @@ internal sealed class ContentLines
         if (!double.IsNaN(least))
             _piece += least;
     }
+
+    /// <summary>
+    /// Ends the line where it waited for something to come in the anonymous block after it (<see cref="StartAnonymousBlock"/>),
+    /// whose indent stays for the next.
+    /// </summary>
+    private void EndWaitingLine()
+    {
+        if (!_endsBeforeContent)
+            return;
+
+        double indent = _indent;
+        EndLine();
+        _indent = indent;
+    }
+
+    /// <summary>Something comes on the line, and the first of a block starts at its indent now.</summary>
+    private void ComeToLine()
+    {
+        EndWaitingLine();
+
+        if (_indent == 0 || _isIndented)
+            return;
+
+        _isIndented = true;
+        _wasOutdented |= _indent < 0;
+        _width += _indent;
+        _piece += _indent;
+
+        if (_breaksAfterFloats)
+            BreakLine();
+    }
+
+    /// <summary>
+    /// Starts the line that comes next <paramref name="indent"/> further in than those after it, as the <c>text-indent</c> of a
+    /// block does its first (CSS Text 3 §8.1), or further out where it is less than nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// It counts once anything is on the line, if only an empty inline box, but not where the block begins with another one or
+    /// holds nothing but floats. It did not count at all. What is in an indented paragraph inherits the indent, and a box that is
+    /// as wide as its content was too narrow for its first line: with 50px, an inline-block holding "aaaa bbbb" was 72px wide and
+    /// its text on two lines, where browsers make it 122px wide.
+    /// </para>
+    /// <para>
+    /// A block in an inline box has none here. Its content is laid out on the lines of the block around, which goes through it
+    /// without indenting any.
+    /// </para>
+    /// </remarks>
+    internal void IndentFirstLine(double indent) => _indent = _inlineBoxes > 0 ? 0 : indent;
 
     /// <summary>
     /// Makes the least width enough for something <paramref name="width"/> wide on a line of its own, whatever it adds to the
@@ -261,9 +332,21 @@ internal sealed class ContentLines
     /// Where nothing wraps, floats stand side by side with what is on the line, but not one that clears the float before it.
     /// Where there is no room, each is on its own.
     /// </summary>
-    internal void AddFloat(double least, double greatest, string side, string clear)
+    /// <remarks>
+    /// Browsers let the line break after the floats that it begins with, if text <paramref name="wraps"/> in the box they are in.
+    /// What comes next can be on a line without the indent then.
+    /// </remarks>
+    internal void AddFloat(double least, double greatest, string side, string clear, bool wraps)
     {
         CountAlone(least);
+
+        if (_indent != 0 && wraps && !_holdsContent)
+        {
+            if (!_isIndented)
+                _breaksAfterFloats = true;
+            else if (_piece == _start + _indent)
+                BreakLine();
+        }
 
         if (_lastFloat != CssConstants.None && (clear == "both" || clear == _lastFloat))
         {
@@ -288,6 +371,7 @@ internal sealed class ContentLines
     /// </summary>
     internal void AddBlockBesideFloats(double least, double greatest, double marginLeft, double marginRight)
     {
+        _indent = 0;
         Add(marginLeft, marginLeft > 0 ? Math.Max(0, marginLeft - _leftFloats) : marginLeft);
         Add(marginRight, marginRight > 0 ? Math.Max(0, marginRight - _rightFloats) : marginRight);
         Add(least, greatest);
@@ -333,8 +417,15 @@ internal sealed class ContentLines
         _start = _width = _piece = outerStart;
     }
 
-    /// <summary>Ends the line, as a forced break, a block or the end of the content does.</summary>
-    internal void EndLine()
+    /// <summary>Ends the line with a forced break. That is on the line, which has its indent with no more than that.</summary>
+    internal void AddLineBreak()
+    {
+        ComeToLine();
+        EndLine();
+    }
+
+    /// <summary>Ends the line, as a block or the end of the content does.</summary>
+    private void EndLine()
     {
         double floats = Math.Max(_clearedFloats, _leftFloats + _rightFloats);
 
@@ -348,13 +439,18 @@ internal sealed class ContentLines
         _trailingSpace = null;
         _leftFloats = _rightFloats = _clearedFloats = 0;
         _lastFloat = CssConstants.None;
-        _holdsContent = _endsBeforeContent = false;
+        _holdsContent = _endsBeforeContent = _isIndented = _breaksAfterFloats = false;
+        _indent = 0;
     }
 
     /// <summary>Ends the last line, and returns how wide the widest piece and the widest line are.</summary>
+    /// <remarks>
+    /// An indent of less than nothing can take the first line back so far that a word after it is wider: "aaaa bbbb" with one of
+    /// -50px is 22px wide on its line, and 32px where that breaks. Browsers make the box as wide as the word.
+    /// </remarks>
     internal (double Least, double Greatest) End()
     {
         EndLine();
-        return (_widestPiece, _widest);
+        return (_widestPiece, _wasOutdented ? Math.Max(_widest, _widestPiece) : _widest);
     }
 }

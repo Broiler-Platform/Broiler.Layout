@@ -871,11 +871,23 @@ internal static class CssLayoutEngine
     /// generated content a box like an element's.
     /// </remarks>
     internal static double FirstLineIndent(CssBox blockBox) =>
-        CssBoxHelper.IsAnonymousBlock(blockBox)
-        && blockBox.ParentBox is { } parent && !InlineFloats.IsFlexOrGridContainer(parent)
-        && LayoutBoxUtils.GetPreviousInFlowSibling(blockBox) != null
-            ? 0
-            : blockBox.ActualTextIndent;
+        IndentsFirstLine(blockBox) ? blockBox.ActualTextIndent : 0;
+
+    /// <summary>
+    /// The same where <paramref name="blockBox"/> is measured by its content, and has no width yet that a percentage in its
+    /// <c>text-indent</c> could be one of (<see cref="CssBoxProperties.ContributedTextIndent"/>).
+    /// </summary>
+    internal static double ContributedFirstLineIndent(CssBox blockBox)
+    {
+        double indent = blockBox.ContributedTextIndent;
+        return indent != 0 && IndentsFirstLine(blockBox) ? indent : 0;
+    }
+
+    /// <summary>Whether the first line of <paramref name="blockBox"/> is that of an element as well, which its <c>text-indent</c> is for.</summary>
+    private static bool IndentsFirstLine(CssBox blockBox) =>
+        !CssBoxHelper.IsAnonymousBlock(blockBox)
+        || blockBox.ParentBox is not { } parent || InlineFloats.IsFlexOrGridContainer(parent)
+        || LayoutBoxUtils.GetPreviousInFlowSibling(blockBox) == null;
 
     /// <summary>
     /// CSS Text 3 §4.1: a forced line break at the <em>end</em> of a block

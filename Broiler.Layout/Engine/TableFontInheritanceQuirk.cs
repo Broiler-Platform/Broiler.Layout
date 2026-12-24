@@ -53,7 +53,8 @@ namespace Broiler.Layout.Engine;
 /// So are <c>letter-spacing</c>, <c>word-spacing</c>, <c>text-transform</c> and <c>font-stretch</c>.
 /// <c>color</c> is not reset here either; in quirks mode it has its own, different rule, which is
 /// <see cref="TablesInheritColorFromBodyQuirk"/>. Blink additionally resets <c>text-indent</c>,
-/// which is not in the spec's list; this follows the spec.
+/// which is not in the spec's list: the spec has a table start that anew in any mode, and so does
+/// <c>InheritStyle</c>.
 /// </para>
 /// <para>
 /// The element is matched by tag name, not by <c>display: table</c>, because the spec's selector is
@@ -72,10 +73,7 @@ internal static class TableFontInheritanceQuirk
     /// and reads thread-affine state (<see cref="AmbientRenderState"/>). Ordering it after the tag
     /// name keeps that walk to the handful of boxes that are actually tables.
     /// </remarks>
-    internal static bool AppliesTo(CssBox box) =>
-        box.HtmlTag is { } tag
-        && tag.Name.Equals("table", StringComparison.OrdinalIgnoreCase)
-        && box.DocumentQuirksMode;
+    internal static bool AppliesTo(CssBox box) => box.IsTableElement && box.DocumentQuirksMode;
 
     /// <summary>
     /// Replaces the values <paramref name="box"/> just inherited from its parent with the initial
