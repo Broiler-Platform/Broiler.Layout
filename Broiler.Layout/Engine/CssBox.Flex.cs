@@ -4251,7 +4251,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (item._hasWaitedFor is { } waitedFor)
                 return waitedFor;
 
-            if (!item.IsFlowedWithItsContainer
+            // What is laid out late in a flex container, and not in its parent, is no item of it.
+            if (item._laidOutAgainIn is null && !item.IsFlowedWithItsContainer
                 && (item._isMeasuredForItsColumn
                     || item._columnItemLayout != ColumnItemLayout.Finish
                     && (container.WillStretchColumnItem(item) || container.WillLayOutColumnItemAgain(item)
@@ -4271,10 +4272,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// The box whose layout that of this box is a part of: its parent, or the containing block of a positioned box
-    /// that is laid out again for the height of that (<see cref="LayOutAbsposAgainstResolvedHeight"/>). Null for the
-    /// one that the whole layout is of (<see cref="_layoutRoot"/>).
+    /// that is laid out again for the height of that (<see cref="LayOutAbsposAgainstResolvedHeight"/>), or for a cell
+    /// that is finished late, the box around the one it has waited for (<see cref="FinishCellsIn"/>). Null for the one
+    /// that the whole layout is of (<see cref="_layoutRoot"/>).
     /// </summary>
-    private CssBox? LaidOutIn => this == _layoutRoot ? null : _laidOutForTheHeightOf ?? ParentBox;
+    private CssBox? LaidOutIn => this == _layoutRoot ? null : _laidOutAgainIn ?? ParentBox;
 
     /// <summary>
     /// The nearest of this box and the flex items it is in that its column flex container will lay out again at
@@ -4296,7 +4298,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // The item that this has waited for has been stretched by now.
             if (item._hasWaitedFor is { } waitedFor)
                 container = waitedFor.ParentBox!;
-            else if (!item.IsFlowedWithItsContainer && container.WillStretchColumnItem(item))
+            else if (item._laidOutAgainIn is null && !item.IsFlowedWithItsContainer && container.WillStretchColumnItem(item))
                 return item;
         }
 

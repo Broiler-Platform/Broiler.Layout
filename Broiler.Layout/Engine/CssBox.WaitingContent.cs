@@ -81,6 +81,7 @@ internal partial class CssBox
     {
         _waitingContent = null;
         _holdsWaitingContent = false;
+        IsUnfinishedCell = _holdsUnfinishedCells = false;
     }
 
     /// <summary>
@@ -104,18 +105,21 @@ internal partial class CssBox
 
     /// <summary>
     /// Whether this box lays <paramref name="child"/> out, and all else in it, alike whatever is in the child, as
-    /// long as that is as large: a block and a flex container do.
+    /// long as that is as large: a block, a flex container and a table do.
     /// </summary>
     /// <remarks>
-    /// Not so an inline-block, a table cell or a list item, which is aligned by the lines in it; a grid, which
+    /// Not so an inline-block, an inline table or a list item, which is aligned by the lines in it; a grid, which
     /// makes an item wider without laying it out again; <c>line-clamp</c>, which counts the lines of all that is
     /// in a box; nor <c>column-count</c>, which cuts that into columns. And a positioned box can be laid out again
-    /// after all these are. A row that aligned its items by their baselines would not either, but none does yet:
-    /// they stand at the start or at the end of their line.
+    /// after all these are. A row that aligned its items or its cells by their baselines would not either, but none
+    /// does yet: they stand at the start or at the end of their line.
     /// </remarks>
     private bool GoesOnlyByTheSizeOf(CssBox child) =>
         child.Position is not (CssConstants.Absolute or CssConstants.Fixed)
-        && Display is "flex" or CssConstants.Block && !IsMultiColumn && ResolveLineClamp() is null;
+        && Display is "flex" or CssConstants.Block
+            or CssConstants.Table or CssConstants.TableRow or CssConstants.TableCell
+            or CssConstants.TableRowGroup or CssConstants.TableHeaderGroup or CssConstants.TableFooterGroup
+        && !IsMultiColumn && ResolveLineClamp() is null;
 
     private bool IsMultiColumn =>
         ColumnCount is not (null or "" or CssConstants.Auto) || ColumnWidth is not (null or "" or CssConstants.Auto);
@@ -139,7 +143,10 @@ internal partial class CssBox
     private void LayOutWhatWaitsInItems(ILayoutEnvironment g)
     {
         foreach (var item in Boxes)
+        {
             item.LayOutWhatWaits(g, container: this);
+            item.FinishWaitingCells(g, container: this);
+        }
     }
 
     /// <summary>
@@ -179,11 +186,15 @@ internal partial class CssBox
         if (_waitingContent is { } waiting)
             LayOutWaitingContent(g, waiting, item);
 
-        // The columns in that have left what is in them to the item in turn, and come next.
+        // The columns in that have left what is in them to the item in turn, and come next. So have cells, which are
+        // finished after (FinishWaitingCells).
         foreach (var child in Boxes)
         {
-            if (GoesOnlyByTheSizeOf(child))
-                child.LayOutWhatWaitsFor(g, child._holdsWaitingContent ? child : item);
+            if (!GoesOnlyByTheSizeOf(child))
+                continue;
+
+            child.LayOutWhatWaitsFor(g, child._holdsWaitingContent ? child : item);
+            _holdsUnfinishedCells |= child._holdsUnfinishedCells;
         }
 
         _holdsWaitingContent = false;

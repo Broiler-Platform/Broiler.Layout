@@ -134,17 +134,31 @@ internal partial class CssBox
     {
         double height = ActualBottom - Location.Y;
 
-        if (_awaitsItsRow)
+        // Where the table alone has a height, browsers do so only for a cell that its row has made taller. Percentages stay
+        // `auto` in the cell that the row has its height from, however far down the page it has lost some hundredths of a
+        // pixel.
+        bool needsLayout = _awaitsItsRow && height > 0
+            && (TryGetOwnHeight(out _) || height > _heightForItsContent + 0.1);
+
+        _awaitsItsRow = false;
+
+        if (needsLayout || _holdsUnfinishedCells)
         {
-            _awaitsItsRow = false;
+            if (LaidOutIn?.FindBoxToWaitFor() is { } later)
+            {
+                later._holdsUnfinishedCells = true;
+                IsUnfinishedCell = needsLayout;
 
-            // Where the table alone has a height, browsers do so only for a cell that its row has made taller. Percentages
-            // stay `auto` in the cell that the row has its height from, however far down the page it has lost some
-            // hundredths of a pixel.
-            bool isKnown = TryGetOwnHeight(out _) || height > _heightForItsContent + 0.1;
-
-            if (isKnown && height > 0 && !IsInACellLaidOutAgain())
-                LayOutAtItsRowsHeight(g, height);
+                if (IsUnfinishedCell)
+                    return;
+            }
+            else if (!IsInACellLaidOutAgain())
+            {
+                if (needsLayout)
+                    LayOutAtItsRowsHeight(g, height);
+                else
+                    FinishCellsIn(g, waitedFor: this);
+            }
         }
 
         AlignContentInItsRow(height - _heightForItsContent);
@@ -334,18 +348,18 @@ internal partial class CssBox
 
     /// <summary>
     /// Whether a cell around the table that this one is in is laid out for its row now, and is sure to be laid out again at
-    /// the row's height, and all in it once more: one with a height of its own. The same goes for a column that only
-    /// measures the table, or a box around it.
+    /// the row's height, and all in it once more: one with a height of its own.
     /// </summary>
     /// <remarks>
-    /// This cell needs no second layout in the first of the other then. With one in both, a nest of tables with
-    /// <c>height: 100%</c>, each in a cell with a height, would take twice the work for each table in it.
+    /// This cell needs no second layout in the first of the other then, even where it cannot wait for that
+    /// (<see cref="FindBoxToWaitFor"/>). With one in both, a nest of inline tables with <c>height: 100%</c>, each in a cell
+    /// with a height, would take twice the work for each table in it.
     /// </remarks>
     private bool IsInACellLaidOutAgain()
     {
         for (CssBox? box = ParentBox; box != null; box = box.ParentBox)
         {
-            if (box._awaitsItsRow && box.TryGetOwnHeight(out _) || box._isMeasuredForItsColumn)
+            if (box._awaitsItsRow && box.TryGetOwnHeight(out _))
                 return true;
         }
 

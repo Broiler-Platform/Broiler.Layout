@@ -1072,9 +1072,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         foreach (var box in stale)
         {
-            box._laidOutForTheHeightOf = this;
+            box._laidOutAgainIn = this;
             box.PerformLayout(g);
-            box._laidOutForTheHeightOf = null;
+            box._laidOutAgainIn = null;
         }
     }
 
@@ -1090,9 +1090,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// While this absolutely positioned box is laid out again for the height of its containing block, that
-    /// block. The boxes between the two have been laid out by then, and are not again after it.
+    /// block, or while this cell is finished late (<see cref="FinishCellsIn"/>), the box around the one it has
+    /// waited for. The boxes between the two have been laid out by then, and are not again after it.
     /// </summary>
-    private CssBox? _laidOutForTheHeightOf;
+    private CssBox? _laidOutAgainIn;
 
     private void CollectAbsposPlacedAgainstAnotherHeight(CssBox parent, ref List<CssBox>? stale)
     {
@@ -1114,7 +1115,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 continue;
             }
 
-            if (child.IsPositioned || child.HasWaitingContent)
+            if (child.IsPositioned || child.HasWaitingContent || child.IsUnfinishedCell)
                 continue;
 
             CollectAbsposPlacedAgainstAnotherHeight(child, ref stale);

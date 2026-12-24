@@ -225,7 +225,7 @@ internal partial class CssBox
             if (box.LaidOutIn is not { } container)
                 return new GridLayoutContext(box.PageLayout, provisionalBox, isInAGridItem, isLaidOutAgain);
 
-            isLaidOutAgain |= waitedFor is null && container.WillStretchColumnItem(box)
+            isLaidOutAgain |= waitedFor is null && box._laidOutAgainIn is null && container.WillStretchColumnItem(box)
                 && container.FlexWrap is not ("wrap" or "wrap-reverse")
                 && !IsVerticalWritingMode(container.WritingMode)
                 && (string.Equals(container.FlexDirection?.Trim(), "column", StringComparison.OrdinalIgnoreCase)
