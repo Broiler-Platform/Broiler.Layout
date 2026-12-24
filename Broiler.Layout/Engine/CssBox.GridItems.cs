@@ -763,6 +763,14 @@ internal partial class CssBox
     private bool HasAreaSizeByRatio => IsSizedByItsGridArea && TryParseAspectRatio(AspectRatio, out _);
 
     /// <summary>
+    /// Whether this grid item, whose width follows from its height (<see cref="ItemWidthFollowsItsHeight"/>), is being laid out
+    /// as wide as its area, before its grid gives it that width.
+    /// </summary>
+    private bool HasWidthOfItsAreaUntilPlaced =>
+        ParentBox is { Display: "grid" or "inline-grid" } grid && StatedSizes.Width is not null
+        && IsNormalAlignment(JustifySelf, grid.JustifyItems);
+
+    /// <summary>
     /// Whether the width of <paramref name="item"/>, <paramref name="height"/> tall in its area, follows from
     /// that height by its <c>aspect-ratio</c>: where its width is <c>auto</c> and nothing stretches it
     /// explicitly, and its height is given, or its area's, or held to a limit. One that comes from the item's
