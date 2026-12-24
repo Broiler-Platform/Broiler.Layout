@@ -1372,6 +1372,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (TryGetOwnHeightOfCell(cb, out basis))
                 return true;
 
+            // The one around an image that is an item of a column has a height while the column lays it out, but the image
+            // is the item, and its percentage one of the column.
+            if (cb.IsAnonymousColumnItem)
+                continue;
+
             bool heightIsAuto = cb.HasIndefiniteHeight;
 
             if (!heightIsAuto && !cb.Height.Contains('%'))

@@ -136,6 +136,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         && IsInFlowFlexItem(this);
 
     /// <summary>
+    /// Whether this is the anonymous block that a host puts around a block-level image, or around text, which is an item of a
+    /// column. Percentages in it do not refer to its height.
+    /// </summary>
+    private bool IsAnonymousColumnItem => HtmlTag is null && IsColumnItem();
+
+    /// <summary>
     /// Whether this box's text runs from right to left, and with it its inline axis (CSS Writing
     /// Modes 4 §2.1).
     /// </summary>
@@ -4096,7 +4102,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         _heightReferences = HeightReferences.None;
 
-        if (!IsFlexItem() || IsFlowedWithItsContainer || !HasIndefiniteHeight
+        if (!IsFlexItem() || IsAnonymousColumnItem || IsFlowedWithItsContainer || !HasIndefiniteHeight
             || Display is CssConstants.Table or CssConstants.InlineTable)
         {
             return;

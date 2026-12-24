@@ -299,6 +299,23 @@ public sealed class FlexItemPercentageTests
             + $"<img id='image' src='200x100' style='display:block;{image}'></img></div></div>");
 
     /// <summary>
+    /// The percentage of an image that is an item of a column itself is one of the column, though there is a block around the
+    /// image, and the column flexes that. It was one of the block's height, too: half of half of the column.
+    /// </summary>
+    [Theory]
+    [InlineData("height:300px", "height:50%", "0,0,200,150 0,150,200,20")]
+    [InlineData("height:300px", "max-height:10%", "0,0,200,30 0,30,200,20")]
+    [InlineData("height:300px", "min-height:50%", "0,0,200,150 0,150,200,20")]
+    [InlineData("height:300px;align-items:flex-start", "height:50%", "0,0,300,150 0,150,0,20")]
+    [InlineData("height:300px;align-items:center", "max-height:10%", "70,0,60,30 100,30,0,20")]
+    [InlineData("height:300px;flex-wrap:wrap;align-content:flex-start", "height:50%", "0,0,300,150 0,150,300,20")]
+    [InlineData("min-height:300px", "max-height:10%", "0,0,200,100 0,100,200,20")]
+    public void An_Image_In_A_Column_Has_A_Percentage_Of_That(string column, string image, string expected) =>
+        AssertBoxes(expected,
+            $"<div style='{Column}{column}'><img id='image' src='100x50' style='display:block;{image}'></img>"
+            + "<div id='next' style='height:20px'></div></div>");
+
+    /// <summary>
     /// Only an image makes it so. An item with <c>contain: size</c> has no width by what is in it, before and after.
     /// </summary>
     [Fact]
@@ -453,14 +470,24 @@ public sealed class FlexItemPercentageTests
                 (inline.Display, inline.IsBlockifiedInlineSplit) = (CssConstants.Block, true);
         }
 
+        // And it puts a block around each block-level image that is not an item of a row.
+        FlexGridItemBlockification.Generate(page.Root);
+        BlockLevelImageHorizontalTests.WrapBlockLevelImages(page.Root);
+
         var boxes = MarkupBoxes.InDocumentOrder(page.Block).Where(box => box.HtmlTag?.TryGetAttribute("id", null) is not null).ToArray();
 
         for (int layout = 1; layout <= 2; layout++)
         {
             page.Layout();
 
-            Assert.Equal((markup, layout, expected), (markup, layout, Boxes(boxes)));
+            Assert.Equal((markup, layout, expected), (markup, layout, string.Join(" ", boxes.Select(Place))));
             page.AssertNothingWaits($" after layout {layout} of {markup}");
         }
     }
+
+    /// <summary>Where <paramref name="box"/> is, as <see cref="LayoutTestPage.Boxes"/> has it. An image on a line is where its word is.</summary>
+    private static string Place(CssBox box) =>
+        box is CssBoxImage { Display: CssConstants.Inline } && box.Words[0] is var word
+            ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{word.Left:0.#},{word.Top:0.#},{word.Width:0.#},{word.Height:0.#}")
+            : Boxes(box);
 }
