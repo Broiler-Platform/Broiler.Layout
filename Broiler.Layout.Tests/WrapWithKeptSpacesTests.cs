@@ -35,6 +35,8 @@ public sealed class WrapWithKeptSpacesTests
     [InlineData("אאאאאא {48} בב", "32 | 32 8", "direction:rtl")]
     [InlineData("אאא בבבבב {20} גג {20}{20} דדדד", "56 8 | 60 36 8 | 60 20", "direction:rtl")]
     [InlineData("אא {100} בב", "64 | -20 | 64", "direction:rtl")]
+    [InlineData("aaaaaa {48} bb", "0 | 0 56", "overflow-wrap:break-word")]
+    [InlineData("aa {100} bb", "0 | 0 | 0", "overflow-wrap:break-word")] // Breaks no image.
     [InlineData("aaa {48}", "0 32")] // Has room.
     [InlineData("aaaaaa\n{48}", "0 | 0")] // Is on the second line already.
     [InlineData("aaaaaa <b style='white-space:nowrap'>{48} bb</b>", "0 | 0 56")] // Went there with its text.
@@ -54,6 +56,8 @@ public sealed class WrapWithKeptSpacesTests
     [InlineData("ccccc\n\naaaaaaaaaaa", "0 |  | 0")]
     [InlineData("\naaaaaaaaaaa", " | 0")]
     [InlineData("גגגגג\nאאאאאאאאאאא", "40 | -8", "direction:rtl")]
+    [InlineData("ccccc\naaaaaaaaaaaaa bb", "0 | 0 | 0 32", "overflow-wrap:break-word")] // Breaks after ten characters.
+    [InlineData("גגגגג\nאאאאאאאאאאאאא בב", "40 | 0 | 56 32", "overflow-wrap:break-word;direction:rtl")]
     [InlineData("ccccc\n{90}", "0 | 0")]
     [InlineData("ccccc\n<b style='white-space:nowrap'>aaaaaa aaaaa</b>", "0 | 0 56")]
     [InlineData("ccccc\n<b style='white-space:pre'>aaaaaa aaaaa</b>", "0 | 0 56")]
