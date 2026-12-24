@@ -62,9 +62,10 @@ internal partial class CssBox
     /// <param name="isOnALine">See <see cref="WaitingContent"/>.</param>
     internal bool LeavesItsContentToALaterLayout(bool isOnALine)
     {
-        // Vertical text is turned, a legend placed and columns are filled once what is in the box is laid out.
+        // Vertical text is turned, a legend placed and columns are filled once what is in the box is laid out. Nor does one that
+        // is held to the height of its content get its size before that, unless its column finds that later.
         if (_hasWaitedFor is not null || Display != "flex" || !IsColumnFlexContainer()
-            || InVerticalFrameLayout || IsFieldset || IsMultiColumn
+            || InVerticalFrameLayout || IsFieldset || IsMultiColumn || HasHeightLimitsByContent && !IsHeldToContentWithoutItsHeight
             || TryGetDefiniteMainAxisContentHeight() is not { } height || FindItemToWaitFor() is not { } item)
         {
             return false;

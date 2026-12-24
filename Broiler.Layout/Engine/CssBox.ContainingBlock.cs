@@ -1135,7 +1135,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         double? ToContentHeight(string declaration)
         {
-            if (string.IsNullOrEmpty(declaration) || declaration == CssConstants.Auto
+            // One by the content is not known before that is laid out (HoldToHeightLimits).
+            if (string.IsNullOrEmpty(declaration) || declaration == CssConstants.Auto || IsSizeByContent(declaration)
                 || declaration.Equals("none", StringComparison.OrdinalIgnoreCase))
                 return null;
 
