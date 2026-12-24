@@ -1,8 +1,8 @@
 using System.Drawing;
-using System.Text.RegularExpressions;
 using Broiler.CSS;
 using Broiler.Layout.Diagnostics;
 using Broiler.Layout.Engine;
+using static Broiler.Layout.Tests.BoxNotation;
 using static Broiler.Layout.Tests.LayoutTestPage;
 
 namespace Broiler.Layout.Tests;
@@ -17,10 +17,8 @@ namespace Broiler.Layout.Tests;
 /// height: one centred in a 64px square was at its top.
 /// </para>
 /// <para>
-/// All sizes and places are those of Chromium 159. The items of a container are given with <c> | </c> between them, each
-/// by its size, as <c>30x10</c>, by declarations, or by both, and with what is in it after <c> &gt; </c>. What comes of
-/// them is the size of the container, and then the place of each box from the top left of the container's content box,
-/// and its size.
+/// All sizes and places are those of Chromium 159. The items of a container, and what comes of them, are given as
+/// <see cref="BoxNotation"/> has it.
 /// </para>
 /// <para>
 /// Serialized, because the cost test takes <see cref="LayoutWorkTrace"/>'s process-wide latch, the way
@@ -213,7 +211,7 @@ public sealed class AspectRatioContainerTests
         Style(canvas, "display:block;width:60px;contain:size;min-height:0");
         page.Layout();
 
-        Assert.Equal("60x30", Size(canvas));
+        Assert.Equal("60x30", SizeOf(canvas));
     }
 
     /// <summary>
@@ -251,7 +249,7 @@ public sealed class AspectRatioContainerTests
             Styled(Styled(Styled(table, "display:table-row"), "display:table-cell"), "width:10px;height:50px");
             page.Layout();
 
-            Assert.Equal($"[{around}] 90x50 around 10x50", $"[{around}] {Size(row)} around {Size(table)}");
+            Assert.Equal($"[{around}] 90x50 around 10x50", $"[{around}] {SizeOf(row)} around {SizeOf(table)}");
         }
     }
 
@@ -331,7 +329,7 @@ public sealed class AspectRatioContainerTests
     {
         var (_, grid) = LayOut(InAColumn, "grid", "width:90px;aspect-ratio:3", "width:9px;min-height:50% | 9x20");
 
-        Assert.Equal("90x30", Size(grid));
+        Assert.Equal("90x30", SizeOf(grid));
     }
 
     /// <summary>
@@ -359,7 +357,7 @@ public sealed class AspectRatioContainerTests
             var (around, container) = LayOut(
                 ("position:relative;width:200px;height:120px", "position:absolute"), display, $"{style};aspect-ratio:1/2;{insets}", "30x10");
 
-            Assert.Equal($"{style} {boxes}", $"{style} {Place(around, container)} {Boxes(container)}");
+            Assert.Equal($"{style} {boxes}", $"{style} {PlaceOf(container, around)} {Describe(container)}");
         }
     }
 
@@ -390,7 +388,7 @@ public sealed class AspectRatioContainerTests
         var (_, container) = LayOut(("width:200px;height:120px;" + around, own),
             "flex", "aspect-ratio:2;height:30px;left:0;right:0;justify-self:stretch", "9x9");
 
-        Assert.Equal(size, Size(container));
+        Assert.Equal(size, SizeOf(container));
     }
 
     /// <summary>
@@ -440,7 +438,7 @@ public sealed class AspectRatioContainerTests
         var (_, container) = LayOut(($"position:relative;width:200px;height:120px{Vertical} > {around}{Vertical}", ""),
             display, style + Vertical, "30x10" + Vertical);
 
-        Assert.Equal(size, Size(container));
+        Assert.Equal(size, SizeOf(container));
     }
 
     /// <summary>
@@ -486,7 +484,7 @@ public sealed class AspectRatioContainerTests
                 page.Layout();
 
                 Assert.Equal($"{layout} {display} 40x20 around 20x10",
-                    $"{layout} {display} {Size(box)} around {Rounded(image.Words[0].Width)}x{Rounded(image.Words[0].Height)}");
+                    $"{layout} {display} {SizeOf(box)} around {Rounded(image.Words[0].Width)}x{Rounded(image.Words[0].Height)}");
             }
         }
     }
@@ -570,7 +568,7 @@ public sealed class AspectRatioContainerTests
     {
         var (_, container) = LayOut(place, display, style, items);
 
-        Assert.Equal($"[{place}] {boxes}", $"[{place}] {Boxes(container)}");
+        Assert.Equal($"[{place}] {boxes}", $"[{place}] {Describe(container)}");
     }
 
     private static (CssBox Around, CssBox Container) LayOut(
@@ -583,49 +581,9 @@ public sealed class AspectRatioContainerTests
         var page = new LayoutTestPage("800px");
         var around = Nested(page.Block, place.Around);
         var container = Styled(around, $"display:{display};{style};{place.Own}");
-        Add(container, items, " | ");
+        AddItems(container, items);
         page.Layout();
 
         return (around, container);
     }
-
-    /// <summary>The innermost of the boxes in each other that <paramref name="styles"/> has with <c> &gt; </c> between them.</summary>
-    private static CssBox Nested(CssBox parent, string styles) => styles.Split(" > ").Aggregate(parent, Styled);
-
-    private static void Add(CssBox parent, string items, string separator)
-    {
-        foreach (string item in items.Split(separator))
-        {
-            string[] parts = item.Split(" > ");
-            var box = Styled(parent, Regex.Replace(parts[0].Replace("canvas;", ""), @"^(\d+)x(\d+)", "width:$1px;height:$2px"));
-
-            if (parts[0].StartsWith("canvas;"))
-                box.IntrinsicReplacedSize = new SizeF(20, 10);
-
-            if (parts.Length > 1)
-                Add(box, parts[1], " + ");
-        }
-    }
-
-    /// <summary>The size of <paramref name="container"/>, and the place and size of each box in it.</summary>
-    private static string Boxes(CssBox container)
-    {
-        var boxes = new List<string> { Size(container) };
-        Add(container);
-        return string.Join(" | ", boxes);
-
-        void Add(CssBox parent)
-        {
-            foreach (var box in parent.Boxes.Where(box => box.HtmlTag is not null))
-            {
-                boxes.Add($"{Place(container, box)} {Size(box)}");
-                Add(box);
-            }
-        }
-    }
-
-    private static string Place(CssBox container, CssBox box) =>
-        $"{Rounded(box.Location.X - container.ClientLeft)},{Rounded(box.Location.Y - container.ClientTop)}";
-
-    private static string Size(CssBox box) => $"{Rounded(box.Size.Width)}x{Rounded(box.Size.Height)}";
 }
