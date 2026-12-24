@@ -445,29 +445,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <c>visible</c> and <c>clip</c>, on either axis. The one of the root element is that of the window, and so is the one
     /// of the body, unless the root element has one, too (§3.3).
     /// </summary>
-    private bool IsScrollContainer =>
-        HasOverflow("hidden", "scroll", "auto")
-        && !IsNonAtomicInline && Display != CssConstants.TableRow && !AnonymousTableBoxes.IsRowGroup(Display)
-        && !IsElement(this, "html")
-        && !(IsElement(this, "body") && ParentBox is { } root && IsElement(root, "html") && !root.HasOverflow("hidden", "scroll", "auto", "clip"));
-
-    private bool HasOverflow(params ReadOnlySpan<string> values)
-    {
-        foreach (string value in values)
-        {
-            if (Overflow.Contains(value, StringComparison.OrdinalIgnoreCase)
-                || OverflowX.Contains(value, StringComparison.OrdinalIgnoreCase)
-                || OverflowY.Contains(value, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool IsElement(CssBox box, string name) =>
-        string.Equals(box.HtmlTag?.Name, name, StringComparison.OrdinalIgnoreCase);
+    internal bool IsScrollContainer =>
+        HasOverflowThatScrolls
+        && Display is not (CssConstants.Inline or CssConstants.TableRow) && !AnonymousTableBoxes.IsRowGroup(Display)
+        && (Display is not (CssConstants.Table or CssConstants.InlineTable) || OverflowX != CssConstants.Visible)
+        && !IsRootElement && !(IsBody && HandsItsOverflowToTheViewport());
 
     /// <summary>
     /// How wide this table is, from border edge to border edge, while its cells are laid out, and otherwise null. It has its size

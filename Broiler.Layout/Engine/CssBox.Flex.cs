@@ -1164,7 +1164,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             // CSS Flexbox §4.5: an item that scrolls has an automatic minimum of zero. A pane with
             // `flex: 1; overflow: auto` was as wide as the widest thing in it.
-            if (!IsVisibleOverflow(child.Overflow))
+            if (IsScrolled(child.OverflowX))
                 return Math.Max(leastBorderBoxWidth, borderBoxWidth);
 
             // CSS Flexbox §4.5 automatic minimum size. The content-based minimum is the *content
@@ -2261,7 +2261,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if (HasAutomaticMinHeight(child))
         {
-            if (!IsVisibleOverflow(child.Overflow))
+            if (IsScrolled(child.OverflowY))
             {
                 contentHeight = measured;
                 return Math.Max(0, borderBoxHeight);
@@ -2380,11 +2380,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>The border-box width around a content width, as <see cref="ToBorderBoxHeight"/> has it for heights.</summary>
     private protected double ToBorderBoxWidth(double contentWidth) =>
         contentWidth + ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth;
-
-    private static bool IsVisibleOverflow(string overflow) =>
-        string.IsNullOrEmpty(overflow)
-        || overflow.Equals("visible", StringComparison.OrdinalIgnoreCase)
-        || overflow.Equals("clip", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// CSS Flexbox §4.5 <em>specified size suggestion</em> in the block axis — the block-axis twin
@@ -3211,7 +3206,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// nothing makes that less than the height of its content.
     /// </summary>
     private bool IsAsTallAsItsContentAtLeast =>
-        !IsMinHeightSpecified && IsVisibleOverflow(Overflow) && (string.IsNullOrEmpty(Height) || Height == CssConstants.Auto);
+        !IsMinHeightSpecified && !IsScrolled(OverflowY) && (string.IsNullOrEmpty(Height) || Height == CssConstants.Auto);
 
     /// <summary>
     /// Whether <paramref name="child"/> is an item that its container, a column, stretches across its
@@ -3289,7 +3284,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (!child.TryResolveAspectRatioInlineWidth(borderBoxHeight, out double borderBoxWidth))
             borderBoxWidth = child.ToBorderBoxWidth(0);
 
-        bool hasAutomaticMinimum = !IsAutoSize(child.Height) && IsVisibleOverflow(child.Overflow)
+        bool hasAutomaticMinimum = !IsAutoSize(child.Height) && !IsScrolled(child.OverflowX)
             && (!child.IsMinWidthSpecified || child.MinWidth.Equals("auto", StringComparison.OrdinalIgnoreCase));
 
         if (hasAutomaticMinimum)
@@ -3815,7 +3810,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private static bool CanShrinkBelowItsHeight(CssBox item) =>
         ParseFlexFactor(item.FlexShrink, 1) > 0
-        && (!HasAutomaticMinHeight(item) || !IsVisibleOverflow(item.Overflow) || item.IsLaidOutOnItsSide
+        && (!HasAutomaticMinHeight(item) || IsScrolled(item.OverflowY) || item.IsLaidOutOnItsSide
             || TryGetFlexBasisHeight(item, percentageBase: null, out _));
 
     /// <summary>

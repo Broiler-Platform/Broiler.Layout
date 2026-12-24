@@ -300,7 +300,7 @@ partial class CssBox
                 return;
 
             (_right, _bottom) = (Math.Max(_right, content.Bounds.Right), Math.Max(_bottom, content.Bounds.Bottom));
-            if (content.HasOverflow("hidden", "scroll", "auto", "clip"))
+            if (content.Overflow != CssConstants.Visible)
                 return;
 
             foreach (var child in content.Boxes)

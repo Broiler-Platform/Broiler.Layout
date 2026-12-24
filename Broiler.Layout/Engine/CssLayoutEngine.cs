@@ -828,7 +828,7 @@ internal static class CssLayoutEngine
         // then, and `overflow: hidden` with `height: 100%` hid the text in a block with an auto
         // height, where browsers make the box as tall as its lines.
         if (hasExplicitHeight
-            && blockBox.Overflow is CssConstants.Hidden or CssConstants.Auto or CssConstants.Scroll
+            && CssBoxProperties.IsScrolled(blockBox.OverflowY)
             && blockBox.ActualBottom - blockBox.Location.Y > blockBox.ActualHeight
             && !blockBox.HeightPercentageResolvesToAuto())
             blockBox.ActualBottom = blockBox.Location.Y + blockBox.ActualHeight;
@@ -4249,7 +4249,7 @@ internal static class CssLayoutEngine
                 }
 
                 bool countsLines = child.IsBlock
-                    ? string.IsNullOrEmpty(child.Overflow) || child.Overflow is CssConstants.Visible or "clip"
+                    ? !CssBoxProperties.IsScrolled(child.OverflowY)
                     : child.IsInlineNonReplaced;
 
                 if (!countsLines || child.Words.Count > 0 || !HoldsOnlyEmptyLines(child))
