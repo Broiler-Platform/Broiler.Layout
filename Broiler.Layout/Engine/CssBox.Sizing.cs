@@ -1534,6 +1534,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (TryComputeGridIntrinsicContentWidth(out _, out double gridMaxContent))
             return gridMaxContent;
 
+        // CSS Containment 2 §3.2: a size-contained box measures as though it were empty, here as in GetMinMaxWidth, unless
+        // its height gives it a width through a ratio. In a flex column, one with `width: max-content` was 0px wide until
+        // the column flexed it. It is laid out as a block then, and was as wide as the text in it.
+        if (AppliesSizeContainment
+            && !(TryGetPreferredRatioForBlockTransfer(out _) && TryGetDefiniteSpecifiedBorderBoxHeight(out _)))
+        {
+            return ContainedContentWidths().Greatest;
+        }
+
         CssBoxHelper.GetMinMaxSumWords(this, out _, out double maxWidth, suppressExplicitWidthFor: this);
 
         return Math.Max(0, maxWidth - ActualBorderLeftWidth - ActualBorderRightWidth - ActualPaddingLeft - ActualPaddingRight);
