@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using Broiler.CSS;
@@ -16,11 +17,12 @@ namespace Broiler.Layout.Tests;
 /// CSS 2.1 §9.2.1.1: a block container that holds a block-level box holds only block-level boxes,
 /// each run of inline-level content between them in an anonymous block box. The parser makes those
 /// boxes for the blocks it reaches, but not for an inline-block, and it does not reach anything
-/// inside an inline-level box. There the text beside a block was laid out as a block, which gave it
-/// no line box: it was not painted, and the box around it was as tall as its blocks alone.
+/// inside an inline-level box, as a positioned link is to it. There the text beside a block was laid
+/// out as a block, which gave it no line box: it was not painted, and the box around it was as tall as
+/// its blocks alone.
 /// </para>
 /// <para>
-/// Each box here is in a 500px block with 10px of top padding, so its content begins 10px down.
+/// Unless a test shows its markup, each box here is in a 500px block with 10px of top padding, so its content begins 10px down.
 /// Words are 16px tall and 8px wide a letter, and each block is 30px wide and 10px tall.
 /// </para>
 /// </remarks>
@@ -138,6 +140,59 @@ public sealed class AnonymousBlockBoxesTests
     }
 
     /// <summary>
+    /// A link or a span that is positioned is a block (CSS 2.1 §9.7), though its <c>display</c> is
+    /// <c>inline</c>, and what is beside a block in it is on lines of its own. It was on none, and an image or an
+    /// inline-block there was 0px wide.
+    /// </summary>
+    /// <remarks>
+    /// The markup is in a block 400px wide. Where the link is, and what is in it but for the <c>&lt;b&gt;</c>, is left,
+    /// top, width and height, as in Chromium 159, in each of three layouts.
+    /// </remarks>
+    [Theory]
+    [InlineData("<a style='position:absolute'><i style='display:inline-block;width:30px;height:20px'></i><i style='display:block;width:50px;height:10px'></i><i style='display:inline-block;width:40px;height:20px'></i></a>", "0,0,50,50 0,0,30,20 0,20,50,10 0,30,40,20")]
+    [InlineData("<a style='position:absolute;width:200px'><img src='100x50'/><i style='display:block;width:50%;height:10px'></i></a>", "0,0,200,60 0,0,100,50 0,50,100,10")]
+    [InlineData("<a style='position:absolute;padding:0 10px'><i style='display:inline-block;width:30px;height:20px'></i><i style='display:block;width:50px;height:10px'></i></a>", "0,0,70,30 10,0,30,20 10,20,50,10")]
+    [InlineData("<a style='position:absolute'><i style='display:block;width:50px;height:10px'></i><b><i style='display:inline-block;width:30px;height:20px'></i></b></a>", "0,0,50,30 0,0,50,10 0,10,30,20")]
+    [InlineData("<a style='position:absolute;right:0'><i style='display:inline-block;width:30px;height:20px'></i><i style='display:inline-block;width:30px;height:20px'></i><i style='display:block;width:40px;height:10px'></i></a>", "340,0,60,30 340,0,30,20 370,0,30,20 340,20,40,10")]
+    [InlineData("<a style='position:absolute;left:10px'><b style='position:absolute;left:20px'><i style='display:inline-block;width:30px;height:20px'></i><i style='display:block;width:50px;height:10px'></i></b></a>", "10,0,0,0 30,0,50,30 30,0,30,20 30,20,50,10")]
+    [InlineData("<a style='position:fixed;left:5px;top:5px'><i style='display:inline-block;width:30px;height:20px'></i><i style='display:block;width:50px;height:10px'></i><i style='display:inline-block;width:40px;height:20px'></i></a>", "5,5,50,50 5,5,30,20 5,25,50,10 5,35,40,20")]
+    [InlineData("<a style='position:absolute;width:35px'><i style='display:inline-block;width:30px;height:20px'></i><i style='display:inline-block;width:30px;height:20px'></i><i style='display:block;width:20px;height:10px'></i></a>", "0,0,35,50 0,0,30,20 0,20,30,20 0,40,20,10")]
+    public void A_Positioned_Link_Lays_Out_What_Is_Beside_A_Block(string markup, string expected) =>
+        Assert.Equal(Enumerable.Repeat(expected, 3), Places(markup));
+
+    /// <summary>
+    /// So text above and below a block in such a link is painted: "Menu" on a line at the top, the block below it, 10px tall,
+    /// and "More" below that. Both were at the top, on no line.
+    /// </summary>
+    [Fact]
+    public void A_Positioned_Link_Lays_Out_Text_Beside_A_Block()
+    {
+        var page = new LayoutTestPage("400px");
+        var link = MarkupBoxes.Add(page.Block, "<a style='position:absolute'>Menu<i style='display:block;width:50px;height:10px'></i>More</a>");
+        page.Layout();
+
+        Assert.Equal(["Menu 0", "More 26"], MarkupBoxes.WordsIn(link).Select(word => $"{word.Text} {word.Top}"));
+        Assert.All(MarkupBoxes.WordsIn(link), word => Assert.Contains(MarkupBoxes.InDocumentOrder(link), box => IsOnALine(box, word)));
+        Assert.Equal(new SizeF(50, 42), link.Size);
+    }
+
+    /// <summary>
+    /// A control: what is in a positioned link with <c>display: flex</c> are its items, and none of them is put in an anonymous
+    /// block.
+    /// </summary>
+    [Fact]
+    public void Control_A_Positioned_Flex_Container_Keeps_Its_Items()
+    {
+        var page = new LayoutTestPage("400px");
+        var link = LayoutTestPage.Styled(page.Block, "position:absolute;display:flex");
+        CssBox[] items = [.. new[] { "inline-block", "inline-block", "block" }.Select(
+            display => LayoutTestPage.Styled(link, $"width:30px;height:10px;display:{display}"))];
+        page.Layout();
+
+        Assert.Equal(items, link.Boxes);
+    }
+
+    /// <summary>
     /// Controls, which pass before and after: an inline-block holding a word alone, or a word and a
     /// float, lays the word out on a line at its top, beside the float where there is one.
     /// </summary>
@@ -176,6 +231,31 @@ public sealed class AnonymousBlockBoxesTests
 
     /// <summary>The root and the box whose content is laid out.</summary>
     private sealed record Tree(CssBox Root, CssBox Box);
+
+    /// <summary>
+    /// Where the first element of <paramref name="markup"/> is, and what is in it, in each of three layouts. The lines are as tall as
+    /// what is on them, and inline elements on them are left out.
+    /// </summary>
+    private static List<string> Places(string markup)
+    {
+        var page = new LayoutTestPage("400px");
+        LayoutTestPage.Style(page.Block, "position:relative;line-height:0");
+        var boxes = MarkupBoxes.InDocumentOrder(MarkupBoxes.Add(page.Block, markup)).Where(box => box.HtmlTag != null).ToList();
+        boxes.ForEach(box => box.VerticalAlign = "top");
+
+        var places = new List<string>();
+
+        for (int layout = 1; layout <= 3; layout++)
+        {
+            page.Layout();
+            places.Add(string.Join(" ", boxes
+                .Where(box => box.Display != CssConstants.Inline || box.IsImage || CssBoxHelper.IsOutOfFlowPositioned(box))
+                .Select(box => box.IsImage ? box.Rectangles.Values.Single() : box.Bounds)
+                .Select(box => string.Join(",", new[] { box.Left, box.Top, box.Width, box.Height }.Select(size => LayoutTestPage.Rounded(size))))));
+        }
+
+        return places;
+    }
 
     /// <summary>
     /// In a 500px block with 10px of top padding in the root, an empty box with the given display.
