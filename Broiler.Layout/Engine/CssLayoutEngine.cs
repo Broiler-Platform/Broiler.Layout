@@ -2876,8 +2876,8 @@ internal static class CssLayoutEngine
 
     /// <summary>
     /// The specified block size an atomic inline-level box takes from its own <c>height</c>, or
-    /// <see langword="false"/> when it has none the caller can use — an <c>auto</c> height, or a
-    /// percentage the containing block cannot give a basis for.
+    /// <see langword="false"/> when it has none the caller can use — an <c>auto</c> height, one that
+    /// goes by the content, or a percentage the containing block cannot give a basis for.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -2894,12 +2894,18 @@ internal static class CssLayoutEngine
     /// <c>&lt;svg&gt;</c> the height its <c>viewBox</c> ratio implies, the same height the reference
     /// browser uses.
     /// </para>
+    /// <para>
+    /// CSS Sizing 3 §5.1: a height of <c>max-content</c>, <c>min-content</c> or <c>fit-content</c> is that
+    /// of the content, which the caller lays out, as it is for a block (CssBox.ResolveUsedBlockHeight).
+    /// It was read as a length, and came to 0. Vertical text is on its side here, so that this is its
+    /// <c>width</c> on the page: with one of the three, an inline-block around it was 0px wide.
+    /// </para>
     /// </remarks>
     private static bool TryResolveAtomicInlineSpecifiedHeight(
         CssBox b, double containerWidth, out double cssHeight)
     {
         cssHeight = 0;
-        if (b.Height == CssConstants.Auto || string.IsNullOrEmpty(b.Height))
+        if (b.Height == CssConstants.Auto || string.IsNullOrEmpty(b.Height) || CssBox.IsIntrinsicSizingHeightKeyword(b.Height))
             return false;
 
         if (!b.Height.Contains('%'))
