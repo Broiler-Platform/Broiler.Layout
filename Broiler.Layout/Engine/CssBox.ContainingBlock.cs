@@ -363,10 +363,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// origin is the root's content origin, which is the frame's, so the fixed box lands at
     /// <c>frameContentOrigin + inset</c>.
     /// </summary>
-    private RectangleF FixedPositioningViewport()
+    private RectangleF FixedPositioningViewport() => FixedPositioningViewport(out _);
+
+    /// <inheritdoc cref="FixedPositioningViewport()"/>
+    /// <param name="holder">The box whose viewport that is: the root of the page or of the frame, or an ancestor that holds
+    /// fixed boxes itself.</param>
+    private RectangleF FixedPositioningViewport(out CssBox holder)
     {
+        holder = this;
+
         for (var box = ParentBox; box != null; box = box.ParentBox)
         {
+            holder = box;
+
             // CSS Transforms 1 §4 / CSS Containment §2: a transform, a layout/paint containment,
             // or will-change:transform makes an ancestor the containing block for *all* its
             // descendants — fixed-position ones included, not just absolutely-positioned ones.
@@ -426,7 +435,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// What this box is laid out in, and is moved and clipped with. Null for the root, and for a box that is fixed in the
-    /// window (<see cref="FixedPositioningViewport"/>).
+    /// window (<see cref="FixedPositioningViewport()"/>).
     /// </summary>
     private CssBox? FindContainer()
     {
