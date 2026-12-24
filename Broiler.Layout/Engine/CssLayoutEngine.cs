@@ -546,7 +546,7 @@ internal static class CssLayoutEngine
                 // of 14px text 35.4px tall, where browsers make it 32px.
                 if (blockBox.Kind == BoxKind.Anonymous
                     && IsBaselineAligned(rect.Key)
-                    && ((rect.Key.Display == CssConstants.InlineBlock && LastLineBaseline(rect.Key) == null)
+                    && ((rect.Key.Display == CssConstants.InlineBlock && !rect.Key.IsBlockifiedByItsPlace && LastLineBaseline(rect.Key) == null)
                         || rect.Key.Display is "inline-flex" or "inline-grid" or CssConstants.InlineTable))
                 {
                     double boxBaseline = AtomicInlineFirstBaseline(rect.Key)
@@ -2623,6 +2623,7 @@ internal static class CssLayoutEngine
             ? b.ContainedIntrinsicContentHeight
                 + b.ActualBorderTopWidth + b.ActualBorderBottomWidth
                 + b.ActualPaddingTop + b.ActualPaddingBottom
+            : b.TryGetHeightOfReplacedContent(out double heightOfReplacedContent) ? heightOfReplacedContent
             : Math.Max(0, b.ActualBottom - b.Location.Y);
 
         if (isReplaced)
@@ -2635,7 +2636,7 @@ internal static class CssLayoutEngine
         else if (heightIsPercent && isInFlowGridItem || b.IsTable)
         {
             // A table is as tall as its rows, which are as tall as its height by now, or more (CSS2.1 §17.5.3).
-            ibHeight = Math.Max(0, b.ActualBottom - b.Location.Y);
+            ibHeight = contentHeight;
         }
         else if (TryResolveAtomicInlineSpecifiedHeight(b, containerWidth, out double cssHeight))
         {
@@ -2740,7 +2741,7 @@ internal static class CssLayoutEngine
         // An inline flex or grid container with an item has the descent below the item's baseline
         // (FlexOrGridBaseline).
         if (IsBaselineAligned(b)
-            && ((b.Display == CssConstants.InlineBlock && LastLineBaseline(b) == null)
+            && ((b.Display == CssConstants.InlineBlock && !b.IsBlockifiedByItsPlace && LastLineBaseline(b) == null)
                 || b.Display is "inline-flex" or "inline-grid" or CssConstants.InlineTable))
         {
             double boxBaseline = AtomicInlineFirstBaseline(b) ?? b.ActualBottom + b.ActualMarginBottom;

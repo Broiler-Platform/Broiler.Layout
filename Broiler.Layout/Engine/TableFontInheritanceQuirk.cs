@@ -73,7 +73,10 @@ internal static class TableFontInheritanceQuirk
     /// and reads thread-affine state (<see cref="AmbientRenderState"/>). Ordering it after the tag
     /// name keeps that walk to the handful of boxes that are actually tables.
     /// </remarks>
-    internal static bool AppliesTo(CssBox box) => box.IsTableElement && box.DocumentQuirksMode;
+    internal static bool AppliesTo(CssBox box) =>
+        box.HtmlTag is { } tag
+        && tag.Name.Equals("table", StringComparison.OrdinalIgnoreCase)
+        && box.DocumentQuirksMode;
 
     /// <summary>
     /// Replaces the values <paramref name="box"/> just inherited from its parent with the initial
