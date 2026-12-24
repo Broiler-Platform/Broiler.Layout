@@ -113,7 +113,7 @@ internal partial class CssBox
     private bool IsBlockContainer =>
         Display is CssConstants.Block or CssConstants.InlineBlock or "flow-root"
             or CssConstants.ListItem or CssConstants.TableCell or CssConstants.TableCaption
-        && (!IsFormControl || HtmlTag!.Name.Equals("button", StringComparison.OrdinalIgnoreCase));
+        && (!IsFormControl || IsButton);
 
     /// <summary>
     /// Whether this box is a legacy WebKit flexible box — the opt-in

@@ -253,6 +253,21 @@ public sealed class BrEndsOrMakesLineTests
     }
 
     /// <summary>
+    /// A <c>::before</c> with <c>display: block</c> has no tag, as an anonymous block has none, but it is a block of its own. The
+    /// <c>&lt;br&gt;</c> after it only ended the line in it.
+    /// </summary>
+    [Fact]
+    public void After_Generated_Content_That_Is_A_Block_It_Makes_An_Empty_Line() =>
+        AssertLines(60, "aa//bb", page =>
+        {
+            var block = MarkupBoxes.Add(page, "<div><br>bb</div>");
+            var before = CssBoxHelper.CreateBlock(block, BaseUrl, before: block.Boxes[0]);
+            before.Content = "'aa'";
+            LayoutTestPage.Words(before, "aa");
+            return block;
+        });
+
+    /// <summary>
     /// Broiler.HTML asks this of a line it has put in an anonymous block, before layout: whether a <c>&lt;br&gt;</c> after it ends
     /// that line.
     /// </summary>

@@ -208,7 +208,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // it report the static line-box rectangle instead of its inset box.
         bool isOutOfFlow = Position == CssConstants.Absolute || Position == CssConstants.Fixed;
 
-        if (IsBlock || isOutOfFlow || IsBlockifiedFloatedReplaced || Display == CssConstants.ListItem || Display == CssConstants.Table || Display == CssConstants.InlineTable || Display == CssConstants.TableCell || Display == CssConstants.TableCaption)
+        if (IsBlock || isOutOfFlow || IsBlockifiedFloatedReplaced || IsBlockifiedByItsPlace || Display == CssConstants.ListItem || Display == CssConstants.Table || Display == CssConstants.InlineTable || Display == CssConstants.TableCell || Display == CssConstants.TableCaption)
         {
             // Because their width and height are set by CssTable.
             //
@@ -1901,6 +1901,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 ActualBottom = top;
                 CssLayoutEngineTable.PerformLayout(g, this, BaseUrl);
             }
+
+            if (TryGetHeightStretchedBetweenInsets(out double stretched) && stretched > Size.Height + 0.1)
+            {
+                var stated = StatedSizes;
+
+                StateBorderBoxHeight(stretched);
+                ActualBottom = Location.Y;
+                CssLayoutEngineTable.PerformLayout(g, this, BaseUrl);
+                StatedSizes = stated;
+            }
         }
         else
         {
@@ -2151,6 +2161,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 + ActualPaddingTop + ActualPaddingBottom
                 + ActualBorderTopWidth + ActualBorderBottomWidth;
         }
+        else if (TryGetHeightOfReplacedContent(out double heightOfReplacedContent))
+        {
+            // Nor is there anything in ActualBottom from what is in an <svg>, a frame or a video.
+            ActualBottom = Location.Y + heightOfReplacedContent;
+        }
 
         HeightOfContent = ActualBottom - Location.Y;
 
@@ -2219,7 +2234,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // bottom: 0; align-self: center` stayed 100px tall at the top of a 100px containing
             // block, where browsers make it 20px tall, 40px down.
             //
-            // Nor does a table fill them in browsers. It is as tall as its rows.
+            // Nor does a table fill them in browsers. It is as tall as its rows, unless it says that it
+            // stretches (TryGetHeightStretchedBetweenInsets).
             double cbHeight;
 
             if (Position == CssConstants.Fixed && LayoutEnvironment != null)
@@ -2264,7 +2280,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // CanTransferAspectRatioToBlockHeight to boxes whose used width is already
         // resolved and does not itself depend on the aspect ratio; <img> and the
         // other intrinsically-sized replaced elements keep their own ratio sizing.
-        if (CanTransferAspectRatioToBlockHeight
+        // So does a table, whose rows share the height out (LeastTableHeight).
+        if (CanTransferAspectRatioToBlockHeight && !IsTable
             && TryResolveAspectRatioBlockHeight(out double aspectRatioBorderBoxHeight))
         {
             // CSS Sizing 4 §5.1: the automatic minimum size of a box with a preferred aspect ratio
@@ -2412,14 +2429,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </remarks>
     internal void ResolveOverconstrainedAutoMargins(double cbWidth, double cbHeight)
     {
-        // A table has no width of its own yet: see PositionAbsoluteBox.
-        if (Display is not (CssConstants.Table or CssConstants.InlineTable))
+        // A table has no width of its own yet, nor a height: see PositionAbsoluteBox.
+        if (!IsTable)
             SolveSideMarginsBetweenInsets(cbWidth, Size.Width);
 
         bool hasTop = Top != null && Top != CssConstants.Auto;
         bool hasBottom = Bottom != null && Bottom != CssConstants.Auto;
         if (hasTop && hasBottom && IsSpecifiedMarginTopAuto && IsSpecifiedMarginBottomAuto
-            && IsDefiniteBorderBoxHeight(out double boxHeight))
+            && !IsTable && IsDefiniteBorderBoxHeight(out double boxHeight))
         {
             double t = ParseUsedLength(Top, cbHeight);
             double b = ParseUsedLength(Bottom, cbHeight);
@@ -2453,6 +2470,58 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             free = Math.Max(0, free) / 2;
 
         SetSolvedSideMargins(autoLeft ? free : null, autoRight ? free : null);
+    }
+
+    /// <summary>
+    /// CSS2.1 §10.6.4: the top margin of this positioned box, whose border box is <paramref name="boxHeight"/> tall, between
+    /// its insets in a containing block <paramref name="cbHeight"/> tall. What the box leaves there goes to its <c>auto</c>
+    /// margins, and what it lacks, too: one that is too tall sticks out at both ends where both are.
+    /// </summary>
+    private double TopMarginBetweenInsets(double cbHeight, double boxHeight)
+    {
+        if (!IsSpecifiedMarginTopAuto)
+            return ActualMarginTop;
+
+        double free = RoomBetweenBlockInsets(cbHeight) - boxHeight;
+        return IsSpecifiedMarginBottomAuto ? free / 2 : free - ActualMarginBottom;
+    }
+
+    /// <summary>
+    /// What the <c>top</c> and the <c>bottom</c> of this positioned box leave between them of a containing block
+    /// <paramref name="cbHeight"/> tall. For a table, that is no less than nothing, and in Chromium no more than the containing
+    /// block has, also where one of the two is less than nothing.
+    /// </summary>
+    private double RoomBetweenBlockInsets(double cbHeight)
+    {
+        double room = cbHeight - ParseUsedLength(Top, cbHeight) - ParseUsedLength(Bottom, cbHeight);
+        return IsTable ? Math.Max(0, Math.Min(room, cbHeight)) : room;
+    }
+
+    /// <summary>
+    /// The height that this positioned table stretches to between its <c>top</c> and its <c>bottom</c>, from border edge to
+    /// border edge and with its captions. Only an <c>align-self: stretch</c> of its own has it do so.
+    /// </summary>
+    /// <remarks>
+    /// Any other table is as tall as its rows there, as browsers have it, and its <c>auto</c> margins take what that leaves.
+    /// All were stretched, and their rows were not laid out for it.
+    /// </remarks>
+    private bool TryGetHeightStretchedBetweenInsets(out double borderBoxHeight)
+    {
+        borderBoxHeight = 0;
+
+        if (!IsTable || Position is not (CssConstants.Absolute or CssConstants.Fixed) || !IsAutoSize(Height)
+            || Top is null or CssConstants.Auto || Bottom is null or CssConstants.Auto
+            || AlignSelf?.Trim().Equals("stretch", StringComparison.OrdinalIgnoreCase) != true
+            || IsVerticalWritingMode(FindPositionedContainingBlock().WritingMode))
+        {
+            return false;
+        }
+
+        double room = RoomBetweenBlockInsets(PercentageHeightContainingBlockHeight());
+        var (least, most) = BorderBoxHeightLimits(this);
+
+        borderBoxHeight = Math.Max(least, Math.Min(room - ActualMarginTop - ActualMarginBottom, most));
+        return true;
     }
 
     /// <summary>
@@ -2568,11 +2637,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             AlignInItsGridAreaHeight();
 
-            // The table algorithm has settled a table's width since it was placed, and its auto margins
-            // take what that leaves.
-            bool isTableBetweenInsets = hasLeft && hasRight && Display is CssConstants.Table or CssConstants.InlineTable;
+            // The table algorithm has settled a table's width and its height since it was placed, and its auto
+            // margins take what those leave.
+            bool isTableBetweenInsets = hasLeft && hasRight && IsTable;
+            bool isTableBetweenBlockInsets = hasTop && hasBottom && IsTable;
 
-            if ((!hasLeft && hasRight) || (!hasTop && hasBottom) || isTableBetweenInsets)
+            if ((!hasLeft && hasRight) || (!hasTop && hasBottom) || isTableBetweenInsets || isTableBetweenBlockInsets)
             {
                 double cbPadLeft, cbPadTop, cbPadWidth, cbPadHeight;
                 if (Position == CssConstants.Fixed)
@@ -2615,6 +2685,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     double cssBottom = ParseUsedLength(Bottom, cbPadHeight);
                     newY = (float)(cbPadTop + cbPadHeight - cssBottom - ActualMarginBottom - boxHeight);
                 }
+                else if (isTableBetweenBlockInsets)
+                {
+                    // One with vertical text is still to be turned, and its width is its height until then.
+                    double boxHeight = WillBeVerticalTransposed() ? Size.Width : Size.Height;
+                    newY = (float)(cbPadTop + ParseUsedLength(Top, cbPadHeight) + TopMarginBetweenInsets(cbPadHeight, boxHeight));
+                }
 
                 float deltaX = newX - Location.X;
                 float deltaY = newY - Location.Y;
@@ -2643,6 +2719,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             string jsPost = JustifySelf?.Trim().ToLowerInvariant() ?? "auto";
             bool jsPostNonDefault = jsPost != "auto" && jsPost != "normal" && jsPost != "stretch";
             string asPost = AlignSelf?.Trim().ToLowerInvariant() ?? "auto";
+
+            // A table that says it stretches is that tall by now, or taller by its rows, and starts at the top then.
+            if (isTableBetweenBlockInsets && asPost == "stretch")
+                asPost = "start";
+
             bool asPostNonDefault = asPost != "auto" && asPost != "normal" && asPost != "stretch";
 
             if (jsPostNonDefault || asPostNonDefault)
@@ -2806,20 +2887,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // align-self controls the block axis:
                 //   horizontal-tb → vertical (T/B insets)
                 //   vertical-rl/lr → horizontal (L/R insets)
-                if (asPostNonDefault)
+                // The auto margins of a table have taken all that there is to align it in.
+                if (asPostNonDefault && !(isTableBetweenBlockInsets && (IsSpecifiedMarginTopAuto || IsSpecifiedMarginBottomAuto)))
                 {
                     if (!cbVertical && hasT && hasB)
                     {
-                        double cssTop = ParseUsedLength(Top, cbPadHeight);
-                        double cssBottom = ParseUsedLength(Bottom, cbPadHeight);
-                        double imcbTop = cbPadTop + cssTop;
-                        double imcbHeight = cbPadHeight - cssTop - cssBottom;
+                        double imcbTop = cbPadTop + ParseUsedLength(Top, cbPadHeight);
+                        double imcbHeight = RoomBetweenBlockInsets(cbPadHeight);
 
                         // ResolveUsedBlockHeight left a box with an auto height at its content
                         // height already (AlignsBetweenBlockInsets); measuring it again from its
                         // children's bottom edges would miss its lines, and count its positioned
-                        // children.
-                        double boxHeight = (Height == CssConstants.Auto || string.IsNullOrEmpty(Height)) && AlignsBetweenBlockInsets()
+                        // children. The rows of a table have no edges of their own.
+                        double boxHeight = (Height == CssConstants.Auto || string.IsNullOrEmpty(Height)) && AlignsBetweenBlockInsets() || IsTable
                             ? ActualBottom - Location.Y
                             : GetShrinkToFitHeight();
 

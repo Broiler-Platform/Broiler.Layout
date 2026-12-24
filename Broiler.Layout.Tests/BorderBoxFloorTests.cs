@@ -266,7 +266,7 @@ public sealed class BorderBoxFloorTests
     {
         var page = new LayoutTestPage("800px");
         var image = MarkupBoxes.Add(Styled(page.Block, "display:grid"),
-            $"<img style='display:block;{BorderBox}{Padding}width:5px;height:5px'></img>");
+            $"<img src='40x20' style='display:block;{BorderBox}{Padding}width:5px;height:5px'></img>");
         page.Layout();
 
         Assert.Equal("20x20", SizeOf(image));

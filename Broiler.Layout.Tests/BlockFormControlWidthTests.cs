@@ -37,15 +37,21 @@ public sealed class BlockFormControlWidthTests
         Assert.Equal(width, box.Size.Width, 1);
     }
 
-    /// <summary>A stated width still holds: 50% of the 300px container, and the 16px of edges.</summary>
-    [Fact(Timeout = 600000)]
-    public void A_Stated_Width_Still_Holds()
+    /// <summary>
+    /// A stated width still holds: 50% of the 300px container. The 16px of edges are in it, as in browsers, whose
+    /// default style has <c>box-sizing: border-box</c> for a button, or beside it if its own style says so.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData(null, 150)]
+    [InlineData("content-box", 150 + 16)]
+    public void A_Stated_Width_Still_Holds(string? boxSizing, float width)
     {
         var (root, box) = Block("button", "50%");
+        box.BoxSizing = boxSizing ?? box.BoxSizing;
 
         root.PerformLayout(root.LayoutEnvironment);
 
-        Assert.Equal(150 + 16, box.Size.Width, 1);
+        Assert.Equal(width, box.Size.Width, 1);
     }
 
     /// <summary>

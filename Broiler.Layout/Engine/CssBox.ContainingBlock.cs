@@ -534,6 +534,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             cbPadWidth = cb.ActualPaddingLeft + cb.ActualPaddingRight;
             cbPadHeight = 0;
 
+            // Of an element around another inline one, which the block was in, an older host leaves no piece. It is where the
+            // block is.
+            if (cb.SplitFragments == null && BlockTakenOutOf(cb) is { } block)
+                (cbPadLeft, cbPadTop) = (block.ContainingBlock.ClientLeft, block.Location.Y);
+
             // Its text is still to come on that line where the block is only around something positioned.
             if (opened.LastHostingLineBox is { } hosting && CssLayoutEngine.IsBrokenAroundNothing(opened, hosting.OwnerBox))
             {
@@ -638,7 +643,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // which otherwise collapse to zero height (WPT css-view-transitions nested tests).
         if (cbPadHeight <= 0
             && (cb.Position == CssConstants.Absolute || cb.Position == CssConstants.Fixed)
-            && (string.IsNullOrEmpty(cb.Height) || cb.Height == CssConstants.Auto)
+            && (string.IsNullOrEmpty(cb.Height) || cb.Height == CssConstants.Auto) && !cb.IsTable
             && cb.Top is not (null or CssConstants.Auto)
             && cb.Bottom is not (null or CssConstants.Auto))
         {
@@ -662,6 +667,23 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
+    /// The block that this box is in, and that the host took out of <paramref name="inline"/>
+    /// (<see cref="SplitPositionedAncestor"/>). Null where it did not break that.
+    /// </summary>
+    private CssBox? BlockTakenOutOf(CssBox inline)
+    {
+        CssBox? block = null;
+
+        for (var box = ParentBox; box != null; box = box.ParentBox)
+        {
+            if (box.SplitPositionedAncestor == inline)
+                block = box;
+        }
+
+        return block;
+    }
+
+    /// <summary>
     /// CSS2.1 §10.1: When the containing block for an absolutely positioned
     /// element is formed by an inline-level element, the containing block is
     /// the bounding box around the padding boxes of the first and last inline
@@ -682,9 +704,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             foreach (var (line, rect) in box.Rectangles)
             {
                 // The rectangle has the border in it, at the left of the line the inline starts on and
-                // at the right of the one it ends on, and the padding box does not.
-                double left = rect.Left + (box.FirstHostingLineBox == line ? box.ActualBorderLeftWidth : 0);
-                double right = rect.Right - (box.LastHostingLineBox == line ? box.ActualBorderRightWidth : 0);
+                // at the right of the one it ends on, or from right to left the other way round, and the
+                // padding box does not.
+                var (hasLeft, hasRight) = line.SidesOnLine(box);
+                double left = rect.Left + (hasLeft ? box.ActualBorderLeftWidth : 0);
+                double right = rect.Right - (hasRight ? box.ActualBorderRightWidth : 0);
                 double top = rect.Top + box.ActualBorderTopWidth;
                 double bottom = rect.Bottom - box.ActualBorderBottomWidth;
 
@@ -950,7 +974,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         contentHeight = 0;
 
-        if (!GetsItsHeightBetweenInsets)
+        // A table is as tall as its rows between the two.
+        if (!GetsItsHeightBetweenInsets || IsTable)
             return false;
 
         double cbHeight;
@@ -1408,8 +1433,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 return true;
 
             // A real element with an auto (or already-resolved percentage) height: its used block
-            // size, when layout has settled it, and otherwise indefinite.
-            if (cb.HtmlTag != null && !cb.IsBlockifiedInlineSplit)
+            // size, when layout has settled it, and otherwise indefinite. A table cell is one here in
+            // any case. In a table that its row or its grid makes 300px tall, `min-height: 50%` was
+            // 150px in a cell that no element made, where browsers have it as in any other cell.
+            if (cb.HtmlTag != null && !cb.IsBlockifiedInlineSplit || cb.Display == CssConstants.TableCell)
             {
                 basis = heightIsAuto ? 0 : cb.ContentHeightForPercentages();
                 return basis > 0;

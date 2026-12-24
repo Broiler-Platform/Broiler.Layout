@@ -46,7 +46,7 @@ internal partial class CssBox
         // The heights the item's content has given it in one layout of the page (CssBox._pageLayout), by the
         // width of its area and its own in that, and where its top was.
         public object? PageLayout;
-        public List<(double AreaWidth, double Width, double Top, double Height)> ContentHeights { get; } = [];
+        public List<ItemContentHeight> ContentHeights { get; } = [];
 
         /// <summary>The one in the item's area, once the grid's layout in progress has found it.</summary>
         public double? ContentHeight;
@@ -66,6 +66,15 @@ internal partial class CssBox
         public bool IsForItsHeightAlone;
         public PointF Place;
     }
+
+    /// <summary>
+    /// How tall an item is by its content in an area <paramref name="AreaWidth"/> wide, <paramref name="Width"/> wide itself and
+    /// with its top at <paramref name="Top"/>.
+    /// </summary>
+    /// <param name="LeastHeight">What <see cref="CssBox.LeastHeight"/> was, for a table.</param>
+    /// <param name="CaptionsHeight">What <see cref="CssBox.CaptionsHeight"/> was, for a table.</param>
+    private readonly record struct ItemContentHeight(
+        double AreaWidth, double Width, double Top, double Height, double LeastHeight, double CaptionsHeight);
 
     /// <summary>What the layout in progress of a grid is part of.</summary>
     /// <param name="PageLayout">The layout of the page, null outside one.</param>
@@ -103,13 +112,15 @@ internal partial class CssBox
     /// <remarks>
     /// A grid lays an item out for its height first (<see cref="FinishItemLayout"/> follows), a column flex
     /// container lays one out as wide as its content before it stretches and flexes it
-    /// (<see cref="IsLaidOutAgainByItsColumn"/>), and a box that goes by the height of its containing
-    /// block is laid out before that has one (<see cref="LayOutAbsposAgainstResolvedHeight"/>). Were a grid
-    /// in the box to finish its items in both layouts, each box around it of this kind would double the
+    /// (<see cref="IsLaidOutAgainByItsColumn"/>), a table lays a cell with percentages of its height in it out
+    /// for its row first (<see cref="FinishInItsRow"/> follows), and a box that goes by the height of its
+    /// containing block is laid out before that has one (<see cref="LayOutAbsposAgainstResolvedHeight"/>). Were a
+    /// grid in the box to finish its items in both layouts, each box around it of this kind would double the
     /// layouts of what is in it.
     /// </remarks>
     private bool IsLaidOutProvisionally =>
         _gridItemLayout is { IsForItsHeightAlone: true }
+        || _awaitsItsRow
         || IsLaidOutAgainByItsColumn
         || Position == CssConstants.Absolute && DependsOnContainingBlockHeight()
             && FindPositionedContainingBlock()._awaitsItsHeight;
@@ -119,9 +130,14 @@ internal partial class CssBox
     /// </summary>
     /// <remarks>
     /// The rest are measured on the lines still. A box with nothing in it has nothing to lay out there, unless
-    /// its height follows from its width. A table, a replaced box and a form control have sizes of their own, a
+    /// its height follows from its width. A replaced box and a form control have sizes of their own, a
     /// subgrid is laid out into the tracks of the grid around it, and a box with vertical text in a grid without
     /// is laid out turned by a right angle.
+    /// <para>
+    /// A button is laid out in its area, too. It was measured on the lines as the other form controls are, and wherever its
+    /// column was narrower than its text on one line, the grid gave up its columns, as it did not know how tall the button
+    /// was in one. A grid without a template for its rows had one column with any button in it.
+    /// </para>
     /// </remarks>
     internal bool IsLaidOutInItsGridArea =>
         (Boxes.Count > 0 || TryParseAspectRatio(AspectRatio, out _)) && Words.Count == 0
@@ -130,15 +146,21 @@ internal partial class CssBox
 
     /// <summary>
     /// Whether this is a grid item whose width and height follow from its declarations and its grid area
-    /// alone: a block-level box in the flow that is not a table, replaced or a form control, and has vertical
+    /// alone: a block-level box in the flow that is not replaced or a form control, and has vertical
     /// text only if the grid has. Both are laid out on their sides then, as they would be with horizontal text.
+    /// A button is such a box as well.
     /// </summary>
+    /// <remarks>
+    /// A table is as large as its cells need besides. It was measured on the grid's lines and then only resized: in a 120px
+    /// row it was 120px tall, and its cells ended where their content did. And a grid with tracks that it names on one axis
+    /// alone was laid out as one column, without those, for a table in it.
+    /// </remarks>
     private bool IsSizedByItsGridArea =>
         ParentBox is { Display: "grid" or "inline-grid" } grid
-        && (IsBlock || Display == CssConstants.ListItem)
+        && (IsBlock || IsTable || Display == CssConstants.ListItem)
         && Float == CssConstants.None
         && Position is not (CssConstants.Absolute or CssConstants.Fixed)
-        && !IsReplaced && !IsFormControl
+        && !IsReplaced && (!IsFormControl || IsButton)
         && IsVerticalWritingMode(WritingMode) == IsVerticalWritingMode(grid.WritingMode);
 
     /// <summary>
@@ -187,10 +209,11 @@ internal partial class CssBox
 
     /// <remarks>
     /// <para>
-    /// What a grid leaves unfinished moves nothing around it, as its rows are sized. But an inline box, or a
-    /// cell of a table, stands on a baseline that comes from what is in it, and the line or row around it is
-    /// as tall as that makes it: a grid in one finishes its items at once, but for a box out of the flow, whose
-    /// height moves nothing.
+    /// What a grid leaves unfinished moves nothing around it, as its rows are sized. But an inline box stands on
+    /// a baseline that comes from what is in it, and the line around it is as tall as that makes it: a grid in
+    /// one finishes its items at once, but for a box out of the flow, whose height moves nothing. The cells of a
+    /// row would do the same if they were aligned by their baselines, but they are not yet: they stand at the top
+    /// of their row then.
     /// </para>
     /// <para>
     /// A column flex container stacks its items by the heights they have after it stretched them, and does not
@@ -220,7 +243,7 @@ internal partial class CssBox
             if (provisionalBox == null && (isOutOfFlow || !setsABaseline) && box.IsLaidOutProvisionally)
                 provisionalBox = box;
 
-            setsABaseline = !isOutOfFlow && (setsABaseline || box.IsInline || box.Display == CssConstants.TableCell);
+            setsABaseline = !isOutOfFlow && (setsABaseline || box.IsInline);
 
             if (box.LaidOutIn is not { } container)
                 return new GridLayoutContext(box.PageLayout, provisionalBox, isInAGridItem, isLaidOutAgain);
@@ -318,11 +341,13 @@ internal partial class CssBox
         {
             LayOutItem(item, left, top, width, height: null, forItsHeightAlone: true);
             known = layout.ContentHeights.Count;
-            layout.ContentHeights.Add((areaWidth, width, top, item.Size.Height));
+            layout.ContentHeights.Add(new(areaWidth, width, top, item.Size.Height, item.LeastHeight, item.CaptionsHeight));
         }
 
-        layout.ContentHeight = layout.ContentHeights[known].Height;
-        item.Size = new SizeF((float)width, (float)layout.ContentHeight.Value);
+        var content = layout.ContentHeights[known];
+        layout.ContentHeight = content.Height;
+        (item.LeastHeight, item.CaptionsHeight) = (content.LeastHeight, content.CaptionsHeight);
+        item.Size = new SizeF((float)width, (float)content.Height);
     }
 
     /// <summary>
@@ -423,16 +448,20 @@ internal partial class CssBox
     /// height its content was laid out by when it gave the item <paramref name="contentHeight"/>.
     /// </summary>
     /// <remarks>
-    /// The line of a flex container is as tall as the container, and so are the rows of a grid together; a
-    /// percentage height of a box in the item refers to it (CSS2.1 §10.5), a grid item that fills its area
-    /// having a definite height (CSS Grid §6.2). Anything else stands at the item's top however tall it is.
+    /// The line of a flex container is as tall as the container, and so are the rows of a grid together, and those
+    /// of a table; a percentage height of a box in the item refers to it (CSS2.1 §10.5), a grid item that fills its
+    /// area having a definite height (CSS Grid §6.2). Anything else stands at the item's top however tall it is.
     /// </remarks>
     private static bool ItemReadsItsHeight(CssBox item, double height, double? contentHeight)
     {
         bool isContainer = item.IsFlexContainer() || item.Display is "grid" or "inline-grid";
 
-        if (isContainer && (contentHeight is not { } content || Math.Abs(height - content) > 0.5))
+        if ((isContainer || item.IsTable) && (contentHeight is not { } content || Math.Abs(height - content) > 0.5))
             return true;
+
+        // Nothing in a table refers to the height of the table itself, but to those of its rows.
+        if (item.IsTable)
+            return false;
 
         // Its own height was as definite in that layout as it is now, and so was one that comes from its width by a
         // ratio, unless a limit has made it another since.
@@ -508,6 +537,12 @@ internal partial class CssBox
 
         if (!item.IsSizedByItsGridArea)
         {
+            if (item.TellsItsSizeByAttributes && !IsStretch(item.SpecifiedWidth) && IsPercentageWidth(item.Width))
+            {
+                return item.HoldToWidthLimits(
+                    item.ResolveSpecifiedWidthToBorderBox(item.ParseUsedWidth(item.Width, areaWidth)), areaWidth);
+            }
+
             bool fills = ItemFillsAreaWidth(item);
             double own = fills && filled > 0 ? filled : item.Size.Width;
 
@@ -553,8 +588,10 @@ internal partial class CssBox
 
         used = item.HoldToWidthLimits(used, areaWidth);
 
-        return Math.Max(HoldToStretch(item, used, filled, isWidth: true),
-            item.ActualPaddingLeft + item.ActualPaddingRight + item.ActualBorderLeftWidth + item.ActualBorderRightWidth);
+        // Here, a table has vertical text, and so has the grid. Both are laid out on their sides, and its columns are beside
+        // one another in that.
+        double least = item.IsTable ? item.LeastTableWidth() : item.ToBorderBoxWidth(0);
+        return Math.Max(HoldToStretch(item, used, filled, isWidth: true), least);
     }
 
     /// <summary>
@@ -563,10 +600,10 @@ internal partial class CssBox
     /// <c>max-width</c>, and to what its columns need. A percentage is one of the area.
     /// </summary>
     /// <remarks>
-    /// A table is not laid out in its area as other items are (<see cref="IsLaidOutInItsGridArea"/>), but on the lines of the
+    /// A table was not laid out in its area as other items are (<see cref="IsLaidOutInItsGridArea"/>), but on the lines of the
     /// grid first. Then it was as wide as its area, whatever its limits said, and with a percentage for its width, too: in a
-    /// 400px grid, 400px with <c>min-width: 440px</c>, with <c>max-width: 60px</c> and with <c>width: 50%</c>. One that has none
-    /// of them and does not stretch keeps the width of its first layout.
+    /// 400px grid, 400px with <c>min-width: 440px</c>, with <c>max-width: 60px</c> and with <c>width: 50%</c>. One that is still
+    /// laid out on the lines, has none of them and does not stretch keeps the width that it has there.
     /// </remarks>
     private double TableWidthInArea(CssBox table, double areaWidth)
     {
@@ -582,7 +619,7 @@ internal partial class CssBox
         {
             used = filled;
         }
-        else if (!table.HasWidthLimits)
+        else if (!table.HasWidthLimits && !table.IsLaidOutInItsGridArea)
         {
             return table.Size.Width;
         }
@@ -687,8 +724,28 @@ internal partial class CssBox
     }
 
     /// <summary>
+    /// Gives an <c>&lt;svg&gt;</c>, a frame or a video the size it has in an area <paramref name="areaWidth"/> wide, if its height
+    /// goes by its content (<see cref="TryGetHeightOfReplacedContent"/>). One in percent does for as long as its row has none.
+    /// </summary>
+    private bool TrySizeByContentInArea(double areaWidth)
+    {
+        if (!TellsItsSizeByAttributes || AppliesSizeContainment || IsGiven(SpecifiedHeight))
+            return false;
+
+        Size = new SizeF((float)ParentBox!.ItemWidthInArea(this, areaWidth), Size.Height);
+        TryGetHeightOfReplacedContent(out double height);
+
+        var (least, most) = WithLimitsByReplacedContent(BorderBoxHeightLimits(this));
+        Size = new SizeF(Size.Width, (float)Math.Max(least, Math.Min(height, most)));
+        ActualRight = Location.X + Size.Width;
+        ActualBottom = Location.Y + Size.Height;
+        return true;
+    }
+
+    /// <summary>
     /// The height of <paramref name="item"/>'s border box in an area <paramref name="areaHeight"/> tall, as
-    /// <see cref="ItemWidthInArea"/> has its width. The item has the height its content gave it.
+    /// <see cref="ItemWidthInArea"/> has its width. The item has the height its content gave it. A table can turn out larger
+    /// than both have it, where it was not laid out in its area before.
     /// </summary>
     private double ItemHeightInArea(CssBox item, double areaHeight)
     {
@@ -701,21 +758,23 @@ internal partial class CssBox
             if (filled > 0 || item.IsSizedByItsGridArea)
                 used = Math.Max(0, filled);
         }
-        else if (item.IsSizedByItsGridArea && item.SpecifiedHeight?.Contains('%') == true)
+        else if ((item.IsSizedByItsGridArea || item.TellsItsSizeByAttributes) && item.SpecifiedHeight?.Contains('%') == true)
         {
-            used = item.ResolveSpecifiedHeightToBorderBox(item.ParseUsedLength(item.Height, areaHeight));
+            used = item.CaptionsHeight + item.ResolveSpecifiedHeightToBorderBox(item.ParseUsedLength(item.Height, areaHeight));
         }
 
-        if (item.IsSizedByItsGridArea || IsVerticalTextHeldInItsArea(item))
+        if (item.IsSizedByItsGridArea || item.TellsItsSizeByAttributes || IsVerticalTextHeldInItsArea(item))
         {
-            var (least, most) = BorderBoxHeightLimits(item, areaHeight);
+            var (least, most) = item.WithLimitsByReplacedContent(BorderBoxHeightLimits(item, areaHeight));
             used = Math.Max(least, Math.Min(used, most));
         }
 
         used = HoldToStretch(item, used, filled, isWidth: false);
 
-        // CSS 2.1 §17.5.3: a table is as tall as its rows need at the least, and runs out of an area that is lower.
-        return item.IsTable && !item.IsLaidOutOnItsSide ? Math.Max(used, item.LeastHeight) : used;
+        // CSS 2.1 §17.5.3: a table is as tall as its rows need at the least, and runs out of an area that is lower. One that
+        // has not been laid out in its area yet tells how tall that is once it is (PlaceItemInArea).
+        bool isKnown = !item.IsLaidOutInItsGridArea || item._gridItemLayout?.ContentHeight is not null;
+        return item.IsTable && !item.IsLaidOutOnItsSide && isKnown ? Math.Max(used, item.LeastHeight) : used;
     }
 
     /// <summary>
@@ -729,16 +788,23 @@ internal partial class CssBox
     /// <summary>
     /// The least and the greatest height the border box of <paramref name="item"/> can have by its
     /// <c>min-height</c> and <c>max-height</c>, percentages of which refer to its area's height. It is never
-    /// less tall than its padding and borders.
+    /// less tall than its padding and borders. The limits of a table do not hold its captions.
     /// </summary>
     private static (double Least, double Most) BorderBoxHeightLimits(CssBox item, double? areaHeight = null)
     {
-        double edges = item.ActualPaddingTop + item.ActualPaddingBottom
-            + item.ActualBorderTopWidth + item.ActualBorderBottomWidth;
+        double edges = item.ToBorderBoxHeight(0);
         var content = item.ToContentBoxBounds(item.HeightBoundsOnThePage(areaHeight), edges);
 
-        return (edges + content.Min, edges + content.Max);
+        return (item.CaptionsHeight + edges + content.Min, item.CaptionsHeight + edges + content.Max);
     }
+
+    /// <summary>
+    /// Whether this is a table with captions and a limit for its height. That does not hold the captions, so they have to be
+    /// laid out before anyone can tell what the two come to.
+    /// </summary>
+    private bool HasCaptionsBesideItsLimits =>
+        IsTable && (MinHeightOnThePage != "0" || MaxHeightOnThePage != "none")
+        && Boxes.Exists(static box => box.Display == CssConstants.TableCaption);
 
     /// <summary>
     /// Whether <paramref name="item"/> is as wide as its grid area, less its margins (CSS Grid §6.2): its
@@ -822,7 +888,7 @@ internal partial class CssBox
         // Of an item that is measured on the grid's lines, a percentage is known there of the whole grid
         // alone, and is taken for the area's size.
         if (!string.IsNullOrEmpty(size) && size.EndsWith('%'))
-            return !item.IsSizedByItsGridArea && !item.IsCanvasItem(out _);
+            return !item.IsSizedByItsGridArea && !item.IsCanvasItem(out _) && !item.TellsItsSizeByAttributes;
 
         if (!string.IsNullOrEmpty(size) && size != CssConstants.Auto
             || hasAutoMargin && item.IsSizedByItsGridArea || !SelfAlignmentStretches(self, items))
