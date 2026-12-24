@@ -165,27 +165,23 @@ internal partial class CssBox
     {
         double height = ActualBottom - Location.Y;
 
-        // The flex containers and the grids in the cell have left their last layout to this one, too.
-        bool needsLayout = _awaitsItsRow && (KnowsTheHeightOfItsRow || HasUnfinishedContent || NeedsLayoutAtItsHeight);
-
-        _awaitsItsRow = false;
-
-        if (needsLayout || _holdsUnfinishedCells)
+        if (_awaitsItsRow)
         {
-            if (LaidOutIn?.FindBoxToWaitFor() is { } later)
-            {
-                later._holdsUnfinishedCells = true;
-                IsUnfinishedCell = needsLayout;
+            _awaitsItsRow = false;
 
-                if (IsUnfinishedCell)
-                    return;
-            }
-            else if (!LeavesCellsToALaterLayout())
+            // Where the table alone has a height, browsers do so only for a cell that its row has made taller. Percentages
+            // stay `auto` in the cell that the row has its height from, however far down the page it has lost some
+            // hundredths of a pixel.
+            bool isKnown = height > 0 && (TryGetOwnHeight(out _) || height > _heightForItsContent + 0.1);
+
+            if (isKnown || HasUnfinishedContent || NeedsLayoutAtItsHeight)
             {
-                if (needsLayout)
-                    LayOutInItsRow(g);
-                else
-                    FinishCellsIn(g, waitedFor: this);
+                // That is for the last layout of the table. Done in one that a cell, a flex container or a grid around it follows
+                // with another, it would double the work for each table of a nest with `height: 100%`.
+                if (FindGridLayoutContext().ProvisionalBox is { } provisional)
+                    provisional.HasUnfinishedContent = true;
+                else if (!LeavesHeightsToALaterLayout())
+                    LayOutInItsRow(g, isKnown ? height : null);
             }
         }
 
@@ -194,28 +190,16 @@ internal partial class CssBox
     }
 
     /// <summary>
-    /// Whether percentages in this cell refer to the height of its row, which it has. Where the table alone has a height,
-    /// browsers have them do so only in a cell that its row has made taller. They stay <c>auto</c> in the cell that the row
-    /// has its height from, however far down the page it has lost some hundredths of a pixel.
+    /// Lays this cell out again where it is, with a <c>height</c> that makes it <paramref name="height"/> tall for the
+    /// percentages in it, or with none for those to refer to. It keeps the size it has.
     /// </summary>
-    private bool KnowsTheHeightOfItsRow =>
-        Size.Height > 0 && (TryGetOwnHeight(out _) || Size.Height > _heightForItsContent + 0.1);
-
-    /// <summary>
-    /// Lays this cell out again where it is, with a <c>height</c> that makes it as tall as it is for the percentages in it,
-    /// or with none for those to refer to (<see cref="KnowsTheHeightOfItsRow"/>). It keeps the size it has.
-    /// </summary>
-    private void LayOutInItsRow(ILayoutEnvironment g)
+    private void LayOutInItsRow(ILayoutEnvironment g, double? height)
     {
-        double? height = KnowsTheHeightOfItsRow ? Size.Height : null;
         SizeF size = Size;
         double edges = ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
 
-        // From where the row has it. The layout moves it from there again if it is positioned relatively. And the table can
-        // have been moved since by a relative offset, its own or that of a box it is in.
-        CssBox table = ContainingBlock;
-        Location = new PointF(
-            PlacedAt.X + (table.Location.X - table.PlacedAt.X), PlacedAt.Y + (table.Location.Y - table.PlacedAt.Y));
+        // From where the row has it. The layout moves it from there again if it is positioned relatively.
+        Location = PlacedAt;
         Size = new SizeF(size.Width, 0);
 
         HeightFromItsRow = height is { } known

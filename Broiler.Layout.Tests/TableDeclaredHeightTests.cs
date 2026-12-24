@@ -17,12 +17,7 @@ namespace Broiler.Layout.Tests;
 /// <para>
 /// All places are measured in Chromium 159, and asserted after a second layout, too.
 /// </para>
-/// <para>
-/// Serialized, because the tests of the work take <see cref="LayoutWorkTrace"/>'s process-wide latch.
-/// </para>
 /// </remarks>
-[Collection(nameof(TableDeclaredHeightTests))]
-[CollectionDefinition(nameof(TableDeclaredHeightTests), DisableParallelization = true)]
 public sealed class TableDeclaredHeightTests
 {
     /// <summary>

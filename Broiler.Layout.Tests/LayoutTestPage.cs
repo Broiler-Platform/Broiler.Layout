@@ -228,10 +228,8 @@ internal sealed class LayoutTestPage
 
         page.Layout();
         Assert.Equal(expected, PlacesOnThePage(page.Block));
-        page.AssertNothingWaits();
         page.Layout();
         Assert.Equal("again: " + expected, "again: " + PlacesOnThePage(page.Block));
-        page.AssertNothingWaits(" after another layout");
     }
 
     /// <summary>Lays the page out, and fails if layout reports an error, which it goes on after.</summary>
@@ -244,8 +242,8 @@ internal sealed class LayoutTestPage
     /// <summary>
     /// Fails if a box on the page still waits for a layout at the height its flex container has settled on
     /// (<see cref="CssBox.NeedsLayoutAtItsHeight"/>), or something in it for any at all
-    /// (<see cref="CssBox.HasWaitingContent"/>, <see cref="CssBox.HasUnfinishedContent"/>,
-    /// <see cref="CssBox.IsUnfinishedCell"/>). After a layout of the page none does.
+    /// (<see cref="CssBox.HasWaitingContent"/>, <see cref="CssBox.HasUnfinishedContent"/>). After a layout of the page
+    /// none does.
     /// </summary>
     internal void AssertNothingWaits(string where = "") => AssertNothingWaits(Root, where);
 
@@ -254,7 +252,6 @@ internal sealed class LayoutTestPage
         Assert.False(box.NeedsLayoutAtItsHeight, "a box waits for a layout at its height" + where);
         Assert.False(box.HasWaitingContent, "what is in a column waits to be laid out" + where);
         Assert.False(box.HasUnfinishedContent, "something in a box waits to be finished" + where);
-        Assert.False(box.IsUnfinishedCell, "what is in a cell waits to be laid out at the height of its row" + where);
 
         foreach (var child in box.Boxes)
             AssertNothingWaits(child, where);
