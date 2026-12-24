@@ -369,8 +369,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double containingContentWidth = width;
 
         double? principalLineLength = Position is CssConstants.Absolute or CssConstants.Fixed ? null : PrincipalLineLength();
-        double? lineLengthInItsCell = Position is CssConstants.Absolute or CssConstants.Fixed ? null : LineLengthInItsCell();
-        width = principalLineLength ?? lineLengthInItsCell ?? width;
+        double? lineLengthInItsContainer = Position is CssConstants.Absolute or CssConstants.Fixed ? null : LineLengthInItsContainer();
+        width = principalLineLength ?? lineLengthInItsContainer ?? width;
 
         // The containing block's width stays the basis of a percentage max-/min-width (CSS2.1 §10.4)
         // whatever `width` below resolves to. It used to be that resolved width: `width: 500px;
@@ -590,8 +590,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             double ownPadBorder = ActualBorderLeftWidth + ActualBorderRightWidth
                                 + ActualPaddingLeft + ActualPaddingRight;
             double preferred = ComputeShrinkToFitWidth();
-            double available = Math.Max(0, (lineLengthInItsCell is null ? basisWidth : RoomForVerticalLines())
-                - ActualMarginLeft - ActualMarginRight - ownPadBorder);
+            double available = Math.Max(0, (HasLinesAcrossItsContainer
+                ? RoomForVerticalLines() - ActualMarginTop - ActualMarginBottom
+                : basisWidth - ActualMarginLeft - ActualMarginRight) - ownPadBorder);
 
             GetMinMaxWidth(out double prefMin, out _);
 
@@ -649,11 +650,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         else if ((Width == CssConstants.Auto || string.IsNullOrEmpty(Width))
             && Float == CssConstants.None
             && Position != CssConstants.Absolute && Position != CssConstants.Fixed
-            && VerticalFlowPrototype.Enabled
-            && IsVerticalWritingMode(WritingMode)
-            && (ParentBox == null || !IsVerticalWritingMode(ParentBox.WritingMode))
-            && principalLineLength is null
-            && (lineLengthInItsCell is not null || ContainingBlock is { ParentBox: not null, HasAutoHeight: true }))
+            && HasLinesAcrossItsContainer)
         {
             // CSS Writing Modes 4 §7.3 (auto-sizing in orthogonal flows):
             // a box establishing an orthogonal flow — here a vertical
@@ -664,13 +661,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // horizontal frame where its logical width IS its inline size, so
             // compute that width as shrink-to-fit; the post-layout rotation
             // (ApplyVerticalWritingModeFlow) then maps it onto physical height.
-            // Gated on an indefinite containing-block block size (an auto-height
-            // in-flow ancestor) so a definite orthogonal size — a root box
-            // filling the viewport, or an explicit-height container — keeps the
-            // existing fill behaviour. Without this, an empty (or short)
-            // vertical box fills the container width and rotates into a
-            // viewport-tall strip instead of collapsing to its content
-            // (WPT css-grid/grid-lanes row-subgrid-auto-fill-007).
+            // Without this, an empty (or short) vertical box fills the container
+            // width and rotates into a viewport-tall strip instead of collapsing
+            // to its content (WPT css-grid/grid-lanes row-subgrid-auto-fill-007).
             EnsureDescendantWordsMeasured(g);
 
             double preferred = ComputeShrinkToFitWidth();
@@ -678,13 +671,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             double edges = ActualBorderLeftWidth + ActualBorderRightWidth
                          + ActualPaddingLeft + ActualPaddingRight;
 
-            // Indefinite orthogonal available inline size falls back to the
-            // initial containing block (viewport) block size — here the
-            // viewport height, the vertical inline axis's extent. A cell leaves
-            // the lines its height, less the margins above and below.
-            double available = lineLengthInItsCell is not null
-                ? RoomForVerticalLines() - ActualMarginTop - ActualMarginBottom - edges
-                : LayoutEnvironment?.ViewportSize.Height ?? width;
+            // The containing block leaves the lines its height, less the margins
+            // above and below. An indefinite one falls back to the initial
+            // containing block (viewport) block size — here the viewport height,
+            // the vertical inline axis's extent.
+            double available = RoomForVerticalLines() - ActualMarginTop - ActualMarginBottom - edges;
 
             GetMinMaxWidth(out double prefMin, out _);
 
@@ -741,8 +732,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             // Not `width`, which still has a positioned box's insets in it, and which max-width and
             // min-width have been applied to: a popover of long text wraps at the viewport's edges,
-            // with its padding and border inside them.
-            double available = Math.Max(0, contentSizedAvailable - ActualMarginLeft - ActualMarginRight - ownPadBorder);
+            // with its padding and border inside them. The lines of vertical text go down the page.
+            double available = Math.Max(0, (HasLinesAcrossItsContainer
+                ? RoomForVerticalLines() - ActualMarginTop - ActualMarginBottom
+                : contentSizedAvailable - ActualMarginLeft - ActualMarginRight) - ownPadBorder);
 
             double resolved = Width.StartsWith("min-content", StringComparison.OrdinalIgnoreCase)
                 ? minContent
@@ -1804,6 +1797,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// What a float holds does not depend on where the float is, but for lines that a page ends in
     /// (<see cref="CssRect.BreakPage"/>), and is not laid out again otherwise: once for each time that the
     /// lines of its block are, floats nested in each other would be laid out twice as often at every level.
+    /// No page ends in the lines of a float with vertical text, whose own layout places it again here.
     /// </remarks>
     internal void PlaceFloatAgain(ILayoutEnvironment g)
     {
@@ -1826,7 +1820,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (dy != 0)
             OffsetTopInFlow(dy);
 
-        if (IsAcrossPages(placed.Y, size.Height) || IsAcrossPages(PlacedAt.Y, size.Height))
+        if (!HasLinesAcrossItsContainer && (IsAcrossPages(placed.Y, size.Height) || IsAcrossPages(PlacedAt.Y, size.Height)))
             PerformLayout(g);
         else
             RecordExtents([this]);

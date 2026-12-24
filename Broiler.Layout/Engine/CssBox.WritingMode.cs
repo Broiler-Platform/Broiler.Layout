@@ -72,6 +72,43 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
+    /// Whether this box has vertical text and the box around it has not, so that its lines go across those of that box (an
+    /// orthogonal flow, CSS Writing Modes 4 §7.3). Not one that makes the whole page vertical (<see cref="PrincipalLineLength"/>).
+    /// </summary>
+    internal bool HasLinesAcrossItsContainer =>
+        IsLaidOutOnItsSide && HasTurnedLimits() && !EstablishesPrincipalWritingMode;
+
+    /// <summary>
+    /// How high the box around this one is if the lines of this one go down it (<see cref="HasLinesAcrossItsContainer"/>), which
+    /// is what a percentage for their length refers to. The height of a cell is the length it has for its <c>height</c> while it
+    /// is laid out for its row, and then that of the row. Where the height is not known, a percentage is one of the room that
+    /// <see cref="TryGetLineLengthInAnAutoHeight"/> gives the lines, and in a grid of the height that the rows have by this item.
+    /// Null for any other box, and where the height is neither known nor needed.
+    /// </summary>
+    /// <remarks>
+    /// The lines were as long as the box around them is wide wherever that has a height, and ran out of it: centred in a flex row
+    /// 300px wide and 100px high, a label of 48px was 300px high, and began 100px above the row.
+    /// </remarks>
+    internal double? LineLengthInItsContainer()
+    {
+        if (!HasLinesAcrossItsContainer)
+            return null;
+
+        if (IsPercentageWidth(Width) && HeightOfItsRows is { } rows)
+        {
+            if (rows < double.PositiveInfinity)
+                return rows;
+
+            EnsureDescendantWordsMeasured(LayoutEnvironment);
+            GetContentMinMaxWidth(out _, out double longest);
+            return longest;
+        }
+
+        return TryGetPercentageBlockSizeBasis(out double length)
+            || IsPercentageWidth(Width) && TryGetLineLengthInAnAutoHeight(out length) ? length : null;
+    }
+
+    /// <summary>
     /// Whether the lines of this box's text are turned after they have been laid out. The box is laid out on its side until
     /// then, as wide as it is high on the page.
     /// </summary>
@@ -175,21 +212,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // the viewport — so "root element or body" is the principal-WM signal.
         // Out-of-flow and inline-level roots are positioned by their own machinery
         // (abspos self-alignment, the inline formatting context) and keep offset 0,
-        // the auto margins of a box between its insets apart.
+        // the auto margins of a box between its insets apart. So does a float, which
+        // is placed again once it is turned (PlaceFloatAgain).
         bool establishesPrincipalWm = EstablishesPrincipalWritingMode;
 
-        // A right-floated orthogonal box is a second right-anchored case. Float
-        // placement ran in the logical horizontal frame, where it pinned the box's
-        // *logical* right (its physical bottom) to the container's content-right —
-        // leaving the rotated border-box short of that edge by the difference
-        // between its logical and physical widths. Re-pin its physical right edge
-        // to the container's content-right so it renders flush against it, matching
-        // the block-start alignment the principal-WM shift performs. (Left floats
-        // are already at their correct physical left, offset 0.)
-        bool rightAnchored = establishesPrincipalWm || Float == CssConstants.Right;
-
         double blockOffset = 0;
-        if (mirror && rightAnchored
+        if (mirror && establishesPrincipalWm
             && Position != CssConstants.Absolute && Position != CssConstants.Fixed
             && Display != CssConstants.InlineBlock
             && Display != "inline-flex" && Display != "inline-grid"

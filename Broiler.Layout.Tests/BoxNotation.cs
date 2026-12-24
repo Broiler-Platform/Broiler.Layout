@@ -11,9 +11,9 @@ namespace Broiler.Layout.Tests;
 /// <remarks>
 /// Boxes stand with <c> | </c> between them, each by its size, as <c>30x10</c>, by declarations, or by both, and with what is in it
 /// after <c> &gt; </c>, where several have a <c> + </c> between them: <c>30x10 | width:20px &gt; 5x5 + 5x9</c>. A <c>canvas;</c>
-/// at the start makes a box one with a natural size of 20px by 10px. What comes of them is written alike:
-/// <c>80x100 | 0,45 30x10</c> is the size of the container, and then the place of each box from the top left of the container's
-/// content box, and its size.
+/// at the start makes a box one with a natural size of 20px by 10px, and a <c>vertical;</c> one with vertical text. Text stands in
+/// quotes, <c>'some words'</c>, in place of a box. What comes of the boxes is written alike: <c>80x100 | 0,45 30x10</c> is the size
+/// of the container, and then the place of each box from the top left of the container's content box, and its size.
 /// </remarks>
 internal static class BoxNotation
 {
@@ -27,8 +27,18 @@ internal static class BoxNotation
     {
         foreach (string item in items.Split(separator))
         {
+            if (item.StartsWith('\''))
+            {
+                AddText(parent, item.Trim('\''));
+                continue;
+            }
+
             string[] parts = item.Split(" > ", 2);
-            var box = Styled(parent, Regex.Replace(parts[0].Replace("canvas;", ""), @"^(\d+)x(\d+)", "width:$1px;height:$2px"));
+            string style = parts[0].Replace("canvas;", "").Replace("vertical;", "");
+            var box = Styled(parent, Regex.Replace(style, @"^(\d+)x(\d+)", "width:$1px;height:$2px"));
+
+            if (parts[0].StartsWith("vertical;"))
+                box.WritingMode = "vertical-rl";
 
             if (parts[0].StartsWith("canvas;"))
                 box.IntrinsicReplacedSize = new SizeF(20, 10);
@@ -38,7 +48,19 @@ internal static class BoxNotation
         }
     }
 
-    /// <summary>The size of <paramref name="container"/>, and the place and size of each box in it.</summary>
+    private static void AddText(CssBox parent, string text)
+    {
+        var words = Words(parent, text);
+
+        // Boxes do not inherit here, but text goes by the box that it is in.
+        (words.WritingMode, words.WhiteSpace) = (parent.WritingMode, parent.WhiteSpace);
+        words.ParseToWords();
+    }
+
+    /// <summary>
+    /// The size of <paramref name="container"/>, and the place and size of each box in it. What an anonymous box holds stands in its
+    /// place.
+    /// </summary>
     internal static string Describe(CssBox container)
     {
         var boxes = new List<string> { SizeOf(container) };
@@ -47,9 +69,11 @@ internal static class BoxNotation
 
         void Add(CssBox parent)
         {
-            foreach (var box in parent.Boxes.Where(box => box.HtmlTag is not null))
+            foreach (var box in parent.Boxes)
             {
-                boxes.Add($"{PlaceOf(box, container)} {SizeOf(box)}");
+                if (box.HtmlTag is not null)
+                    boxes.Add($"{PlaceOf(box, container)} {SizeOf(box)}");
+
                 Add(box);
             }
         }

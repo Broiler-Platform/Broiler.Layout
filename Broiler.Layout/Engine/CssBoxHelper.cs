@@ -308,6 +308,14 @@ internal static class CssBoxHelper
         if (box.Display == CssConstants.None)
             return;
 
+        // The lines of vertical text go across these.
+        if (box.IsMeasuredAcrossItsLines)
+        {
+            double width = box.WidthAcrossItsLines(ignoresItsWidth: box == suppressExplicitWidthFor);
+            lines.AddBox(width, width, box);
+            return;
+        }
+
         // When measuring a grid item's content contribution, its own explicit
         // width is ignored (a percentage width resolves against the track being
         // sized, so it is treated as auto/content — CSS Grid §11.5); descendants'

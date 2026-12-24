@@ -357,7 +357,7 @@ internal partial class CssBox
     /// The content height of <paramref name="containingBlock"/> that percentages for the height of this box refer to
     /// already while the block is a cell laid out for its row: what the length that the cell has for its <c>height</c>,
     /// within its limits, leaves of it. They do for an image, then and after (<see cref="IsSizedByTheOwnHeightOfItsCell"/>),
-    /// and for a box with vertical text only then (<see cref="LineLengthInItsCell"/>).
+    /// and for a box with vertical text only then (<see cref="LineLengthInItsContainer"/>).
     /// </summary>
     private bool TryGetOwnHeightOfCell(CssBox containingBlock, out double contentHeight)
     {
@@ -374,28 +374,6 @@ internal partial class CssBox
             - containingBlock.ActualPaddingTop - containingBlock.ActualPaddingBottom
             - containingBlock.ActualBorderTopWidth - containingBlock.ActualBorderBottomWidth);
         return true;
-    }
-
-    /// <summary>
-    /// How long the lines of this box may be if it has vertical text and is in a cell: as long as the length that the cell
-    /// has for its <c>height</c> while it is laid out for its row, and as the row is tall when the cell is laid out at the
-    /// height of that. In a cell without one, as long as in any block (<see cref="TryGetLineLengthInAnAutoHeight"/>). Null for
-    /// any other box.
-    /// </summary>
-    /// <remarks>
-    /// The lines were as long as the cell is wide, and ran out of it at the bottom.
-    /// </remarks>
-    internal double? LineLengthInItsCell()
-    {
-        if (!IsLaidOutOnItsSide || !HasTurnedLimits())
-            return null;
-
-        CssBox cell = ContainingBlock;
-        while (cell is { HtmlTag: null, ParentBox: not null } && cell.Display != CssConstants.TableCell)
-            cell = cell.ContainingBlock;
-
-        return cell.IsLaidOutByItsTable
-            && (TryGetPercentageBlockSizeBasis(out double length) || TryGetLineLengthInAnAutoHeight(out length)) ? length : null;
     }
 
     /// <summary>

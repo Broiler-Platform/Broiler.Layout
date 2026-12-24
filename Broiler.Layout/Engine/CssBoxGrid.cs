@@ -294,7 +294,9 @@ internal partial class CssBox
             ? SubgridColumnGap.Value
             : ResolveGridGap(ColumnGap, contentWidth);
 
-        // ── Column axis (inline) ── content contributions are layout-independent.
+        // ── Column axis (inline) ── content contributions are layout-independent, but for those of
+        // vertical text.
+        FindRoomForVerticalLines(placements, rowSpecs, implicitRow, explicitRowStart);
         var colItems = new List<AxisItem>(placements.Count);
         foreach (var p in placements)
         {
@@ -2032,6 +2034,8 @@ internal partial class CssBox
         // Under inline-size containment, the columns are as wide as they are with nothing in them.
         if (!AppliesInlineSizeContainment)
         {
+            FindRoomForVerticalLines(placements, rowSpecs, implicitRow, explicitRowStart);
+
             foreach (var placement in placements)
             {
                 placement.Item.GridAreaHeight = double.NaN;

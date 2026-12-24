@@ -45,7 +45,7 @@ public sealed class VerticalItemSizeTests
 
     /// <summary>
     /// An item of a row in horizontal text flexes from the width it is given. It flexed from its height. Without a width it
-    /// is as wide as its lines are long still, where browsers have it as wide as its lines make it.
+    /// is as wide as its lines make it (<see cref="VerticalLabelTests"/>).
     /// </summary>
     [Theory]
     [InlineData("height:200px;display:flex", "width:100px;height:50px", "0,0 100x50")]

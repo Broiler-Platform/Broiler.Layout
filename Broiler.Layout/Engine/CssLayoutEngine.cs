@@ -1972,7 +1972,8 @@ internal static class CssLayoutEngine
                         word.Top = cury + imageMarginTop;
                     }
 
-                    if (!box.IsFixed)
+                    // The lines of vertical text lie across the page here, and where a page ends is nothing to them.
+                    if (!box.IsFixed && !CssBoxProperties.InVerticalFrameLayout)
                     {
                         word.BreakPage();
                     }
@@ -2388,8 +2389,8 @@ internal static class CssLayoutEngine
             - blockbox.ActualPaddingLeft - blockbox.ActualPaddingRight
             - blockbox.ActualBorderLeftWidth - blockbox.ActualBorderRightWidth;
 
-        // Vertical text goes down the cell that it is in.
-        containerWidth = b.LineLengthInItsCell() ?? containerWidth;
+        // Vertical text goes down the box that it is in.
+        containerWidth = b.LineLengthInItsContainer() ?? containerWidth;
 
         // CSS Images 3 §4 / CSS2.1 §10.4: a replaced atomic inline — a <canvas>, whose natural size
         // is its width/height content attributes — takes an auto axis from its natural size rather

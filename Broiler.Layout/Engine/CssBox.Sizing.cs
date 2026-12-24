@@ -279,6 +279,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return;
         }
 
+        // The lines of vertical text are as wide side by side in both.
+        if (IsMeasuredAcrossItsLines)
+        {
+            minContent = maxContent = WidthAcrossItsLines(ignoresItsWidth: true);
+            return;
+        }
+
         // Of a replaced box, and of one whose height gives it a width by its ratio (CSS Sizing 4 §4), that is both.
         if (TryGetNaturalReplacedSize(out SizeF natural))
         {
@@ -451,10 +458,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>
     /// How long the lines of this box with vertical text can be in a containing block without: as high as that is, or as
     /// <see cref="TryGetLineLengthInAnAutoHeight"/> has it. Those that do not wrap are longer where they need more, as they
-    /// count whole in the least width. A grid holds its items to their areas once it knows those.
+    /// count whole in the least width. A grid holds its items to their areas once it knows those, and has them know the height of
+    /// their rows before, if it can tell.
     /// </summary>
     internal double RoomForVerticalLines() =>
-        TryGetPercentageBlockSizeBasis(out double height) || TryGetLineLengthInAnAutoHeight(out height)
+        HeightOfItsRows is { } height || TryGetPercentageBlockSizeBasis(out height) || TryGetLineLengthInAnAutoHeight(out height)
             ? height : double.PositiveInfinity;
 
     /// <summary>
@@ -651,16 +659,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     /// <remarks>
     /// A column does that. A row stretches the box whatever is in it, and so do a grid, which holds it last
-    /// (<see cref="HoldItemToItsLimits"/>), and a column one with vertical text. The width that a row gives one with vertical text
-    /// goes by nothing in it either. But if an aspect ratio makes the limits, browsers go by how high the box is before the row
-    /// stretches it.
+    /// (<see cref="HoldItemToItsLimits"/>), and a column one with vertical text. That gets its width from a row within the limits
+    /// of it, and is laid out as high as it is wide.
     /// </remarks>
     private bool HasHeightWithinLimitsByContent =>
         IsStated(StatedSizes.Height) && _gridItemLayout is not { IsInProgress: true }
         && (!IsFlexItem()
-            || (IsLaidOutOnItsSide
-                ? ParentBox!.IsRowFlexContainer() && HasAspectRatio(this) && IsStated(StatedSizes.Width)
-                : ParentBox!.IsColumnFlexContainer()));
+            || (IsLaidOutOnItsSide ? ParentBox!.IsRowFlexContainer() : ParentBox!.IsColumnFlexContainer()));
 
     /// <summary>Whether <paramref name="size"/>, one of the <see cref="CssBoxProperties.StatedSizes"/>, is one that a container
     /// has stated, and not that the box is to find its own.</summary>
@@ -1191,8 +1196,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// have by default (see <see cref="CssBoxHelper.IsFormControlWithDefaultMinWidth"/>).
     /// </para>
     /// <para>
-    /// A box with vertical text in one without is measured by the length of its lines, which is its height, as only its
-    /// layout tells how wide they make it. Whatever that comes to, it is within the limits of its width.
+    /// The limits of a box with vertical text in one without are those of the width that its lines need side by side
+    /// (<see cref="WidthAcrossItsLines"/>).
     /// </para>
     /// <para>
     /// The limits of a table were left out, for the table algorithm to hold it to: a float around one with
@@ -1209,7 +1214,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (IsLaidOutOnItsSide)
         {
             var bounds = WidthBoundsOnThePage(percentBasis: double.NaN);
-            bounds = new(ResolveSpecifiedWidthToBorderBox(bounds.Min), ResolveSpecifiedWidthToBorderBox(bounds.Max));
+            bounds = new(
+                IsSizeByContent(MinWidthOnThePage)
+                    ? WidthAcrossItsLines(ignoresItsWidth: true) : ResolveSpecifiedWidthToBorderBox(bounds.Min),
+                IsSizeByContent(MaxWidthOnThePage)
+                    ? WidthAcrossItsLines(ignoresItsWidth: true) : ResolveSpecifiedWidthToBorderBox(bounds.Max));
             (min, max) = (bounds.Clamp(min), bounds.Clamp(max));
             return;
         }
@@ -1366,10 +1375,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// The width that the columns of this box need where it is a table, from border edge to border edge: it is
-    /// never narrower, whatever its <c>width</c> and its limits (CSS Tables 3). 0 for any other box, and for a table
-    /// with vertical text, whose columns lie one below another.
+    /// never narrower, whatever its <c>width</c> and its limits (CSS Tables 3). With vertical text, its columns lie one below
+    /// another, and its rows need the width (<see cref="WidthAcrossItsLines"/>). 0 for any other box, and for such a table on its
+    /// side.
     /// </summary>
-    private double WidthForColumns() => IsHorizontalTable ? LeastTableWidth() : 0;
+    private double WidthForColumns() =>
+        IsHorizontalTable ? LeastTableWidth()
+        : IsTable && IsMeasuredAcrossItsLines ? WidthAcrossItsLines(ignoresItsWidth: true) : 0;
 
     /// <summary>
     /// <paramref name="borderBoxWidth"/>, that this box is given, or what its columns need where it is a table
@@ -1481,7 +1493,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <para>
     /// What is in an item of a column that wraps is not measured, but laid out, where that column finds its
     /// lines (<see cref="StackFlexColumnLines"/>). The item has its width then, and a percentage of it counts:
-    /// it can make the item taller, and with that the lines other ones.
+    /// it can make the item taller, and with that the lines other ones. The same goes for what is in a box with vertical text
+    /// while that is laid out to find its width (<see cref="LayOutForItsWidth"/>).
     /// </para>
     /// </remarks>
     protected override bool IsInsideContentMeasurement()
@@ -1494,7 +1507,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (box._contentMeasurementDepth > 0)
                 return true;
 
-            if (box.ParentBox is { IsFindingItsLines: true })
+            if (box._isLaidOutForItsWidth || box.ParentBox is { IsFindingItsLines: true })
                 return false;
         }
 
@@ -1751,7 +1764,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// An item of a column is no taller for it than its <c>max-width</c> makes it through the ratio (CSS Flexbox
     /// §4.5): with a ratio of 2, <c>max-width: 60px</c> and 40px of content, 30px. Nor is it for the size that
     /// <c>contain-intrinsic-size</c> gives it instead of its content, or with a <c>height</c> that is that of its
-    /// content. An item with vertical text is laid out on its side, and its height is across the column.
+    /// content. An item with vertical text is laid out on its side: the height it has there is across a column, and along a
+    /// row, where all of this goes for it.
     /// </para>
     /// </remarks>
     internal double LeastHeightBesideItsRatio(double contentHeight)
@@ -1767,7 +1781,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return 0;
         }
 
-        if (!IsFlexItem() || !ParentBox!.IsColumnFlexContainer() || IsLaidOutOnItsSide)
+        if (!IsFlexItem() || (IsLaidOutOnItsSide ? !ParentBox!.IsRowFlexContainer() : !ParentBox!.IsColumnFlexContainer()))
             return contentHeight;
 
         if (AppliesSizeContainment || IsMeasuredForAHeightOfItsContent || IsIntrinsicSizingHeightKeyword(Height))

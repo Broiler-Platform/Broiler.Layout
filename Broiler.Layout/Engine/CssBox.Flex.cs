@@ -3015,16 +3015,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// (<see cref="CssBoxProperties.FrameMinWidth"/>).
     /// </summary>
     /// <remarks>
-    /// One that goes by the content, as <c>max-content</c>, is none across the lines of vertical text. How wide they are side
-    /// by side, only layout tells, and the length of the lines is not it: an item of a flex row with <c>width: 50px;
-    /// min-width: max-content</c> was as wide as its text is high.
+    /// One that goes by the content, as <c>max-content</c>, is how wide the lines of vertical text are side by side
+    /// (<see cref="WidthAcrossItsLines"/>).
     /// </remarks>
-    internal string MinWidthOnThePage =>
-        !IsLaidOutOnItsSide ? FrameMinWidth : IsSizeByContent(MinWidth) ? "0" : MinWidth;
+    internal string MinWidthOnThePage => IsLaidOutOnItsSide ? MinWidth : FrameMinWidth;
 
     /// <inheritdoc cref="MinWidthOnThePage"/>
-    internal string MaxWidthOnThePage =>
-        !IsLaidOutOnItsSide ? FrameMaxWidth : IsSizeByContent(MaxWidth) ? "none" : MaxWidth;
+    internal string MaxWidthOnThePage => IsLaidOutOnItsSide ? MaxWidth : FrameMaxWidth;
 
     /// <summary>The limits of <see cref="HeightOnThePage"/>, as <see cref="MinWidthOnThePage"/> has those of the width.</summary>
     private string MinHeightOnThePage => IsLaidOutOnItsSide ? MinHeight : FrameMinHeight;

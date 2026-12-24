@@ -3053,10 +3053,10 @@ internal abstract partial class CssBoxProperties
         bool mirror = IsMirroredVerticalWritingMode();
         return frameEdge switch
         {
-            'T' => ParseLengthWithLineHeight(mirror ? PaddingRight : PaddingLeft, Size.Width),
-            'B' => ParseLengthWithLineHeight(mirror ? PaddingLeft : PaddingRight, Size.Width),
-            'L' => ParseLengthWithLineHeight(PaddingTop, Size.Width),
-            'R' => ParseLengthWithLineHeight(PaddingBottom, Size.Width),
+            'T' => ResolveMarginOrPadding(mirror ? PaddingRight : PaddingLeft),
+            'B' => ResolveMarginOrPadding(mirror ? PaddingLeft : PaddingRight),
+            'L' => ResolveMarginOrPadding(PaddingTop),
+            'R' => ResolveMarginOrPadding(PaddingBottom),
             _ => 0f,
         };
     }

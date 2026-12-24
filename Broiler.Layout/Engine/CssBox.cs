@@ -638,6 +638,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (isVerticalRoot)
             {
                 ApplyVerticalWritingModeFlow();
+
+                // A float has been placed on its side, as wide as its lines are long.
+                if (Float != CssConstants.None && HasLinesAcrossItsContainer)
+                    PlaceFloatAgain(g);
             }
 
             // RF-BRIDGE-1b Track 3.2: after the main document is laid out, lay out any

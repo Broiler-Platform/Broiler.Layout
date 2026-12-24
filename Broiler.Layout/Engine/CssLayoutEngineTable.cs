@@ -1815,10 +1815,10 @@ internal sealed class CssLayoutEngineTable
     /// </summary>
     /// <remarks>
     /// Its columns had a percentage of the box it is in: with <c>width: 100%</c>, in a 100px block in one of 300px, the table
-    /// was 300px wide, and its cell 100px.
+    /// was 300px wide, and its cell 100px. One with vertical text is laid out on its side, and that is how high the block is.
     /// </remarks>
     private double GetContainingBlockWidth() => CssBoxHelper.IsOutOfFlowPositioned(_tableBox)
-        ? _tableBox.PositionedContainingBlockWidth() : _tableBox.ContainingBlockWidth;
+        ? _tableBox.PositionedContainingBlockWidth() : _tableBox.LineLengthInItsContainer() ?? _tableBox.ContainingBlockWidth;
 
     /// <summary>
     /// The table's <c>width</c>, or the one that its container states for it while it lays it out, from border edge to
@@ -1886,6 +1886,11 @@ internal sealed class CssLayoutEngineTable
             // the box it is in: in a 100px block in a page of 1024px, its text wrapped at 100px.
             if (CssBoxHelper.IsOutOfFlowPositioned(_tableBox))
                 return _tableBox.RoomForPositionedBox();
+
+            // The rows of one with vertical text go down the page, and not beside floats. They had the width of the box around it:
+            // in a float as wide as one line, the text wrapped at that.
+            if (_tableBox.HasLinesAcrossItsContainer)
+                return Math.Max(0, _tableBox.RoomForVerticalLines() - _tableBox.ActualMarginTop - _tableBox.ActualMarginBottom);
 
             // Nor did the margins of any other table count, and it stuck out by them (§17.5.2.2).
             double around = Math.Max(0, _tableBox.ContainingBlockWidth - _tableBox.ActualMarginLeft - _tableBox.ActualMarginRight);

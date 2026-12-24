@@ -46,9 +46,9 @@ internal partial class CssBox
 
     /// <summary>
     /// The height of this flex item's content box where that is definite before the item is laid out, though it is
-    /// <c>auto</c>: where a row with one line and a definite height of its own stretches the item (CSS Flexbox §9.8). Not
-    /// that of a grid or a table, in which percentages refer to the grid areas and the cells, nor that of a multi-column
-    /// item, which browsers measure without it.
+    /// <c>auto</c>: where a row with one line and a definite height, of its own or by the row that stretches it, stretches
+    /// the item (CSS Flexbox §9.8). Not that of a grid or a table, in which percentages refer to the grid areas and the
+    /// cells, nor that of a multi-column item, which browsers measure without it.
     /// </summary>
     /// <remarks>
     /// The items of the row are measured with it, too. In a row with <c>height: 60px</c>, an item around a 200x100 image
@@ -62,7 +62,8 @@ internal partial class CssBox
             || IsMultiColumnItem || !IsFlexItem() || ParentBox is not { } row
             || !row.IsRowFlexContainer() || row.FlexWrap is "wrap" or "wrap-reverse"
             || IsVerticalWritingMode(WritingMode) || IsVerticalWritingMode(row.WritingMode)
-            || !row.StretchesAcrossRow(this) || !row.TryGetHeightOfItsLine(out double lineHeight))
+            || !row.StretchesAcrossRow(this)
+            || !row.TryGetHeightOfItsLine(out double lineHeight) && !row.TryGetHeightInItsRow(out lineHeight))
         {
             return false;
         }
