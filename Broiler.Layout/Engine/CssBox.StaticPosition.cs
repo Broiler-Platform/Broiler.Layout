@@ -188,12 +188,37 @@ internal partial class CssBox
     /// Whether the box's own start across the page, for <c>self-start</c>, is its right side: where its text
     /// starts, or, if that is vertical, its first line.
     /// </summary>
-    private bool StartsAtRight => WritingMode switch
+    private bool StartsAtRight =>
+        IsVerticalWritingMode(WritingMode) ? IsMirroredVerticalWritingMode() : Direction == CssConstants.Rtl;
+
+    /// <summary>
+    /// Whether the containing block of this absolutely or fixed positioned box, which is <paramref name="width"/> wide, has its
+    /// start across the page at the right (<see cref="StartsAtRight"/>), as in right-to-left text.
+    /// </summary>
+    /// <remarks>
+    /// The viewport has its start where the <c>&lt;body&gt;</c> has it, or the root element of a page without one (CSS Writing
+    /// Modes 4 §8). A page of no given width is laid out in unbounded space first, where nothing is at the right.
+    /// </remarks>
+    private bool ContainingBlockStartsAtRight(double width)
     {
-        "vertical-rl" => true,
-        "vertical-lr" => false,
-        _ => Direction == CssConstants.Rtl,
-    };
+        if (width > 90999)
+            return false;
+
+        CssBox block;
+
+        if (Position == CssConstants.Fixed && LayoutEnvironment != null)
+            FixedPositioningViewport(out block);
+        else
+            block = FindPositionedContainingBlock();
+
+        if (block.ParentBox is null || block.IsNestedViewportRoot)
+        {
+            block = block.Boxes.Find(static box => box.IsRootElement) ?? block;
+            block = block.Boxes.Find(static box => box.IsBody) ?? block;
+        }
+
+        return block.StartsAtRight;
+    }
 
     /// <summary>
     /// The box this absolutely or fixed positioned one is placed against: the padding box of its containing

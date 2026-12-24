@@ -305,16 +305,18 @@ internal static class CssLayoutEngine
         // The two axes are coupled through the ratio, so this cannot be four independent clamps —
         // see ReplacedBoxSizing for the table §10.4 resolves a double violation with.
         // They are the border box's under `box-sizing: border-box`, and the size is the content box's.
-        double naturalWidth = image is not { } bitmap ? width
-            : imageWord.ImageRectangle == RectangleF.Empty ? bitmap.Width : imageWord.ImageRectangle.Width / density;
+        var (naturalWidth, naturalHeight) = sizeContained ? (box.ContainedIntrinsicContentWidth, box.ContainedIntrinsicContentHeight)
+            : image is not { } bitmap ? (width, height)
+            : imageWord.ImageRectangle == RectangleF.Empty ? (bitmap.Width, bitmap.Height)
+            : (imageWord.ImageRectangle.Width / density, imageWord.ImageRectangle.Height / density);
         var edgesInRatio = hasCssAspectRatio ? box.EdgesInDeclaredRatio() : default;
+        var widthBounds = box.ResolveReplacedWidthBounds(
+            widthIsAuto: !hasStatedWidth, naturalWidth, usedRatio, edgesInRatio, limitBasis);
 
         ReplacedBoxSizing.Resolve(
             ref width, ref height,
             widthIsAuto: !hasStatedWidth, heightIsAuto: !hasStatedHeight, usedRatio, edgesInRatio,
-            box.ResolveReplacedWidthBounds(widthIsAuto: !hasStatedWidth, naturalWidth, usedRatio, edgesInRatio, limitBasis),
-            box.ToContentBoxBounds(box.ResolveBlockSizeBounds(),
-                box.ActualPaddingTop + box.ActualPaddingBottom + box.ActualBorderTopWidth + box.ActualBorderBottomWidth));
+            widthBounds, box.ResolveReplacedHeightBounds(width, naturalHeight, usedRatio, edgesInRatio, widthBounds));
 
         return (width, height);
     }
@@ -1012,13 +1014,14 @@ internal static class CssLayoutEngine
     private static void LayoutOutOfFlowInlineDescendants(ILayoutEnvironment g, CssBox ifcRoot)
     {
         foreach (var child in ifcRoot.Boxes)
-            LayoutOutOfFlowInlineDescendantsCore(g, child, inPositionedInline: false);
+            LayoutOutOfFlowInlineDescendantsCore(g, ifcRoot, child, inPositionedInline: false);
     }
 
     /// <param name="inPositionedInline">
     /// Whether the nearest positioned box around <paramref name="box"/> on the lines is an inline one.
     /// </param>
-    private static void LayoutOutOfFlowInlineDescendantsCore(ILayoutEnvironment g, CssBox box, bool inPositionedInline)
+    private static void LayoutOutOfFlowInlineDescendantsCore(
+        ILayoutEnvironment g, CssBox ifcRoot, CssBox box, bool inPositionedInline)
     {
         if (box.Display == CssConstants.None)
             return;
@@ -1027,7 +1030,7 @@ internal static class CssLayoutEngine
         {
             // PerformLayout resolves the box's own size + inset position and
             // recurses into its subtree, so do not descend past it here.
-            box.PerformLayout(g);
+            box.LayOutIn(g, block: ifcRoot);
             return;
         }
 
@@ -1050,7 +1053,7 @@ internal static class CssLayoutEngine
         if (inPositionedInline || box.Display == CssConstants.Inline || box.Kind == BoxKind.Anonymous)
         {
             foreach (var child in box.Boxes)
-                LayoutOutOfFlowInlineDescendantsCore(g, child, inPositionedInline);
+                LayoutOutOfFlowInlineDescendantsCore(g, ifcRoot, child, inPositionedInline);
         }
     }
 
@@ -1650,7 +1653,6 @@ internal static class CssLayoutEngine
             b.RectanglesReset();
             b.RestoreUnwrappedWords();
             b.MeasureWordsSize(g);
-            b.WrapOversizedWords(g, limitRight - startx - leftspacing - rightspacing);
 
             curx += leftspacing;
 
@@ -1730,7 +1732,8 @@ internal static class CssLayoutEngine
                 // holding "bbbbbbb" were drawn over a 50px right float, where browsers put them below.
                 double noWrapRunWidth = 0;
 
-                if (doesNotWrap && curx + line.FloatShift > startx && MayBreakBefore(b, blockbox) && SoftWrapOpportunities.BeforeFirstWord(b))
+                if (doesNotWrap && curx + line.FloatShift > startx && MayBreakBefore(b, blockbox)
+                    && (SoftWrapOpportunities.BeforeFirstWord(b) || MayBreakWordBefore(line, b)))
                 {
                     double width = WidthToLineBreak(b, out bool lineBreak);
                     var right = limitRight - line.FloatShift;
@@ -1783,6 +1786,12 @@ internal static class CssLayoutEngine
                 }
 
                 curx += spaceBefore;
+
+                // CSS Text 3 §5.5: `overflow-wrap` lets a word break anywhere if it does not fit on a line. It is broken where its
+                // line ends, so it can begin and go on in other elements, and needs no room for all of it beside a float. It was
+                // broken before that was known, for the width of the block and each text by itself: in a 40px block, in a font
+                // whose characters are 8px wide, "abcd<b>efgh</b>" ran out of it. A block with no width breaks none, as before.
+                bool breaksWords = b.BreaksWordsAnywhere && limitRight > startx;
 
                 for (int wordIndex = 0; wordIndex < b.Words.Count; wordIndex++)
                 {
@@ -1858,7 +1867,12 @@ internal static class CssLayoutEngine
                     // move its line down for it (below), for which it is measured as far as a whole
                     // line. Measured from every box it crosses, a word thousands of elements long
                     // would take time that grows with the square of their number.
-                    double runWidth = wordIndex == 0 && noWrapRunWidth > 0 ? noWrapRunWidth : word.Width + rightspacing;
+                    //
+                    // Where the word itself can break, what ends after it is on the line with its last character.
+                    double closing = !breaksWords ? rightspacing
+                        : wordIndex == b.Words.Count - 1 && !word.HasSpaceAfter ? rightspacing + InlineFloats.SidesEndingAfter(b, line)
+                        : 0;
+                    double runWidth = wordIndex == 0 && noWrapRunWidth > 0 ? noWrapRunWidth : word.Width + closing;
                     bool wrapWord = false;
 
                     if (b.WhiteSpace != CssConstants.NoWrap && b.WhiteSpace != CssConstants.Pre
@@ -1875,12 +1889,16 @@ internal static class CssLayoutEngine
                                 runWidth = word.Width + SoftWrapOpportunities.RunAfterLastWord(g, b, line.IsRightToLeft, limit);
                         }
                         else if ((runGoesOn || curx + runWidth > lineRight + FitTolerance)
-                            && (wordIndex > 0 || SoftWrapOpportunities.BeforeFirstWord(b)))
+                            && (wordIndex > 0 || SoftWrapOpportunities.BeforeFirstWord(b) || !breaksWords && MayBreakWordBefore(line, b)))
                         {
                             if (runGoesOn && (curx + runWidth <= lineRight + FitTolerance || floats))
                                 runWidth = word.Width + SoftWrapOpportunities.RunAfterLastWord(g, b, line.IsRightToLeft, limit);
 
                             wrapWord = curx + runWidth > lineRight + FitTolerance;
+                        }
+                        else if (breaksWords && curx + runWidth > lineRight + FitTolerance && MayBreakWordBefore(line, b))
+                        {
+                            wrapWord = curx + b.LeastWidth(g, word, closing) > lineRight + FitTolerance;
                         }
                     }
 
@@ -1900,7 +1918,7 @@ internal static class CssLayoutEngine
                             edges += line.EdgesBefore(box);
 
                         BreakLine(
-                            g, b, word.IsLineBreak, linespacing, lineHeight, startx, limitRight, lineRight, runWidth, edges,
+                            g, b, word.IsLineBreak, linespacing, lineHeight, startx, limitRight, lineRight, breaksWords ? 0 : runWidth, edges,
                             ref line, ref curx, ref cury, ref maxbottom);
                         lineHasContent = false;
                     }
@@ -1914,7 +1932,23 @@ internal static class CssLayoutEngine
                     // goes after the left edges of the inline boxes and beside the floats that came
                     // along with it.
                     if (!word.IsLineBreak && !word.IsSpaces && !lineHasContent)
+                    {
+                        if (breaksWords && curx + runWidth > BandRightAt(blockbox, cury, lineHeight, limitRight) - line.FloatShift)
+                            runWidth = b.LeastWidth(g, word, closing);
+
                         DropLine(g, line, lineHeight, startx, limitRight, runWidth, ref curx, ref cury);
+                    }
+
+                    if (breaksWords && !word.IsLineBreak && !word.IsSpaces)
+                    {
+                        double room = BandRightAt(blockbox, cury, lineHeight, limitRight) - line.FloatShift - curx + FitTolerance;
+
+                        if (word.Width + closing > room)
+                        {
+                            b.BreakWord(g, wordIndex, room);
+                            word = b.Words[wordIndex];
+                        }
+                    }
 
                     if (maxbottom - cury < lineHeight)
                         maxbottom += lineHeight - (maxbottom - cury);
@@ -2888,6 +2922,13 @@ internal static class CssLayoutEngine
         if (isFirst)
             DropLine(g, line, lineHeight, startx, limitRight, totalExtent - leftspacing, ref curx, ref cury);
     }
+
+    /// <summary>
+    /// Whether <paramref name="line"/> may break before <paramref name="box"/> in the middle of a word that does not fit on it:
+    /// <c>overflow-wrap</c> lets the last text on it break after any character, and the text around the two wraps.
+    /// </summary>
+    private static bool MayBreakWordBefore(CssLineBox line, CssBox box) =>
+        line.Words is [.., var last] && last.OwnerBox.OverflowWrap is "break-word" or "anywhere" && MayBreakBefore(box, line.OwnerBox);
 
     /// <summary>
     /// Whether a line of <paramref name="blockbox"/> may break before <paramref name="box"/>, when
