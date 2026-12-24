@@ -704,7 +704,7 @@ internal partial class CssBox
         Size = new SizeF((float)ParentBox!.ItemWidthInArea(this, areaWidth), Size.Height);
         TryGetHeightOfReplacedContent(out double height);
 
-        var (least, most) = BorderBoxHeightLimits(this);
+        var (least, most) = WithLimitsByReplacedContent(BorderBoxHeightLimits(this));
         Size = new SizeF(Size.Width, (float)Math.Max(least, Math.Min(height, most)));
         ActualRight = Location.X + Size.Width;
         ActualBottom = Location.Y + Size.Height;
@@ -733,7 +733,7 @@ internal partial class CssBox
 
         if (item.IsSizedByItsGridArea || item.TellsItsSizeByAttributes || IsVerticalTextHeldInItsArea(item))
         {
-            var (least, most) = BorderBoxHeightLimits(item, areaHeight);
+            var (least, most) = item.WithLimitsByReplacedContent(BorderBoxHeightLimits(item, areaHeight));
             used = Math.Max(least, Math.Min(used, most));
         }
 

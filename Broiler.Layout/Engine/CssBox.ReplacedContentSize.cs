@@ -7,7 +7,7 @@ namespace Broiler.Layout.Engine;
 
 /// <summary>
 /// How large an <c>&lt;svg&gt;</c>, an <c>&lt;iframe&gt;</c> or a <c>&lt;video&gt;</c> is by its content: with <c>max-content</c>,
-/// <c>min-content</c> or <c>fit-content</c> for its <c>width</c>, for a limit of that, or for its <c>height</c>, and with a
+/// <c>min-content</c> or <c>fit-content</c> for its <c>width</c> or its <c>height</c>, or for a limit of either, and with a
 /// <c>height</c> in percent of nothing.
 /// </summary>
 /// <remarks>
@@ -101,6 +101,15 @@ internal partial class CssBox
 
         return true;
     }
+
+    /// <summary>
+    /// The least and the greatest height of the border box, <paramref name="limits"/>, with the height that such an element has by
+    /// itself for one that goes by its content.
+    /// </summary>
+    private (double Least, double Most) WithLimitsByReplacedContent((double Least, double Most) limits) =>
+        HasHeightLimitsByContent && TryGetHeightOfReplacedContent(out double height)
+            ? (IsSizeByContent(MinHeightOnThePage) ? height : limits.Least, IsSizeByContent(MaxHeightOnThePage) ? height : limits.Most)
+            : limits;
 
     /// <summary>The border-box height that the ratio of such an element makes of a border-box width, if it has one.</summary>
     private bool TryGetHeightOfReplacedRatio(double borderBoxWidth, out double borderBoxHeight)

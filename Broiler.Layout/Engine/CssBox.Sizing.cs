@@ -655,14 +655,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// Whether the <c>min-height</c> or the <c>max-height</c> of this box goes by its content, as <c>fit-content</c> does.
     /// </summary>
     /// <remarks>
-    /// Such a limit holds nothing for a table or a cell, which is as tall as its rows, or its row; nor for a frame, a video or an
-    /// image, whose content layout does not see, or a field, which is as tall as its lines, whatever text is in it; nor for a
-    /// <c>&lt;fieldset&gt;</c>, as in browsers.
+    /// Such a limit holds nothing for a table or a cell, which is as tall as its rows, or its row; nor for an image, whose content
+    /// layout does not see, or a field, which is as tall as its lines, whatever text is in it; nor for a
+    /// <c>&lt;fieldset&gt;</c>, as in browsers. An <c>&lt;svg&gt;</c>, a frame and a video tell their height
+    /// (<see cref="TryGetHeightOfReplacedContent"/>).
     /// </remarks>
     internal bool HasHeightLimitsByContent =>
         (IsSizeByContent(FrameMinHeight) || IsSizeByContent(FrameMaxHeight))
         && !IsTable && Display != CssConstants.TableCell && !IsFieldset
-        && (AppliesSizeContainment || !IsReplaced && !CssBoxHelper.IsFormControlWithDefaultMinWidth(this));
+        && (AppliesSizeContainment || TellsItsSizeByAttributes
+            || !IsReplaced && !CssBoxHelper.IsFormControlWithDefaultMinWidth(this));
 
     /// <summary>
     /// Whether browsers give this box its width by its aspect ratio, from its height or the limits of that: it has none of its

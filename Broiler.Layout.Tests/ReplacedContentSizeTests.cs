@@ -7,7 +7,7 @@ namespace Broiler.Layout.Tests;
 /// <summary>
 /// An <c>&lt;svg&gt;</c>, an <c>&lt;iframe&gt;</c> or a <c>&lt;video&gt;</c> has the size that a replaced element has by itself
 /// (CSS 2.1 §10.3.2, §10.6.2) where that goes by its content: with <c>max-content</c>, <c>min-content</c> or
-/// <c>fit-content</c> for its <c>width</c>, for a limit of that, or for its <c>height</c>, and with a <c>height</c> in percent of
+/// <c>fit-content</c> for its <c>width</c> or its <c>height</c>, or for a limit of either, and with a <c>height</c> in percent of
 /// nothing.
 /// </summary>
 /// <remarks>
@@ -272,6 +272,36 @@ public sealed class ReplacedContentSizeTests
         }
     }
 
+    /// <summary>A limit of the height that goes by the content is the same height, in every kind of container.</summary>
+    [Theory(Timeout = 600000)]
+    [InlineData(Svg, "width:60px;height:80px;max-height:max-content", "60x30")]
+    [InlineData(Svg, "width:60px;height:80px;max-height:fit-content", "60x30")]
+    [InlineData(Svg, "width:60px;height:10px;min-height:min-content", "60x30")]
+    [InlineData(Svg, "width:60px;height:80px;min-height:min-content", "60x80")]
+    [InlineData(Svg, "width:60px;height:80px;max-height:max-content;padding:5px;box-sizing:border-box", "60x35")]
+    [InlineData("svg height='20'", "width:60px;height:80px;max-height:max-content", "60x20")]
+    [InlineData("svg viewBox='0 0 40 20'", "width:60px;height:80px;max-height:max-content", "60x30")]
+    [InlineData(Frame, "width:60px;height:190px;max-height:max-content", "60x150")]
+    [InlineData(Frame, "width:60px;height:30px;min-height:fit-content", "60x150")]
+    [InlineData(Frame, "width:60px;height:30px;max-height:fit-content", "60x30")]
+    [InlineData(Video, "width:60px;height:80px;max-height:max-content", "60x20")]
+    [InlineData(Video, "width:60px;height:10px;min-height:max-content", "60x20")]
+    [InlineData(Video, "width:60px;height:80px;max-height:max-content;padding:5px", "70x30")]
+    public void So_Are_The_Limits_Of_The_Height(string element, string style, string size)
+    {
+        string[] places =
+        [
+            "", "float:left", "display:flex", "display:flex;align-items:flex-start", "display:flex;flex-direction:column",
+            "display:flex;flex-direction:column;align-items:flex-start", "display:grid", "display:inline-grid",
+        ];
+
+        foreach (string place in places)
+        {
+            foreach (string display in (string[])["inline-block", "block"])
+                Assert.Equal((place, display, size), (place, display, SizeOf(Lay("200px", place, element, $"display:{display};{style}"))));
+        }
+    }
+
     /// <summary>
     /// A video that floats or is an item is a block, whatever the host makes of it. As a float and in an inline grid it was 0px
     /// wide, with any <c>width</c>. A column left the room for text below its baseline under it, as a line does.
@@ -355,6 +385,8 @@ public sealed class ReplacedContentSizeTests
     [InlineData("height:200px;align-items:center", Frame, "width:60px;height:50%", "60x100")]
     [InlineData("height:163px", Frame, "width:100%;height:100%;border:2px solid", "204x167")]
     [InlineData("height:100px", Frame, "width:60px;height:100%;min-height:0", "60x100")]
+    [InlineData("height:100px", Frame, "width:60px;height:50%;min-height:max-content", "60x150")]
+    [InlineData("height:200px", Svg, "width:60px;height:100%;max-height:max-content", "60x30")]
     [InlineData("grid-template-rows:90px", Frame, "width:80px;height:50%", "80x45")]
     [InlineData("grid-template-rows:90px;grid-template-columns:100px 1fr", Frame, "width:50%;height:50%", "50x45")]
     [InlineData("grid-template-rows:90px;grid-template-columns:100px 1fr", Video, "width:max-content;height:max-content", "100x33.3")]
@@ -382,6 +414,33 @@ public sealed class ReplacedContentSizeTests
             Assert.Equal((element, size), (element, SizeOf(box)));
             Assert.Equal(190, Math.Round(box.ParentBox!.Boxes[2].Location.Y - box.Location.Y, 1));
         }
+    }
+
+    /// <summary>
+    /// And with an <c>&lt;svg&gt;</c> beside it that has a height of its own. What that needs is not there for one with a
+    /// percentage, and nothing is left for it here.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("height:125px", Frame, "width:22px;height:100%;min-height:63px", "22x63", 63)]
+    [InlineData("height:125px", Svg, "width:60px;height:100%", "60x0", 0)]
+    [InlineData("height:200px", Svg, "width:160px;height:50%", "160x24", 48)]
+    public void So_It_Is_Beside_One_Without_A_Percentage(string grid, string element, string style, string size, double next)
+    {
+        const string other = "<svg width='52' height='152' style='display:block;width:52px;height:152px;overflow:hidden'></svg>";
+        var box = Lay("200px", $"display:grid;{grid}", element, $"display:block;{style}", after: other);
+
+        Assert.Equal(size, SizeOf(box));
+        Assert.Equal(next, Math.Round(box.ParentBox!.Boxes[1].Location.Y - box.Location.Y, 1));
+    }
+
+    /// <summary>It makes its column no wider than its limits let it be.</summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("width:125px;height:100%;max-width:32px", 32)]
+    [InlineData("width:12px;height:100%;min-width:32px", 32)]
+    public void A_Column_Of_A_Grid_Is_As_Wide_As_Its_Limits_Say(string style, double width)
+    {
+        foreach (string element in (string[])[Svg, Frame, Video])
+            Assert.Equal((element, width), (element, Width(Lay("200px", "display:inline-grid", element, $"display:block;{style}").ParentBox!)));
     }
 
     /// <summary>

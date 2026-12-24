@@ -660,7 +660,7 @@ internal partial class CssBox
         else
             item.GetMinMaxWidth(out min, out max);
 
-        if (item.IsLaidOutOnItsSide || item.IsHorizontalTable)
+        if (item.IsLaidOutOnItsSide || item.IsHorizontalTable || item.TellsItsSizeByAttributes)
         {
             item.HoldContributions(ref min, ref max);
             return;
@@ -1638,6 +1638,9 @@ internal partial class CssBox
     /// </summary>
     private bool GridImplicitPathItemsAreSimple()
     {
+        // The approximation has no rows that the height of an <svg> could be a percentage of.
+        bool needsItsRows = Boxes.Exists(static child => child.TellsItsSizeByAttributes && IsPercentage(child.SpecifiedHeight));
+
         foreach (var child in Boxes)
         {
             if (child.Display == CssConstants.None)
@@ -1649,9 +1652,8 @@ internal partial class CssBox
             if (child.IsLaidOutInItsGridArea || child.IsSizedByItsGridArea && !GridItemHeightFollowsItsWidth(child))
                 continue;
 
-            // The approximation has no row that the height of an <svg> could be a percentage of. The host makes a scroll
-            // container of it, but there is nothing in it here that would scroll.
-            if (child.TellsItsSizeByAttributes && IsPercentage(child.SpecifiedHeight))
+            // The host makes a scroll container of every <svg>, but there is nothing in it here that would scroll.
+            if (needsItsRows && child.TellsItsSizeByAttributes)
                 continue;
 
             if (child.Display is "flex" or "inline-flex" or "grid" or "inline-grid"
