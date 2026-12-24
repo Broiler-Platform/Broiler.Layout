@@ -212,6 +212,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         HtmlTag = tag;
         IsRootElement = string.Equals(tag?.Name, "html", StringComparison.OrdinalIgnoreCase);
         IsBody = string.Equals(tag?.Name, "body", StringComparison.OrdinalIgnoreCase);
+        IsSvg = string.Equals(tag?.Name, "svg", StringComparison.OrdinalIgnoreCase);
+        IsFrameOrVideo = string.Equals(tag?.Name, "iframe", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(tag?.Name, "video", StringComparison.OrdinalIgnoreCase);
         BaseUrl = baseUrl;
 
         // Browsers' default style has `table { box-sizing: border-box }`, which the host's lacks: the sizes
@@ -412,6 +415,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>Whether this is the box of a <c>&lt;body&gt;</c>.</summary>
     private bool IsBody { get; }
+
+    /// <summary>Whether this is the box of an <c>&lt;svg&gt;</c>.</summary>
+    private bool IsSvg { get; }
+
+    /// <summary>Whether this is the box of an <c>&lt;iframe&gt;</c> or a <c>&lt;video&gt;</c>.</summary>
+    private bool IsFrameOrVideo { get; }
 
     public bool IsImage => Words.Count == 1 && Words[0].IsImage;
 
