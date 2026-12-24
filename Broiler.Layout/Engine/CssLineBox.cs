@@ -628,7 +628,13 @@ internal sealed class CssLineBox
         //
         // An inline flex, grid or table container is an atomic box too, moved here as a whole. It
         // was left where the flow put it, at the top of the line, whatever its alignment.
-        if (b.Display is CssConstants.InlineBlock or "inline-flex" or "inline-grid" or CssConstants.InlineTable)
+        //
+        // An image is none of these, whatever its `display` says: that is about how a box lays its
+        // content out, and an image has none (CSS Display 3 §2). The flow puts an image's word on the
+        // line, and not its box, which gets its place and its size below. Moved here, the box got a
+        // top and a height, and no left edge and no width: script found a 20px wide image with
+        // `display: inline-block; vertical-align: top` 0px wide at the left edge of the page.
+        if (!b.IsImage && b.Display is CssConstants.InlineBlock or "inline-flex" or "inline-grid" or CssConstants.InlineTable)
         {
             bool usesDefaultBaseline = string.IsNullOrEmpty(b.VerticalAlign)
                 || b.VerticalAlign == CssConstants.Baseline;
