@@ -69,6 +69,12 @@ internal sealed class CssLineBox
     internal int ContentStart { get; }
 
     /// <summary>
+    /// The box placed whole that is the last of the words and boxes the flow has put on the line, or null where that is
+    /// a word, or a space that its <c>white-space</c> keeps.
+    /// </summary>
+    internal CssBox? LastBox { get; private set; }
+
+    /// <summary>
     /// The inline boxes the flow opened on the line, in the order it opened them, and what it had
     /// put on the line when it did (CssLayoutEngine.CarryOpenedInlineBoxes).
     /// </summary>
@@ -108,7 +114,7 @@ internal sealed class CssLineBox
     /// <summary>Notes that the flow put <paramref name="box"/> on the line whole, where its rectangle is.</summary>
     internal void ReportContent(CssBox box)
     {
-        ReportContent(trailingSpace: null);
+        ReportContent(trailingSpace: null, box);
         Justification?.Add(box, Rectangles[box].X);
     }
 
@@ -119,9 +125,10 @@ internal sealed class CssLineBox
         Justification?.AddSpace();
     }
 
-    private void ReportContent(double? trailingSpace)
+    private void ReportContent(double? trailingSpace, CssBox? box = null)
     {
         ContentCount++;
+        LastBox = box;
         TrailingSpace = trailingSpace;
         OpeningsBeforeBreak = Openings.Count;
     }
@@ -262,7 +269,7 @@ internal sealed class CssLineBox
 
     /// <summary>What the flow has put on the line so far, for <see cref="RestoreFlowState"/>.</summary>
     internal FlowState SaveFlowState() =>
-        new(ContentCount, TrailingSpace, Openings.Count, OpeningsBeforeBreak, Justification?.Save() ?? default);
+        new(ContentCount, LastBox, TrailingSpace, Openings.Count, OpeningsBeforeBreak, Justification?.Save() ?? default);
 
     /// <summary>
     /// Takes the line back to what the flow had put on it before it laid out a box out of the flow
@@ -271,6 +278,7 @@ internal sealed class CssLineBox
     internal void RestoreFlowState(FlowState state)
     {
         ContentCount = state.ContentCount;
+        LastBox = state.LastBox;
         TrailingSpace = state.TrailingSpace;
         OpeningsBeforeBreak = state.OpeningsBeforeBreak;
 
@@ -281,7 +289,8 @@ internal sealed class CssLineBox
     }
 
     internal readonly record struct FlowState(
-        int ContentCount, double? TrailingSpace, int Openings, int OpeningsBeforeBreak, LineJustification.State Justification);
+        int ContentCount, CssBox? LastBox, double? TrailingSpace, int Openings, int OpeningsBeforeBreak,
+        LineJustification.State Justification);
 
     /// <summary>
     /// The top of the line, where the flow put it, before vertical alignment moved what is on it;

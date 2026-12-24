@@ -5584,21 +5584,33 @@ internal static class CssLayoutEngine
         CssLineBox line, CssBox box, double x, HashSet<CssBox>? holdingWords = null)
     {
         double left = x - box.ActualPaddingLeft - box.ActualBorderLeftWidth - LeftMargin(box);
-        double right = x + box.ActualPaddingRight + box.ActualBorderRightWidth + RightMargin(box);
+        double right = x + RightEdges(box);
 
-        for (var child = box; child.ParentBox is { Display: CssConstants.Inline } parent && parent != line.OwnerBox;
-             child = parent)
+        foreach (var around in InlineBoxesEndingWith(box, line))
         {
-            if (parent.LastHostingLineBox != line || LastInFlowChild(parent) != child
-                || (holdingWords != null && holdingWords.Contains(parent)))
-            {
+            if (holdingWords != null && holdingWords.Contains(around))
                 break;
-            }
 
-            right += parent.ActualPaddingRight + parent.ActualBorderRightWidth + RightMargin(parent);
+            right += RightEdges(around);
         }
 
         return (left, right);
+    }
+
+    /// <summary>
+    /// The inline boxes around <paramref name="box"/> that end with it on <paramref name="line"/>, from the inside out:
+    /// nothing in the flow comes after it in any of them, and none goes on to the next line.
+    /// </summary>
+    private static IEnumerable<CssBox> InlineBoxesEndingWith(CssBox box, CssLineBox line)
+    {
+        for (var child = box; child.ParentBox is { Display: CssConstants.Inline } parent && parent != line.OwnerBox;
+             child = parent)
+        {
+            if (parent.LastHostingLineBox != line || LastInFlowChild(parent) != child)
+                yield break;
+
+            yield return parent;
+        }
     }
 
     /// <summary>
@@ -5650,7 +5662,8 @@ internal static class CssLayoutEngine
     /// <summary>
     /// Where what is on <paramref name="line"/> ends, for aligning it: the rightmost of its last word
     /// with the right padding, border and margin of each box it ends, and the right margin edge of
-    /// each box placed on the line whole.
+    /// each box placed on the line whole. Where such a box comes last, the line ends after it
+    /// (<see cref="RightAfterLastBox"/>).
     /// </summary>
     /// <remarks>
     /// CSS 2.1 §16.2 aligns the line's inline-level boxes within the line box, each with its margins,
@@ -5666,6 +5679,10 @@ internal static class CssLayoutEngine
 
     private static double AlignedContentRight(CssLineBox line, CssRect? lastWord)
     {
+        // A flex or grid container's lines are not lines of text, but how its items are laid out.
+        if (line.LastBox is { } lastBox && !InlineFloats.IsFlexOrGridContainer(line.OwnerBox))
+            return RightAfterLastBox(line, lastBox);
+
         double contentRight = 0;
         if (lastWord != null)
         {
@@ -5682,7 +5699,7 @@ internal static class CssLayoutEngine
                 if (!endsHere || !(box.IsImage || box.Display == CssConstants.Inline))
                     break;
 
-                contentRight += box.ActualPaddingRight + box.ActualBorderRightWidth + RightMargin(box);
+                contentRight += RightEdges(box);
             }
         }
 
@@ -5711,6 +5728,41 @@ internal static class CssLayoutEngine
         return contentRight;
     }
 
+    /// <summary>
+    /// Where <paramref name="line"/> ends, on which nothing but white space and empty inline boxes comes after
+    /// <paramref name="box"/>, one placed on it whole: after the box's right margin, and after the right padding, border
+    /// and margin of each inline box that ends with it, as the flow closed them there.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Those of the inline boxes around it were left out, though a word in its place had them. In a right-aligned
+    /// 201px block, an inline-block 32px wide in a link with <c>padding: 0 8px; margin: 0 14px</c> stood 169px in, and
+    /// the link was drawn to 209px, past the side of the block, where browsers put the inline-block 147px in and end the
+    /// link at 187px.
+    /// </para>
+    /// <para>
+    /// What comes before the box does not count. It can go further right than the line, where a negative margin takes the
+    /// end of that back, and it sticks out then in browsers. The line was put by what goes furthest right.
+    /// </para>
+    /// </remarks>
+    private static double RightAfterLastBox(CssLineBox line, CssBox box)
+    {
+        // An empty inline box after it ends the line instead, with the inline boxes that end there.
+        if (line.EmptyInlineBoxes is [.., var empty] && empty.ContentBefore == line.ContentCount)
+            return EmptyInlineBoxExtent(line, empty.Box, empty.Box.Location.X).Right;
+
+        double right = line.Rectangles[box].Right + RightMargin(box);
+
+        foreach (var around in InlineBoxesEndingWith(box, line))
+        {
+            // One that runs from right to left has its right edges where it starts, which can be a line before.
+            if (around.Direction != CssConstants.Rtl || around.FirstHostingLineBox == line)
+                right += RightEdges(around);
+        }
+
+        return right;
+    }
+
     /// <summary>The box's left margin, 0 where it has none to speak of.</summary>
     private static double LeftMargin(CssBox box) =>
         double.IsNaN(box.ActualMarginLeft) ? 0 : box.ActualMarginLeft;
@@ -5718,6 +5770,10 @@ internal static class CssLayoutEngine
     /// <summary>The box's right margin, 0 where it has none to speak of.</summary>
     private static double RightMargin(CssBox box) =>
         double.IsNaN(box.ActualMarginRight) ? 0 : box.ActualMarginRight;
+
+    /// <summary>The room that the box's right padding, border and margin take after its content.</summary>
+    private static double RightEdges(CssBox box) =>
+        box.ActualPaddingRight + box.ActualBorderRightWidth + RightMargin(box);
 
     /// <summary>
     /// Shifts an atomic inline-level box — inline-block, inline-flex, inline-grid or inline-table —
