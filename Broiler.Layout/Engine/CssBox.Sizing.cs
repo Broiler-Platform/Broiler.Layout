@@ -400,7 +400,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         basis = 0;
 
-        if (IsGridItemWithVerticalText())
+        // The containing block of a grid item is its grid area (CSS Grid §6.2), and not the grid. How high that is shows only
+        // when the grid has sized its rows, and it holds the item to the limit then (ItemHeightInArea).
+        if (IsSizedByItsGridArea || IsGridItemWithVerticalText())
             return false;
 
         if (!IsTurnedInItsContainingBlock())
@@ -591,13 +593,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         bool goByContent = HasHeightLimitsByContent;
 
-        // A height that a column or a grid gives the box is within them. What is in the box can be a percentage of that, and
-        // come to more than what they were found by. A row stretches the box whatever is in it.
-        if (IsTable || goByContent && StatedSizes.Height is { } stated && !IsAutoSize(stated)
-            && !(IsFlexItem() && ParentBox!.IsRowFlexContainer()))
-        {
+        if (IsTable || goByContent && HasHeightWithinLimitsByContent)
             return borderBoxHeight;
-        }
 
         var lengths = ResolveBlockSizeBounds();
 
@@ -637,6 +634,26 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double edges = ToBorderBoxHeight(0);
         return Math.Max(0, HoldToHeightLimits(height + edges, extent + edges) - edges);
     }
+
+    /// <summary>
+    /// Whether this box is laid out at a height that its container has held to its limits already, also to those that go by its
+    /// content. What is in it can be a percentage of that height, and come to more than what they were found by.
+    /// </summary>
+    /// <remarks>
+    /// A column does that, and a grid. A row stretches the box whatever is in it, and so does a column one with vertical text. The
+    /// width that a row gives one with vertical text goes by nothing in it either. But if an aspect ratio makes the limits,
+    /// browsers go by how high the box is before the row stretches it.
+    /// </remarks>
+    private bool HasHeightWithinLimitsByContent =>
+        IsStated(StatedSizes.Height)
+        && (!IsFlexItem()
+            || (IsLaidOutOnItsSide
+                ? ParentBox!.IsRowFlexContainer() && HasAspectRatio(this) && IsStated(StatedSizes.Width)
+                : ParentBox!.IsColumnFlexContainer()));
+
+    /// <summary>Whether <paramref name="size"/>, one of the <see cref="CssBoxProperties.StatedSizes"/>, is one that a container
+    /// has stated, and not that the box is to find its own.</summary>
+    private static bool IsStated(string? size) => size is not null && !IsAutoSize(size);
 
     /// <summary>
     /// The border-box height that <c>fit-content</c>, <c>min-content</c> and <c>max-content</c> are for this box, as its

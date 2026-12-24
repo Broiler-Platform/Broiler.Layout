@@ -97,29 +97,17 @@ internal partial class CssBox
     /// <summary>
     /// Runs the real track-sizing grid pass. Returns <c>true</c> when it laid the
     /// container out (caller must not run the approximation), <c>false</c> to
-    /// decline (unsupported track syntax, no in-flow items, degenerate size, or a
+    /// decline (unsupported track syntax, no in-flow items, or a
     /// row measurement that a narrowed column would have invalidated).
     /// </summary>
     private bool TryApplyGridTrackLayout()
     {
         _gridTrackLayoutApplied = false;
 
-        double contentWidth = Size.Width - ActualPaddingLeft - ActualPaddingRight
-            - ActualBorderLeftWidth - ActualBorderRightWidth;
-        // A subgrid grid can be handed a zero-width area — a nested subgrid whose
-        // parent's auto columns collapsed to 0 because its empty content
-        // contributes no width — yet it must still size its rows: the block size is
-        // width-independent (grid-auto-rows) and the visible grey area is the box's
-        // own background over its border box. Only decline a zero-width area for an
-        // ordinary grid, whose column-driven layout would be degenerate there.
-        bool subgridInvolved = StartsWithSubgrid(GridTemplateColumns)
-            || StartsWithSubgrid(GridTemplateRows);
-
-        if (contentWidth <= 0 && !subgridInvolved)
-            return false;
-
-        if (contentWidth < 0)
-            contentWidth = 0;
+        // A grid can have no width, as a flex item in which everything is empty, or a subgrid whose
+        // parent's auto columns collapsed to 0. It still sizes its rows and places its items in them.
+        double contentWidth = Math.Max(0, Size.Width - ActualPaddingLeft - ActualPaddingRight
+            - ActualBorderLeftWidth - ActualBorderRightWidth);
 
         // CSS Grid Level 2 §7.3 (subgrid): an axis whose template is `subgrid`
         // takes its tracks from the parent grid over the item's spanned area. The
@@ -554,10 +542,10 @@ internal partial class CssBox
         // axis so its first baseline sits on the group's shared (max) baseline.
         AlignGridRowBaselines(placements);
 
-        // The grid's block size is the block-end edge of its last row track. Every
-        // grid-template-rows track contributes even when unoccupied, so a 4-track
-        // template with items in only the first 3 rows still sizes to all four.
-        double gridHeight = rowSizes.Length > 0 ? rowEndEdge[rowSizes.Length - 1] : 0;
+        // The grid's block size is that of its row tracks, with the space that align-content puts
+        // between them, but not before or after. Every grid-template-rows track contributes even when
+        // unoccupied, so a 4-track template with items in only the first 3 rows still sizes to all four.
+        double gridHeight = rowSizes.Length > 0 ? rowEndEdge[^1] - rowStartEdge[0] : 0;
 
         // §7.2.1: an indefinite-height grid keeps its intrinsic block size even
         // after percentage rows resolved against it, whether they leave trailing
@@ -2888,7 +2876,7 @@ internal partial class CssBox
 
         double available = double.PositiveInfinity;
 
-        if (definite && containerSize > 0)
+        if (definite)
         {
             available = containerSize - totalGap;
             foreach (double size in sizes) available -= size;
@@ -2903,7 +2891,7 @@ internal partial class CssBox
 
         if (sumFr > 0)
         {
-            double unit = definite && containerSize > 0
+            double unit = definite
                 ? FindFlexFraction(sizes, isFr, frFactor, 0, count, containerSize - totalGap)
                 : FindFlexFractionOfContent(sizes, isFr, frFactor, items, gap);
 
@@ -2915,7 +2903,7 @@ internal partial class CssBox
         // distribution, leftover space in a definite container is shared equally
         // among the tracks with an 'auto' max sizing function. fr tracks already
         // absorbed free space, so skip when any is present.
-        if (stretchAutoTracks && definite && containerSize > 0 && sumFr == 0)
+        if (stretchAutoTracks && definite && sumFr == 0)
         {
             double used = 0;
             for (int t = 0; t < count; t++) used += sizes[t];
