@@ -3237,13 +3237,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// It lays an item out as wide as its content, as wide as its line, and as tall as it flexes it, from the
     /// height the layouts before have found, or, for the percentages in it, as tall as those have made it
     /// (<see cref="WillResolvePercentages"/>). Were each of these to finish the grids in the item, one nested in
-    /// ten others with a <c>flex: 1</c> item around each would be laid out over 1,000 times.
+    /// ten others with a <c>flex: 1</c> item around each would be laid out over 1,000 times. When cells in the item
+    /// are finished late (<see cref="FinishCellsIn"/>), the column has been through with it.
     /// </remarks>
     private bool IsLaidOutAgainByItsColumn => _columnItemLayout switch
     {
         ColumnItemLayout.Measure => true,
         ColumnItemLayout.Finish => false,
-        _ => !IsFlowedWithItsContainer && ParentBox is { } container
+        _ => _laidOutAgainIn is null && !IsFlowedWithItsContainer && ParentBox is { } container
             && (container.IsFindingItsLines || container.MayStretchColumnItem(this) || container.MayFlexColumnItem(this)
                 || WillResolvePercentages()),
     };
@@ -4282,10 +4283,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
-    /// The box whose layout that of this box is a part of: its parent, or the containing block of a positioned box
-    /// that is laid out again for the height of that (<see cref="LayOutAbsposAgainstResolvedHeight"/>), or for a cell
-    /// that is finished late, the box around the one it has waited for (<see cref="FinishCellsIn"/>). Null for the one
-    /// that the whole layout is of (<see cref="_layoutRoot"/>).
+    /// The box whose layout that of this box is a part of: its parent, or for a positioned box that is laid out late,
+    /// the box that this is for (<see cref="LayOutLate"/>), and for a cell that is finished late, the box around the one
+    /// it has waited for (<see cref="FinishCellsIn"/>). Null for the one that the whole layout is of
+    /// (<see cref="_layoutRoot"/>).
     /// </summary>
     private CssBox? LaidOutIn => this == _layoutRoot ? null : _laidOutAgainIn ?? ParentBox;
 

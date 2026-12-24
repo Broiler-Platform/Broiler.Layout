@@ -180,11 +180,9 @@ internal partial class CssBox
                 if (IsUnfinishedCell)
                     return;
             }
-            else if (!IsInACellLaidOutAgain())
+            else if (!LeavesCellsToALaterLayout())
             {
-                if (FindGridLayoutContext().ProvisionalBox is { } provisional)
-                    provisional.HasUnfinishedContent = true;
-                else if (needsLayout)
+                if (needsLayout)
                     LayOutInItsRow(g);
                 else
                     FinishCellsIn(g, waitedFor: this);
@@ -213,8 +211,11 @@ internal partial class CssBox
         SizeF size = Size;
         double edges = ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
 
-        // From where the row has it. The layout moves it from there again if it is positioned relatively.
-        Location = PlacedAt;
+        // From where the row has it. The layout moves it from there again if it is positioned relatively. And the table can
+        // have been moved since by a relative offset, its own or that of a box it is in.
+        CssBox table = ContainingBlock;
+        Location = new PointF(
+            PlacedAt.X + (table.Location.X - table.PlacedAt.X), PlacedAt.Y + (table.Location.Y - table.PlacedAt.Y));
         Size = new SizeF(size.Width, 0);
 
         HeightFromItsRow = height is { } known
@@ -386,24 +387,4 @@ internal partial class CssBox
         ScrollsDown && !IsTable
         && Float == CssConstants.None && !StretchesHeight
         && ContainingBlock is { _measuresForAKnownHeight: true };
-
-    /// <summary>
-    /// Whether a cell around the table that this one is in is laid out for its row now, and is sure to be laid out again at
-    /// the row's height, and all in it once more: one with a height of its own.
-    /// </summary>
-    /// <remarks>
-    /// This cell needs no second layout in the first of the other then, even where it cannot wait for that
-    /// (<see cref="FindBoxToWaitFor"/>). With one in both, a nest of inline tables with <c>height: 100%</c>, each in a cell
-    /// with a height, would take twice the work for each table in it.
-    /// </remarks>
-    private bool IsInACellLaidOutAgain()
-    {
-        for (CssBox? box = ParentBox; box != null; box = box.ParentBox)
-        {
-            if (box._awaitsItsRow && box.TryGetOwnHeight(out _))
-                return true;
-        }
-
-        return false;
-    }
 }

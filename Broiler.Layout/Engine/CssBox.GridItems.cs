@@ -346,7 +346,8 @@ internal partial class CssBox
 
     /// <summary>
     /// Lays <paramref name="item"/> out for good at the size its grid area gives it, where it has not been
-    /// laid out in this layout of the grid, or was laid out as if it had another height.
+    /// laid out in this layout of the grid, or was laid out as if it had another height. Elsewhere, only the
+    /// cells of tables in it are finished that have waited for that (<see cref="FinishWaitingCells"/>).
     /// </summary>
     /// <param name="left">Where the grid places the item's border box.</param>
     /// <param name="top">As <paramref name="left"/>.</param>
@@ -363,7 +364,10 @@ internal partial class CssBox
             && (layout.StatedHeight is { } stated
                 ? Math.Abs(stated - borderBoxHeight) < 0.01
                 : !ItemReadsItsHeight(item, borderBoxHeight, layout.ContentHeight)))
+        {
+            item.FinishWaitingCells(LayoutEnvironment, container: this);
             return;
+        }
 
         if (_gridLayoutContext.ProvisionalBox is { } provisional)
         {

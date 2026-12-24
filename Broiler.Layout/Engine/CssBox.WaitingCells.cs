@@ -16,9 +16,9 @@ namespace Broiler.Layout.Engine;
 /// </para>
 /// <para>
 /// So the cell waits for the nearest box around it that is not done yet: a cell that awaits the height of its own row, or
-/// an item that its flex container lays out again (<see cref="FindBoxToWaitFor"/>). If the box is laid out again, so is all
-/// that is in it. If it is not, the cells that wait in it are finished where they are (<see cref="FinishCellsIn"/>), or
-/// go on waiting, for a box further out.
+/// an item that its flex container or its grid may lay out again (<see cref="FindBoxToWaitFor"/>). If the box is laid out
+/// again, so is all that is in it. If it is not, the cells that wait in it are finished where they are
+/// (<see cref="FinishCellsIn"/>), or go on waiting, for a box further out.
 /// </para>
 /// </remarks>
 internal partial class CssBox
@@ -28,22 +28,24 @@ internal partial class CssBox
     /// </summary>
     internal bool IsUnfinishedCell { get; private set; }
 
-    /// <summary>Whether cells in this box, a cell itself or a flex item, wait for its next layout.</summary>
+    /// <summary>
+    /// Whether cells in this box, a cell itself or an item of a flex container or a grid, wait for its next layout.
+    /// </summary>
     private bool _holdsUnfinishedCells;
 
     /// <summary>
     /// The nearest box, of this one and those it is in, that what is in a cell can wait for: a cell that awaits the height
-    /// of its row, or a flex item that is laid out again (<see cref="FindItemLaidOutAgain"/>). Null where there is none, or
-    /// a box on the way has to have its cells finished (<see cref="FinishesItsCells"/>).
+    /// of its row, or an item that its flex container (<see cref="FindItemLaidOutAgain"/>) or its grid may lay out again
+    /// (<see cref="IsLaidOutProvisionally"/>). Null where there is none, or a box on the way has to have its cells finished
+    /// (<see cref="FinishesItsCells"/>).
     /// </summary>
     private CssBox? FindBoxToWaitFor()
     {
-        // A cell is as large either way, and so is all that is around it.
-        CssBox? item = FindItemLaidOutAgain(haveTheirHeights: true);
+        CssBox? item = FindItemLaidOutAgain();
 
         for (CssBox? box = this; box is not null && !box.FinishesItsCells(); box = box.LaidOutIn)
         {
-            if (box._awaitsItsRow || box == item)
+            if (box == item || box.Position != CssConstants.Absolute && box.IsLaidOutProvisionally)
                 return box;
         }
 
@@ -55,13 +57,69 @@ internal partial class CssBox
     /// </summary>
     /// <remarks>
     /// So they are in a box that is laid out by where the lines of text in its tables are, and not only by how large those
-    /// are: one that has its baseline from its first line, and one that cuts its lines into columns or turns them. And a
-    /// relative offset moves all that is in a box once that is laid out.
+    /// are: one that has its baseline from its first line, and one that cuts its lines into columns or turns them.
     /// </remarks>
     private bool FinishesItsCells() =>
         Display is CssConstants.InlineTable or "inline-flex" or "inline-grid"
-        || IsMultiColumn || IsVerticalWritingMode(WritingMode)
-        || RelativePositionOffset() != (0, 0);
+        || IsMultiColumn || IsVerticalWritingMode(WritingMode);
+
+    /// <summary>
+    /// Whether the cells in this box, which have no box to wait for, are left to the next layout of a box around it all the
+    /// same. Then there is one.
+    /// </summary>
+    /// <remarks>
+    /// So they are where nothing goes by how large this layout makes that box. Where something does, they are finished in it:
+    /// the line that an inline table is on goes by where the text in the table is, and so does the height of a cell around.
+    /// But not in more than <see cref="MostFirstLayouts"/> such layouts in one another.
+    /// </remarks>
+    private bool LeavesCellsToALaterLayout()
+    {
+        if ((FindGridLayoutContext().ProvisionalBox ?? ItemLaidOutAgainByAStretch()) is { } box)
+        {
+            box.HasUnfinishedContent = true;
+            return true;
+        }
+
+        CssBox? inner = FindBoxLaidOutAgain();
+        int count = 0;
+
+        for (CssBox? outer = inner; outer is not null; outer = outer.LaidOutIn?.FindBoxLaidOutAgain())
+        {
+            if (++count > MostFirstLayouts)
+            {
+                inner!.NeedsLayoutAtItsHeight = true;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// In how many layouts of boxes that are laid out again, one in the other, cells are finished that cannot wait.
+    /// </summary>
+    /// <remarks>
+    /// In all of them, a nest of inline tables with <c>height: 1px</c> would take twice the work for each table in it, 28,668
+    /// boxes for twelve. With two, it is 4,069. What is in fewer is laid out as if there were no limit.
+    /// </remarks>
+    private const int MostFirstLayouts = 2;
+
+    /// <summary>
+    /// The nearest box, of this one and those it is in, that is laid out again, with all that is in it, if it needs that
+    /// (<see cref="NeedsLayoutAtItsHeight"/>): a cell that awaits its row, or a flex item. Null where there is none.
+    /// </summary>
+    private CssBox? FindBoxLaidOutAgain()
+    {
+        CssBox? item = FindItemLaidOutAgain();
+
+        for (CssBox? box = this; box is not null; box = box.LaidOutIn)
+        {
+            if (box == item || box._awaitsItsRow)
+                return box;
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// Finishes the cells that wait for the next layout of this item, which gets none from its
@@ -73,7 +131,7 @@ internal partial class CssBox
         if (!_holdsUnfinishedCells)
             return;
 
-        if (container.IsColumnFlexContainer() && container.IsStretchedByItsRow() && !container.FinishesItsCells())
+        if (container.IsColumnFlexContainer() && container.IsStretchedByItsRow())
         {
             // The column can lay this item out again then after all.
             container._holdsUnfinishedCells = true;
@@ -84,7 +142,7 @@ internal partial class CssBox
 
         if (container.FindBoxToWaitFor() is { } later)
             later._holdsUnfinishedCells = true;
-        else if (!container.IsInACellLaidOutAgain())
+        else if (!container.LeavesCellsToALaterLayout())
             FinishCellsIn(g, waitedFor: this);
     }
 

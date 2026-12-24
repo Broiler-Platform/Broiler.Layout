@@ -1072,11 +1072,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return;
 
         foreach (var box in stale)
-        {
-            box._laidOutAgainIn = this;
-            box.PerformLayout(g);
-            box._laidOutAgainIn = null;
-        }
+            box.LayOutLate(g, container: this);
+    }
+
+    /// <summary>
+    /// Lays this positioned box out as a part of the layout of <paramref name="container"/>, which it is in and which has laid
+    /// out the boxes between the two by now.
+    /// </summary>
+    internal void LayOutLate(ILayoutEnvironment g, CssBox container)
+    {
+        _laidOutAgainIn = container;
+        PerformLayout(g);
+        _laidOutAgainIn = null;
     }
 
     /// <summary>
@@ -1090,9 +1097,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             || NativeAnchorPlacement.Enabled && EstablishesNonPositionAbsPosContainingBlock());
 
     /// <summary>
-    /// While this absolutely positioned box is laid out again for the height of its containing block, that
-    /// block, or while this cell is finished late (<see cref="FinishCellsIn"/>), the box around the one it has
-    /// waited for. The boxes between the two have been laid out by then, and are not again after it.
+    /// While this positioned box is laid out late (<see cref="LayOutLate"/>), the box that this is for, or while a cell
+    /// that this box is or holds is finished late (<see cref="FinishCellsIn"/>), the box around the one it has waited for.
+    /// The boxes between the two have been laid out by then, and are not again after it.
     /// </summary>
     private CssBox? _laidOutAgainIn;
 
