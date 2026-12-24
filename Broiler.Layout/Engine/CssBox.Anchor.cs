@@ -20,6 +20,30 @@ namespace Broiler.Layout.Engine;
 /// </remarks>
 partial class CssBox
 {
+    /// <summary>The attribute by which a host marks each element of a shadow tree with which one that is.</summary>
+    private const string ShadowScopeAttr = "data-broiler-shadow-scope";
+
+    /// <summary>
+    /// What the names begin with that a host gives to the buttons of popovers. Each of them is there once on a page, and is
+    /// found from everywhere.
+    /// </summary>
+    private const string ImplicitAnchorPrefix = "--broiler-implicit-anchor-";
+
+    /// <summary>
+    /// The name of an anchor as this box has or means it. In a shadow tree that is another one than the same outside of it, or
+    /// in another such tree: each menu that is a component of its own goes to its own button.
+    /// </summary>
+    private string ScopedAnchorName(string name)
+    {
+        var element = this;
+        while (element is { HtmlTag: null, ParentBox: { } parent })
+            element = parent;
+
+        return element.GetAttribute(ShadowScopeAttr) is { Length: > 0 } tree && !name.StartsWith(ImplicitAnchorPrefix, StringComparison.Ordinal)
+            ? name + " " + tree
+            : name;
+    }
+
     /// <summary>
     /// Entry point for the anchor-placement post-pass, invoked from
     /// <c>PerformLayout</c> at the document root when the flag is on.
@@ -120,11 +144,11 @@ partial class CssBox
     {
         if (string.IsNullOrEmpty(name))
             name = PositionAnchor;
-        if (string.IsNullOrEmpty(name) || name == "auto")
+        if (name?.StartsWith("--", StringComparison.Ordinal) != true)
             return null;
 
         var cb = AnchoringBlock;
-        return registry.ResolveScope<CssBox>(name, scope => scope is CssBox src && IsBoxDescendantOf(src, cb));
+        return registry.ResolveScope<CssBox>(ScopedAnchorName(name), scope => scope is CssBox src && IsBoxDescendantOf(src, cb));
     }
 
     /// <summary>Whether an inset refers to an anchor that takes the box along on its axis (<see cref="GoesAlongWith"/>).</summary>
@@ -155,14 +179,15 @@ partial class CssBox
 
     private static void CollectAnchors(CssBox box, AnchorRegistry registry)
     {
-        var name = box.AnchorName;
-        if (!string.IsNullOrEmpty(name) && name != "none")
+        var names = box.AnchorName;
+        if (!string.IsNullOrEmpty(names) && names != "none")
         {
             var b = box.BorderBox;
             // The anchor box itself is the scope token: a query binds to the candidate in
             // its own containing block when several elements share a name (see
-            // ResolveScopedAnchorTarget). Registration order is tree/document order.
-            registry.Register(name, new AnchorRect(b.X, b.Y, b.Width, b.Height), box);
+            // FindAnchor). Registration order is tree/document order.
+            foreach (var name in names.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                registry.Register(box.ScopedAnchorName(name), new AnchorRect(b.X, b.Y, b.Width, b.Height), box);
         }
 
         foreach (var child in box.Boxes)
@@ -538,7 +563,7 @@ partial class CssBox
             string name = string.IsNullOrEmpty(r.Name) ? (PositionAnchor ?? string.Empty) : r.Name!;
             if (string.IsNullOrEmpty(name) || name == "auto")
                 return "0px";
-            var size = registry.ResolveAnchorSize(name, r.Dimension, inScope);
+            var size = registry.ResolveAnchorSize(ScopedAnchorName(name), r.Dimension, inScope);
             return size is double s ? s.ToString(System.Globalization.CultureInfo.InvariantCulture) + "px" : "0px";
         });
         var len = new CssLength(rewritten);

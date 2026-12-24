@@ -56,7 +56,7 @@ partial class CssBox
                 return;
             var cb = FindPositionedContainingBlock();
             Func<object?, bool> inScope = scope => scope is CssBox src && IsBoxDescendantOf(src, cb);
-            var anchorBox = registry.ResolveScope<CssBox>(posAnchor, inScope);
+            var anchorBox = registry.ResolveScope<CssBox>(ScopedAnchorName(posAnchor), inScope);
             if (anchorBox == null || !IsAnchorVisibleFor(anchorBox))
                 PositionHidden = true;
         }
@@ -179,7 +179,7 @@ partial class CssBox
     /// </summary>
     private bool HasValidAnchor(AnchorRegistry registry, string posAnchor, bool hasAnchor)
     {
-        if (hasAnchor && registry.Contains(posAnchor))
+        if (hasAnchor && registry.Contains(ScopedAnchorName(posAnchor)))
             return true;
         foreach (var value in new[] { Left, Right, Top, Bottom, Width, Height })
         {
@@ -188,7 +188,7 @@ partial class CssBox
             if (AnchorFunction.TryGetFirst(value, out var reference))
             {
                 string name = string.IsNullOrEmpty(reference.Name) ? posAnchor : reference.Name!;
-                if (!string.IsNullOrEmpty(name) && name != "auto" && registry.Contains(name))
+                if (!string.IsNullOrEmpty(name) && name != "auto" && registry.Contains(ScopedAnchorName(name)))
                     return true;
             }
         }
