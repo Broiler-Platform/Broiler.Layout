@@ -116,10 +116,7 @@ internal partial class CssBox
             return true;
         }
 
-        borderBoxHeight = 0;
-
-        return !(IsPercentage(Height) && PercentageHeightRefersToMeasuredWidth())
-            && TryGetDefiniteSpecifiedBorderBoxHeight(out borderBoxHeight, countsNone: true);
+        return TryGetDefiniteSpecifiedBorderBoxHeight(out borderBoxHeight, countsNone: true);
     }
 
     /// <summary>
@@ -239,36 +236,12 @@ internal partial class CssBox
         if (!HasLimitsToTransfer || !TryGetRatioForItsWidth(out double ratio) || TryGetHeightToTransfer(out _))
             return ReplacedBoxSizing.Bounds.Unconstrained;
 
-        bool hasUnknownPercentage =
-            (IsPercentage(FrameMinHeight) || IsPercentage(FrameMaxHeight)) && PercentageHeightRefersToMeasuredWidth();
-        var heights = ResolveBlockSizeBounds(hasUnknownPercentage ? double.NaN : null);
+        var heights = ResolveBlockSizeBounds();
 
         return new ReplacedBoxSizing.Bounds(
             heights.Min > 0 ? TransferredWidth(ResolveSpecifiedHeightToBorderBox(heights.Min), ratio) : 0,
             double.IsPositiveInfinity(heights.Max)
                 ? heights.Max : TransferredWidth(ResolveSpecifiedHeightToBorderBox(heights.Max), ratio));
-    }
-
-    /// <summary>
-    /// Whether a percentage of the height of its containing block comes down to a width that is being measured, because a box
-    /// around this one has its height from that width, by its own ratio. The height is not known then, though the box still has
-    /// the width of its last layout, or of all the room there is, and with it a height.
-    /// </summary>
-    private bool PercentageHeightRefersToMeasuredWidth()
-    {
-        for (var block = ContainingBlock; block is { ParentBox: not null }; block = block.ContainingBlock)
-        {
-            if (block._contentMeasurementDepth == 0 && !block.IsInsideContentMeasurement())
-                return false;
-
-            if (block.HasDefiniteAspectRatioBlockHeight())
-                return true;
-
-            if (!IsPercentage(block.Height))
-                return false;
-        }
-
-        return false;
     }
 
     /// <summary>Whether this box declares a ratio, and a limit of its height for <see cref="TransferredWidthBounds"/>.</summary>

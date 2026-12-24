@@ -2350,10 +2350,7 @@ internal static class CssLayoutEngine
         // it 120px wide. How long the lines of vertical text are, which is the width here, is held to the limits of its
         // height, and a percentage in those is not one of the width of this line.
         if (!isReplaced)
-        {
-            ibBoxWidth = b.HoldToWidthLimits(
-                ibBoxWidth, containerWidth, isOnALine: true, throughItsRatio: !b.LeavesItsRatioToItsColumn);
-        }
+            ibBoxWidth = b.HoldToWidthLimits(ibBoxWidth, containerWidth, isOnALine: true);
 
         ibBoxWidth = b.WidenToColumns(g, ibBoxWidth);
 
