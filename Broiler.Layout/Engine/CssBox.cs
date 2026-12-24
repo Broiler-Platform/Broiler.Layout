@@ -106,6 +106,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         fragment.SplitFrom = this;
     }
 
+    /// <summary>
+    /// Gives this box of a broken inline element <paramref name="parent"/> as its parent, without being among the boxes of that, and
+    /// <paramref name="fragments"/> in place of the ones it has (<see cref="BrokenInlineBoxes"/>).
+    /// </summary>
+    internal void ReturnToTree(CssBox parent, IEnumerable<CssBox> fragments)
+    {
+        _parentBox = parent;
+        SplitFragments = null;
+
+        foreach (var fragment in fragments)
+            AddSplitFragment(fragment);
+    }
+
     protected bool _wordsSizeMeasured;
     private CssBox? _listItemBox;
 
@@ -199,12 +212,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         HtmlTag = tag;
         IsRootElement = string.Equals(tag?.Name, "html", StringComparison.OrdinalIgnoreCase);
         IsBody = string.Equals(tag?.Name, "body", StringComparison.OrdinalIgnoreCase);
+        IsSvg = string.Equals(tag?.Name, "svg", StringComparison.OrdinalIgnoreCase);
+        IsFrameOrVideo = string.Equals(tag?.Name, "iframe", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(tag?.Name, "video", StringComparison.OrdinalIgnoreCase);
         BaseUrl = baseUrl;
 
-        // Browsers' default style has `table { box-sizing: border-box }`, which the host's lacks: the sizes
+        // Browsers' default style has `table, button { box-sizing: border-box }`, which the host's lacks: the sizes
         // of a <table> count its border and padding unless its own style says otherwise, and those of
-        // another box with `display: table` do not.
-        if (string.Equals(tag?.Name, "table", StringComparison.OrdinalIgnoreCase))
+        // another box with `display: table` do not. A button with `width: 100%` reached out of what it is in.
+        if (string.Equals(tag?.Name, "table", StringComparison.OrdinalIgnoreCase) || IsButton)
             BoxSizing = "border-box";
     }
 
@@ -399,6 +415,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>Whether this is the box of a <c>&lt;body&gt;</c>.</summary>
     private bool IsBody { get; }
+
+    /// <summary>Whether this is the box of an <c>&lt;svg&gt;</c>.</summary>
+    private bool IsSvg { get; }
+
+    /// <summary>Whether this is the box of an <c>&lt;iframe&gt;</c> or a <c>&lt;video&gt;</c>.</summary>
+    private bool IsFrameOrVideo { get; }
 
     public bool IsImage => Words.Count == 1 && Words[0].IsImage;
 

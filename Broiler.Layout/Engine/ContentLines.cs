@@ -31,8 +31,8 @@ internal sealed class ContentLines
     private double? _trailingSpace;
 
     // _start and the piece at the end of the line, with the same white space at its end, and how much of that goes on to
-    // the next line if this one breaks before what comes next: the left sides of the inline boxes that have begun since the
-    // last place it could.
+    // the next line if this one breaks before what comes next: the sides that the inline boxes begin with (Begin) that have
+    // begun since the last place it could.
     private double _piece;
     private double _begun;
 
@@ -193,26 +193,29 @@ internal sealed class ContentLines
             _widestPiece = Math.Max(_widestPiece, _widestOfText + end - _wordEnd);
     }
 
-    /// <summary>Begins <paramref name="box"/>, an inline box: the line it begins on has its left side (CSS 2.1 §8.6).</summary>
+    /// <summary>
+    /// Begins <paramref name="box"/>, an inline box: the line it begins on has its left side, or its right one where its
+    /// text runs from right to left (CSS 2.1 §8.6).
+    /// </summary>
     internal void Begin(CssBox box)
     {
-        double left = box.ActualMarginLeft + box.ActualBorderLeftWidth + box.ActualPaddingLeft;
-        Add(left);
+        double side = CssLineBox.SideEdges(box, right: box.Direction == CssConstants.Rtl);
+        Add(side);
 
         if (HoldsOnlyText(box))
             return;
 
-        _begun += double.IsNaN(left) ? 0 : left;
+        _begun += double.IsNaN(side) ? 0 : side;
         _breaks.Enter();
     }
 
     /// <summary>
-    /// Ends <paramref name="box"/>, an inline box: the line it ends on has its right side. A line that breaks after what is
+    /// Ends <paramref name="box"/>, an inline box: the line it ends on has its other side. A line that breaks after what is
     /// in the box breaks after the box, not in it (CSS Text 3 §5.1).
     /// </summary>
     internal void End(CssBox box)
     {
-        Add(box.ActualPaddingRight + box.ActualBorderRightWidth + box.ActualMarginRight);
+        Add(CssLineBox.SideEdges(box, right: box.Direction != CssConstants.Rtl));
 
         if (HoldsOnlyText(box))
             return;

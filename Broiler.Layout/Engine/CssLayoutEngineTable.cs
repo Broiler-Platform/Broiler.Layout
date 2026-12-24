@@ -917,6 +917,14 @@ internal sealed class CssLayoutEngineTable
                 Math.Max(leastWidth, _captionMinWidth));
         double topCaptionHeight = LayoutTopCaptions(g, captionWidth);
 
+        // The height that its container gives the table has the captions in it, and the rows get what those leave. So the ones
+        // below the rows are laid out before them then, and moved down to their place after.
+        bool hasHeightFromItsContainer = _tableBox.HasHeightFromItsContainer;
+        double tableTop = _tableBox.Location.Y;
+        double bottomCaptionHeight = hasHeightFromItsContainer
+            ? Math.Max(0, LayoutBottomCaptions(g, captionWidth, tableTop) - tableTop)
+            : 0;
+
         // CSS2.1 §17.6.1: border spacing lies between the cells, and between them and the
         // table's border, so a table with no cells has none. It was put on both sides of the
         // cells whether there were any or not: an empty table was 4x4px with the default
@@ -1050,10 +1058,7 @@ internal sealed class CssLayoutEngineTable
             currentrow++;
         }
 
-        // A column gives the table the height of all of it. How tall the captions below it are is known once they are
-        // laid out, wherever that is.
-        double captions = _tableBox.HasFlexedHeight ? topCaptionHeight + LayoutBottomCaptions(g, captionWidth, 0) : 0;
-        double leastHeight = _tableBox.LeastTableHeight(captions);
+        double leastHeight = _tableBox.LeastTableHeight(captionWidth, hasHeightFromItsContainer ? topCaptionHeight + bottomCaptionHeight : 0);
 
         maxBottom = GiveRowsTheirHeights(rows, maxBottom, starty, leastHeight, verticalSpacing, out double neededBottom);
 
@@ -1090,10 +1095,14 @@ internal sealed class CssLayoutEngineTable
 
         // CSS2.1 §17.4.1: lay out bottom-side captions below the table box and
         // extend the table's bottom to enclose them.
-        double bottomCaptionBottom = LayoutBottomCaptions(g, captionWidth, _tableBox.ActualBottom);
-        _tableBox.CaptionsHeight = topCaptionHeight + bottomCaptionBottom - _tableBox.ActualBottom;
-        if (bottomCaptionBottom > _tableBox.ActualBottom)
-            _tableBox.ActualBottom = bottomCaptionBottom;
+        double rowAreaBottom = _tableBox.ActualBottom;
+        if (hasHeightFromItsContainer)
+            MoveBottomCaptions(rowAreaBottom - tableTop);
+        else
+            bottomCaptionHeight = Math.Max(0, LayoutBottomCaptions(g, captionWidth, rowAreaBottom) - rowAreaBottom);
+
+        _tableBox.ActualBottom = rowAreaBottom + bottomCaptionHeight;
+        _tableBox.CaptionsHeight = topCaptionHeight + bottomCaptionHeight;
 
         // CSS2.1 §17.5.2: Update the table box's Size to match the
         // computed layout dimensions so background painting, overflow
@@ -1103,7 +1112,9 @@ internal sealed class CssLayoutEngineTable
             (float)(_tableBox.ActualRight - _tableBox.Location.X),
             (float)(_tableBox.ActualBottom - _tableBox.Location.Y));
 
+        // In a column it flexes from what its rows and captions need, and is held to its `min-height` after that.
         _tableBox.LeastHeight = _tableBox.Size.Height - (maxBottom - neededBottom);
+        _tableBox.HeightBeforeItsRowsFlexed = _tableBox.LeastHeight;
 
         PlaceRows(rows, startx, _tableBox.ClientRight - horizontalSpacing);
     }
@@ -1248,6 +1259,16 @@ internal sealed class CssLayoutEngineTable
         return y;
     }
 
+    /// <summary>Moves the bottom-side captions down, which were laid out before the rows.</summary>
+    private void MoveBottomCaptions(double distance)
+    {
+        foreach (var caption in _captions)
+        {
+            if (IsBottomCaption(caption))
+                caption.OffsetTopInFlow(distance);
+        }
+    }
+
     /// <summary>
     /// CSS2.1 §17.5.3: gives each row its height. The rows that a cell spans are together as tall as the cell needs, and
     /// all of them as the table is at the least (<see cref="CssBox.LeastTableHeight"/>): see <see cref="TableRowHeights"/>.
@@ -1291,7 +1312,10 @@ internal sealed class CssLayoutEngineTable
 
         if (leastBottom > bottom + 0.01)
         {
-            TableRowHeights.GrowForTable(rows, leastBottom - bottom, verticalSpacing);
+            var emptyBodies = GetEmptyBodyGroups(rows, out int emptyGroups);
+
+            // In Chromium, a group without rows has spacing beside it as well.
+            TableRowHeights.GrowForTable(rows, Math.Max(0, leastBottom - bottom - emptyGroups * verticalSpacing), verticalSpacing, emptyBodies);
             bottom = leastBottom;
         }
 
@@ -1300,6 +1324,7 @@ internal sealed class CssLayoutEngineTable
         foreach (TableRow row in rows)
         {
             double laidOutBottom = row.Bottom;
+            shift += row.RoomBefore;
             row.Top += shift;
             row.Bottom = row.Top + row.Height;
 
@@ -1322,6 +1347,37 @@ internal sealed class CssLayoutEngineTable
             SetBottomInRow(cell, spanned[^1].Bottom);
 
         return bottom;
+    }
+
+    /// <summary>
+    /// The groups of the table's body that have none of <paramref name="rows"/>, each by how many of those are before it.
+    /// </summary>
+    /// <param name="all">How many groups have none, with the header and the footer.</param>
+    private List<int> GetEmptyBodyGroups(List<TableRow> rows, out int all)
+    {
+        var laidOut = rows.Select(static row => row.Box).ToHashSet();
+        var bodies = new List<int>();
+        int before = _headerBox is null ? 0 : CountRows(_headerBox);
+        all = (_headerBox is not null && before == 0 ? 1 : 0) + (_footerBox is not null && CountRows(_footerBox) == 0 ? 1 : 0);
+
+        foreach (CssBox box in _tableBox.Boxes)
+        {
+            if (box == _headerBox || box == _footerBox)
+                continue;
+
+            bool isGroup = AnonymousTableBoxes.IsRowGroup(box.Display);
+            int count = isGroup ? CountRows(box) : laidOut.Contains(box) ? 1 : 0;
+
+            if (isGroup && count == 0)
+                bodies.Add(before);
+
+            before += count;
+        }
+
+        all += bodies.Count;
+        return bodies;
+
+        int CountRows(CssBox group) => group.Boxes.Count(laidOut.Contains);
     }
 
     /// <summary>

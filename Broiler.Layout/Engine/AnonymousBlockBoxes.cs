@@ -41,6 +41,9 @@ namespace Broiler.Layout.Engine;
 /// it: whatever had been measured or placed by then went by the borders whole, and by the halves the
 /// table and its cells take in the next layout.
 /// </para>
+/// <para>
+/// And it returns the links to the tree that the parser took out of it (see <see cref="BrokenInlineBoxes"/>).
+/// </para>
 /// </remarks>
 internal static class AnonymousBlockBoxes
 {
@@ -63,6 +66,8 @@ internal static class AnonymousBlockBoxes
 
         if (HoldsBlockAndInlineLevelBoxes(root))
             WrapInlineRuns(root);
+
+        BrokenInlineBoxes.ReturnToTree(root);
 
         foreach (var child in root.Boxes)
             Generate(child);
