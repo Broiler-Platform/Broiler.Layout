@@ -376,7 +376,7 @@ internal partial class CssBox
             // margins and padding refer to the area's width, the padding counted into what follows.
             UseGridAreaAsPercentageBasis(p.Item, colWidth);
 
-            if (p.Item.TrySizeCanvasItem(colWidth))
+            if (p.Item.TrySizeCanvasItem(colWidth) || p.Item.TrySizeByContentInArea(colWidth))
                 continue;
 
             GridItemInlineContribution(p.Item, out _, out double maxW);
@@ -660,7 +660,7 @@ internal partial class CssBox
         else
             item.GetMinMaxWidth(out min, out max);
 
-        if (item.IsLaidOutOnItsSide || item.IsHorizontalTable)
+        if (item.IsLaidOutOnItsSide || item.IsHorizontalTable || item.TellsItsSizeByAttributes)
         {
             item.HoldContributions(ref min, ref max);
             return;
@@ -723,7 +723,7 @@ internal partial class CssBox
     /// </summary>
     private static double GridItemMinimumHeight(CssBox item, double content, double margins, bool acrossFlexible)
     {
-        if (!item.IsSizedByItsGridArea
+        if (!item.IsSizedByItsGridArea && !item.TellsItsSizeByAttributes
             || !string.IsNullOrEmpty(item.Height) && item.Height != CssConstants.Auto && !item.Height.Contains('%')
             || IsIntrinsicSizingHeightKeyword(item.MinHeightOnThePage))
             return content;
@@ -1652,6 +1652,9 @@ internal partial class CssBox
     /// </summary>
     private bool GridImplicitPathItemsAreSimple()
     {
+        // The approximation has no rows that the height of an <svg> could be a percentage of.
+        bool needsItsRows = Boxes.Exists(static child => child.TellsItsSizeByAttributes && IsPercentage(child.SpecifiedHeight));
+
         foreach (var child in Boxes)
         {
             if (child.Display == CssConstants.None)
@@ -1661,6 +1664,10 @@ internal partial class CssBox
                 continue;
 
             if (child.IsLaidOutInItsGridArea || child.IsSizedByItsGridArea && !GridItemHeightFollowsItsWidth(child))
+                continue;
+
+            // The host makes a scroll container of every <svg>, but there is nothing in it here that would scroll.
+            if (needsItsRows && child.TellsItsSizeByAttributes)
                 continue;
 
             if (child.Display is "flex" or "inline-flex" or "grid" or "inline-grid"

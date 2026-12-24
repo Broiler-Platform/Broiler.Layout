@@ -133,6 +133,11 @@ internal partial class CssBox
     /// its height follows from its width. A replaced box and a form control have sizes of their own, a
     /// subgrid is laid out into the tracks of the grid around it, and a box with vertical text in a grid without
     /// is laid out turned by a right angle.
+    /// <para>
+    /// A button is laid out in its area, too. It was measured on the lines as the other form controls are, and wherever its
+    /// column was narrower than its text on one line, the grid gave up its columns, as it did not know how tall the button
+    /// was in one. A grid without a template for its rows had one column with any button in it.
+    /// </para>
     /// </remarks>
     internal bool IsLaidOutInItsGridArea =>
         (Boxes.Count > 0 || TryParseAspectRatio(AspectRatio, out _)) && Words.Count == 0
@@ -143,6 +148,7 @@ internal partial class CssBox
     /// Whether this is a grid item whose width and height follow from its declarations and its grid area
     /// alone: a block-level box in the flow that is not replaced or a form control, and has vertical
     /// text only if the grid has. Both are laid out on their sides then, as they would be with horizontal text.
+    /// A button is such a box as well.
     /// </summary>
     /// <remarks>
     /// A table is as large as its cells need besides. It was measured on the grid's lines and then only resized: in a 120px
@@ -154,7 +160,7 @@ internal partial class CssBox
         && (IsBlock || IsTable || Display == CssConstants.ListItem)
         && Float == CssConstants.None
         && Position is not (CssConstants.Absolute or CssConstants.Fixed)
-        && !IsReplaced && !IsFormControl
+        && !IsReplaced && (!IsFormControl || IsButton)
         && IsVerticalWritingMode(WritingMode) == IsVerticalWritingMode(grid.WritingMode);
 
     /// <summary>
@@ -535,6 +541,12 @@ internal partial class CssBox
 
         if (!item.IsSizedByItsGridArea)
         {
+            if (item.TellsItsSizeByAttributes && !IsStretch(item.SpecifiedWidth) && IsPercentageWidth(item.Width))
+            {
+                return item.HoldToWidthLimits(
+                    item.ResolveSpecifiedWidthToBorderBox(item.ParseUsedWidth(item.Width, areaWidth)), areaWidth);
+            }
+
             bool fills = ItemFillsAreaWidth(item);
             double own = fills && filled > 0 ? filled : item.Size.Width;
 
@@ -716,6 +728,25 @@ internal partial class CssBox
     }
 
     /// <summary>
+    /// Gives an <c>&lt;svg&gt;</c>, a frame or a video the size it has in an area <paramref name="areaWidth"/> wide, if its height
+    /// goes by its content (<see cref="TryGetHeightOfReplacedContent"/>). One in percent does for as long as its row has none.
+    /// </summary>
+    private bool TrySizeByContentInArea(double areaWidth)
+    {
+        if (!TellsItsSizeByAttributes || AppliesSizeContainment || IsGiven(SpecifiedHeight))
+            return false;
+
+        Size = new SizeF((float)ParentBox!.ItemWidthInArea(this, areaWidth), Size.Height);
+        TryGetHeightOfReplacedContent(out double height);
+
+        var (least, most) = WithLimitsByReplacedContent(BorderBoxHeightLimits(this));
+        Size = new SizeF(Size.Width, (float)Math.Max(least, Math.Min(height, most)));
+        ActualRight = Location.X + Size.Width;
+        ActualBottom = Location.Y + Size.Height;
+        return true;
+    }
+
+    /// <summary>
     /// The height of <paramref name="item"/>'s border box in an area <paramref name="areaHeight"/> tall, as
     /// <see cref="ItemWidthInArea"/> has its width. The item has the height its content gave it. A table can turn out larger
     /// than both have it, where it was not laid out in its area before.
@@ -731,14 +762,14 @@ internal partial class CssBox
             if (filled > 0 || item.IsSizedByItsGridArea)
                 used = Math.Max(0, filled);
         }
-        else if (item.IsSizedByItsGridArea && item.SpecifiedHeight?.Contains('%') == true)
+        else if ((item.IsSizedByItsGridArea || item.TellsItsSizeByAttributes) && item.SpecifiedHeight?.Contains('%') == true)
         {
             used = item.CaptionsHeight + item.ResolveSpecifiedHeightToBorderBox(item.ParseUsedLength(item.Height, areaHeight));
         }
 
-        if (item.IsSizedByItsGridArea || IsVerticalTextHeldInItsArea(item))
+        if (item.IsSizedByItsGridArea || item.TellsItsSizeByAttributes || IsVerticalTextHeldInItsArea(item))
         {
-            var (least, most) = BorderBoxHeightLimits(item, areaHeight);
+            var (least, most) = item.WithLimitsByReplacedContent(BorderBoxHeightLimits(item, areaHeight));
             used = Math.Max(least, Math.Min(used, most));
         }
 
@@ -861,7 +892,7 @@ internal partial class CssBox
         // Of an item that is measured on the grid's lines, a percentage is known there of the whole grid
         // alone, and is taken for the area's size.
         if (!string.IsNullOrEmpty(size) && size.EndsWith('%'))
-            return !item.IsSizedByItsGridArea && !item.IsCanvasItem(out _);
+            return !item.IsSizedByItsGridArea && !item.IsCanvasItem(out _) && !item.TellsItsSizeByAttributes;
 
         if (!string.IsNullOrEmpty(size) && size != CssConstants.Auto
             || hasAutoMargin && item.IsSizedByItsGridArea || !SelfAlignmentStretches(self, items))
