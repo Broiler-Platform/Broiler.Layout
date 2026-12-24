@@ -1228,9 +1228,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         //
         // Nor is there a height while the width is still looked for, in the content of the box or of one around it.
         // An image with `height: 100%` in a float with a ratio of 2 was half as wide as the space there is for the
-        // float, the width that has until then, and made the float as wide. In browsers it has its own width.
+        // float, the width that has until then, and made the float as wide. In browsers it has its own width. Only an
+        // item of a column that is finding its lines has its width already, and they break by the height that gives it.
         return TryGetPreferredRatioForBlockTransfer(out _)
-            && _contentMeasurementDepth == 0 && !IsInsideContentMeasurement()
+            && _contentMeasurementDepth == 0 && (ParentBox is { IsFindingItsLines: true } || !IsInsideContentMeasurement())
             && CanTransferAspectRatioToBlockHeight
             && TryResolveAspectRatioBlockHeight(out borderBoxHeight);
     }

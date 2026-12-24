@@ -165,6 +165,7 @@ public sealed class AspectRatioContainerTests
     [InlineData("flex-direction:column", "9x20 | width:9px;height:50%", "64x90 | 0,0 9x20 | 0,20 9x45")]
     [InlineData("flex-direction:column", "9x40 | width:9px;height:50%", "64x90 | 0,0 9x40 | 0,40 9x45")]
     [InlineData("flex-direction:column;row-gap:10%", "9x20 | width:9px;flex:1", "64x90 | 0,0 9x20 | 0,29 9x61")]
+    [InlineData("flex-direction:column;flex-wrap:wrap", "9x50 | width:9px;height:50%", "64x90 | 0,0 9x50 | 32,0 9x45")]
     [InlineData("", "9x20 | width:9px;height:50%", "64x90 | 0,0 9x20 | 9,0 9x45")]
     public void Percentages_Refer_To_The_Height_A_Row_Stretches_It_To(string style, string items, string boxes)
     {
@@ -235,20 +236,42 @@ public sealed class AspectRatioContainerTests
 
     /// <summary>
     /// A column that wraps begins a new line where an item would go over the height of its ratio, 90px here, or its
-    /// <c>max-height</c>. All of its lines are as long as the longest makes the column.
+    /// <c>max-height</c>. All of its lines are as long as the longest makes the column. In another column, they are broken
+    /// at the height that this one gives it.
     /// </summary>
     [Theory(Timeout = 600000)]
     [InlineData("", "20x60 | 20x60 | 20x60", "90x90 | 0,0 20x60 | 30,0 20x60 | 60,0 20x60")]
     [InlineData("", "20x120 | 20x30", "90x120 | 0,0 20x120 | 45,0 20x30")]
     [InlineData("", "20x120 | width:20px;flex:1 1 30px", "90x120 | 0,0 20x120 | 45,0 20x120")]
+    [InlineData("", "20x60 | 20x40 | 20x120", "90x120 | 0,0 20x60 | 30,0 20x40 | 60,0 20x120", "90x120 | 0,0 20x60 | 0,60 20x40 | 45,0 20x120")]
     [InlineData("justify-content:flex-end", "20x120 | 20x30", "90x120 | 0,0 20x120 | 45,90 20x30")]
     [InlineData("justify-content:flex-end", "20x60 | 20x60", "90x90 | 0,30 20x60 | 45,30 20x60")]
     [InlineData("max-height:70px", "20x40 | 20x40", "90x70 | 0,0 20x40 | 45,0 20x40")]
     [InlineData("min-height:0", "20x120 | 20x30", "90x90 | 0,0 20x90 | 45,0 20x30")]
     [InlineData("row-gap:10%", "20x30 | 20x30 | 20x30", "90x90 | 0,0 20x30 | 0,39 20x30 | 45,0 20x30")]
     [InlineData("", "width:20px;height:50% | width:20px;height:50% | width:20px;height:50%", "90x90 | 0,0 20x45 | 0,45 20x45 | 45,0 20x45")]
-    public void A_Column_Breaks_Its_Lines_At_The_Height_Of_The_Ratio(string style, string items, string boxes) =>
-        AssertEverywhere(boxes, "flex", "flex-direction:column;flex-wrap:wrap;width:90px;aspect-ratio:1;" + style, items, inAColumn: boxes);
+    public void A_Column_Breaks_Its_Lines_At_The_Height_Of_The_Ratio(
+        string style, string items, string boxes, string? inAColumn = null) =>
+        AssertEverywhere(
+            boxes, "flex", "flex-direction:column;flex-wrap:wrap;width:90px;aspect-ratio:1;" + style, items, inAColumn ?? boxes);
+
+    /// <summary>
+    /// A column that is as wide as its lines lays its items out to find them. They have a width in that, and the height that a
+    /// ratio gives them: two of 20px by 40px do not fit on one line of 50px, and make the column 40px wide.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("block", "max-height:50px", "40x40 | 0,0 20x40 | 20,0 20x40")]
+    [InlineData("flex", "max-height:50px", "40x40 | 0,0 20x40 | 20,0 20x40")]
+    [InlineData("grid", "max-height:50px", "40x40 | 0,0 20x40 | 20,0 20x40")]
+    [InlineData("block", "height:50px", "40x50 | 0,0 20x40 | 20,0 20x40")]
+    [InlineData("block", "max-height:50px;aspect-ratio:1", "40x40 | 0,0 20x40 | 20,0 20x40")]
+    public void A_Column_Finds_Its_Lines_By_The_Ratios_Of_Its_Items(string display, string style, string boxes)
+    {
+        string item = $"display:{display};width:20px;aspect-ratio:1/2";
+
+        foreach (var place in Places.Append(InAColumn).Where(place => place.Around != "width:320px"))
+            AssertBoxes(boxes, place, "flex", "flex-direction:column;flex-wrap:wrap;" + style, $"{item} | {item}");
+    }
 
     /// <summary>
     /// A grid 40px by 80px. Rows and gaps that go by its height are sized in it, and again in that of the grid where they
@@ -449,6 +472,8 @@ public sealed class AspectRatioContainerTests
     [InlineData("display:flex;aspect-ratio:1")]
     [InlineData("display:flex;flex-wrap:wrap;aspect-ratio:1")]
     [InlineData("display:flex;flex-direction:column;aspect-ratio:1")]
+    [InlineData("display:flex;flex-direction:column;flex-wrap:wrap;aspect-ratio:1")]
+    [InlineData("display:flex;flex-direction:column;flex-wrap:wrap;aspect-ratio:1", "display:flex")]
     [InlineData("display:grid;aspect-ratio:1")]
     [InlineData("display:flex;aspect-ratio:1", "display:flex;flex-direction:column;aspect-ratio:1")]
     [InlineData("display:grid;aspect-ratio:1", "display:flex;aspect-ratio:1")]
