@@ -26,8 +26,9 @@ internal struct UnbrokenRun
     private readonly ILayoutEnvironment _g;
     private readonly CssLineBox _line;
 
-    // How much room the line has left after what the run starts with.
+    // How much room the line has left after what the run starts with, and how much a whole line has.
     private readonly double _room;
+    private readonly double _wholeLine;
 
     private SoftWrapTracker _breaks;
 
@@ -59,12 +60,14 @@ internal struct UnbrokenRun
     private UnbrokenRun(ILayoutEnvironment g, CssLineBox line, double room)
     {
         (_g, _line, _breaks, _room) = (g, line, line.Breaks, room);
+        _wholeLine = line.OwnerBox.ClientRight - line.OwnerBox.ClientLeft;
         _floatsGoBelow = line.Floats.Exists(earlier => earlier.IsBelowLine);
     }
 
     /// <summary>
     /// How much room <paramref name="line"/> has to have after <paramref name="box"/>, a text or a box placed whole that comes
-    /// next on it, for what it may not break off from it. It can be less than none, for a negative margin.
+    /// next on it, for what it may not break off from it. It can be less than none, for a negative margin. Where that is more than a
+    /// whole line has, it is not measured to its end.
     /// </summary>
     /// <param name="g">The environment to measure in.</param>
     /// <param name="line">The line, with what the flow has put on it before the box.</param>
@@ -133,6 +136,11 @@ internal struct UnbrokenRun
     /// <summary>Goes past <paramref name="box"/>, and returns whether the run ends before it, or in it.</summary>
     private bool GoInto(CssBox box)
     {
+        // What is wider than a whole line has no room on any. Where `overflow-wrap` breaks a word that goes through thousands of
+        // elements, each line of it would go along all the rest.
+        if (_widthBeforeEmpty == null && _width + _floatsBeforeContent > _wholeLine)
+            return true;
+
         if (box.Display == CssConstants.None)
             return false;
 
