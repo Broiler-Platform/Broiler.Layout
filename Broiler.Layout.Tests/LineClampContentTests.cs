@@ -58,6 +58,38 @@ public sealed class LineClampContentTests
     public void The_Ellipsis_Does_Not_Change_The_Height_Of_Its_Line(string content, string heights) => AssertHeights(heights, content);
 
     /// <summary>
+    /// A height that goes by the content, and a limit of the height that does, goes by the lines that are left: that of the
+    /// clamped block, also as an item of a flex column, and that of a block in it.
+    /// </summary>
+    [Theory]
+    [InlineData("height:fit-content")]
+    [InlineData("height:max-content")]
+    [InlineData("min-height:fit-content")]
+    [InlineData("min-height:min-content")]
+    [InlineData("max-height:fit-content")]
+    [InlineData("max-height:max-content")]
+    public void A_Height_By_The_Content_Goes_By_The_Lines_That_Are_Left(string height)
+    {
+        const string text = "aa bb cc dd ee ff gg";
+        string clamp = $"{LegacyBox};-webkit-line-clamp:2;width:60px";
+
+        foreach (string markup in (string[])[
+            $"<div id='x' style='{clamp};{height}'>{text}</div>",
+            $"<div id='x' style='{clamp}'><div style='{height}'>{text}</div></div>",
+            $"<div style='display:flex;flex-direction:column'><div id='x' style='{clamp};{height}'>{text}</div></div>"])
+        {
+            var page = new LayoutTestPage("300px");
+            MarkupBoxes.Add(page.Block, markup);
+
+            for (int layout = 1; layout <= 2; layout++)
+            {
+                page.Layout();
+                Assert.Equal((markup, layout, 32f), (markup, layout, Marked(page.Block).Size.Height));
+            }
+        }
+    }
+
+    /// <summary>
     /// A clamped block does not contain its floats, whether they are beside its lines or after them, and whether anything is
     /// cut off or not: the last two are on a single line, or have none.
     /// </summary>

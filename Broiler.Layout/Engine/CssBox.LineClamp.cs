@@ -405,13 +405,13 @@ internal partial class CssBox
     }
 
     /// <summary>
-    /// Shrinks the auto heights along the clamped subtree to the content that
+    /// Shrinks the heights that go by the content along the clamped subtree to the content that
     /// survived. Returns the bottom edge <paramref name="box"/> now has where layout placed it
     /// (<see cref="CssBoxProperties.PlacedAt"/>).
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Only auto heights move, and only downwards: an explicit height is the used
+    /// Only those heights move, and only downwards: an explicit height is the used
     /// height whether or not the content was clamped (CSS2.1 §10.6.3), and
     /// growing a box here could only ever undo something another layout step
     /// decided.
@@ -446,12 +446,13 @@ internal partial class CssBox
             contentBottom = Math.Max(contentBottom, KeepsItsLines(child) ? child.PlacedBottom : TrimClampedHeight(child));
         }
 
-        bool autoHeight = string.IsNullOrEmpty(box.Height) || box.Height == CssConstants.Auto;
         double clampedBottom = contentBottom + box.ActualPaddingBottom + box.ActualBorderBottomWidth;
 
-        if (autoHeight && clampedBottom < box.PlacedBottom)
+        if (IsHeightOfContent(box.Height) && clampedBottom < box.PlacedBottom)
         {
+            // A min-height or max-height of fit-content goes by what is left, too.
             box.ActualBottom = clampedBottom + moved;
+            box.HeightOfContent = box.ActualBottom - box.Location.Y;
             box.ApplyMinMaxHeightConstraints();
         }
 
