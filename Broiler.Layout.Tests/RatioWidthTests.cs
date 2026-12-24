@@ -202,7 +202,7 @@ public sealed class RatioWidthTests
     [InlineData("width:400px;" + Column, "max-height:10px", "30x40", "400x10")]
     [InlineData("position:relative;width:200px", "position:absolute;left:0px;right:0px;height:30px", "30x5", "60x30")]
     [InlineData("position:relative;width:200px", "position:absolute;left:0px;right:0px;height:30px;justify-self:stretch", "30x5", "200x30")]
-    [InlineData("position:relative;width:200px", "position:absolute;left:0px;min-height:30px;justify-self:stretch", "30x5", "60x30")]
+    [InlineData("position:relative;width:200px", "position:absolute;left:0px;height:30px;justify-self:stretch", "30x5", "60x30")]
     public void A_Box_Is_As_Wide_As_It_Counts(string around, string style, string content, string size) =>
         Assert.Equal(size, Size(LayOut([around], "aspect-ratio:2;" + style, content).Box));
 
@@ -322,13 +322,15 @@ public sealed class RatioWidthTests
     /// Half of the height of a box that has it from its own ratio is half of its width, too, which is not known while that is
     /// measured, and does not count then. It is known in a second layout, from the first, but does not count there either.
     /// </summary>
-    [Fact(Timeout = 600000)]
-    public void A_Percentage_Of_A_Height_By_The_Measured_Width_Does_Not_Count()
+    [Theory(Timeout = 600000)]
+    [InlineData("height:50%")]
+    [InlineData("min-height:50%")]
+    public void A_Percentage_Of_A_Height_By_The_Measured_Width_Does_Not_Count(string style)
     {
         var page = new LayoutTestPage("800px");
         var around = Styled(page.Block, "float:left");
         var middle = Styled(around, "aspect-ratio:1");
-        var box = Styled(middle, "aspect-ratio:4;height:50%");
+        var box = Styled(middle, "aspect-ratio:4;" + style);
         Styled(box, "width:30px;height:5px");
 
         for (int layout = 0; layout < 3; layout++)
