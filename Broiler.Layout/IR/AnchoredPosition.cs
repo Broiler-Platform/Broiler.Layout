@@ -18,7 +18,8 @@ namespace Broiler.Layout.IR;
 /// </para>
 /// <para>
 /// It counts as Chromium does, measured: a box that is centred on its anchor is kept in the window as long as the anchor is,
-/// and one that does not fit where it is any more has the first of its places that it fits in.
+/// and one that does not fit where it is any more has the first of its places that it fits in. Where it fits nowhere it is
+/// moved back into what contains it, unless that can be scrolled on.
 /// </para>
 /// </remarks>
 public sealed class AnchoredPosition
@@ -50,8 +51,8 @@ public sealed class AnchoredPosition
         for (int i = 0; i < places.Length; i++)
         {
             places[i] = new AnchoredPlace(
-                new AxisInArea(box.Width, 0, areas[i].Inline, anchor.Left, anchor.Right, block.Left, block.Right, null, null),
-                new AxisInArea(box.Height, 0, areas[i].Block, anchor.Top, anchor.Bottom, block.Top, block.Bottom, null, null));
+                new AxisInArea(box.Width, 0, new(block.Left, block.Right, GoesOn: true), default, areas[i].Inline, anchor.Left, anchor.Right, null, null),
+                new AxisInArea(box.Height, 0, new(block.Top, block.Bottom, GoesOn: true), default, areas[i].Block, anchor.Top, anchor.Bottom, null, null));
         }
 
         return new AnchoredPosition(places, box.Location);
@@ -121,78 +122,133 @@ internal sealed record AnchoredPlace(AnchoredAxis Across, AnchoredAxis Down)
         order == AnchoredOrder.MostWidth ? Across.With(anchor.Width).Room : Down.With(anchor.Height).Room;
 }
 
+/// <summary>What contains a box that an anchor places, on one axis: for one that is fixed the window, unless something around it holds that.</summary>
+/// <param name="Start">Where it starts.</param>
+/// <param name="End">Where it ends. What can be scrolled ends with what is in its flow.</param>
+/// <param name="GoesOn">Whether a box may go over the end, as that can be scrolled to: in the window, if the page goes on there.</param>
+internal readonly record struct AnchoredBlock(double Start, double End, bool GoesOn = false)
+{
+    /// <summary>
+    /// All of the grid, for a box between the lines of one. The box is kept in this when it has too little room between them.
+    /// </summary>
+    public (double Start, double End)? Grid { get; init; }
+
+    public double Length => End - Start;
+}
+
+/// <summary>What <c>align-self</c> or <c>justify-self</c> says of a box, on the axis that it is for.</summary>
+/// <param name="Keyword">Its value, or null for <c>normal</c>.</param>
+/// <param name="StartIsHigh">Whether what contains the box starts at the end of the axis, as with text from right to left.</param>
+/// <param name="OwnStartIsHigh">The same for the box itself: <c>self-start</c> is about that.</param>
+internal readonly record struct SelfAlignment(string? Keyword, bool StartIsHigh = false, bool OwnStartIsHigh = false)
+{
+    public const string AnchorCenter = "anchor-center";
+
+    /// <summary>Whether the style does not say. The box is next to its anchor then, or at its insets.</summary>
+    public bool IsNormal => Keyword is null;
+}
+
 /// <summary>How a box is placed on one axis, by an anchor that may have gone somewhere else.</summary>
 /// <param name="Length">How long the box is, with its margins.</param>
 /// <param name="Margin">The margin before it.</param>
-internal abstract record AnchoredAxis(double Length, double Margin)
+/// <param name="Block">What contains it.</param>
+/// <param name="Self">How it is aligned in its room.</param>
+internal abstract record AnchoredAxis(double Length, double Margin, AnchoredBlock Block, SelfAlignment Self)
 {
     // Positions are in floats, and Chromium's in 1/64 of a pixel.
     private const double Tolerance = 1 / 64.0;
+
+    // As far as a length in Chromium can go.
+    private const double Endless = 1 << 25;
 
     /// <summary>Where the border box starts, whether the box fits into its room, and how much of that there is.</summary>
     /// <param name="moved">How far the anchor is from where the layout has it.</param>
     public (double Start, bool Fits, double Room) With(double moved)
     {
         var (from, to, start) = Place(moved);
-        return (start + Margin, start >= from - Tolerance && start + Length <= to + Tolerance, to - from);
+        return (start + Margin, AlwaysFits || Length <= to - from + Tolerance, to - from);
     }
+
+    /// <summary>Whether the box is where it is to be however little room it has.</summary>
+    protected virtual bool AlwaysFits => false;
 
     /// <summary>Where the room of the box starts and ends (CSS calls that its inset-modified containing block), and where in it the box starts.</summary>
     protected abstract (double From, double To, double Start) Place(double moved);
 
-    /// <summary>Where the box starts to have its middle at <paramref name="middle"/>, or as near as it can be without leaving a room that it fits in.</summary>
-    protected double Centred(double middle, double from, double to)
+    /// <summary>
+    /// Where the box starts that is aligned in its room. With too little of that it is moved back into the block, as far as its
+    /// start is still in there, unless it is to be <c>safe</c> or <c>unsafe</c> (CSS Box Alignment 3 §4.4).
+    /// </summary>
+    /// <param name="first">Where the block starts: it reaches as far as the anchor does, where that has left it.</param>
+    /// <param name="last">Where it ends.</param>
+    protected double Aligned(string keyword, double from, double to, double first, double last)
+    {
+        (first, last) = Limits(first, last);
+        return from + Engine.CssBox.ResolveAbsposSelfAlignment(
+            keyword, from, to - from, first, last - first, Length, isRtl: Self.StartIsHigh, startIsLow: !Self.StartIsHigh, Self.OwnStartIsHigh);
+    }
+
+    /// <summary>The same for one with its middle at <paramref name="middle"/>, or as near as it can be in a room that it fits in.</summary>
+    protected double Centred(double middle, double from, double to, double first, double last)
     {
         double start = middle - Length / 2;
-        if (Length <= to - from)
-            start = Math.Min(start, to - Length);
-        return Math.Max(start, from);
+        if (Length <= to - from + Tolerance)
+            return Math.Max(from, Math.Min(start, to - Length));
+
+        (first, last) = Limits(first, last);
+        return Math.Max(first, Math.Min(start, last - Length));
+    }
+
+    private (double First, double Last) Limits(double first, double last)
+    {
+        if (Block.Grid is { } grid)
+            (first, last) = (Math.Min(first, grid.Start), Math.Max(last, grid.End));
+        return !Block.GoesOn ? (first, last) : Self.StartIsHigh ? (first - Endless, last) : (first, last + Endless);
     }
 }
 
-/// <summary>An axis on which a <c>position-area</c> places the box: next to the anchor, or centred on it.</summary>
+/// <summary>An axis on which a <c>position-area</c> places the box: next to the anchor, or centred on it, if its style has no other alignment.</summary>
 /// <param name="Span">Which part of the block the box is in.</param>
 /// <param name="AnchorStart">Where the layout has the start of the anchor.</param>
 /// <param name="AnchorEnd">Where it has the end of that.</param>
-/// <param name="BlockStart">Where the block that contains the box starts: for one that is fixed, the window.</param>
-/// <param name="BlockEnd">Where that ends.</param>
 /// <param name="InsetStart">How far the box stays away from the start of that part, or null for <c>auto</c>.</param>
 /// <param name="InsetEnd">The same for its end.</param>
-/// <param name="IsScrolled">Whether what goes over the end of the block can be scrolled to, or could be, as in a window.</param>
 internal sealed record AxisInArea(
-    double Length, double Margin, PositionAreaSpan Span, double AnchorStart, double AnchorEnd,
-    double BlockStart, double BlockEnd, double? InsetStart, double? InsetEnd, bool IsScrolled = true) : AnchoredAxis(Length, Margin)
+    double Length, double Margin, AnchoredBlock Block, SelfAlignment Self, PositionAreaSpan Span,
+    double AnchorStart, double AnchorEnd, double? InsetStart, double? InsetEnd) : AnchoredAxis(Length, Margin, Block, Self)
 {
     protected override (double From, double To, double Start) Place(double moved)
     {
-        double before = InsetStart ?? 0, after = InsetEnd ?? 0;
         var (anchorStart, anchorEnd) = (AnchorStart + moved, AnchorEnd + moved);
+        var (first, last) = (Math.Min(Block.Start, anchorStart), Math.Max(Block.End, anchorEnd));
 
-        // The block reaches as far as the anchor does, where that has left it.
-        var (first, last) = (Math.Min(BlockStart, anchorStart), Math.Max(BlockEnd, anchorEnd));
-
-        double from = before + Span switch
+        double from = (InsetStart ?? 0) + Span switch
         {
             PositionAreaSpan.End => anchorEnd,
             PositionAreaSpan.Center or PositionAreaSpan.SpanEnd => anchorStart,
             _ => first,
         };
-        double to = -after + Span switch
+        double to = -(InsetEnd ?? 0) + Span switch
         {
             PositionAreaSpan.Start => anchorStart,
             PositionAreaSpan.Center or PositionAreaSpan.SpanStart => anchorEnd,
             _ => last,
         };
 
-        // Without enough room next to its anchor the box covers that, to stay in the block, unless it has one inset only.
-        bool staysInside = InsetStart is null == InsetEnd is null;
-        double start = Span switch
+        // One inset alone has the box at that.
+        if (Self.IsNormal && InsetStart is null != InsetEnd is null)
+            return (from, to, InsetStart is null ? to - Length : from);
+
+        string keyword = Self.Keyword ?? Span switch
         {
-            PositionAreaSpan.Center or PositionAreaSpan.SpanAll => Centred((anchorStart + anchorEnd) / 2, first + before, last - after),
-            PositionAreaSpan.Start or PositionAreaSpan.SpanStart => staysInside ? Math.Max(to - Length, from) : to - Length,
-            _ => staysInside && !IsScrolled && from + Length > to ? Math.Max(to - Length, first + before) : from,
+            PositionAreaSpan.Start or PositionAreaSpan.SpanStart => "right",
+            PositionAreaSpan.Center => "center",
+            PositionAreaSpan.SpanAll => SelfAlignment.AnchorCenter,
+            _ => "left",
         };
-        return (from, to, start);
+        return (from, to, keyword == SelfAlignment.AnchorCenter
+            ? Centred((anchorStart + anchorEnd) / 2, from, to, first, last)
+            : Aligned(keyword, from, to, first, last));
     }
 }
 
@@ -208,30 +264,34 @@ internal enum AnchoredAlignment
     Start,
     End,
 
-    /// <summary>In the middle of it, as with margins that are <c>auto</c>.</summary>
+    /// <summary>In the middle of it, with margins that are both <c>auto</c>.</summary>
     Middle,
 
-    /// <summary>Centred on the anchor (<c>anchor-center</c>).</summary>
-    Anchor,
+    /// <summary>As its style says, by its <see cref="SelfAlignment"/>.</summary>
+    Self,
 }
 
 /// <summary>An axis on which the insets of the box place it, which it may have from an anchor.</summary>
 /// <param name="From">Where its room starts.</param>
 /// <param name="To">Where that ends.</param>
-/// <param name="Aligned">Where in it the box is.</param>
+/// <param name="At">Where in it the box is.</param>
 /// <param name="AnchorMiddle">Where the layout has the middle of the anchor.</param>
+/// <param name="HasOneAutoMargin">Whether one of its margins is <c>auto</c>. That is less than nothing where there is no room.</param>
 internal sealed record AxisByInsets(
-    double Length, double Margin, AnchoredEdge From, AnchoredEdge To,
-    AnchoredAlignment Aligned = AnchoredAlignment.Start, double AnchorMiddle = 0) : AnchoredAxis(Length, Margin)
+    double Length, double Margin, AnchoredBlock Block, SelfAlignment Self, AnchoredEdge From, AnchoredEdge To,
+    AnchoredAlignment At = AnchoredAlignment.Start, double AnchorMiddle = 0, bool HasOneAutoMargin = false) : AnchoredAxis(Length, Margin, Block, Self)
 {
+    protected override bool AlwaysFits => HasOneAutoMargin;
+
     protected override (double From, double To, double Start) Place(double moved)
     {
         double from = From.With(moved), to = To.With(moved);
-        return (from, to, Aligned switch
+        return (from, to, At switch
         {
             AnchoredAlignment.End => to - Length,
             AnchoredAlignment.Middle => Math.Max(from, (from + to - Length) / 2),
-            AnchoredAlignment.Anchor => Centred(AnchorMiddle + moved, from, to),
+            AnchoredAlignment.Self when Self.Keyword == SelfAlignment.AnchorCenter => Centred(AnchorMiddle + moved, from, to, Block.Start, Block.End),
+            AnchoredAlignment.Self => Aligned(Self.Keyword!, from, to, Block.Start, Block.End),
             _ => from,
         });
     }

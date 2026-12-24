@@ -117,6 +117,100 @@ public sealed class AnchoredPositionTests
         Assert.Equal(expected, InWindow(LayOut(Tall(before) + Button() + Menu(style) + Tall(3000)), scrolls));
 
     /// <summary>
+    /// <c>align-self</c> has the menu at the start, at the end or in the middle of its room while that changes. When there is too
+    /// little it is moved back into the window, and to the start of its room only if it is to be <c>safe</c>.
+    /// </summary>
+    [Theory]
+    [InlineData("position-area:right span-bottom;align-self:end", "708 708 708 708 708 708")]
+    [InlineData("position-area:right span-bottom;align-self:end;height:400px", "368 368 368 368 368 368")]
+    [InlineData("position-area:right span-bottom;align-self:safe end;height:400px", "600 400 368 368 368 368")]
+    [InlineData("position-area:right span-bottom;align-self:center", "654 554 454 374 364 304")]
+    [InlineData("position-area:right span-top;align-self:start", "0 0 0 0 0 -100")]
+    [InlineData("position-area:right center;align-self:end", "580 380 180 20 0 -100")]
+    [InlineData("top:anchor(bottom);bottom:10px;left:anchor(left);align-self:end", "698 698 698 698 698 698")]
+    [InlineData("top:anchor(bottom);bottom:10px;left:anchor(left);align-self:center", "669 569 469 389 379 319")]
+    [InlineData("top:10px;bottom:anchor(top);left:anchor(left);align-self:end", "540 340 140 0 0 0")]
+    [InlineData("top:10px;bottom:anchor(top);left:anchor(left);align-self:start", "10 10 10 10 10 10")]
+    [InlineData("top:anchor(bottom);bottom:10px;left:anchor(left);margin-top:auto", "698 698 698 698 698 698")]
+    public void Aligned_In_Its_Room(string style, string expected) =>
+        Assert.Equal(expected, InWindow(LayOut(Tall(600) + Button() + Menu(style) + Tall(3000)), "0 200 400 560 580 700"));
+
+    [Theory]
+    [InlineData("position-area:bottom span-right;justify-self:end", "824 824 824")]
+    [InlineData("position-area:bottom span-right;justify-self:center", "662 562 437")]
+    [InlineData("position-area:bottom span-left;justify-self:start", "0 0 0")]
+    [InlineData("top:30px;left:anchor(right);right:20px;justify-self:end", "804 804 804")]
+    public void Aligned_Across_The_Page(string style, string expected)
+    {
+        var menu = LayOut($"<div style='width:3000px'>{Tall(100)}{Button("margin-left:500px")}{Menu(style)}{Tall(3000)}</div>");
+
+        Assert.Equal(expected, InWindow(menu, "0 200 450", vertical: false));
+    }
+
+    /// <summary>The start is on the right where text runs from right to left, and there a menu that is too wide stays.</summary>
+    [Theory]
+    [InlineData("justify-self:start", 600, 200)]
+    [InlineData("justify-self:end", 200, 600)]
+    [InlineData("justify-self:self-start", 200, 200)]
+    [InlineData("justify-self:left", 200, 200)]
+    [InlineData("justify-self:start;width:1500px", -700, 200)]
+    [InlineData("justify-self:center;width:1500px", -700, 200)]
+    public void The_Start_Is_Where_Text_Begins(string style, float fromRight, float fromLeft)
+    {
+        Assert.Equal((fromRight, fromLeft), (LeftOf("rtl"), LeftOf("ltr")));
+
+        float LeftOf(string direction) => LayOut($"<div style='position:relative;direction:{direction};width:600px;height:300px;margin-left:200px'>{Tall(100)}{Button()}"
+            + $"{Menu($"position:absolute;direction:ltr;position-area:bottom span-all;{style}")}</div>{Tall(3000)}").Location.X;
+    }
+
+    /// <summary>
+    /// In a box that scrolls it can go over the end, which is on the left where text runs from right to left. In any other, and
+    /// at the start, it is moved back.
+    /// </summary>
+    [Theory]
+    [InlineData("position-area:left", 50, "ltr", 200, 200)]
+    [InlineData("position-area:left", 50, "rtl", 200, 50)]
+    [InlineData("position-area:bottom span-left", 50, "rtl", 200, 170)]
+    [InlineData("position-area:bottom center", 0, "rtl", 200, 160)]
+    [InlineData("position-area:right", 430, "ltr", 600, 750)]
+    [InlineData("position-area:right", 430, "rtl", 600, 600)]
+    public void In_A_Box_That_Scrolls_It_Can_Go_Over_The_End(string style, int before, string direction, float inBox, float inScroller)
+    {
+        Assert.Equal((inBox, inScroller), (LeftOf("visible"), LeftOf("auto")));
+
+        float LeftOf(string overflow) => LayOut($"<div style='position:relative;overflow:{overflow};direction:{direction};width:600px;height:300px;margin-left:200px'>{Tall(100)}"
+            + $"<div style='direction:ltr'>{Button($"margin-left:{before}px")}</div>{Menu($"position:absolute;direction:ltr;{style}")}</div>{Tall(3000)}").Location.X;
+    }
+
+    /// <summary>Without content or a height it fills the room between two insets, unless it is to be somewhere in that.</summary>
+    [Theory]
+    [InlineData("normal", 640, 118)]
+    [InlineData("stretch", 640, 118)]
+    [InlineData("start", 640, 0)]
+    [InlineData("center", 699, 0)]
+    [InlineData("end", 758, 0)]
+    public void An_Empty_Box_Fills_Its_Room_If_It_Is_Not_Aligned_In_It(string alignment, float top, float height)
+    {
+        var menu = LayOut(Tall(600) + Button() + Menu($"top:anchor(bottom);bottom:10px;left:anchor(left);height:auto;align-self:{alignment}", "") + Tall(3000));
+
+        Assert.Equal(new RectangleF(100, top, 200, height), menu.Bounds);
+    }
+
+    /// <summary>A rule can align it another way, for both axes at once as well, and what is flipped is so the other way round.</summary>
+    [Theory]
+    [InlineData("--other", "position-area: top span-right; place-self: start", "0 0 0", 100)]
+    [InlineData("--other", "position-area: top; place-self: safe start end", "0 0 0", 824)]
+    [InlineData("--other", "position-area: top span-right; align-self: center", "320 270 170", 100)]
+    [InlineData("--other flip-block", "position-area: bottom span-right; align-self: end", "0 0 0", 100)]
+    public void A_Rule_Can_Align_It(string fallback, string rule, string expected, float left)
+    {
+        var menu = LayOut(
+            Tall(700) + Button() + Menu($"position-area:bottom span-right;position-try-fallbacks:{fallback}") + Tall(3000), $"@position-try --other {{ {rule} }}");
+
+        Assert.Equal((expected, left), (InWindow(menu, "0 100 300"), menu.Location.X));
+    }
+
+    /// <summary>
     /// A menu that does not fit where it is has the first of its places that it fits in, and keeps that for as long as it
     /// does: on the way back it is not where it was on the way there.
     /// </summary>

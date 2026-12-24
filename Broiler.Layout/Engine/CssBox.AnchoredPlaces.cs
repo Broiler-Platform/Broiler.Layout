@@ -107,8 +107,8 @@ partial class CssBox
         var end = new AnchoredEdge(double.PositiveInfinity);
         return new AnchoredPosition(
             [new AnchoredPlace(
-                new AxisByInsets(Size.Width, 0, new AnchoredEdge(Location.X, across), end),
-                new AxisByInsets(Size.Height, 0, new AnchoredEdge(Location.Y, down), end))],
+                new AxisByInsets(Size.Width, 0, default, default, new AnchoredEdge(Location.X, across), end),
+                new AxisByInsets(Size.Height, 0, default, default, new AnchoredEdge(Location.Y, down), end))],
             Location);
     }
 
@@ -181,11 +181,14 @@ partial class CssBox
 
         public string? Height { get; init; }
 
-        /// <summary>Whether <c>justify-self: anchor-center</c> centres the box on its anchor, where no area does.</summary>
-        public bool CentredAcross { get; init; }
+        /// <summary>
+        /// How the box is aligned from left to right, or null for <c>normal</c>: its <c>justify-self</c>, or its <c>align-self</c>
+        /// where lines run down.
+        /// </summary>
+        public string? AlignedAcross { get; init; }
 
-        /// <summary>The same for <c>align-self</c>.</summary>
-        public bool CentredDown { get; init; }
+        /// <summary>The same from top to bottom, by the other one of the two.</summary>
+        public string? AlignedDown { get; init; }
 
         /// <summary>The style as <paramref name="tactic"/> of <c>position-try-fallbacks</c> flips it.</summary>
         /// <param name="isVertical">Whether lines run down, so that the block axis is the one across.</param>
@@ -204,6 +207,7 @@ partial class CssBox
             Area = Area is { } area ? area with { Inline = Opposite(area.Inline) } : null,
             Insets = Insets.MirroredAcross(static inset => WithSides(inset, Opposite)),
             Margins = Margins.MirroredAcross(static margin => margin),
+            AlignedAcross = Opposite(AlignedAcross),
         };
 
         private AnchoredStyle MirroredDown => this with
@@ -211,6 +215,7 @@ partial class CssBox
             Area = Area is { } area ? area with { Block = Opposite(area.Block) } : null,
             Insets = Insets.MirroredDown(static inset => WithSides(inset, Opposite)),
             Margins = Margins.MirroredDown(static margin => margin),
+            AlignedDown = Opposite(AlignedDown),
         };
 
         private AnchoredStyle Turned => this with
@@ -220,8 +225,18 @@ partial class CssBox
             Margins = Margins.Turned,
             Width = Height,
             Height = Width,
-            CentredAcross = CentredDown,
-            CentredDown = CentredAcross,
+            AlignedAcross = AlignedDown,
+            AlignedDown = AlignedAcross,
+        };
+
+        /// <summary>An alignment to the other side: <c>safe self-end</c> for <c>safe self-start</c>.</summary>
+        private static string? Opposite(string? alignment) => alignment switch
+        {
+            null => null,
+            _ when alignment.Contains("start", StringComparison.Ordinal) => alignment.Replace("start", "end"),
+            _ when alignment.Contains("end", StringComparison.Ordinal) => alignment.Replace("end", "start"),
+            _ when alignment.Contains("left", StringComparison.Ordinal) => alignment.Replace("left", "right"),
+            _ => alignment.Replace("right", "left"),
         };
 
         private static PositionAreaSpan Opposite(PositionAreaSpan span) => span switch
@@ -271,11 +286,7 @@ partial class CssBox
         private readonly PointF _flow;
         private readonly CssBox _block;
         private readonly AnchorRect? _anchor;
-        private readonly double _left, _top, _width, _height;
-
-        // Whether what goes over the end of the block can be scrolled to, and where that ends: a box has to fit into it.
-        private readonly bool _isScrolled;
-        private double _right, _bottom;
+        private readonly AnchoredBlock _across, _down;
 
         /// <param name="flow">Where the layout has had the box until now.</param>
         public AnchoredPlacing(CssBox box, AnchorRegistry registry, PointF flow)
@@ -283,28 +294,7 @@ partial class CssBox
             (_box, _registry, _flow) = (box, registry, flow);
             _block = box.AnchoringBlock;
             _anchor = RectOf(null);
-            box.GetAbsoluteContainingBlockPaddingBox(_block, out _left, out _top, out _width, out _height);
-            (_right, _bottom) = (_left + _width, _top + _height);
-
-            _isScrolled = _block.ParentBox is null || _block.IsNestedViewportRoot || _block.IsScrollContainer;
-            if (_isScrolled && box.Position != CssConstants.Fixed)
-            {
-                foreach (var content in _block.Boxes)
-                    AddContent(content);
-            }
-        }
-
-        private void AddContent(CssBox content)
-        {
-            if (ReferenceEquals(content, _box) || content.Position == CssConstants.Fixed || content.Display == CssConstants.None)
-                return;
-
-            (_right, _bottom) = (Math.Max(_right, content.Bounds.Right), Math.Max(_bottom, content.Bounds.Bottom));
-            if (content.Overflow != CssConstants.Visible)
-                return;
-
-            foreach (var child in content.Boxes)
-                AddContent(child);
+            (_across, _down) = box.AnchoringBlockOnAxes(hasAnchor: _anchor is not null);
         }
 
         /// <summary>The style that the box has itself.</summary>
@@ -320,9 +310,14 @@ partial class CssBox
                 _box.IsSpecifiedMarginLeftAuto ? null : _box.StretchMarginLeft),
             Width = _box.Width,
             Height = _box.Height,
-            CentredAcross = IsAnchorCenter(_box.JustifySelf),
-            CentredDown = IsAnchorCenter(_box.AlignSelf),
+            AlignedAcross = AlignmentOf(HasLinesDown ? _box.AlignSelf : _box.JustifySelf),
+            AlignedDown = AlignmentOf(HasLinesDown ? _box.JustifySelf : _box.AlignSelf),
         };
+
+        private bool HasLinesDown => IsVerticalWritingMode(_block.WritingMode);
+
+        private static string? AlignmentOf(string? value) =>
+            value?.Trim().ToLowerInvariant() is { } alignment and not ("" or "auto" or "normal") ? alignment : null;
 
         /// <summary>
         /// The style with one of the fallbacks: a <c>position-area</c>, or an <c>@position-try</c> rule and what flips the
@@ -345,7 +340,7 @@ partial class CssBox
             }
 
             foreach (string tactic in tactics)
-                style = style.Flipped(tactic, IsVerticalWritingMode(_block.WritingMode));
+                style = style.Flipped(tactic, HasLinesDown);
             return style;
         }
 
@@ -353,9 +348,11 @@ partial class CssBox
         {
             var insets = SidesIn(rule, "inset");
             var margins = SidesIn(rule, "margin").Select(margin =>
-                margin is null ? null : (double?)(IsAutoLength(margin) ? double.NaN : _box.ParseUsedLength(margin, _width)));
-            rule.TryGetValue("place-self", out string? both);
-            string? alignment = rule.GetValueOrDefault("align-self") ?? both, justification = rule.GetValueOrDefault("justify-self") ?? both;
+                margin is null ? null : (double?)(IsAutoLength(margin) ? double.NaN : _box.ParseUsedLength(margin, _across.Length)));
+            var (alignment, justification) = PlaceSelfIn(rule);
+            alignment = rule.GetValueOrDefault("align-self") ?? alignment;
+            justification = rule.GetValueOrDefault("justify-self") ?? justification;
+            var (across, down) = HasLinesDown ? (alignment, justification) : (justification, alignment);
             return style with
             {
                 Area = !rule.TryGetValue("position-area", out string? area) ? style.Area
@@ -368,11 +365,21 @@ partial class CssBox
                     Margin(margins.Bottom, style.Margins.Bottom), Margin(margins.Left, style.Margins.Left)),
                 Width = rule.GetValueOrDefault("width") ?? style.Width,
                 Height = rule.GetValueOrDefault("height") ?? style.Height,
-                CentredAcross = justification is null ? style.CentredAcross : IsAnchorCenter(justification),
-                CentredDown = alignment is null ? style.CentredDown : IsAnchorCenter(alignment),
+                AlignedAcross = across is null ? style.AlignedAcross : AlignmentOf(across),
+                AlignedDown = down is null ? style.AlignedDown : AlignmentOf(down),
             };
 
             static double? Margin(double? inRule, double? own) => inRule is null ? own : double.IsNaN(inRule.Value) ? null : inRule;
+        }
+
+        /// <summary>The two values of a <c>place-self</c>, of which one alone is for both. Each can have two words: <c>safe end</c>.</summary>
+        private static (string? Align, string? Justify) PlaceSelfIn(IReadOnlyDictionary<string, string> rule)
+        {
+            if (!rule.TryGetValue("place-self", out string? value) || value.Split(' ', StringSplitOptions.RemoveEmptyEntries) is not { Length: > 0 } words)
+                return default;
+
+            int first = words[0].ToLowerInvariant() is "safe" or "unsafe" or "first" or "last" ? 2 : 1;
+            return words.Length <= first ? (value, value) : (string.Join(' ', words[..first]), string.Join(' ', words[first..]));
         }
 
         /// <summary>What a rule says of the sides of <c>inset</c> or <c>margin</c>, by their longhands first, or null for nothing.</summary>
@@ -420,13 +427,17 @@ partial class CssBox
                 return vertical ? _box.Size.Height : _box.Size.Width;
 
             return vertical
-                ? _box.ResolveSpecifiedHeightToBorderBox(_box.ParseUsedLength(length, _height))
-                : _box.ResolveSpecifiedWidthToBorderBox(_box.ParseUsedLength(length, _width));
+                ? _box.ResolveSpecifiedHeightToBorderBox(_box.ParseUsedLength(length, _down.Length))
+                : _box.ResolveSpecifiedWidthToBorderBox(_box.ParseUsedLength(length, _across.Length));
         }
 
         private AnchoredAxis AxisOf(AnchoredStyle style, bool vertical, ref double length)
         {
-            var (blockStart, blockEnd, scrolledEnd) = vertical ? (_top, _top + _height, _bottom) : (_left, _left + _width, _right);
+            var block = vertical ? _down : _across;
+            var self = new SelfAlignment(
+                vertical ? style.AlignedDown : style.AlignedAcross,
+                StartIsHigh: vertical == HasLinesDown ? _block.Direction == "rtl" : !vertical && _block.WritingMode is "vertical-rl" or "sideways-rl",
+                OwnStartIsHigh: !vertical && _box.StartsAtRight);
             var (insetStart, insetEnd) = vertical ? (style.Insets.Top, style.Insets.Bottom) : (style.Insets.Left, style.Insets.Right);
             var (marginStart, marginEnd) = vertical ? (style.Margins.Top, style.Margins.Bottom) : (style.Margins.Left, style.Margins.Right);
             double margin = marginStart ?? 0, margins = margin + (marginEnd ?? 0);
@@ -434,41 +445,57 @@ partial class CssBox
             if (style.Area is { } area && _anchor is { } anchor)
             {
                 var (anchorStart, anchorEnd) = vertical ? (anchor.Top, anchor.Bottom) : (anchor.Left, anchor.Right);
-                var cell = PositionAreaGrid.ComputeCell(_left, _top, _width, _height, anchor.Left, anchor.Top, anchor.Right, anchor.Bottom, area);
+                var cell = PositionAreaGrid.ComputeCell(
+                    _across.Start, _down.Start, _across.Length, _down.Length, anchor.Left, anchor.Top, anchor.Right, anchor.Bottom, area);
                 double size = vertical ? cell.Height : cell.Width;
                 return new AxisInArea(
-                    length + margins, margin, vertical ? area.Block : area.Inline, anchorStart, anchorEnd, blockStart, scrolledEnd,
+                    length + margins, margin, block, self, vertical ? area.Block : area.Inline, anchorStart, anchorEnd,
                     IsAutoLength(insetStart) ? null : _box.ParseUsedLength(insetStart, size),
-                    IsAutoLength(insetEnd) ? null : _box.ParseUsedLength(insetEnd, size), _isScrolled);
+                    IsAutoLength(insetEnd) ? null : _box.ParseUsedLength(insetEnd, size));
             }
 
             var start = InsetOf(insetStart, vertical ? AnchorInsetProperty.Top : AnchorInsetProperty.Left);
             var end = InsetOf(insetEnd, vertical ? AnchorInsetProperty.Bottom : AnchorInsetProperty.Right);
-            var from = new AnchoredEdge(blockStart + (start?.Length ?? 0), start?.IsAnchored == true);
-            var to = end is { } atEnd ? new AnchoredEdge(blockEnd - atEnd.Length, atEnd.IsAnchored) : new AnchoredEdge(scrolledEnd);
+            var from = new AnchoredEdge(block.Start + (start?.Length ?? 0), start?.IsAnchored == true);
+            var to = new AnchoredEdge(block.End - (end?.Length ?? 0), end?.IsAnchored == true);
+            bool isBetween = start is not null && end is not null;
 
-            if ((vertical ? style.CentredDown : style.CentredAcross) && _anchor is { } middle)
+            // Without an anchor it is in the middle of its room.
+            bool isCentred = self.Keyword == SelfAlignment.AnchorCenter;
+            if (isCentred)
             {
-                return new AxisByInsets(length + margins, margin, from, to, AnchoredAlignment.Anchor,
-                    vertical ? (middle.Top + middle.Bottom) / 2 : (middle.Left + middle.Right) / 2);
+                if (_anchor is { } middle)
+                {
+                    return new AxisByInsets(length + margins, margin, block, self, from, to, AnchoredAlignment.Self,
+                        vertical ? (middle.Top + middle.Bottom) / 2 : (middle.Left + middle.Right) / 2);
+                }
+
+                self = self with { Keyword = "center" };
             }
 
-            // Between two insets a box without a size of its own is as long as there is room.
-            if (start is not null && end is not null && !_box.HasContent && IsAutoLength(vertical ? style.Height : style.Width))
+            // Between two insets a box without a size of its own is as long as there is room, unless it is to be somewhere in that.
+            if (isBetween && self.Keyword is null or "stretch" && !_box.HasContent && IsAutoLength(vertical ? style.Height : style.Width))
                 length = Math.Max(0, to.At - from.At - margins);
 
             // With neither it is where the flow has it, and without any from an anchor it is where its own insets have it.
-            // The layout has put it there, as far as that is the style that it has laid out.
-            bool isLaidOut = style.IsOwn && !_box.HasAnchoredInset
+            // The layout has put it there, as far as that is the style that it has laid out, and one that it knows.
+            bool isLaidOut = style.IsOwn && !_box.HasAnchoredInset && !isCentred
                 || start is null && end is null && IsAutoLength(vertical ? _box.Top : _box.Left) && IsAutoLength(vertical ? _box.Bottom : _box.Right);
             if (isLaidOut)
                 from = new AnchoredEdge((vertical ? _flow.Y : _flow.X) - margin);
 
-            var aligned = isLaidOut ? AnchoredAlignment.Start
-                : start is null && end is not null ? AnchoredAlignment.End
-                : start is not null && end is not null && marginStart is null && marginEnd is null ? AnchoredAlignment.Middle
-                : AnchoredAlignment.Start;
-            return new AxisByInsets(length + margins, margin, from, to, aligned);
+            // Margins that are auto take up what is left between two insets. After them the alignment counts.
+            var at = isLaidOut || end is null ? AnchoredAlignment.Start
+                : start is null ? AnchoredAlignment.End
+                : (marginStart, marginEnd) switch
+                {
+                    (null, null) => AnchoredAlignment.Middle,
+                    (null, _) => AnchoredAlignment.End,
+                    (_, null) => AnchoredAlignment.Start,
+                    _ => self.IsNormal ? AnchoredAlignment.Start : AnchoredAlignment.Self,
+                };
+            return new AxisByInsets(length + margins, margin, block, self, from, to, at,
+                HasOneAutoMargin: !isLaidOut && isBetween && marginStart is null != marginEnd is null);
         }
 
         /// <summary>How far an inset keeps the box from its side of the block, and whether that goes along with the anchor. Null for <c>auto</c>.</summary>
@@ -484,12 +511,12 @@ partial class CssBox
                     return reference.Fallback ?? "0px";
 
                 double at = AnchorGeometry.ResolveEdge(
-                    anchor.Left - _left, anchor.Top - _top, anchor.Right - _left, anchor.Bottom - _top,
-                    reference.Side, 0, 0, side, _width, _height);
+                    anchor.Left - _across.Start, anchor.Top - _down.Start, anchor.Right - _across.Start, anchor.Bottom - _down.Start,
+                    reference.Side, 0, 0, side, _across.Length, _down.Length);
                 return (at / _box.EffectiveZoom).ToString(CultureInfo.InvariantCulture) + "px";
             });
 
-            double used = _box.ParseUsedLength(length, across ? _width : _height);
+            double used = _box.ParseUsedLength(length, across ? _across.Length : _down.Length);
             return double.IsNaN(used) ? null : (used, _box.RefersToAnchor(_registry, inset));
         }
 

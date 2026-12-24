@@ -57,6 +57,64 @@ partial class CssBox
         }
     }
 
+    /// <summary>
+    /// What <see cref="AnchoringBlock"/> has for room on each axis. A box with an anchor of its own has all that this scrolls
+    /// over: a menu that goes with the page has room below a button at the end of the window.
+    /// </summary>
+    /// <remarks>
+    /// As Chromium has it, measured. A page, or a box that scrolls, goes to the end of what is in its flow or floats in it,
+    /// with the margins. What goes over the edge of that does not count, nor does anything that is absolutely positioned. What
+    /// is fixed in the window can go over the end of that where the page goes on, and only there.
+    /// </remarks>
+    /// <param name="hasAnchor">Whether there is a box that its <c>position-anchor</c> names.</param>
+    private (AnchoredBlock Across, AnchoredBlock Down) AnchoringBlockOnAxes(bool hasAnchor)
+    {
+        var block = AnchoringBlock;
+        GetAbsoluteContainingBlockPaddingBox(block, out double left, out double top, out double width, out double height);
+        var (across, down) = (new AnchoredBlock(left, left + width), new AnchoredBlock(top, top + height));
+
+        bool isBetweenLines = GridLinesOnThePage is not null && ReferenceEquals(block, ParentBox);
+        if (isBetweenLines)
+        {
+            GetPaddingBoxAsContainingBlock(block, out left, out top, out width, out height);
+            (across, down) = (across with { Grid = (left, left + width) }, down with { Grid = (top, top + height) });
+        }
+
+        bool isPage = block.ParentBox is null || block.IsNestedViewportRoot;
+        if (!isPage && !block.IsScrollContainer)
+            return (across, down);
+
+        var (right, bottom) = block.EndOfFlow(isPage ? 0 : block.ActualPaddingRight, isPage ? 0 : block.ActualPaddingBottom);
+        if (Position == CssConstants.Fixed && isPage)
+            return (across with { GoesOn = right > across.End + 0.5 }, down with { GoesOn = bottom > down.End + 0.5 });
+
+        // What is in it has been moved by where it is scrolled to.
+        double scrolledAcross = ParseScrollOffset(block.GetAttribute(ScrollLeftAttr)), scrolledDown = ParseScrollOffset(block.GetAttribute(ScrollTopAttr));
+        across = across with { Start = across.Start - scrolledAcross, End = across.End - scrolledAcross, GoesOn = true };
+        down = down with { Start = down.Start - scrolledDown, End = down.End - scrolledDown, GoesOn = true };
+        return hasAnchor && !isBetweenLines
+            ? (across with { End = Math.Max(across.End, right) }, down with { End = Math.Max(down.End, bottom) })
+            : (across, down);
+    }
+
+    /// <summary>Where the end is of what is in the flow of this box or floats in it, with its margins and the padding after it.</summary>
+    private (double Right, double Bottom) EndOfFlow(double paddingRight, double paddingBottom)
+    {
+        double right = double.NegativeInfinity, bottom = double.NegativeInfinity;
+        foreach (var child in Boxes)
+        {
+            if (child.Display == CssConstants.None || child.Position is CssConstants.Absolute or CssConstants.Fixed)
+                continue;
+
+            var box = child.BorderBox;
+            var (across, down) = child.RelativePositionOffset();
+            right = Math.Max(right, box.Right - across - child._stuckBy.Width + child.ActualMarginRight + paddingRight);
+            bottom = Math.Max(bottom, box.Bottom - down - child._stuckBy.Height + child.ActualMarginBottom + paddingBottom);
+        }
+
+        return (right, bottom);
+    }
+
     /// <summary>The anchor with this name that the box can have, or its default anchor if there is no name.</summary>
     private CssBox? FindAnchor(AnchorRegistry registry, string? name)
     {
@@ -322,12 +380,10 @@ partial class CssBox
         if (FindAnchor(registry, null)?.BorderBox is not { } anchor)
             return false;
 
-        // Containing-block padding box, in document coordinates.
-        var cb = AnchoringBlock;
-        GetAbsoluteContainingBlockPaddingBox(cb, out double cbX, out double cbY, out double cbW, out double cbH);
-
+        var (across, down) = AnchoringBlockOnAxes(hasAnchor: true);
         var parsed = PositionAreaValue.Parse(area);
-        var c = PositionAreaGrid.ComputeCell(cbX, cbY, cbW, cbH, anchor.Left, anchor.Top, anchor.Right, anchor.Bottom, parsed);
+        var c = PositionAreaGrid.ComputeCell(
+            across.Start, down.Start, across.Length, down.Length, anchor.Left, anchor.Top, anchor.Right, anchor.Bottom, parsed);
         cell = c;
 
         // Width/height inputs to the grid resolution. For a size-apply box (childless,
