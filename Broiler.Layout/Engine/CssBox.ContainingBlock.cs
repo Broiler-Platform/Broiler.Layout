@@ -253,7 +253,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     private bool IsInitialContainingBlock(CssBox cb) => cb.ParentBox == null && LayoutEnvironment != null;
 
     /// <summary>
-    /// Whether this is an absolutely positioned box that its own <c>top</c> or <c>bottom</c> places
+    /// Whether this is an absolutely or fixed positioned box that its own <c>top</c> or <c>bottom</c> places
     /// against a containing block outside <paramref name="moved"/>: one that box moving in the flow
     /// does not move (see <see cref="OffsetTopInFlow"/>). A box at its static position, with both
     /// <c>auto</c>, is where the flow puts it, and goes with it.
@@ -261,7 +261,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     internal bool IsPlacedVerticallyOutside(CssBox moved) => IsPlacedOutside(moved, Top, Bottom);
 
     /// <summary>
-    /// Whether this is an absolutely positioned box that its own <c>left</c> or <c>right</c> places
+    /// Whether this is an absolutely or fixed positioned box that its own <c>left</c> or <c>right</c> places
     /// against a containing block outside <paramref name="moved"/> (see
     /// <see cref="OffsetLeftInFlow"/>), as <see cref="IsPlacedVerticallyOutside"/> asks of
     /// <c>top</c> and <c>bottom</c>.
@@ -270,11 +270,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     private bool IsPlacedOutside(CssBox moved, string? startInset, string? endInset)
     {
-        if (Position != CssConstants.Absolute
+        if (!CssBoxHelper.IsOutOfFlowPositioned(this)
             || (startInset == null || startInset == CssConstants.Auto) && (endInset == null || endInset == CssConstants.Auto))
         {
             return false;
         }
+
+        if (Position == CssConstants.Fixed)
+            return true;
 
         var containingBlock = FindPositionedContainingBlock();
 

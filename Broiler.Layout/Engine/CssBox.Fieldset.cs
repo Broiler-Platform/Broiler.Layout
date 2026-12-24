@@ -77,14 +77,20 @@ internal partial class CssBox
 
         foreach (var child in Boxes)
         {
-            if (ReferenceEquals(child, legend)
-                || child.Display == CssConstants.None
-                || child.Position is CssConstants.Absolute or CssConstants.Fixed)
-            {
+            if (ReferenceEquals(child, legend) || child.Display == CssConstants.None)
                 continue;
+
+            if (!CssBoxHelper.IsOutOfFlowPositioned(child))
+            {
+                child.OffsetTopInFlow(moveRest);
             }
 
-            child.OffsetTop(moveRest);
+            // A positioned box goes along from its static position, where it would be in that content (CSS2.1 §10.6.4):
+            // it stayed, and was too low by the border. One before the legend has not been laid out below that.
+            else if (child.Top is null or CssConstants.Auto && child.Bottom is null or CssConstants.Auto)
+            {
+                child.OffsetTop(child.SiblingIndex > legend.SiblingIndex ? moveRest : contentTop - ClientTop);
+            }
         }
 
         // The children moved, so the auto height measured from them is stale by the same amount.

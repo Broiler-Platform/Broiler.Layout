@@ -5842,7 +5842,7 @@ internal static class CssLayoutEngine
 
         // Shift all descendant boxes so child content (text, nested boxes)
         // renders at the correct position.
-        ShiftDescendantBoxes(b, dx);
+        ShiftDescendantBoxes(b, dx, moved: b);
 
         // Shift rectangles already assigned to the inline-block from its own
         // line boxes (via BubbleRectangles + AssignRectanglesToBoxes that ran
@@ -5851,7 +5851,11 @@ internal static class CssLayoutEngine
         ShiftAssignedRectangles(b, dx);
     }
 
-    private static void ShiftDescendantBoxes(CssBox parent, double dx)
+    /// <summary>
+    /// Moves what is in <paramref name="parent"/> along by <paramref name="dx"/> with <paramref name="moved"/>, the
+    /// box on the line, which is that or around it.
+    /// </summary>
+    private static void ShiftDescendantBoxes(CssBox parent, double dx, CssBox moved)
     {
         // Each word is shifted through the box that owns it, which holds it whether or not a line
         // box of this subtree does. A grid item's words are in no line box of the grid's, so an
@@ -5862,12 +5866,17 @@ internal static class CssLayoutEngine
 
         foreach (var child in parent.Boxes)
         {
+            // A positioned box that its own `left` or `right` places by a box around this one stays there
+            // (CSS 2.1 §10.3.7), as CssBox.OffsetLeftInFlow has it.
+            if (child.IsPlacedHorizontallyOutside(moved))
+                continue;
+
             child.MoveAlone(dx, 0);
 
             // Shift rectangles already assigned to this child.
             ShiftAssignedRectangles(child, dx);
 
-            ShiftDescendantBoxes(child, dx);
+            ShiftDescendantBoxes(child, dx, moved);
         }
 
         // Shift the rectangles within this box's own line boxes.

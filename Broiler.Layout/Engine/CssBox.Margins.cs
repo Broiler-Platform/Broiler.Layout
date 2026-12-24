@@ -252,6 +252,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         double value;
 
+        // CSS2.1 §8.3.1: "Margins of absolutely positioned boxes do not collapse." Such a box stands below what the
+        // margins before it come to by the whole of its own. It was joined to them: after a block with margin-bottom:
+        // 5px, a positioned one with margin-top: 9px stood 9px down, where browsers put it 14px down.
+        bool collapses = Position is not (CssConstants.Absolute or CssConstants.Fixed);
+        double marginTop = collapses ? ActualMarginTop : 0;
+
         if (prevSibling != null)
         {
             // CSS2.1 §8.3.1: When the previous sibling is an "empty" box
@@ -275,8 +281,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // The set above includes what the empty box collapsed with its parent's margin,
                 // so that is not cancelled either: www.mediawiki.org's empty #centralNotice sits
                 // under its container's 24px margin, and the block after it at the container's top.
-                double maxPos = Math.Max(prevBox.CollapsedMarginTop, Math.Max(ActualMarginTop, 0));
-                double maxNeg = Math.Min(prevBox._negativeMarginTopAbove, Math.Min(ActualMarginTop, 0));
+                double maxPos = Math.Max(prevBox.CollapsedMarginTop, Math.Max(marginTop, 0));
+                double maxNeg = Math.Min(prevBox._negativeMarginTopAbove, Math.Min(marginTop, 0));
                 CssBoxHelper.CollectEmptyBoxMargins(prevBox, ref maxPos, ref maxNeg);
 
                 // The empty box stands as far below the start of the set as the part above it
@@ -307,7 +313,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // browsers place it too, so moving the parent under it as well would move it twice.
                 if (prevBox._marginTopCollapsesWithParent
                     && Float == CssConstants.None
-                    && Position is not (CssConstants.Absolute or CssConstants.Fixed)
+                    && collapses
                     && FollowsWithNothingBetween(prevBox))
                 {
                     _marginTopCollapsesWithParent = true;
@@ -337,15 +343,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     : prevSibling.ActualMarginBottom;
                 double maxPos = Math.Max(
                     Math.Max(prevMb, 0),
-                    Math.Max(ActualMarginTop, 0));
+                    Math.Max(marginTop, 0));
                 double minNeg = Math.Min(
                     Math.Min(prevMb, 0),
-                    Math.Min(ActualMarginTop, 0));
+                    Math.Min(marginTop, 0));
 
                 value = maxPos + minNeg;
                 CollapsedMarginTop = maxPos;
                 _negativeMarginTopAbove = minNeg;
             }
+
+            if (!collapses)
+                value += ActualMarginTop;
         }
         // CSS2.1 §8.3.1: "Margins of absolutely positioned boxes do not collapse." This branch is
         // reached by any box with no previous *in-flow* sibling — GetPreviousSibling already skips
@@ -353,7 +362,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // and, worse, propagating its excess margin into the parent's Location below, which drags
         // every in-flow sibling down with it. A page whose first child is a fixed backdrop or an
         // abspos panel therefore laid its real content out at the wrong offset.
-        else if (_parentBox != null && Position is not (CssConstants.Absolute or CssConstants.Fixed)
+        else if (_parentBox != null && collapses
             // CSS2.1 §8.3.1 again, for the other kind of out-of-flow box: "margins of floating
             // boxes do not collapse". A float's margin was propagating into its parent's position
             // exactly as an abspos child's used to, so a block whose first child is a floated
