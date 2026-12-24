@@ -748,6 +748,7 @@ internal static class CssLayoutEngine
             {
                 lineAboveBottom = lineBottoms[linebox] + linebox.RestackBottom;
                 linebox.SettledBottom = lineAboveBottom;
+                linebox.BelowBaseline = lineAboveBottom - linebox.Baseline;
                 settledBottom = Math.Max(settledBottom, lineAboveBottom);
                 PlaceEmptyInlineBoxesAlignedToLine(linebox, stackedTop, lineAboveBottom);
             }
@@ -2485,10 +2486,13 @@ internal static class CssLayoutEngine
                 if (child.Display == CssConstants.None)
                     continue;
 
-                // A float's margins never collapse, and the box contains the float (§10.6.7).
+                // A float's margins never collapse, and the box contains the float (§10.6.7), if it does not clamp
+                // its lines (see CssBox.MarginBottomCollapse).
                 if (child.Float != CssConstants.None)
                 {
-                    childMaxBottom = Math.Max(childMaxBottom, child.OuterBottom);
+                    if (b.ResolveLineClamp() is null)
+                        childMaxBottom = Math.Max(childMaxBottom, child.OuterBottom);
+
                     continue;
                 }
 
@@ -2508,6 +2512,11 @@ internal static class CssLayoutEngine
             // block the host wraps it in: an inline-block around one had no height.
             b.ContainDescendantFloats();
         }
+
+        // As for a block (CssBox.PerformLayoutImp): once the lines are there, and before the height is settled. An
+        // inline-block, and an item of a flex column with a width of its own or aligned `flex-start`, showed all of its
+        // lines, whatever its clamp.
+        b.ApplyLineClamp(g);
 
         // --- Compute height ---
         double ibHeight;

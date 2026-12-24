@@ -564,7 +564,7 @@ internal static class CssBoxHelper
     /// blocks (CSS 2.1 §9.2.1.1). A block-level <c>::before</c> or <c>::after</c> has no tag either, and is a block of
     /// its own.
     /// </summary>
-    private static bool IsAnonymousTextBlock(CssBox box) =>
+    internal static bool IsAnonymousTextBlock(CssBox box) =>
         box.HtmlTag == null
         && box.Display == CssConstants.Block
         && box.Content == CssConstants.Normal

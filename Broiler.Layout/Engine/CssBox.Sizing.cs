@@ -2150,6 +2150,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </remarks>
     internal void ContainDescendantFloats()
     {
+        if (ResolveLineClamp() is not null)
+            return;
+
         double contentBottom = ActualBottom - ActualPaddingBottom - ActualBorderBottomWidth;
         double floatBottom = contentBottom;
 
