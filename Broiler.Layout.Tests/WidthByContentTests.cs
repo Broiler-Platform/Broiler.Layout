@@ -6,17 +6,12 @@ namespace Broiler.Layout.Tests;
 /// <summary>
 /// An inline-block, an inline flex or grid container, and an item of a flex column that does not stretch it, is as wide as its
 /// content where its <c>width</c> is <c>max-content</c>, <c>min-content</c> or <c>fit-content</c>, or a limit of that is
-/// (CSS Sizing 3 §5.1).
+/// (CSS Sizing 3 §5.1), also around images and other blocks, and in a box that is measured itself.
 /// </summary>
 /// <remarks>
-/// <para>
-/// Layout sizes them all where it puts a box on a line (<c>CssLayoutEngine.FlowInlineBlock</c>), and that read each of these as
-/// a length, which came to 0. <see cref="WidthLimitsByContentTests"/> has blocks, floats, and the limits in full.
-/// </para>
-/// <para>
-/// The text here is 56px wide on one line, 32px by its longest word, and 16px high. An image and a canvas are 40px wide, and
-/// nothing in them wraps. All sizes and places are Chromium 159's.
-/// </para>
+/// <see cref="InlineBlockContentSizeTests"/> has their padding, their limits and their heights, and
+/// <see cref="WidthLimitsByContentTests"/> has blocks and floats. The text here is 56px wide on one line, and 32px by its
+/// longest word. An image and a canvas are 40px wide, and nothing in them wraps. All sizes and places are Chromium 159's.
 /// </remarks>
 public sealed class WidthByContentTests
 {
@@ -36,6 +31,7 @@ public sealed class WidthByContentTests
         (Column + "align-items:flex-start", ""),
         (Column + "align-items:flex-start", "display:flex"),
         (Column + "align-items:flex-start", "display:grid"),
+        (Column + "align-items:flex-start", Column.TrimEnd(';')),
         (Column + "align-items:center", ""),
         (Column + "align-items:flex-end", ""),
         (Column, "align-self:flex-start"),
@@ -44,47 +40,8 @@ public sealed class WidthByContentTests
     ];
 
     /// <summary>
-    /// <c>fit-content</c> takes the room there is between the two others, with the margins and the padding of the box in it.
-    /// The padding and the borders go on top of the content, whichever box <c>box-sizing</c> names.
-    /// </summary>
-    [Theory(Timeout = 600000)]
-    [InlineData("300px", "width:fit-content", "56x16")]
-    [InlineData("40px", "width:fit-content", "40x32")]
-    [InlineData("20px", "width:fit-content", "32x32")]
-    [InlineData("300px", "width:max-content", "56x16")]
-    [InlineData("40px", "width:max-content", "56x16")]
-    [InlineData("300px", "width:min-content", "32x32")]
-    [InlineData("300px", "width:fit-content;padding:0 10px", "76x16")]
-    [InlineData("70px", "width:fit-content;padding:0 10px", "70x32")]
-    [InlineData("70px", "width:fit-content;border:3px solid;margin-right:12px", "58x38")]
-    [InlineData("300px", "max-width:max-content", "56x16")]
-    [InlineData("300px", "max-width:min-content", "32x32")]
-    [InlineData("300px", "width:200px;max-width:max-content", "56x16")]
-    [InlineData("40px", "width:200px;max-width:fit-content", "40x32")]
-    [InlineData("300px", "width:20px;min-width:max-content", "56x16")]
-    [InlineData("300px", "width:20px;min-width:min-content", "32x32")]
-    [InlineData("300px", "width:20px;min-width:max-content;padding:0 10px", "76x16")]
-    [InlineData("300px", "width:max-content;max-width:45px", "45x32")]
-    [InlineData("300px", "width:min-content;min-width:50%", "150x16")]
-    public void A_Box_Is_As_Wide_As_Its_Text(string room, string style, string size)
-    {
-        // A length and a percentage are those of the box that box-sizing names, which the rows with padding leave out.
-        foreach (var (container, box) in Places)
-        {
-            foreach (string sizing in (string[])["content-box", "border-box"])
-            {
-                foreach (string content in (string[])[Text, $"<div>{Text}</div>"])
-                {
-                    var laidOut = Lay(room, container, $"{box};box-sizing:{sizing};{style}", content);
-                    string size1 = $"{Rounded(laidOut.Size.Width)}x{Rounded(laidOut.ActualBottom - laidOut.Location.Y)}";
-                    Assert.Equal($"{container}, {box}, {sizing}, {content}: {size}", $"{container}, {box}, {sizing}, {content}: {size1}");
-                }
-            }
-        }
-    }
-
-    /// <summary>
     /// Around an image or a canvas, the three are one: 40px, whatever room there is. Around a block, it is the block's own width.
+    /// The padding goes on top of that, whichever box <c>box-sizing</c> names.
     /// </summary>
     [Theory(Timeout = 600000)]
     [InlineData("300px", "width:fit-content", 40)]
@@ -95,7 +52,7 @@ public sealed class WidthByContentTests
     [InlineData("300px", "max-width:max-content", 40)]
     [InlineData("300px", "width:10px;min-width:max-content", 40)]
     [InlineData("300px", "width:10px;min-width:min-content;padding:0 10px", 60)]
-    public void So_Is_One_Around_An_Image_Or_A_Block(string room, string style, double width)
+    public void A_Box_Is_As_Wide_As_The_Image_Or_The_Block_In_It(string room, string style, double width)
     {
         string[] contents =
         [
@@ -133,23 +90,6 @@ public sealed class WidthByContentTests
             Assert.Equal((box, width), (box, Width(Lay(room, "", $"{box};{style}", $"<div>{Text} {Image}</div>"))));
 
         Assert.Equal(width, Width(Lay(room, Column + "align-items:flex-start", style, $"{Text} {Image}")));
-    }
-
-    /// <summary>What comes next on the line starts where the box ends, and a column aligns the box by its width.</summary>
-    [Theory(Timeout = 600000)]
-    [InlineData("width:fit-content", 56)]
-    [InlineData("width:min-content", 32)]
-    [InlineData("width:20px;min-width:max-content", 56)]
-    public void The_Boxes_Are_Placed_By_Their_Width(string style, double width)
-    {
-        var line = Lay("300px", "", "", $"<span style='display:inline-block;{style}'>{Text}</span><span style='display:inline-block'>b</span>");
-        Assert.Equal((width, 8), Place(line, line.Boxes[1]));
-
-        foreach (var (align, share) in new[] { ("flex-start", 0.0), ("center", 0.5), ("flex-end", 1.0) })
-        {
-            var item = Lay("300px", $"{Column}align-items:{align}", style, Text);
-            Assert.Equal((align, (300 - width) * share, width), (align, Place(item.ParentBox!, item).Left, Width(item)));
-        }
     }
 
     /// <summary>

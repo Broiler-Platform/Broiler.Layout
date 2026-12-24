@@ -273,9 +273,10 @@ public sealed class ShrinkToFitLinesTests
     }
 
     /// <summary>
-    /// Broiler.HTML puts an anonymous block around an image that is block-level, 20px wide here before "aa". If the image floats,
-    /// it is a float on the line of the text on both sides of it. If not, it is on a line of its own, below that of the text
-    /// before it and the float on it, but beside a float with no text.
+    /// Broiler.HTML puts an anonymous block around an image that is block-level, 20px wide here before "aa", and up to
+    /// 0.1.0-preview.36 also around one that floats. If the image floats, it is a float on the line of the text on both sides of
+    /// it. If not, it is on a line of its own, below that of the text before it and the float on it, but beside a float with no
+    /// text.
     /// </summary>
     [Theory]
     [InlineData("bbb", "left", 60)]

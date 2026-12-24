@@ -291,11 +291,9 @@ internal partial class CssBox
         if (!AppliesSizeContainment)
             return false;
 
-        double borderBox = ContainedIntrinsicContentWidth
-            + ActualPaddingLeft + ActualPaddingRight
-            + ActualBorderLeftWidth + ActualBorderRightWidth;
-
-        minWidth = maxWidth = borderBox;
+        var (least, greatest) = ContainedContentWidths();
+        minWidth = ToBorderBoxWidth(least);
+        maxWidth = ToBorderBoxWidth(greatest);
         return true;
     }
 }
