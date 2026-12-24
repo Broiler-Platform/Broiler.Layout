@@ -203,6 +203,9 @@ public sealed class RatioWidthTests
     [InlineData("position:relative;width:200px", "position:absolute;left:0px;right:0px;height:30px", "30x5", "60x30")]
     [InlineData("position:relative;width:200px", "position:absolute;left:0px;right:0px;height:30px;justify-self:stretch", "30x5", "200x30")]
     [InlineData("position:relative;width:200px", "position:absolute;left:0px;height:30px;justify-self:stretch", "30x5", "60x30")]
+    [InlineData("position:relative;height:120px", "position:absolute;top:0px;bottom:0px;width:max-content", "30x5", "240x120")]
+    [InlineData("position:relative;height:120px", "position:absolute;top:0px;bottom:0px;max-height:30px", "30x5", "60x30")]
+    [InlineData("position:relative;height:120px", "position:absolute;top:0px;bottom:0px;max-height:30px;align-self:stretch", "90x5", "90x30")]
     public void A_Box_Is_As_Wide_As_It_Counts(string around, string style, string content, string size) =>
         Assert.Equal(size, Size(LayOut([around], "aspect-ratio:2;" + style, content).Box));
 
@@ -346,37 +349,29 @@ public sealed class RatioWidthTests
     }
 
     /// <summary>
-    /// A flex item without a height is as tall as what is in it, and a percentage in it is one of that. In browsers, a grid 800px
-    /// wide with a ratio of 2 is 400px tall, and with it the item. Layout gives no height by the ratio to a grid, a flex
-    /// container, a float or an inline-block without a width, and the 5px that the item is tall then say nothing of the width.
+    /// A percentage of a height that is known narrows a box through its ratio. In a flex item without a height, it refers to
+    /// what the item comes to with the box in it. So 100% of that leaves the box as wide as it is without it, and does not make
+    /// it as narrow as the 5px in it are tall.
     /// </summary>
     [Theory(Timeout = 600000)]
-    [InlineData("display:flex > flex:1", "display:grid;max-height:100%", "30x5", 800)]
-    [InlineData("display:flex > flex:1", "display:flex;min-height:50%;max-height:100%", "30x5", 800)]
-    [InlineData("display:flex > flex:1", "display:inline-block;max-height:100%", "aaa bbb", 56)]
-    [InlineData("display:flex > flex:1", "float:left;max-height:100%", "aaa bbb", 56)]
-    [InlineData("display:flex;flex-wrap:wrap;height:120px > flex:1", "display:grid;max-height:100%", "30x5", 800)]
-    [InlineData("display:flex > flex:1;display:flex > flex:1", "display:grid;max-height:100%", "30x5", 800)]
-    [InlineData("display:flex > flex:1 > height:100%", "display:grid;max-height:100%", "30x5", 800)]
-    [InlineData(Column + "height:120px > ", "display:grid;max-height:100%", "30x5", 800)]
-    public void A_Percentage_Of_An_Item_That_Lacks_The_Height_By_The_Ratio_Does_Not_Count(
-        string outer, string style, string content, int width)
+    [InlineData("height:80px", "display:grid;max-height:100%", "30x5", "160x80")]
+    [InlineData("display:flex;height:80px > flex:1", "display:grid;max-height:100%", "30x5", "160x80")]
+    [InlineData("display:flex;height:80px > flex:1;display:flex > flex:1", "display:grid;max-height:100%", "30x5", "160x80")]
+    [InlineData("display:flex;height:60px > ", "display:inline-block;height:100%", "30x5", "120x60")]
+    [InlineData(Column + "height:120px > height:60px", "display:grid;max-height:100%", "30x5", "120x60")]
+    [InlineData("display:flex > flex:1", "display:grid;max-height:100%", "30x5", "800x400")]
+    [InlineData("display:flex > flex:1", "display:flex;min-height:50%;max-height:100%", "30x5", "800x400")]
+    [InlineData("display:flex > flex:1", "display:flex;max-height:50%", "30x5", "400x200")]
+    [InlineData("display:flex > flex:1", "display:inline-block;height:100%", "aaa bbb", "56x28")]
+    [InlineData("display:flex > flex:1", "float:left;max-height:100%", "aaa bbb", "56x28")]
+    [InlineData("display:flex > flex:1;display:flex > flex:1", "display:grid;max-height:100%", "30x5", "800x400")]
+    [InlineData("display:flex > flex:1 > height:100%", "display:grid;max-height:100%", "30x5", "800x400")]
+    [InlineData(Column + "height:120px > ", "display:grid;max-height:100%", "30x5", "800x400")]
+    [InlineData(Column + "height:120px > flex:1;min-height:0px", "display:grid;max-height:100%", "30x5", "240x120")]
+    public void A_Percentage_Refers_To_The_Height_That_The_Box_Around_Comes_To(
+        string outer, string style, string content, string size)
     {
-        Assert.Equal($"{width}", Rounded(LayOut(outer.Split(" > "), "aspect-ratio:2;" + style, content).Box.Size.Width));
-    }
-
-    /// <summary>It counts where the height does not come from that box: by a length around the item, or for one out of the flow.</summary>
-    [Theory(Timeout = 600000)]
-    [InlineData("height:80px", "display:grid;max-height:100%", "30x5", 160)]
-    [InlineData("display:flex;height:80px > flex:1", "display:grid;max-height:100%", "30x5", 160)]
-    [InlineData("display:flex;height:80px > flex:1;display:flex > flex:1", "display:grid;max-height:100%", "30x5", 160)]
-    [InlineData("display:flex;height:60px > ", "display:inline-block;height:100%", "30x5", 120)]
-    [InlineData(Column + "height:120px > height:60px", "display:grid;max-height:100%", "30x5", 120)]
-    [InlineData("display:flex > flex:1", "max-height:50%", "30x5", 400)]
-    [InlineData("display:flex > position:relative;width:400px;padding-top:50px", "position:absolute;top:0px;max-height:100%", "ffffffff gggggggg", 100)]
-    public void A_Percentage_Of_A_Height_That_Is_Known_Counts(string outer, string style, string content, int width)
-    {
-        Assert.Equal($"{width}", Rounded(LayOut(outer.Split(" > "), "aspect-ratio:2;" + style, content).Box.Size.Width));
+        Assert.Equal(size, Size(LayOut(outer.Split(" > "), "aspect-ratio:2;" + style, content).Box));
     }
 
     /// <summary>

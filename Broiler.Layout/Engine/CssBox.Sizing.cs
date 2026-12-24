@@ -2031,7 +2031,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         borderBoxWidth = 0;
 
-        if (!IsAutoSize(Width) && !IsIntrinsicSizingWidthKeyword(Width) || FillsItsInsetsAcross)
+        if (IsAutoSize(Width) ? FillsItsInsetsAcross : !IsIntrinsicSizingWidthKeyword(Width))
             return false;
 
         if (!TryGetTransferredWidth(out borderBoxWidth))
@@ -2061,7 +2061,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return false;
 
         // An out-of-flow box that is told to fill the space between its `left` and `right` has its width from that.
-        if (Position is CssConstants.Absolute or CssConstants.Fixed && IsBetweenInlineInsets && HasStretchKeyword(JustifySelf))
+        if (FillsItsInsetsAcross)
             return false;
 
         if (!TryGetDefiniteSpecifiedBorderBoxHeight(out double borderBoxHeight))

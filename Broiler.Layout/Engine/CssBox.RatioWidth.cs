@@ -52,12 +52,10 @@ internal partial class CssBox
 
     /// <summary>
     /// Whether this is a positioned box that <c>justify-self: stretch</c> has fill the space between its <c>left</c> and its
-    /// <c>right</c>. Its <c>height</c> does not give it a width then, as it does under <c>normal</c>.
+    /// <c>right</c>. With an <c>auto</c> width, it is as wide as that, whatever its height. It is not under <c>normal</c>.
     /// </summary>
     private bool FillsItsInsetsAcross =>
-        CssBoxHelper.IsOutOfFlowPositioned(this) && IsAutoSize(Width)
-        && Left is not (null or CssConstants.Auto) && Right is not (null or CssConstants.Auto)
-        && string.Equals(JustifySelf?.Trim(), "stretch", StringComparison.OrdinalIgnoreCase);
+        CssBoxHelper.IsOutOfFlowPositioned(this) && IsBetweenInlineInsets && HasStretchKeyword(JustifySelf);
 
     /// <summary>
     /// The min- and max-content widths of this box, from border edge to border edge, for its layout on a line: those of
@@ -107,10 +105,17 @@ internal partial class CssBox
 
     /// <summary>
     /// The border-box height that the <c>height</c> of this box gives it, within its <c>min-height</c> and <c>max-height</c>,
-    /// 0 included. <see langword="false"/> for <c>auto</c>, and for a percentage of a height that is not known.
+    /// 0 included. <see langword="false"/> for <c>auto</c>, unless a positioned box has its height between its <c>top</c> and
+    /// its <c>bottom</c>, and for a percentage of a height that is not known.
     /// </summary>
     private bool TryGetHeightToTransfer(out double borderBoxHeight)
     {
+        if (TryGetInsetDerivedContentHeight(out double contentHeight))
+        {
+            borderBoxHeight = ToBorderBoxHeight(contentHeight);
+            return true;
+        }
+
         borderBoxHeight = 0;
 
         return !(IsPercentage(Height) && PercentageHeightRefersToMeasuredWidth())
@@ -234,46 +239,14 @@ internal partial class CssBox
         if (!HasLimitsToTransfer || !TryGetRatioForItsWidth(out double ratio) || TryGetHeightToTransfer(out _))
             return ReplacedBoxSizing.Bounds.Unconstrained;
 
-        bool hasUnknownPercentage = (IsPercentage(FrameMinHeight) || IsPercentage(FrameMaxHeight))
-            && (PercentageHeightRefersToMeasuredWidth() || PercentageHeightMissesThatOfItsRatio());
+        bool hasUnknownPercentage =
+            (IsPercentage(FrameMinHeight) || IsPercentage(FrameMaxHeight)) && PercentageHeightRefersToMeasuredWidth();
         var heights = ResolveBlockSizeBounds(hasUnknownPercentage ? double.NaN : null);
 
         return new ReplacedBoxSizing.Bounds(
             heights.Min > 0 ? TransferredWidth(ResolveSpecifiedHeightToBorderBox(heights.Min), ratio) : 0,
             double.IsPositiveInfinity(heights.Max)
                 ? heights.Max : TransferredWidth(ResolveSpecifiedHeightToBorderBox(heights.Max), ratio));
-    }
-
-    /// <summary>
-    /// Whether a percentage of the height of its containing block refers to a flex item, or something in one, that is as tall as
-    /// its content makes it, and that lacks the height which its ratio gives this box, without a <c>height</c>, in browsers, but
-    /// not here (<see cref="CanTransferAspectRatioToBlockHeight"/>).
-    /// </summary>
-    /// <remarks>
-    /// In an item 400px wide, a grid with <c>aspect-ratio: 2; max-height: 100%</c> and 5px of content is 200px tall in browsers,
-    /// and so is the item. Here both are 5px tall, and by that the grid would be 10px wide. It keeps its 400px.
-    /// </remarks>
-    private bool PercentageHeightMissesThatOfItsRatio()
-    {
-        if (CanTransferAspectRatioToBlockHeight || CssBoxHelper.IsOutOfFlowPositioned(this))
-            return false;
-
-        var block = ContainingBlock;
-
-        while (block.ParentBox is { } container)
-        {
-            if (IsPercentage(block.OwnHeight))
-                block = block.ContainingBlock;
-            else if (!IsAutoSize(block.OwnHeight) || !block.IsFlexItem())
-                return false;
-            else if (container.IsRowFlexContainer() && container.FlexWrap is not ("wrap" or "wrap-reverse")
-                && container.TryGetHeightOfItsLine(out _))
-                block = container;
-            else
-                return true;
-        }
-
-        return false;
     }
 
     /// <summary>
