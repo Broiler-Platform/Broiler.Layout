@@ -392,7 +392,10 @@ internal static class CssLayoutEngine
         // if width is not restricted we need to lower it to the actual width
         if (blockBox.ActualRight >= 90999)
         {
-            blockBox.ActualRight = maxRight + blockBox.ActualPaddingRight + blockBox.ActualBorderRightWidth;
+            double right = maxRight + blockBox.ActualPaddingRight + blockBox.ActualBorderRightWidth;
+
+            // The items of a grid are not on its lines, but in the areas that it lays them out in after this.
+            blockBox.ActualRight = Math.Max(right, blockBox.Location.X + blockBox.WidthOfGridInUnlimitedSpace());
         }
 
         //Gets the rectangles for each line-box

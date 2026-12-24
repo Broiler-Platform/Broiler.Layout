@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Text.RegularExpressions;
 using Broiler.Layout.Engine;
 using static Broiler.Layout.Tests.LayoutTestPage;
@@ -214,6 +215,42 @@ public sealed class GridTrackSizingTests
     [InlineData("auto 100px", "120,0 60x70 300,0 100x5", "table:padding:10% 5%;justify-self:center|30x10")]
     public void Nor_Does_A_Percentage_In_The_Padding(string columns, string expected, string item) =>
         AssertItems("width:400px;grid-template-columns:" + columns, expected, item, "height:5px|");
+
+    /// <summary>
+    /// A page of no given width is as wide as what is in it, and so are the grids there: as their columns ask for. It is laid out
+    /// in 99999px first to find that, and its grids had no width then, so that each text in them broke after every word: here,
+    /// the page was 40px wide, as "table" is.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("", 104, 120)]
+    [InlineData("grid-template-columns:auto auto", 104, 120)]
+    [InlineData("grid-template-columns:1fr 1fr", 208, 240)]
+    [InlineData("grid-template-columns:max-content 1fr", 104, 120)]
+    [InlineData("grid-template-columns:repeat(2,50px)", 100, 120)]
+    [InlineData("justify-items:start", 104, 120)]
+    [InlineData("padding:5px", 114, 130)]
+    [InlineData("margin:0 10px", 124, 140)]
+    [InlineData("max-width:80px", 80, 120)]
+    [InlineData("width:60px", 60, 120)]
+    public void A_Page_Of_No_Given_Width_Is_As_Wide_As_Its_Grids(string grid, int aroundText, int aroundBox)
+    {
+        foreach (var (item, expected) in ((string, int)[])
+            [("|the table the", aroundText), ("table:|the table the", aroundText), ("|120x20", aroundBox), ("table:|120x20", aroundBox)])
+        {
+            var page = new LayoutTestPage("auto");
+            var environment = page.Root.LayoutEnvironment;
+            Grid(page, grid, item, "height:5px|");
+
+            page.Root.Size = new SizeF(99999, 0);
+            page.Layout();
+            Assert.Equal((item, expected), (item, Math.Round(environment.ActualSize.Width)));
+
+            page.Root.Size = new SizeF(environment.ActualSize.Width, 0);
+            environment.ActualSize = SizeF.Empty;
+            page.Layout();
+            Assert.Equal((item, expected), (item, Math.Round(environment.ActualSize.Width)));
+        }
+    }
 
     private static void AssertItems(string grid, string expected, params string[] items)
     {
