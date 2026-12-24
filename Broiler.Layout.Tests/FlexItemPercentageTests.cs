@@ -2,6 +2,7 @@ using Broiler.CSS;
 using Broiler.Layout.Diagnostics;
 using Broiler.Layout.Engine;
 using static Broiler.Layout.Tests.LayoutTestPage;
+using static Broiler.Layout.Tests.MarkupBoxes;
 
 namespace Broiler.Layout.Tests;
 
@@ -425,7 +426,11 @@ public sealed class FlexItemPercentageTests
         Assert.True(more <= 4.2 * some, $"{some} boxes laid out for 6 levels, and {more} for 12");
     }
 
-    private static long BoxesLaidOut(LayoutTestPage page)
+    /// <summary>
+    /// How many boxes a layout of <paramref name="page"/> lays out. It takes <see cref="LayoutWorkTrace"/>'s latch, so the
+    /// tests of a class that asks do not run beside others.
+    /// </summary>
+    internal static long BoxesLaidOut(LayoutTestPage page)
     {
         LayoutWorkTrace.Reset();
         LayoutWorkTrace.Enabled = true;
@@ -438,29 +443,6 @@ public sealed class FlexItemPercentageTests
         {
             LayoutWorkTrace.Enabled = false;
             LayoutWorkTrace.Reset();
-        }
-    }
-
-    private static void AssertBoxes(string expected, string markup)
-    {
-        var page = new LayoutTestPage("200px");
-        MarkupBoxes.Add(page.Block, markup);
-
-        // Broiler.HTML makes blocks of the inline boxes around a block.
-        foreach (var inline in MarkupBoxes.InDocumentOrder(page.Block).Reverse().Where(box => box.Display == CssConstants.Inline))
-        {
-            if (inline.Boxes.Exists(box => box.Display == CssConstants.Block))
-                (inline.Display, inline.IsBlockifiedInlineSplit) = (CssConstants.Block, true);
-        }
-
-        var boxes = MarkupBoxes.InDocumentOrder(page.Block).Where(box => box.HtmlTag?.TryGetAttribute("id", null) is not null).ToArray();
-
-        for (int layout = 1; layout <= 2; layout++)
-        {
-            page.Layout();
-
-            Assert.Equal((markup, layout, expected), (markup, layout, Boxes(boxes)));
-            page.AssertNothingWaits($" after layout {layout} of {markup}");
         }
     }
 }

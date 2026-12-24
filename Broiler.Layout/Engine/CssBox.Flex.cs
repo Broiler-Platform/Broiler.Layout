@@ -61,12 +61,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         public double? DefiniteCrossContentHeight { get; init; }
 
         /// <summary>
-        /// Whether the item is a flex container or a grid that is stretched to nothing by a line whose height is known from the
-        /// start: its margins take up the line, or its <c>max-height</c> is 0. It was laid out without a height then.
-        /// </summary>
-        public bool IsLeftNoHeight { get; set; }
-
-        /// <summary>
         /// Whether the item was laid out at the height it stretches to, as that of its line was known from the start.
         /// </summary>
         public bool IsLaidOutAtItsStretchedHeight { get; set; }
@@ -608,7 +602,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // One line is as tall as that, and an item stretched to it is laid out in it. The lines of a row that wraps
         // have heights of their own.
-        double? lineHeight = wrap ? null : definiteContentHeight ?? percentageBase;
+        double? lineHeight = wrap ? null
+            : definiteContentHeight is { } definite ? ClampToContentHeightBounds(definite)
+            : percentageBase;
 
         foreach (var child in Boxes)
         {
@@ -700,8 +696,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     ? StretchedFlexItemHeight(item.Box, height) + item.Box.ActualMarginTop + item.Box.ActualMarginBottom
                     : null;
 
-                item.IsLeftNoHeight = settlesHeights && lineHeight is not null && stretchedHeight is null
-                    && StretchesFlexOrGridContainer(item.Box);
                 item.IsLaidOutAtItsStretchedHeight = stretchedHeight is not null
                     && (StretchesTable(item.Box) || settlesHeights && GoesByItsStretchedHeight(item.Box));
                 LayoutFlexItemAtTargetSize(g, item.Box, item.TargetOuterWidth,
@@ -3746,7 +3740,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             - ActualPaddingTop - ActualPaddingBottom
             - ActualBorderTopWidth - ActualBorderBottomWidth;
 
-        return contentHeight > 0 ? contentHeight : null;
+        return contentHeight > 0 || IsSizeConstraintLength(Height) ? Math.Max(0, contentHeight) : null;
     }
 
     /// <summary>
@@ -4433,15 +4427,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 continue;
             }
 
-            bool settles = settlesHeights || item.IsLeftNoHeight;
-
             // A line can be shorter than the item too, when its container's definite height or
             // max-height makes it so (ResolveFlexRowLineCrossSizes), and the item is then as short
-            // as the line, its content overflowing it. Where the line leaves it nothing, it stays as tall as its
-            // content, but not where its own items are still to be laid out in that, or something in it refers to it.
-            double target = StretchedFlexItemHeight(child, line.CrossSize)
-                ?? (item.IsLeftNoHeight && child.NeedsLayoutAtItsHeight
-                    || child._heightReferences != HeightReferences.None && GoesByItsStretchedHeight(child) ? 0 : child.Size.Height);
+            // as the line, its content overflowing it.
+            double target = StretchedFlexItemHeight(child, line.CrossSize) ?? child.Size.Height;
 
             // One with vertical text is as large as its cells need at the least, and so as it has been laid out.
             if (child.IsTable && !child.StretchesHeight)
@@ -4451,14 +4440,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             // An item that was laid out in the height that an aspect ratio gives the line has had one for what refers to its
             // own. It is to be another now, where the line is taller.
-            if (settles && changes)
+            if (settlesHeights && changes)
                 child.NoteReferencesToItsHeight();
 
             // A column that has the height already, by a `min-height` or `max-height` of its own, has it
             // for good only now: being stretched to it makes it definite. And one that has left flexing its
             // items to this, or with an item that waits for its flexed height or has a percentage for it,
             // gives them theirs, even if they are the ones they have.
-            if (settles && child.IsColumnDownThePage && StretchesFlexOrGridContainer(child)
+            if (settlesHeights && child.IsColumnDownThePage && StretchesFlexOrGridContainer(child)
                 && (changes || !child.ResolveBlockSizeBounds().IsUnconstrained
                     || child.HoldsUnresolvedPercentages || child.StillNeedsLayoutAtItsHeight(g, container: this)
                     || child.Boxes.Exists(columnItem => columnItem.NeedsLayoutAtItsHeight || columnItem.HasUnfinishedContent)))
@@ -4469,7 +4458,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // A row aligns and stretches its items in the height as it lays them out, and a grid sizes its
             // rows in it. Both are laid out again for that, and so is any other item in which something
             // refers to its height, or in which a grid has waited for this layout.
-            else if (settles && !child.IsColumnDownThePage && GoesByItsStretchedHeight(child)
+            else if (settlesHeights && !child.IsColumnDownThePage && GoesByItsStretchedHeight(child)
                 && (changes || child.HoldsUnresolvedPercentages || child.StillNeedsLayoutAtItsHeight(g, container: this)
                     || child.HasUnfinishedContent))
             {
@@ -4601,7 +4590,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (HasAspectRatio(child))
             target = HoldStretchedItemToItsContent(child, target);
 
-        return target > 0 ? target : null;
+        return target;
     }
 
     /// <summary>
