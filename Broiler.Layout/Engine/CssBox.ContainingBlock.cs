@@ -1174,7 +1174,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         double? ToContentHeight(string declaration)
         {
-            if (string.IsNullOrEmpty(declaration) || declaration == CssConstants.Auto
+            // One by the content is not known before that is laid out (HoldToHeightLimits).
+            if (string.IsNullOrEmpty(declaration) || declaration == CssConstants.Auto || IsSizeByContent(declaration)
                 || declaration.Equals("none", StringComparison.OrdinalIgnoreCase))
                 return null;
 
@@ -1314,8 +1315,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return heightInItsRow;
 
         // CSS Sizing 4 §4: or its aspect ratio gives it one, which its min-height and max-height hold.
-        if (flowCb != null && flowCb.TryGetContentHeightOfItsRatio(out double ratioHeight))
-            return flowCb.ClampToContentHeightBounds(ratioHeight);
+        if (flowCb?.HeightForPercentages(null) is { } heightOfItsRatio)
+            return heightOfItsRatio;
 
         return flowCb?.ContentHeightForPercentages() ?? 0;
     }
@@ -1408,9 +1409,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // box's own min-height and max-height, as above.
             if (heightIsAuto && cb.TryGetDefiniteAspectRatioBlockHeight(out basis))
             {
-                basis = cb.ClampToContentHeightBounds(Math.Max(0, basis
-                    - cb.ActualPaddingTop - cb.ActualPaddingBottom
-                    - cb.ActualBorderTopWidth - cb.ActualBorderBottomWidth));
+                basis = Math.Max(0, basis - cb.ToBorderBoxHeight(0));
+                basis = cb.HoldToContentHeightLimits(basis, basis);
                 return true;
             }
 

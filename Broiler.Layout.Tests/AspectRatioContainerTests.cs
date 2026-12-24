@@ -105,6 +105,8 @@ public sealed class AspectRatioContainerTests
     [InlineData("position:relative;height:200px", "flex", "position:absolute;top:0;align-items:center;aspect-ratio:1/2", "30x10", "30x60 | 0,25 30x10")]
     // Laid out again in its area, it still has its percentages of the height that its ratio gives it.
     [InlineData("display:grid;width:320px", "grid", "width:64px;aspect-ratio:1;grid-template-rows:20px 1fr", "width:9px > 5x5 | 9x57;min-height:50% | 9x90", "64x167 | 0,0 9x20 | 0,0 5x5 | 0,20 9x57 | 0,77 9x90")]
+    // An item that is to be no shorter than its content makes it taller. Percentages in the item refer to the 30px still.
+    [InlineData("width:320px", "flex", "width:90px;aspect-ratio:3", "width:20px;min-height:fit-content > 10x40 + width:9px;height:50%", "90x55 | 0,0 20x55 | 0,0 10x40 | 0,40 9x15")]
     public void Its_Height_Comes_From_Any_Width(string around, string display, string style, string items, string boxes) =>
         AssertBoxes(boxes, (around, ""), display, style, items);
 
@@ -156,6 +158,19 @@ public sealed class AspectRatioContainerTests
     public void Percentages_Refer_To_The_Height_Of_The_Ratio(
         string display, string style, string items, string boxes, string? inAColumn = null) =>
         AssertEverywhere(boxes, display, Square + style, items, inAColumn ?? boxes);
+
+    /// <summary>
+    /// As a <c>min-height</c>, <c>fit-content</c> is that height, and goes before a <c>max-height</c>: percentages refer to it, and
+    /// not to the 30px, and lines are broken at it.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("block", "", "width:9px;height:50%", "64x64 | 0,0 9x32")]
+    [InlineData("flex", "", "width:9px;height:50%", "64x64 | 0,0 9x32")]
+    [InlineData("flex", "flex-direction:column;row-gap:25%", "width:9px;height:50% | 9x9", "64x64 | 0,0 9x32 | 0,48 9x9")]
+    [InlineData("flex", "flex-direction:column;flex-wrap:wrap", "20x40 | 20x20 | 20x20", "64x64 | 0,0 20x40 | 0,40 20x20 | 32,0 20x20")]
+    [InlineData("grid", "row-gap:25%", "9x9 | 9x9", "64x64 | 0,0 9x9 | 0,40 9x9")]
+    public void A_Least_Height_By_The_Content_Is_The_Height_Of_The_Ratio(string display, string style, string items, string boxes) =>
+        AssertBoxes(boxes, ("width:320px", ""), display, Square + "min-height:fit-content;max-height:30px;" + style, items);
 
     /// <summary>
     /// They refer to the height that a row stretches the container to where that is another: 90px here, and not the 64px of the
@@ -214,6 +229,10 @@ public sealed class AspectRatioContainerTests
     [InlineData("", "width:20px > width:9px;height:50%", "90x30 | 0,0 20x30 | 0,0 9x15", "90x30 | 0,0 20x30 | 0,0 9x15")]
     [InlineData("", "width:20px > width:9px;height:50% | 10x40", "90x40 | 0,0 20x40 | 0,0 9x20 | 20,0 10x40", "90x40 | 0,0 20x40 | 0,0 9x20 | 20,0 10x40")]
     [InlineData("align-items:flex-start", "width:20px > 10x50", "90x50 | 0,0 20x50 | 0,0 10x50", "90x50 | 0,0 20x50 | 0,0 10x50")]
+    // But for one that is to be no shorter than its content.
+    [InlineData("", "width:20px;min-height:fit-content > 10x50", "90x50 | 0,0 20x50 | 0,0 10x50", "90x50 | 0,0 20x50 | 0,0 10x50")]
+    [InlineData("", "width:20px;min-height:fit-content;margin:3px 0 > 10x50", "90x56 | 0,3 20x50 | 0,3 10x50", "90x56 | 0,3 20x50 | 0,3 10x50")]
+    [InlineData("", "width:20px;min-height:fit-content > 10x40 | 10x60", "90x60 | 0,0 20x60 | 0,0 10x40 | 20,0 10x60", "90x60 | 0,0 20x60 | 0,0 10x40 | 20,0 10x60")]
     [InlineData("flex-wrap:wrap", "width:20px > 10x50", "90x50 | 0,0 20x50 | 0,0 10x50", "90x50 | 0,0 20x50 | 0,0 10x50")]
     public void What_Is_In_A_Stretched_Item_Does_Not_Make_A_Row_Taller(string style, string items, string boxes, string inAColumn) =>
         AssertEverywhere(boxes, "flex", "width:90px;aspect-ratio:3;" + style, items, inAColumn);
@@ -393,6 +412,11 @@ public sealed class AspectRatioContainerTests
     [InlineData("width:200px;height:120px;writing-mode:vertical-rl", "flex", "height:60px;aspect-ratio:2;align-items:center", "30x10", "120x60 | 45,0 30x10")]
     [InlineData("display:grid;width:200px;height:120px;writing-mode:vertical-rl", "flex", "width:60px;aspect-ratio:2", "30x10", "60x30 | 30,0 30x10")]
     [InlineData("position:relative;width:200px;height:120px", "flex", "position:absolute;height:60px;aspect-ratio:2;align-items:center", "30x10", "120x60 | 45,0 30x10")]
+    [InlineData("width:200px", "inline-flex", "height:60px;aspect-ratio:2;align-items:center;vertical-align:top", "30x10", "120x60 | 45,0 30x10")]
+    // So is what `fit-content` is for its width.
+    [InlineData("width:200px", "flex", "height:60px;aspect-ratio:2;width:fit-content;align-items:center", "30x10", "120x60 | 45,0 30x10")]
+    [InlineData("width:200px", "flex", "height:60px;aspect-ratio:2;width:10px;min-width:fit-content", "30x10", "120x60 | 90,0 30x10")]
+    [InlineData("display:flex;flex-direction:column;align-items:flex-start;width:200px", "flex", "height:30px;aspect-ratio:1/3;width:fit-content", "50x10", "50x30 | 0,0 50x10")]
     public void The_Ratio_Of_Vertical_Text_Is_Turned_With_It(string around, string display, string style, string items, string boxes) =>
         AssertBoxes(boxes, (around, ""), display, style + Vertical, items + Vertical);
 

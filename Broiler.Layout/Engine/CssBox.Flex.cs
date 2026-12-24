@@ -602,9 +602,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // One line is as tall as that, and an item stretched to it is laid out in it. The lines of a row that wraps
         // have heights of their own.
-        double? lineHeight = !wrap && (definiteContentHeight ?? percentageBase) is { } definite
-            ? ClampToContentHeightBounds(definite)
-            : null;
+        double? lineHeight = wrap ? null : definiteContentHeight ?? percentageBase;
 
         foreach (var child in Boxes)
         {
@@ -684,11 +682,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 double itemHeight = GetFlexItemOuterHeight(item.Box);
 
                 // An item that is stretched to the height an aspect ratio gives the line does not make it taller, as
-                // browsers have it: what is in the item overflows it, but for the rows of a table.
+                // browsers have it: what is in the item overflows it, but for the rows of a table, or with a
+                // `min-height` that goes by it.
                 if (definiteContentHeight is null && stretchedHeight is { } outerHeight
                     && item.Box.Display is not (CssConstants.Table or CssConstants.InlineTable))
                 {
-                    itemHeight = outerHeight;
+                    double margins = item.Box.ActualMarginTop + item.Box.ActualMarginBottom;
+                    itemHeight = HoldStretchedItemToItsContent(item.Box, outerHeight - margins) + margins;
                 }
 
                 if (itemHeight > line.CrossSize)
@@ -713,17 +713,27 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         foreach (var line in lines)
         {
-            bool isAsTallAsExpected = lineHeight is { } height && Math.Abs(line.CrossSize - height) < 0.01;
-
-            // Items that were laid out in the height of an aspect ratio, which another has made the line taller than, have
-            // had one for what refers to theirs. It is to be another now.
-            if (settlesHeights && lineHeight is not null && !isAsTallAsExpected)
-            {
-                foreach (var item in line.Items)
-                    item.Box.NoteReferencesToItsHeight();
-            }
+            bool isAsTallAsExpected = lineHeight is { } expected && Math.Abs(line.CrossSize - expected) < 0.01;
 
             StretchFlexLineItems(g, line, settlesHeights: settlesHeights && !isAsTallAsExpected);
+
+            // A `min-height: fit-content` goes by the items as they are now, also by those stretched to the height that the
+            // container has without it. They are stretched and aligned in the one that comes of that.
+            if (!wrap && definiteContentHeight is not null && HasHeightLimitsByContent)
+            {
+                itemsExtent = 0;
+
+                foreach (var item in line.Items)
+                    itemsExtent = Math.Max(itemsExtent, GetFlexItemOuterHeight(item.Box));
+
+                double height = HoldToContentHeightLimits(line.CrossSize, itemsExtent);
+
+                if (height != line.CrossSize)
+                {
+                    line.CrossSize = height;
+                    StretchFlexLineItems(g, line, settlesHeights);
+                }
+            }
 
             double lineTop = crossAxis.NearEdge(lineOffset, line.CrossSize);
             double usedWidth = 0;
@@ -1493,9 +1503,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // Stacking the items has left the column as tall as they are, and a percentage height is read from
         // there for what refers to it (TryGetPercentageBlockSizeBasis): an item with `max-height: 30%`,
-        // laid out again in a column with `height: 50%`, was held to 30% of the stack.
-        if (Height.Contains('%') && TryGetDefiniteMainAxisContentHeight() is { } mainSize)
+        // laid out again in a column with `height: 50%`, was held to 30% of the stack. Any other box that is held to
+        // the height of its content is as tall as that until it is.
+        if (Height.Contains('%') && (IsColumnFlexContainer() || !HasHeightLimitsByContent)
+            && TryGetDefiniteMainAxisContentHeight() is { } mainSize)
+        {
             Size = new SizeF(Size.Width, (float)ToBorderBoxHeight(mainSize));
+        }
 
         if (!PerformFlexColumnLineLayout(g))
         {
@@ -1595,6 +1609,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // What waits in an item is laid out for the answer, but not in one that is laid out again for its percentages.
         bool flexes = definiteMain is not null || FlexesIntoItsLimits() || FlexesFromABasis()
             || items.Exists(child => child.NeedsLayoutAtItsHeight
+                || child.IsHeldToContentWithoutItsHeight && ItemLaidOutAgainByAStretch() is null
                 || MissesWidthOfItsRatio(child, GetFlexItemOuterHeight(child))
                 || !child.WillResolvePercentages() && child.StillNeedsLayoutAtItsHeight(g, container: this));
         bool resolvesPercentages = !flexes && items.Exists(child => child.WillResolvePercentages());
@@ -1603,8 +1618,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         foreach (var child in items)
         {
-            if (definiteMain is null && child.LaidOutAtItsHeight && !child.WaitsForItsColumn && IsAutoSize(child.HeightOnThePage))
+            if (definiteMain is null && child.LaidOutAtItsHeight && !child.WaitsForItsColumn
+                && IsHeightOfContent(child.HeightOnThePage))
+            {
                 child.KeepContentHeight(child.Size.Width);
+            }
         }
 
         if (flexes || resolvesPercentages)
@@ -1807,6 +1825,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // Negative margins can make the items come to less than nothing.
         double mainSize = definiteMain ?? Math.Max(0, HeightAroundItsContent(contentSize));
+
+        // With `height: 10px; min-height: fit-content`, there is room for the items, and none has to shrink.
+        if (HasHeightLimitsByContent)
+            mainSize = HoldToContentHeightLimits(mainSize, contentSize);
 
         foreach (var line in lines)
         {
@@ -2345,10 +2367,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             && !child.MinHeight.Equals("0", StringComparison.OrdinalIgnoreCase)
             && !IsPercentageOfNothing(child.MinHeight, limitBase))
         {
-            double minHeight = IsIntrinsicSizingHeightKeyword(child.MinHeight)
+            bool goesByContent = IsIntrinsicSizingHeightKeyword(child.MinHeight);
+            double minHeight = goesByContent
                 ? ContentHeight()
                 : child.ResolveSpecifiedHeightToBorderBox(
                     ParseFlexLengthOrZero(child, child.MinHeight, limitBase ?? 0));
+
+            // Where that is the height by a ratio, from a width that the item has by its height, the maximum holds it, too (see
+            // HoldToHeightLimits).
+            if (goesByContent && maxBorderBoxHeight is { } most && GetsItsWidthFromItsRatio(child))
+                minHeight = Math.Min(minHeight, most);
 
             if (borderBoxHeight < minHeight)
                 borderBoxHeight = minHeight;
@@ -2441,8 +2469,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     /// <remarks>
     /// <para>
-    /// An item that declares no height needs no measurement at all — block flow has already
-    /// produced exactly this number, and the box is left untouched.
+    /// An item that declares no height, or <c>fit-content</c> or another that is that of its content, needs no
+    /// measurement at all — block flow has already produced exactly this number, and the box is left untouched.
     /// </para>
     /// <para>
     /// One that does is laid out again, and the inline axis is <b>pinned</b> across that pass. The
@@ -2471,7 +2499,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         string height = child.SpecifiedHeight;
 
         if (!child.WaitsForItsColumn
-            && (string.IsNullOrEmpty(height) || height == CssConstants.Auto || child.HeightPercentageResolvesToAuto()))
+            && (IsHeightOfContent(height) || child.HeightPercentageResolvesToAuto()))
         {
             return child.LaidOutContentHeight();
         }
@@ -2684,7 +2712,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // This pass owns the container's in-flow content extent now: without this the block flow's
         // one-item-per-line stack would still be the height reported, which for a wrapped
         // container is every line's content added up rather than the tallest line's.
-        double usedMain = Math.Max(0, Math.Min(definiteMain ?? contentSize, contentSize));
+        double usedMain = Math.Max(0,
+            HasHeightLimitsByContent ? contentSize : Math.Min(definiteMain ?? contentSize, contentSize));
         ActualBottom = ClientTop + usedMain + ActualPaddingBottom + ActualBorderBottomWidth;
         return true;
     }
@@ -3077,6 +3106,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     private static bool IsAutoSize(string size) => string.IsNullOrEmpty(size) || size == CssConstants.Auto;
 
+    /// <summary>Whether <paramref name="height"/> is that of what is in a box: <c>auto</c>, or <c>fit-content</c> and the like.</summary>
+    internal static bool IsHeightOfContent(string height) => IsAutoSize(height) || IsIntrinsicSizingHeightKeyword(height);
+
     /// <summary>
     /// CSS Flexbox §9.5: places one column flex line's items along the main axis per
     /// <c>justify-content</c>, and across the line per <c>align-items</c>/<c>align-self</c>.
@@ -3299,7 +3331,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// (<see cref="GetsItsWidthFromItsRatio"/>), or at the height its width gives it (<see cref="NoteHeightOfItsRatio"/>).
     /// </summary>
     private static bool GetsASizeFromItsRatio(CssBox child) =>
-        IsAutoSize(child.Height) && IsSizedByItsRatio(child) || GetsItsWidthFromItsRatio(child);
+        IsHeightOfContent(child.Height) && IsSizedByItsRatio(child) || GetsItsWidthFromItsRatio(child);
 
     /// <summary>
     /// The border-box width that its aspect ratio gives <paramref name="child"/> from the height it is laid
@@ -3408,7 +3440,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (!wrap)
         {
             var line = lines[0];
-            line.CrossSize = HeightAroundItsContent(line.CrossSize, definiteContentHeight);
+            line.CrossSize = definiteContentHeight is { } definite
+                ? ClampToContentHeightBounds(definite)
+                : HeightAroundItsContent(line.CrossSize);
             return new FlexAxis(contentTop, line.CrossSize, StartIsFar: false, Reversed: false);
         }
 
@@ -3754,7 +3788,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </para>
     /// <para>
     /// And an item with a height of its own that is not being laid out in it as a block is
-    /// (<see cref="HasContentLaidOutInItsHeight"/>), or not as tall as that, or that flexes from another.
+    /// (<see cref="HasContentLaidOutInItsHeight"/>), or not as tall as that, or that flexes from another, or whose content
+    /// is measured without it (<see cref="IsHeldToContentWithoutItsHeight"/>).
     /// </para>
     /// </remarks>
     private bool WillLayOutColumnItemAgain(CssBox item)
@@ -3785,7 +3820,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (hasHeight && grows && IsAutoSize(item.HeightOnThePage))
             return true;
 
-        if (!hasHeight && HasFlexBasisOfItsOwn(item, percentageBase: null))
+        if (!hasHeight && HasFlexBasisOfItsOwn(item, percentageBase: null) || item.IsHeldToContentWithoutItsHeight)
             return true;
 
         double least = _stackedLine?.Length ?? 0;
@@ -4080,10 +4115,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         bool isResolved = IsMultiColumnItem || TryGetHeightInItsRow(out _)
             || TryParseAspectRatio(AspectRatio, out double ratio) && ratio > 0
-                && !(IsColumnItem() && !IsLaidOutOnItsSide && IsAutoSize(Height));
+                && !(IsColumnItem() && !IsLaidOutOnItsSide && IsHeightOfContent(Height));
 
         _heightReferences = found == HeightReferences.Unresolved && isResolved ? HeightReferences.IfItChanges : found;
     }
+
+    /// <summary>
+    /// Whether this is an item of a column that is held to the height of its content, and something in it refers to a height of
+    /// the item's own. The column lays the content out without that to find how tall it is, as browsers do.
+    /// </summary>
+    private bool IsHeldToContentWithoutItsHeight =>
+        HasHeightLimitsByContent && IsColumnItem() && !HasIndefiniteHeight
+        && FindReferencesToTheHeightOf(this) != HeightReferences.None;
 
     /// <summary>
     /// How the sizes and the places of the boxes in <paramref name="container"/> refer to the container's height. An
@@ -4319,6 +4362,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     || child._heightReferences != HeightReferences.None && GoesByItsStretchedHeight(child) ? 0 : child.Size.Height);
             bool changes = Math.Abs(target - child.Size.Height) > 0.5;
 
+            // An item that was laid out in the height that an aspect ratio gives the line has had one for what refers to its
+            // own. It is to be another now, where the line is taller.
+            if (settles && changes)
+                child.NoteReferencesToItsHeight();
+
             // A column that has the height already, by a `min-height` or `max-height` of its own, has it
             // for good only now: being stretched to it makes it definite. And one that has left flexing its
             // items to this, or with an item that waits for its flexed height or has a percentage for it,
@@ -4340,6 +4388,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     g, child, item.TargetOuterWidth, target + child.ActualMarginTop + child.ActualMarginBottom);
             }
 
+            // One that is held to the height of its content is so last: a percentage in it refers to the height that it is
+            // stretched to, and the rows of a grid stretch with it.
+            if (child.HasHeightLimitsByContent && StretchesAcrossRow(child))
+            {
+                target = HoldStretchedItemToItsContent(child, target);
+                changes |= Math.Abs(target - child.Size.Height) > 0.5;
+            }
+
             if (changes)
             {
                 child.Size = new SizeF(child.Size.Width, (float)target);
@@ -4347,6 +4403,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             }
         }
     }
+
+    /// <summary>
+    /// The border-box height that a row stretches <paramref name="child"/> to, held to that of what is in it by a
+    /// <c>min-height</c> or a <c>max-height</c> that goes by it. The rows of a grid stretch with it.
+    /// </summary>
+    private static double HoldStretchedItemToItsContent(CssBox child, double height) =>
+        child.HasHeightLimitsByContent && !child.IsLaidOutOnItsSide
+            ? child.HoldToHeightLimits(height, child.StretchesItsRows() ? Math.Max(height, child.HeightOfContent) : child.HeightOfContent)
+            : height;
 
     /// <summary>
     /// Whether this row stretches <paramref name="child"/> across its line (see
@@ -4455,6 +4520,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return;
         }
 
+        HeightOfContent = ActualBottom - Location.Y;
         ActualBottom = Location.Y + borderBoxHeight;
         LayOutAbsposAgainstResolvedHeight(g);
     }
