@@ -36,8 +36,10 @@ public sealed class UnbrokenLineWidthTests
     [Theory]
     [InlineData("100px", "<div style='float:left;white-space:nowrap'>{0}</div>")]
     [InlineData("100px", "<div style='display:inline-block;white-space:nowrap'>{0}</div>")]
+    [InlineData("100px", "<div style='display:inline-table;white-space:nowrap'>{0}</div>")]
     [InlineData("100px", "<section style='display:block;position:relative'><div style='position:absolute;white-space:nowrap'>{0}</div></section>")]
     [InlineData("100px", "<section style='display:flex'><div style='white-space:nowrap'>{0}</div></section>")]
+    [InlineData("100px", "<section style='display:flex;flex-direction:column;align-items:flex-start'><div style='white-space:nowrap'>{0}</div></section>")]
     [InlineData("100px", "<section style='display:table'><p style='display:table-row'><div style='display:table-cell;white-space:nowrap'>{0}</div></p></section>")]
     [InlineData("500px", "<div style='width:min-content;white-space:nowrap'>{0}</div>")]
     [InlineData("500px", "<div style='width:50px;min-width:min-content;white-space:nowrap'>{0}</div>")]
@@ -396,6 +398,7 @@ public sealed class UnbrokenLineWidthTests
     [InlineData("20px", "<div style='padding-left:5px;margin-left:-9px'>aaaaaaaaaa bb</div>", "", "76x32 76x32 85x32")]
     [InlineData("20px", "<b style='padding-left:5px;padding-right:7px'>aaaaaaaaaa bb</b>", "", "85x32 85x32")]
     [InlineData("20px", "aaaaaaaaaa bb", "", "80x32 80x32")]
+    [InlineData("100px", $"{NoWrap}aaaa bbbb</b>", "<div style='display:table-cell'>cccc dddd eeee</div>", "104x48 72x48 32x48")]
     [InlineData("200px", "<div style='width:30px'>aaaaaaaaaa bb</div>",
         "<div style='display:table-cell;white-space:nowrap'>some words of text here too</div>", "246x32 30x32 30x32 216x32")]
     public void A_Cell_Is_As_Wide_As_The_Boxes_In_It(string room, string content, string nextCell, string sizes) => Assert.Equal(sizes,
