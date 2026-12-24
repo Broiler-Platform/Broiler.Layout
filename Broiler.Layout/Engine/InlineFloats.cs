@@ -272,7 +272,8 @@ internal static class InlineFloats
     /// <para>
     /// Browsers count the first line's <c>text-indent</c>, and the margin, border and padding of the
     /// inline boxes: the left ones of those that begin on the line, and the right ones of those that end
-    /// right after the float, or after more floats. The words alone were counted, and in a 500px block a
+    /// right after the float, or after more floats (from right to left, the other ones each,
+    /// <see cref="CssLineBox.EdgesBefore"/>). The words alone were counted, and in a 500px block a
     /// float of 352px was put beside a span with 16px of margin and padding on both sides, holding 128px
     /// of text and the float, where browsers put it below the line.
     /// </para>
@@ -297,7 +298,7 @@ internal static class InlineFloats
             if (parent.Boxes.FindIndex(box.SiblingIndex + 1, child => !TakesNoRoomOnLine(child)) >= 0)
                 break;
 
-            after += parent.ActualMarginRight + parent.ActualBorderRightWidth + parent.ActualPaddingRight;
+            after += line.EdgesAfter(parent);
         }
 
         return Math.Max(0, before - (line.TrailingSpace ?? 0) + after);

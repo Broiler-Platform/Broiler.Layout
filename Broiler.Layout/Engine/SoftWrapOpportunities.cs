@@ -357,27 +357,29 @@ internal static class SoftWrapOpportunities
     /// How far the content after <paramref name="box"/>'s last word reaches before a line may break
     /// in it, or its inline formatting context ends: the right margin, border and padding of each
     /// inline box that ends there, the box's own first, the left ones of each that begins there, and
-    /// the words between. The walk stops as soon as it is past <paramref name="limit"/>.
+    /// the words between. Where the line runs from right to left (<paramref name="rightToLeft"/>), a
+    /// box ends with its left ones and begins with its right ones. The walk stops as soon as it is
+    /// past <paramref name="limit"/>.
     /// </summary>
     /// <remarks>
     /// The flow measures a box's words as it reaches the box, so the walk measures those of the
     /// boxes after it with <paramref name="g"/>.
     /// </remarks>
-    internal static double RunAfterLastWord(ILayoutEnvironment g, CssBox box, double limit)
+    internal static double RunAfterLastWord(ILayoutEnvironment g, CssBox box, bool rightToLeft, double limit)
     {
         double width = 0;
         var previous = box.Words[^1];
 
         for (var node = box; SharesLines(node) && node.ParentBox is { } parent; node = parent)
         {
-            width += node.ActualMarginRight + node.ActualBorderRightWidth + node.ActualPaddingRight;
+            width += CssLineBox.SideEdges(node, right: !rightToLeft);
 
             if (width > limit || MakesOpportunity(node))
                 return width;
 
             for (int i = IndexIn(parent, node) + 1; i < parent.Boxes.Count; i++)
             {
-                if (RunInto(g, parent.Boxes[i], ref width, limit, ref previous))
+                if (RunInto(g, parent.Boxes[i], rightToLeft, ref width, limit, ref previous))
                     return width;
             }
         }
@@ -390,8 +392,8 @@ internal static class SoftWrapOpportunities
     /// however much room it has: whether its inline formatting context ends there or a forced line
     /// break follows, with only white space that collapses, empty inline boxes and boxes out of the
     /// flow between. <paramref name="edges"/> is the room taken there by the right margin, border and
-    /// padding of each inline box that ends with the word, the box's own first, and by the empty
-    /// boxes that do not wrap with it.
+    /// padding of each inline box that ends with the word, the box's own first, or the left ones where
+    /// the line runs from right to left, and by the empty boxes that do not wrap with it.
     /// </summary>
     /// <remarks>
     /// Where more follows, browsers take the space after the word to be on the line, whether the line
@@ -399,13 +401,13 @@ internal static class SoftWrapOpportunities
     /// the next line where "bar " does not fit. And an empty box after the box that does not wrap may
     /// overflow the line, where one in it goes to the next line with its text.
     /// </remarks>
-    internal static bool LineEndsAfter(CssBox box, out double edges)
+    internal static bool LineEndsAfter(CssBox box, bool rightToLeft, out double edges)
     {
         edges = 0;
 
         for (var node = box; SharesLines(node) && node.ParentBox is { } parent; node = parent)
         {
-            edges += node.ActualMarginRight + node.ActualBorderRightWidth + node.ActualPaddingRight;
+            edges += CssLineBox.SideEdges(node, right: !rightToLeft);
 
             for (int i = IndexIn(parent, node) + 1; i < parent.Boxes.Count; i++)
             {
@@ -472,7 +474,8 @@ internal static class SoftWrapOpportunities
     /// line may break in it, and says whether one may: false when the run goes on past its end.
     /// <paramref name="previous"/> is the last word of the run so far, and becomes the box's.
     /// </summary>
-    private static bool RunInto(ILayoutEnvironment g, CssBox box, ref double width, double limit, ref CssRect previous)
+    private static bool RunInto(
+        ILayoutEnvironment g, CssBox box, bool rightToLeft, ref double width, double limit, ref CssRect previous)
     {
         if (IsPositioned(box))
             return false;
@@ -493,7 +496,7 @@ internal static class SoftWrapOpportunities
         if (BreaksBeforeContentOf(box, previous) == true)
             return true;
 
-        width += box.ActualMarginLeft + box.ActualBorderLeftWidth + box.ActualPaddingLeft;
+        width += CssLineBox.SideEdges(box, right: rightToLeft);
 
         if (box.Words.Count > 0)
         {
@@ -544,12 +547,12 @@ internal static class SoftWrapOpportunities
         {
             foreach (var child in box.Boxes)
             {
-                if (RunInto(g, child, ref width, limit, ref previous))
+                if (RunInto(g, child, rightToLeft, ref width, limit, ref previous))
                     return true;
             }
         }
 
-        width += box.ActualMarginRight + box.ActualBorderRightWidth + box.ActualPaddingRight;
+        width += CssLineBox.SideEdges(box, right: !rightToLeft);
         return width > limit;
     }
 
@@ -663,7 +666,7 @@ internal static class SoftWrapOpportunities
             && !box.IsImage && box.IntrinsicReplacedSize is null;
 
     /// <summary>Whether <paramref name="box"/> is a <c>&lt;wbr&gt;</c>, which puts nothing on the line.</summary>
-    private static bool IsWordBreak(CssBox box) =>
+    internal static bool IsWordBreak(CssBox box) =>
         box.HtmlTag?.Name.Equals("wbr", StringComparison.OrdinalIgnoreCase) == true;
 
     /// <summary>A text box that held only white space, collapsed to the space between its neighbours.</summary>

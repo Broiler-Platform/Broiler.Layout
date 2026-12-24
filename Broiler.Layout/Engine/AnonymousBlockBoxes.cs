@@ -41,6 +41,9 @@ namespace Broiler.Layout.Engine;
 /// it: whatever had been measured or placed by then went by the borders whole, and by the halves the
 /// table and its cells take in the next layout.
 /// </para>
+/// <para>
+/// And it returns the links to the tree that the parser took out of it (see <see cref="BrokenInlineBoxes"/>).
+/// </para>
 /// </remarks>
 internal static class AnonymousBlockBoxes
 {
@@ -64,6 +67,8 @@ internal static class AnonymousBlockBoxes
         if (HoldsBlockAndInlineLevelBoxes(root))
             WrapInlineRuns(root);
 
+        BrokenInlineBoxes.ReturnToTree(root);
+
         foreach (var child in root.Boxes)
             Generate(child);
     }
@@ -76,8 +81,11 @@ internal static class AnonymousBlockBoxes
     {
         // A flex or grid container's children are its items, and a table's are its rows and
         // captions: neither lays out a run of inline-level content as a block container does.
+        // A positioned link or span does: it is a block (CSS 2.1 §9.7) that keeps `display: inline`
+        // here. Text beside a block in one was not painted.
         if (box.Display is not (CssConstants.Block or CssConstants.InlineBlock or CssConstants.ListItem
-            or CssConstants.TableCell or CssConstants.TableCaption or "flow-root"))
+            or CssConstants.TableCell or CssConstants.TableCaption or "flow-root")
+            && !(box.Display == CssConstants.Inline && CssBoxHelper.IsOutOfFlowPositioned(box)))
         {
             return false;
         }

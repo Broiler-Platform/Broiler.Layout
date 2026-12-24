@@ -58,6 +58,10 @@ internal sealed class CssBoxImage : CssBox
     internal double ContentWidthWithoutPercentages() =>
         CssLayoutEngine.ImageContentSize(LayoutEnvironment, _imageWord, double.NaN, double.NaN).Width;
 
+    /// <summary>How tall it is then.</summary>
+    internal double ContentHeightWithoutPercentages() =>
+        CssLayoutEngine.ImageContentSize(LayoutEnvironment, _imageWord, double.NaN, double.NaN).Height;
+
     /// <summary>
     /// Measures this image, and gives the width of the anonymous block around it as an item of a grid or a column flex
     /// container that does not stretch it. The image is the item, so the block is as wide as the image with its margins, and

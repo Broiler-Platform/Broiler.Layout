@@ -82,8 +82,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// When the block-inside-inline correction splits a positioned inline
     /// element, the original box loses its children to anonymous "left" and
     /// "right" copies.  This list tracks those copies so that
-    /// <see cref="GetInlineBoundingBox"/> can compute the bounding box
-    /// across <em>all</em> fragments, not just the (now-empty) original.
+    /// <see cref="GetBoxOfPieces"/> can compute the box from the first of
+    /// them to the last, and not that of the (now-empty) original.
     /// Only populated on the original box that serves as
     /// <see cref="SplitPositionedAncestor"/> for hoisted descendants.
     /// </summary>
@@ -104,6 +104,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         SplitFragments ??= [];
         SplitFragments.Add(fragment);
         fragment.SplitFrom = this;
+    }
+
+    /// <summary>
+    /// Gives this box of a broken inline element <paramref name="parent"/> as its parent, without being among the boxes of that, and
+    /// <paramref name="fragments"/> in place of the ones it has (<see cref="BrokenInlineBoxes"/>).
+    /// </summary>
+    internal void ReturnToTree(CssBox parent, IEnumerable<CssBox> fragments)
+    {
+        _parentBox = parent;
+        SplitFragments = null;
+
+        foreach (var fragment in fragments)
+            AddSplitFragment(fragment);
     }
 
     protected bool _wordsSizeMeasured;
@@ -199,12 +212,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         HtmlTag = tag;
         IsRootElement = string.Equals(tag?.Name, "html", StringComparison.OrdinalIgnoreCase);
         IsBody = string.Equals(tag?.Name, "body", StringComparison.OrdinalIgnoreCase);
+        IsSvg = string.Equals(tag?.Name, "svg", StringComparison.OrdinalIgnoreCase);
+        IsFrameOrVideo = string.Equals(tag?.Name, "iframe", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(tag?.Name, "video", StringComparison.OrdinalIgnoreCase);
         BaseUrl = baseUrl;
 
-        // Browsers' default style has `table { box-sizing: border-box }`, which the host's lacks: the sizes
+        // Browsers' default style has `table, button { box-sizing: border-box }`, which the host's lacks: the sizes
         // of a <table> count its border and padding unless its own style says otherwise, and those of
-        // another box with `display: table` do not.
-        if (string.Equals(tag?.Name, "table", StringComparison.OrdinalIgnoreCase))
+        // another box with `display: table` do not. A button with `width: 100%` reached out of what it is in.
+        if (string.Equals(tag?.Name, "table", StringComparison.OrdinalIgnoreCase) || IsButton)
             BoxSizing = "border-box";
     }
 
@@ -400,6 +416,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>Whether this is the box of a <c>&lt;body&gt;</c>.</summary>
     private bool IsBody { get; }
 
+    /// <summary>Whether this is the box of an <c>&lt;svg&gt;</c>.</summary>
+    private bool IsSvg { get; }
+
+    /// <summary>Whether this is the box of an <c>&lt;iframe&gt;</c> or a <c>&lt;video&gt;</c>.</summary>
+    private bool IsFrameOrVideo { get; }
+
     public bool IsImage => Words.Count == 1 && Words[0].IsImage;
 
     /// <summary>
@@ -545,6 +567,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     public void PerformLayout(ILayoutEnvironment g)
     {
+        if (WaitsForItsInline())
+            return;
+
         if (_layoutDepth++ == 0)
         {
             _layoutPass = Interlocked.Increment(ref _layoutPasses);

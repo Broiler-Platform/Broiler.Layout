@@ -77,14 +77,22 @@ public sealed class TableDeclaredHeightTests
     }
 
     /// <summary>
-    /// Control, which passes before and after: a pane that scrolls keeps the height of its content in a table whose height is
-    /// a percentage of its area in a grid. The grid lays the table out before that has a height, and not again.
+    /// A pane that scrolls has the height of the area of a grid that the table takes, in a cell that takes all of that, and
+    /// not the 40px of its content. A grid laid the table out before the area had a height, and not again.
     /// </summary>
-    [Fact(Timeout = 600000)]
-    public void Control_A_Pane_In_The_Area_Of_A_Grid_Has_A_Height() =>
-        AssertPlaces("0,0 800x40(0,0 100x40(0,0 100x40(0,0 100x40(0,0 30x40))))",
-            Item("display:grid;grid-template-columns:100px;grid-template-rows:40px",
-                Table("height:100%;width:100px", Item("height:100%;overflow:auto", Item("width:30px;height:40px")))));
+    [Theory(Timeout = 600000)]
+    [InlineData("grid-template-rows:40px", "height:100%", 40)]
+    [InlineData("grid-template-rows:100px", "height:100%", 100)]
+    [InlineData("grid-template-rows:100px", "height:30%", 30)]
+    [InlineData("height:100px", "height:100%", 100)]
+    public void A_Pane_Has_The_Height_Of_The_Area_Of_A_Grid(string rows, string table, int height)
+    {
+        int area = rows.Contains("40px") ? 40 : 100;
+
+        AssertPlaces($"0,0 800x{area}(0,0 100x{height}(0,0 100x{height}(0,0 100x{height}(0,0 30x40))))",
+            Item("display:grid;grid-template-columns:100px;" + rows,
+                Table(table + ";width:100px", Item("height:100%;overflow:auto", Item("width:30px;height:40px")))));
+    }
 
     /// <summary>
     /// Control, which passes before and after: cells with percentages are laid out for their row, and again at its height. A
@@ -104,7 +112,7 @@ public sealed class TableDeclaredHeightTests
     /// <summary>
     /// Control, which passes before and after: <c>height: 100%</c> of nothing is not known. In browsers, it counts for the
     /// percentages in a cell all the same. But each cell beside a taller one would be laid out twice for that, and in a nest
-    /// of such tables, everything twice as often with every level: 32,763 boxes for twelve tables, and not 63.
+    /// of such tables, everything once more with every level: 429 boxes for twelve tables, and not 63.
     /// </summary>
     [Fact(Timeout = 600000)]
     public void Control_A_Nest_Of_Tables_Is_Not_Laid_Out_Twice_Per_Level()

@@ -209,6 +209,7 @@ public sealed class RatioWidthTests
     [InlineData("position:relative;height:120px", "position:absolute;top:0px;bottom:0px;width:max-content", "30x5", "240x120")]
     [InlineData("position:relative;height:120px", "position:absolute;top:0px;bottom:0px;max-height:30px", "30x5", "60x30")]
     [InlineData("position:relative;height:120px", "position:absolute;top:0px;bottom:0px;max-height:30px;align-self:stretch", "90x5", "90x30")]
+    [InlineData("position:relative;height:120px;writing-mode:vertical-rl", "aspect-ratio:1/2;position:absolute;top:0px;bottom:0px;writing-mode:vertical-rl", "aaaaaaaaaaaa bb", "60x120")]
     public void A_Box_Is_As_Wide_As_It_Counts(string around, string style, string content, string size) =>
         Assert.Equal(size, Size(LayOut([around], "aspect-ratio:2;" + style, content).Box));
 

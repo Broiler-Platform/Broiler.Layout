@@ -27,8 +27,8 @@ internal partial class CssBox
     /// <summary>
     /// Whether the <c>aspect-ratio</c> that this box declares can give it its width. Not that of an image or a
     /// <c>&lt;canvas&gt;</c>, which settles both its sizes by its natural one (<see cref="ResolveReplacedContentSize"/>), nor
-    /// that of a table or a cell, which has them by its rows and columns. Vertical text is laid out on its side, and its width
-    /// is its height there.
+    /// that of a table or a cell, which has them by its rows and columns. In vertical text, the lines run down the page: the
+    /// height is what the content gives there, and the width what follows from it.
     /// </summary>
     private bool TryGetRatioForItsWidth(out double ratio)
     {
@@ -39,7 +39,7 @@ internal partial class CssBox
             && TryParseAspectRatio(AspectRatio, out ratio) && ratio > 0
             && Display is not (CssConstants.Table or CssConstants.InlineTable or CssConstants.TableCell)
             && !IsImage && !TryGetNaturalReplacedSize(out _)
-            && !HasVerticalLines();
+            && !IsVerticalWritingMode(WritingMode);
     }
 
     /// <summary>
@@ -171,6 +171,8 @@ internal partial class CssBox
 
         try
         {
+            // A border-box width, with the borders of the box in it. They were added to it once more: around a 60px box, 10px
+            // borders made an item of a column 100px wide, where browsers make it 80px.
             GetContentMinMaxWidth(out double least, out _);
             return double.IsNaN(least) ? 0 : least;
         }

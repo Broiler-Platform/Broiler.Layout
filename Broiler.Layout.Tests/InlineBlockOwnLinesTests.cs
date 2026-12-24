@@ -137,7 +137,7 @@ public sealed class InlineBlockOwnLinesTests
     [Theory]
     [InlineData(null, 8)]
     [InlineData("center", 150)]
-    [InlineData("rtl", 292)]
+    [InlineData("rtl", 284)]
     public void A_Link_Around_An_Inline_Block_Has_Its_Rectangle_On_The_Line(string? alignment, float x)
     {
         var (root, block) = Block();
