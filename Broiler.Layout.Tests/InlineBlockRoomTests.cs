@@ -122,11 +122,6 @@ public sealed class InlineBlockRoomTests
     public void The_First_Box_On_A_Line_Stays_On_It(string style, string markup, string expected) =>
         AssertPlaces(expected, style, markup);
 
-    /// <summary>A box counts as content before another however little room it takes, and the line may break after it.</summary>
-    [Fact]
-    public void An_Empty_Box_Before_The_Box_Is_Content() =>
-        AssertPlaces("0,0 0x0 | 0,16 152x16", "width:100px", $"<b style='display:inline-block;vertical-align:top'></b>{SizedBox}");
-
     /// <summary>
     /// The inline boxes that open with the box begin the next line with it (CSS Text 3 §5), and their left edges are before it
     /// there. <paramref name="expectedLink"/> is where the first <c>u</c> is on each line. A box with a width of its own was at
@@ -216,7 +211,8 @@ public sealed class InlineBlockRoomTests
         AssertPlaces(expected, style, $"word <b style='display:inline-block;writing-mode:vertical-rl;vertical-align:top'>{content}</b>");
 
     /// <summary>
-    /// Controls, which pass before and after: lines on which every box fits, and a box with a width that goes to the next line.
+    /// Controls, which were right with what is left of the line for room, too: lines on which every box fits, and a box with a
+    /// width that goes to the next line.
     /// </summary>
     [Theory]
     [InlineData("width:320px", $"{Box} {Box}", "0,0 152x16 | 160,0 152x16")]

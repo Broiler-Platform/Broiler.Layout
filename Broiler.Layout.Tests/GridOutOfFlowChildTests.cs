@@ -56,12 +56,20 @@ public sealed class GridOutOfFlowChildTests
     public void A_Child_Is_Placed_Between_The_Lines_It_Names(string style, string ltr, string rtl) =>
         AssertPlaced(style, ltr, rtl);
 
-    private static void AssertPlaced(string style, string ltr, string rtl)
+    /// <summary>So is one in a grid that sticks to the window. It was placed in the content box of that, as if the grid did not contain it.</summary>
+    [Theory]
+    [InlineData(Small, "0,0,20,10", "192,0,20,10")]
+    [InlineData("justify-self:end;align-self:center;" + Small, "192,25,20,10", "0,25,20,10")]
+    [InlineData("grid-column:2;" + Small, "60,0,20,10", "128,0,20,10")]
+    public void So_Is_One_In_A_Grid_That_Sticks(string style, string ltr, string rtl) =>
+        AssertPlaced(style, ltr, rtl, "sticky");
+
+    private static void AssertPlaced(string style, string ltr, string rtl, string position = "relative")
     {
         foreach (var (direction, expected) in new[] { ("ltr", ltr), ("rtl", rtl) })
         {
             var page = new LayoutTestPage("800px");
-            var grid = Styled(page.Block, Grid + "direction:" + direction);
+            var grid = Styled(page.Block, Grid.Replace("relative", position) + "direction:" + direction);
             Styled(grid, "width:30px;height:20px");
             Styled(grid, "width:30px;height:20px");
             var child = Styled(grid, "position:absolute;" + style);

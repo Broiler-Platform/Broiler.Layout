@@ -1,3 +1,4 @@
+using System.Drawing;
 using Broiler.CSS;
 using Broiler.Layout.Engine;
 using Xunit;
@@ -15,7 +16,7 @@ namespace Broiler.Layout.Tests;
 /// </para>
 /// <para>
 /// The numbers are how far each word is from the left of the block's content, as measured in Chromium 159 in a font of the same
-/// metrics: a character is 8px wide.
+/// metrics: a character is 8px wide, and a line 16px tall.
 /// </para>
 /// </remarks>
 public sealed class TextIndentFirstLineTests
@@ -36,6 +37,35 @@ public sealed class TextIndentFirstLineTests
     [InlineData("<div></div>bbb", "bbb 0")]
     [InlineData("aaa<div>bbb</div>ccc<div>ddd<br>eee</div>", "aaa 20, bbb 20, ccc 0, ddd 20, eee 0")]
     public void Nor_Is_A_Line_After_A_Block(string markup, string expected) => AssertLefts(expected, markup);
+
+    /// <summary>An image that is alone on its line is where a word would be.</summary>
+    [Theory]
+    [InlineData("aaa<br><img src='32x16'/>", 0)]
+    [InlineData("<div>aaa</div><img src='32x16'/>", 0)]
+    [InlineData("<img src='32x16'/><br>aaa", 20)]
+    public void Nor_Is_An_Image_After_A_Line_Break(string markup, double expected)
+    {
+        var block = Layout(markup);
+        var image = MarkupBoxes.WordsIn(block).Single(word => word.IsImage);
+
+        Assert.Equal(expected, image.Left - block.ClientLeft, 0.01);
+    }
+
+    /// <summary>
+    /// A float that begins such a line has nothing before it, so it stays on the line however wide it is, and the text goes below
+    /// it. The left padding of a link does come before it, and the float goes below the line then.
+    /// </summary>
+    [Theory]
+    [InlineData("<a><i style='float:left;width:170px;height:10px'></i>bbb</a>", "0,16", "0,26")]
+    [InlineData("<a style='padding-left:20px'><i style='float:left;width:170px;height:10px'></i>bbb</a>", "0,32", "20,16")]
+    public void Nothing_Is_Before_A_Float_That_Begins_Such_A_Line(string line, string expectedFloat, string expectedText)
+    {
+        var block = Layout($"aaa<br>{line}");
+        var text = MarkupBoxes.WordsIn(block).Single(word => word.Text == "bbb");
+
+        Assert.Equal(expectedFloat, Place(block, MarkupBoxes.Find(block, "i").Location));
+        Assert.Equal(expectedText, Place(block, new PointF((float)text.Left, (float)text.Top)));
+    }
 
     /// <summary>Controls, which pass before and after: the first line, and the others of the same block.</summary>
     [Theory]
@@ -67,14 +97,19 @@ public sealed class TextIndentFirstLineTests
         Assert.Equal("aaa 20, bbb 20", Lefts(block));
     }
 
-    private static void AssertLefts(string expected, string markup, string style = "display:block")
+    private static void AssertLefts(string expected, string markup, string style = "display:block") =>
+        Assert.Equal(expected, Lefts(Layout(markup, style)));
+
+    private static CssBox Layout(string markup, string style = "display:block")
     {
         var page = new LayoutTestPage("600px");
         var block = MarkupBoxes.Add(page.Block, $"<div style='width:160px;text-indent:20px;{style}'>{markup}</div>");
         page.Layout();
-
-        Assert.Equal(expected, Lefts(block));
+        return block;
     }
+
+    private static string Place(CssBox block, PointF point) =>
+        $"{LayoutTestPage.Rounded(point.X - block.ClientLeft)},{LayoutTestPage.Rounded(point.Y - block.ClientTop)}";
 
     private static string Lefts(CssBox block) => string.Join(", ", MarkupBoxes.WordsIn(block)
         .Where(word => word.Text != "x" && !word.IsSpaces && !word.IsLineBreak)

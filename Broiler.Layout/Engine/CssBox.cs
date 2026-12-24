@@ -90,6 +90,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     internal List<CssBox>? SplitFragments { get; private set; }
 
     /// <summary>
+    /// The box of the positioned inline element that this one is a fragment of (<see cref="SplitFragments"/>),
+    /// or null for the only box of an element.
+    /// </summary>
+    internal CssBox? SplitFrom { get; private set; }
+
+    /// <summary>
     /// Register a box as a fragment of this positioned inline that was
     /// created during the block-inside-inline split.
     /// </summary>
@@ -97,6 +103,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         SplitFragments ??= [];
         SplitFragments.Add(fragment);
+        fragment.SplitFrom = this;
     }
 
     protected bool _wordsSizeMeasured;
@@ -191,6 +198,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         HtmlTag = tag;
         BaseUrl = baseUrl;
+
+        // Browsers' default style has `table { box-sizing: border-box }`, which the host's lacks: the sizes
+        // of a <table> count its border and padding unless its own style says otherwise, and those of
+        // another box with `display: table` do not.
+        if (string.Equals(tag?.Name, "table", StringComparison.OrdinalIgnoreCase))
+            BoxSizing = "border-box";
     }
 
     /// <summary>
@@ -420,7 +433,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     internal bool UsesBottomMarginEdgeBaseline =>
         (Display == CssConstants.InlineBlock
             && ((!string.IsNullOrEmpty(Overflow) && Overflow != CssConstants.Visible)
-                || !HasInFlowLineContent(this)))
+                || (!HasInFlowLineContent(this) && CssLayoutEngine.LastEmptyLineBaseline(this) == null)))
         || (Display is "inline-flex" or "inline-grid" && CssLayoutEngine.FirstFlexOrGridItem(this) == null);
 
     /// <summary>
@@ -496,6 +509,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     internal LineFloatBands? LineFloatBands { get; set; }
 
+    /// <summary>
+    /// How tall this block's lines came out before, where it has laid them out again beside the floats
+    /// among them (<see cref="LayOutFloatedChildren"/>). Null in its first layout of them.
+    /// </summary>
+    internal SettledLineHeights? SettledLineHeights { get; set; }
+
     internal Uri BaseUrl { get; set; }
 
     private static long _layoutPasses;
@@ -508,10 +527,20 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private static long LayoutPass => _layoutPass;
 
+    /// <summary>
+    /// The box that the layout in progress on this thread is of: the root of a page, or that of the document in a
+    /// frame, which is laid out by itself once the page is (<see cref="LayoutSubdocument"/>). No box around it is
+    /// laid out again after.
+    /// </summary>
+    [ThreadStatic] private static CssBox? _layoutRoot;
+
     public void PerformLayout(ILayoutEnvironment g)
     {
         if (_layoutDepth++ == 0)
+        {
             _layoutPass = Interlocked.Increment(ref _layoutPasses);
+            _layoutRoot = this;
+        }
 
         try
         {
@@ -598,7 +627,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // (and everything downstream) sees the scrolled content.
                 RunScrollSimulation(this);
                 // position:sticky pinning (P5.8d.2b sticky expansion): after scroll so it reads
-                // the scrolled geometry; independent of the anchor pass that follows.
+                // the scrolled geometry; before the anchors, one of which may stick.
                 RunStickyPositioning(this);
                 RunNativeAnchorPlacement(this);
             }
@@ -611,7 +640,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // gated on it, a renderer that bakes anchor positions itself never centred them, and a
             // modal dialog or a popover stood at the top of the viewport.
             if (ParentBox == null)
+            {
                 CenterOutOfFlowBlockAxis(this);
+                RecordScrolledPositions(this, placed: NativeAnchorPlacement.Enabled);
+            }
 
             // Multithreading item #13: count how much of the finished tree sits under a subtree
             // the item proposes to claim. One walk at the root, only while the layout-composition
@@ -626,7 +658,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         finally
         {
             _pageLayout = null;
-            _layoutDepth--;
+
+            if (--_layoutDepth == 0)
+                _layoutRoot = null;
         }
     }
 
@@ -681,7 +715,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         subdocRoot.Width = subdocRoot.StatedWidth(contentWidth).ToString(System.Globalization.CultureInfo.InvariantCulture) + "px";
         subdocRoot.Height = subdocRoot.StatedHeight(contentHeight).ToString(System.Globalization.CultureInfo.InvariantCulture) + "px";
 
-        subdocRoot.PerformLayoutImp(g);
+        var pageRoot = _layoutRoot;
+        _layoutRoot = subdocRoot;
+        try
+        {
+            subdocRoot.PerformLayoutImp(g);
+        }
+        finally
+        {
+            _layoutRoot = pageRoot;
+        }
     }
 
     public void SetBeforeBox(CssBox before)

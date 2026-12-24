@@ -45,7 +45,7 @@ public sealed class InlineTableRoomTests
     public void Its_Percentages_Are_Of_The_Block(string style, string around, string tableStyle, string expected) =>
         AssertPlace(expected, style, around, tableStyle);
 
-    /// <summary>Controls, which pass before and after: a table right in the block, and one that is a block of its own.</summary>
+    /// <summary>Controls, which were right before, too: a table right in the block, and one that is a block of its own.</summary>
     [Theory]
     [InlineData("width:180px", "{0}", "", "0,0 152x16")]
     [InlineData("width:120px", "{0}", "", "0,0 120x32")]
