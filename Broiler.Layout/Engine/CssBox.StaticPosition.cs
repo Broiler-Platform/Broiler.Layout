@@ -100,7 +100,7 @@ internal partial class CssBox
     /// </summary>
     private void AlignInItsGridAreaHeight()
     {
-        if (GridOfOutOfFlowChild is not { } grid
+        if (_waitsSince != null || GridOfOutOfFlowChild is not { } grid
             || Top is not (null or CssConstants.Auto) || Bottom is not (null or CssConstants.Auto))
         {
             return;

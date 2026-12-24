@@ -1129,6 +1129,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             double baseTop = ParentBox == null ? Location.Y : ParentBox.ClientTop;
             double advance = flowPrev != null ? flowPrevBottom - baseTop : 0;
 
+            // The parent has its relative offset by now if this box has waited for that (LayOutAfterItsInline), and the
+            // sibling is where it was without it.
+            if (flowPrev != null && ParentBox != null)
+                advance += ParentBox.RelativeShiftDown;
+
             if (flowPrev is { IsInline: true })
                 advance = Math.Max(0, advance);
 
@@ -2034,6 +2039,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 }
 
                 CssBox? previousInFlow = null;
+                BeginLayoutOfChildren();
                 for (int childIndex = 0; childIndex < Boxes.Count; childIndex++)
                 {
                     var childBox = Boxes[childIndex];
@@ -2065,6 +2071,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     if (childBox.Float != CssConstants.None && PageBreakInside == CssConstants.Avoid)
                         childBox.BreakPage();
                 }
+
+                EndLayoutOfChildren(g);
 
                 // Restore original width after children are laid out.
                 if (isMultiColumn)

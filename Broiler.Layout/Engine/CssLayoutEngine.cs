@@ -2522,8 +2522,12 @@ internal static class CssLayoutEngine
         }
         else if (b.Boxes.Count > 0)
         {
+            b.BeginLayoutOfChildren();
+
             foreach (var child in b.Boxes)
                 child.PerformLayout(g);
+
+            b.EndLayoutOfChildren(g);
 
             // An inline-block, and a flex or grid item, establishes a block formatting context
             // (CSS2.1 §9.4.1, CSS Flexbox §3), so its content box ends at the bottom margin edge of
