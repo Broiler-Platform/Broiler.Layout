@@ -14,8 +14,8 @@ internal partial class CssBox
     /// <summary>
     /// Whether a limit of the width this box is laid out with (<see cref="CssBoxProperties.FrameMinWidth"/>) is <c>stretch</c>.
     /// </summary>
-    internal bool StretchesMinWidth => IsStretch(HasTurnedLimits() ? SpecifiedMinHeight : SpecifiedMinWidth);
-    internal bool StretchesMaxWidth => IsStretch(HasTurnedLimits() ? SpecifiedMaxHeight : SpecifiedMaxWidth);
+    private bool StretchesMinWidth => IsStretch(HasTurnedLimits() ? SpecifiedMinHeight : SpecifiedMinWidth);
+    private bool StretchesMaxWidth => IsStretch(HasTurnedLimits() ? SpecifiedMaxHeight : SpecifiedMaxWidth);
 
     /// <summary>Whether the width stretches, or is held to a width that does.</summary>
     private bool StretchesAcross => StretchesWidth || StretchesMinWidth || StretchesMaxWidth;

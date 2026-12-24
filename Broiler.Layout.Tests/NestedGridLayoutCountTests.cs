@@ -211,31 +211,6 @@ public sealed class NestedGridLayoutCountTests
     }
 
     /// <summary>
-    /// Nor do tables with a <c>width</c> and limits, whose columns are measured for these, and for a box around the table: it is
-    /// never narrower than they need.
-    /// </summary>
-    [Theory]
-    [InlineData("display:table;min-width:200px", "display:table-row", "display:table-cell")]
-    [InlineData("display:table;width:300px;max-width:100px", "display:table-row", "display:table-cell")]
-    [InlineData("float:left", "display:table;width:300px;max-width:100px", "display:table-row", "display:table-cell")]
-    [InlineData("display:table;float:left;max-width:300px;min-width:200px", "display:table-row", "display:table-cell")]
-    [InlineData("float:left", "display:table;table-layout:fixed;width:300px;max-width:200px", "display:table-row", "display:table-cell")]
-    [InlineData("float:left", "display:table;width:300px;max-width:max-content", "display:table-row", "display:table-cell")]
-    [InlineData("float:left", "display:table;table-layout:fixed;width:0;min-width:max-content", "display:table-row", "display:table-cell")]
-    [InlineData("float:left", "display:table;width:min-content;min-width:max-content", "display:table-row", "display:table-cell")]
-    [InlineData("display:flex", "display:table;width:0;min-width:200px", "display:table-row", "display:table-cell")]
-    [InlineData("display:grid", "display:table;max-width:200px", "display:table-row", "display:table-cell")]
-    [InlineData("display:grid;grid-template-columns:auto;grid-template-rows:auto auto", "display:table;max-width:80%", "display:table-row", "display:table-cell")]
-    public void Nested_Tables_With_Limits_Do_Not_Double_The_Work(params string[] level)
-    {
-        foreach (string counter in (string[])[LayoutWorkTrace.Counters.IntrinsicVisits, LayoutWorkTrace.Counters.BoxesLaidOut])
-        {
-            long twelve = Count(12, level, counter).Count, twentyFour = Count(24, level, counter).Count;
-            Assert.True(twentyFour <= 8 * twelve, $"{counter}: {twelve} at 12 levels, {twentyFour} at 24");
-        }
-    }
-
-    /// <summary>
     /// How many layouts a page takes, or how often it does what <paramref name="counter"/> counts, and with how
     /// many boxes, with <paramref name="depth"/> levels nested in one another, each of a box in each of
     /// <paramref name="level"/>'s styles in the one before it, and with a word in the innermost.

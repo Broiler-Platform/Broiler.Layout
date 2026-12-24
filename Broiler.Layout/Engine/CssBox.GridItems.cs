@@ -480,10 +480,10 @@ internal partial class CssBox
     /// </summary>
     private double ItemWidthInArea(CssBox item, double areaWidth)
     {
-        double filled = areaWidth - item.ActualMarginLeft - item.ActualMarginRight;
+        if (item.IsHorizontalTable)
+            return TableWidthInArea(item, areaWidth);
 
-        if (IsTableByItsColumns(item))
-            return CssLayoutEngineTable.GetUsedWidth(item, areaWidth, ItemFillsAreaWidth(item));
+        double filled = areaWidth - item.ActualMarginLeft - item.ActualMarginRight;
 
         if (!item.IsSizedByItsGridArea)
         {
@@ -506,9 +506,17 @@ internal partial class CssBox
         {
             used = Math.Max(0, filled);
         }
+        else if ((string.IsNullOrEmpty(width) || width == CssConstants.Auto) && CssLayoutEngine.BlockLevelImageOf(item) is { } image)
+        {
+            used = image.MeasureAsItem(LayoutEnvironment, filled);
+        }
         else if (string.IsNullOrEmpty(width) || width == CssConstants.Auto || IsStretch(width) || IsIntrinsicSizingWidthKeyword(width))
         {
             item.GetMinMaxWidth(out double min, out double max);
+
+            if (item.HasNaturalWidth && IsIntrinsicSizingWidthKeyword(width))
+                min = max;
+
             used = width switch
             {
                 "min-content" => min,
@@ -529,14 +537,43 @@ internal partial class CssBox
     }
 
     /// <summary>
-    /// Whether <paramref name="item"/> is a table whose columns give it its width (CSS 2.1 §17.5.2), in its area as anywhere.
-    /// Those of vertical text are above each other, and only the layout of the table tells how wide they make it.
+    /// The width of <paramref name="table"/>'s border box in an area <paramref name="areaWidth"/> wide: the one its own
+    /// <c>width</c> says, the area's where it stretches, or the one its columns fit in, held to its <c>min-width</c> and
+    /// <c>max-width</c>, and to what its columns need. A percentage is one of the area.
     /// </summary>
     /// <remarks>
-    /// The table is laid out on a line of the grid first. It kept the width it had there, with all of the grid for the room there
-    /// is, and for what a percentage is of.
+    /// A table is not laid out in its area as other items are (<see cref="IsLaidOutInItsGridArea"/>), but on the lines of the
+    /// grid first. Then it was as wide as its area, whatever its limits said, and with a percentage for its width, too: in a
+    /// 400px grid, 400px with <c>min-width: 440px</c>, with <c>max-width: 60px</c> and with <c>width: 50%</c>. One that has none
+    /// of them and does not stretch keeps the width of its first layout.
     /// </remarks>
-    private static bool IsTableByItsColumns(CssBox item) => item.IsTable && !item.IsLaidOutOnItsSide;
+    private double TableWidthInArea(CssBox table, double areaWidth)
+    {
+        double filled = areaWidth - table.ActualMarginLeft - table.ActualMarginRight;
+        string width = table.SpecifiedWidth;
+        double used;
+
+        if (IsSizeConstraintLength(width))
+        {
+            used = table.ResolveSpecifiedWidthToBorderBox(table.ParseUsedWidth(width, areaWidth));
+        }
+        else if (ItemFillsAreaWidth(table) && filled > 0)
+        {
+            used = filled;
+        }
+        else if (!table.HasWidthLimits)
+        {
+            return table.Size.Width;
+        }
+        else
+        {
+            var (least, greatest) = CssLayoutEngineTable.GetContentWidths(table, needsEnd: false);
+            used = table.WidthByContent(IsSizeByContent(width) ? width : "fit-content", areaWidth, least, greatest) ?? least;
+        }
+
+        used = table.HoldToWidthLimits(used, areaWidth, isOnALine: true);
+        return Math.Max(HoldToStretch(table, used, filled, isWidth: true), table.WidthForColumns());
+    }
 
     /// <summary>
     /// Whether this is an item of a grid with a natural size, which only a <c>&lt;canvas&gt;</c> has here
@@ -562,21 +599,23 @@ internal partial class CssBox
     {
         min = max = 0;
 
-        if (!IsCanvasItem(out var natural))
+        if (!IsCanvasItem(out _))
             return false;
 
+        // A writing mode of its own does not turn it (ResolveCanvasContentSize).
         var stated = StatedSizes;
-        bool isPercentage = IsPercentageWidth(SpecifiedWidthOnThePage);
+        if (IsLaidOutOnItsSide)
+            StatedSizes = (SpecifiedHeight, SpecifiedWidth);
 
-        if (isPercentage)
-            StateWidth(CssConstants.Auto);
+        bool isMeasured = TryGetReplacedContentWidths(out double least, out double greatest);
 
-        ResolveCanvasContentSize(natural, 0, limitBasis: double.NaN, out double content, out _);
+        // As for an image (GridItemInlineContribution).
+        if (Width == "max-content")
+            least = greatest;
+
         StatedSizes = stated;
-
-        max = ToBorderBoxWidth(content);
-        min = isPercentage || IsPercentageWidth(MaxWidth) ? Math.Min(max, HoldToWidthLimits(0, 0)) : max;
-        return true;
+        (min, max) = (ToBorderBoxWidth(least), ToBorderBoxWidth(greatest));
+        return isMeasured;
     }
 
     /// <summary>
@@ -652,7 +691,10 @@ internal partial class CssBox
             used = Math.Max(least, Math.Min(used, most));
         }
 
-        return HoldToStretch(item, used, filled, isWidth: false);
+        used = HoldToStretch(item, used, filled, isWidth: false);
+
+        // CSS 2.1 §17.5.3: a table is as tall as its rows need at the least, and runs out of an area that is lower.
+        return item.IsTable && !item.IsLaidOutOnItsSide ? Math.Max(used, item.LeastHeight) : used;
     }
 
     /// <summary>

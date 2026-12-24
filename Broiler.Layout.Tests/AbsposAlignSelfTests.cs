@@ -201,6 +201,29 @@ public sealed class AbsposAlignSelfTests
     }
 
     /// <summary>
+    /// As its height is that of its content, a percentage of it counts for nothing: a box with <c>height: 30%</c> above one of
+    /// 10px, or beside it in a flex container, is 0px tall, and both are centred 45px down. It was 30px tall, as if the box
+    /// around the two were stretched between the insets, as with <c>stretch</c>. All numbers are Chromium 159's.
+    /// </summary>
+    [Theory]
+    [InlineData("center", "block", "0,45,20,10 0,45,20,0 0,45,20,10")]
+    [InlineData("end", "block", "0,90,20,10 0,90,20,0 0,90,20,10")]
+    [InlineData("center", "flex", "0,45,40,10 0,45,20,0 20,45,20,10")]
+    [InlineData("stretch", "block", "0,0,20,100 0,0,20,30 0,30,20,10")]
+    public void A_Percentage_Of_Its_Height_Counts_For_Nothing(string alignSelf, string display, string expected)
+    {
+        var page = new LayoutTestPage("500px");
+        var containing = LayoutTestPage.Styled(page.Block, "position:relative;height:100px");
+        var box = LayoutTestPage.Styled(containing, $"display:{display};position:absolute;left:0;top:0;bottom:0;align-self:{alignSelf}");
+        var half = LayoutTestPage.Styled(box, "width:20px;height:30%");
+        var other = LayoutTestPage.Styled(box, "width:20px;height:10px");
+
+        page.Layout();
+
+        Assert.Equal(expected, LayoutTestPage.Boxes(box, half, other));
+    }
+
+    /// <summary>
     /// In a 500px wide, 100px tall block with <c>position: relative</c>, a box with
     /// <c>position: absolute; top: 0; bottom: 0; left: 0</c> and the given <c>align-self</c>,
     /// styled by <paramref name="style"/>, holding <paramref name="text"/>. Returns the root, the
