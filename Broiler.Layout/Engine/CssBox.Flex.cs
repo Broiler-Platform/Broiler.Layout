@@ -4078,8 +4078,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         /// <summary>
         /// Something that comes to another size or place only if the item gets another height than it had in its last
-        /// layout: a percentage of that, or what browsers resolve in no other case. That is <c>stretch</c> in a block, and
-        /// a percentage in a multi-column item.
+        /// layout: a percentage of that, the rows of a grid, what <c>align-content</c> moves in a block, or what browsers
+        /// resolve in no other case. That is <c>stretch</c> in a block, and a percentage in a multi-column item.
         /// </summary>
         IfItChanges,
 
@@ -4097,7 +4097,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// column flexes the item from there, and makes it no shorter than its content, and they refer to what comes of
     /// it. Not so if the item's own <c>height</c> is a percentage that has nothing to refer to: it is as tall as its
     /// ratio has it, then. Nor in vertical text, where they refer to its width, which the column does not flex. What is in
-    /// a table or a grid has other heights to refer to, except for the gaps between the grid's rows.
+    /// a table or a grid has other heights to refer to. But the rows of a grid share its height, and the gaps between them
+    /// can refer to it.
     /// </remarks>
     internal void NoteReferencesToItsHeight()
     {
@@ -4112,8 +4113,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         bool isGrid = Display is "grid" or "inline-grid";
 
         var found = (isGrid || IsColumnFlexContainer()) && IsPercentage(RowGap) ? HeightReferences.Unresolved
-            : isGrid ? HeightReferences.None
+            : isGrid ? HeightReferences.IfItChanges
             : FindReferencesToTheHeightOf(this);
+
+        if (found == HeightReferences.None && !IsFlexContainer() && AlignContent is not (null or "" or "normal"))
+            found = HeightReferences.IfItChanges;
 
         bool isResolved = IsMultiColumnItem || TryGetHeightInItsRow(out _)
             || TryParseAspectRatio(AspectRatio, out double ratio) && ratio > 0
@@ -4205,8 +4209,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// (<see cref="WillStretchColumnItem"/>), at its flexed height (<see cref="WillLayOutColumnItemAgain"/>), as
     /// its ratio has it (<see cref="WillFitColumnItemToItsRatio"/>), for the percentages in it
     /// (<see cref="WillResolvePercentages"/>) or after measuring its content or finding its lines
-    /// (<see cref="IsFindingItsLines"/>), or a row at its stretched height (<see cref="WillStretchRowItem"/>). Or it
-    /// is in a cell that its table lays out again at the height of its row (<see cref="FinishInItsRow"/>).
+    /// (<see cref="IsFindingItsLines"/>), or a row (<see cref="WillStretchRowItem"/>), a grid or a block
+    /// (<see cref="WillStretchItem"/>) at its stretched height. Or it is in a cell that its table lays out again at the
+    /// height of its row (<see cref="FinishInItsRow"/>).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -4267,7 +4272,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                         || container.WillStretchRowItem(item)
                         || (haveTheirHeights || !isOnALine)
                             && (container.WillFitColumnItemToItsRatio(item) || item.WillResolvePercentages()
-                                || container.WillStretchItemForPercentages(item) || container.IsFindingItsLines
+                                || container.WillStretchItem(item) || container.IsFindingItsLines
                                 || item._awaitsItsRow))))
             {
                 return item;
@@ -4392,13 +4397,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             }
 
             // A row aligns and stretches its items in the height as it lays them out, and is laid out
-            // again for that. So is any other item in which something refers to its height.
+            // again for that. So is any other item in which something refers to its height. What does so only
+            // if that changes stays as it was, but for the rows of a grid, where something else has waited.
             else if (settlesHeights && !child.IsColumnFlexContainer() && GoesByItsStretchedHeight(child)
                 && (changes || child.HoldsUnresolvedPercentages || child.StillNeedsLayoutAtItsHeight(g, container: this)))
             {
                 // One that has the height already, by its aspect ratio or by its content beside that, is not stretched, and
-                // percentages refer to that of the ratio still, as in a column (FinishStretchedFlexColumnLayout).
-                bool isStretched = changes || !child.TryGetContentHeightOfItsRatio(out _);
+                // percentages refer to that of the ratio still, as in a column (FinishStretchedFlexColumnLayout). Nor does
+                // it have another for what goes by that alone, but for the rows of a grid.
+                bool isStretched = changes || !child.TryGetContentHeightOfItsRatio(out _)
+                    && (child._heightReferences != HeightReferences.IfItChanges || child.Display is "grid" or "inline-grid");
 
                 LayoutFlexItemAtTargetSize(g, child, item.TargetOuterWidth,
                     isStretched ? target + child.ActualMarginTop + child.ActualMarginBottom : null, isFinal: true);

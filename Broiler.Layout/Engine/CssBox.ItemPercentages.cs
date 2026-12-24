@@ -4,15 +4,15 @@ using Broiler.CSS;
 namespace Broiler.Layout.Engine;
 
 /// <summary>
-/// The height that a row flex container stretches an item to, for the percentages in the item.
+/// The height that a row flex container stretches an item to, for what goes by it in the item.
 /// </summary>
 /// <remarks>
 /// <para>
-/// CSS Flexbox §9.8: that height is definite, and percentages refer to it. An item is laid out for the height of its
-/// content first, though, where they count as <c>auto</c>, and a row that knows its height only by its items lays one with
-/// percentages in it out once more, in the height it stretches the item to. Until then, what is in such an item leaves its
-/// own last layouts to that (<see cref="LeavesHeightsToALaterLayout"/>), or nests of them would double the work at every
-/// level.
+/// CSS Flexbox §9.8: that height is definite, percentages refer to it, and the rows of a grid share it. An item is laid out
+/// for the height of its content first, though, where percentages count as <c>auto</c>, and a row that knows its height only
+/// by its items lays such an item out once more, in the height it stretches the item to. Until then, what is in it leaves
+/// its own last layouts to that (<see cref="LeavesHeightsToALaterLayout"/>), or nests of them would double the work at
+/// every level.
 /// </para>
 /// <para>
 /// A row with one line and a height of its own has its items laid out in that from the start, and measured, too
@@ -106,9 +106,10 @@ internal partial class CssBox
         && IsInFlowFlexItem(child) && StretchesAcrossRow(child) && !IsVerticalWritingMode(child.WritingMode);
 
     /// <summary>
-    /// Whether this row flex container lays <paramref name="item"/> out again at the height it stretches it to, for the
-    /// percentages in it. A flex container is laid out in its height for more than that (<see cref="WillStretchRowItem"/>).
+    /// Whether this row lays <paramref name="item"/>, which is no flex container (<see cref="WillStretchRowItem"/>), out
+    /// again at the height it stretches it to, if that is another than the item has, or if something in the item has waited
+    /// for it (<see cref="StillNeedsLayoutAtItsHeight"/>).
     /// </summary>
-    private bool WillStretchItemForPercentages(CssBox item) =>
-        IsRowFlexContainer() && item.HoldsUnresolvedPercentages && !item.IsFlexContainer() && GoesByItsStretchedHeight(item);
+    private bool WillStretchItem(CssBox item) =>
+        IsRowFlexContainer() && !item.IsFlexContainer() && GoesByItsStretchedHeight(item);
 }
