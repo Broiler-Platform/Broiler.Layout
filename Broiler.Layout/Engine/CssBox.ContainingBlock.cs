@@ -852,12 +852,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (Position == CssConstants.Absolute || Position == CssConstants.Fixed)
             return false;
 
-        // This goes before the exceptions below. Where the containing block's height is a percentage, too, what that
-        // comes to is asked here and again for the block's ratio, and boxes with both in each other doubled the walk
-        // up at every level: 24 of them with `height: 100%` took over 10 seconds.
-        if (!containingBlock.HasIndefiniteHeight)
-            return false;
-
         // CSS Sizing 4 §4: a containing block whose height is auto but that has a
         // preferred aspect-ratio and a definite used width has a definite used
         // block size (its transferred aspect-ratio height), so a percentage height
@@ -877,7 +871,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (containingBlock.TryGetHeightInItsRow(out _))
             return false;
 
-        return !TryGetOwnHeightOfCell(containingBlock, out _);
+        return containingBlock.HasIndefiniteHeight && !TryGetOwnHeightOfCell(containingBlock, out _);
     }
 
     /// <summary>
@@ -1188,14 +1182,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         borderBoxHeight = 0;
 
-        // Whether there is a ratio, and a width for it, comes first. A percentage height is asked what it comes to
-        // after that, which goes up the chain of its containing blocks, and asked here, too, in a box without one,
-        // it went up it twice from each: 3 seconds for nine rows and columns with `height: 100%` in each other.
-        if (!TryResolveAspectRatioBlockHeight(out double height) || !CanTransferAspectRatioToBlockHeight)
-            return false;
-
-        borderBoxHeight = height;
-        return true;
+        // Whether there is a ratio comes first. A percentage height is asked what it comes to after that,
+        // which goes up the chain of its containing blocks, and asked here, too, in a box without one, it
+        // went up it twice from each: 3 seconds for nine rows and columns with `height: 100%` in each other.
+        return TryGetPreferredRatioForBlockTransfer(out _)
+            && CanTransferAspectRatioToBlockHeight
+            && TryResolveAspectRatioBlockHeight(out borderBoxHeight);
     }
 
     /// <summary>

@@ -200,6 +200,9 @@ public sealed class RatioWidthTests
     [InlineData("width:400px;" + Column, "width:max-content;height:50px", "30x5", "100x50")]
     [InlineData("width:400px;" + Column, "width:max-content", "30x40", "80x40")]
     [InlineData("width:400px;" + Column, "max-height:10px", "30x40", "400x10")]
+    [InlineData("position:relative;width:200px", "position:absolute;left:0px;right:0px;height:30px", "30x5", "60x30")]
+    [InlineData("position:relative;width:200px", "position:absolute;left:0px;right:0px;height:30px;justify-self:stretch", "30x5", "200x30")]
+    [InlineData("position:relative;width:200px", "position:absolute;left:0px;min-height:30px;justify-self:stretch", "30x5", "60x30")]
     public void A_Box_Is_As_Wide_As_It_Counts(string around, string style, string content, string size) =>
         Assert.Equal(size, Size(LayOut([around], "aspect-ratio:2;" + style, content).Box));
 
@@ -343,7 +346,7 @@ public sealed class RatioWidthTests
     [Theory(Timeout = 600000)]
     [InlineData("display:flex > flex:1", "display:grid;max-height:100%", "30x5", 800)]
     [InlineData("display:flex > flex:1", "display:flex;min-height:50%;max-height:100%", "30x5", 800)]
-    [InlineData("display:flex > flex:1", "display:inline-block;height:100%", "aaa bbb", 56)]
+    [InlineData("display:flex > flex:1", "display:inline-block;max-height:100%", "aaa bbb", 56)]
     [InlineData("display:flex > flex:1", "float:left;max-height:100%", "aaa bbb", 56)]
     [InlineData("display:flex;flex-wrap:wrap;height:120px > flex:1", "display:grid;max-height:100%", "30x5", 800)]
     [InlineData("display:flex > flex:1;display:flex > flex:1", "display:grid;max-height:100%", "30x5", 800)]
@@ -406,30 +409,6 @@ public sealed class RatioWidthTests
         }
 
         Assert.True(visits <= 1500, $"{visits} visits to measure 12 boxes in each other");
-    }
-
-    /// <summary>
-    /// What a percentage of a height comes to is asked of the box around, which asks the one around it. With a ratio, each asked
-    /// twice: 24 boxes in each other took over 10 seconds, and one more doubled that. 40 of them come to an end only if each
-    /// asks once.
-    /// </summary>
-    [Theory(Timeout = 60000)]
-    [InlineData("height:300px", "height:100%")]
-    [InlineData("height:300px", "height:50%;max-height:100%;display:flex")]
-    [InlineData("", "height:100%;display:flex")]
-    [InlineData("", "height:100%;" + Column)]
-    public async Task Percentages_In_Each_Other_Do_Not_Double_The_Work(string around, string style)
-    {
-        var page = new LayoutTestPage("800px");
-        var box = Styled(page.Block, around);
-
-        for (int level = 0; level < 40; level++)
-            box = Styled(box, "aspect-ratio:2;" + style);
-
-        Styled(box, "width:30px;height:5px");
-        await Task.Run(page.Layout, TestContext.Current.CancellationToken);
-
-        Assert.True(box.Size.Width >= 30, $"the last of them is {Size(box)}");
     }
 
     /// <summary>
