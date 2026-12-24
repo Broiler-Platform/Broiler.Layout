@@ -31,11 +31,12 @@ internal partial class CssBox
     /// of its cells refer to those then, once its rows have theirs. They do not for a <c>min-height</c>, as in browsers.
     /// </summary>
     /// <remarks>
-    /// A column measures the table without its height, and lays it out at the one that it has flexed it to. What counts in
-    /// browsers is whether the table has a <c>height</c> of its own, and not what that comes to.
+    /// A column and a grid measure the table without its height, and like a row, they lay it out at the one that they give it
+    /// (<see cref="HasHeightFromItsContainer"/>). What counts in browsers is whether the table has a <c>height</c> of its own,
+    /// and not what that comes to.
     /// </remarks>
     internal bool HasKnownTableHeight =>
-        HasFlexedHeight || _isMeasuredForItsColumn
+        HasHeightFromItsContainer || _isMeasuredForItsColumn || _gridItemLayout is { IsInProgress: true }
             ? !IsAutoSize(OwnHeight)
             : !HasAutoHeight && !IsIntrinsicSizingHeightKeyword(Height)
                 && (!Height.Contains('%') || TryGetHeightLimitBasis(out _));
@@ -47,12 +48,32 @@ internal partial class CssBox
     /// </summary>
     internal double LeastHeight { get; set; }
 
-    /// <summary>How tall the captions of this table were together in its last layout.</summary>
-    internal double CaptionsHeight { get; set; }
+    /// <summary>
+    /// Whether the container of this table gives it its height in the layout in progress: a flex container that stretches or
+    /// flexes it, or a grid that has it fill its area.
+    /// </summary>
+    /// <remarks>
+    /// That is the height of all of the table, where its captions are not in its own <c>height</c>. A table that its row
+    /// stretched to 120px was that tall, and its rows were not laid out for it: the cells ended where their content did.
+    /// </remarks>
+    internal bool HasHeightFromItsContainer => !IsAutoSize(StatedSizes.Height ?? CssConstants.Auto);
 
     /// <summary>
-    /// The least height of this table's border box, without its captions: its <c>height</c>, held to its <c>min-height</c>
-    /// and <c>max-height</c>. The table is taller if its rows are, whatever its <c>max-height</c>.
+    /// How tall the captions of this table were together in its last layout. They are in its box, but its <c>height</c> is that
+    /// of the table without them (CSS 2.1 §17.4). A table with vertical text is turned with its captions, and has none here.
+    /// </summary>
+    internal double CaptionsHeight
+    {
+        get => IsLaidOutOnItsSide ? 0 : _captionsHeight;
+        set => _captionsHeight = value;
+    }
+
+    private double _captionsHeight;
+
+    /// <summary>
+    /// The least height of this table's border box, without its captions: its <c>height</c>, or without one what its
+    /// <c>aspect-ratio</c> makes of its width, held to its <c>min-height</c> and <c>max-height</c>; or what its container
+    /// gives it. The table is taller if its rows are, whatever its <c>max-height</c>.
     /// </summary>
     /// <remarks>
     /// CSS 2.1 §10.5: a percentage refers to the content height of the containing block where that is known, and is
@@ -62,9 +83,10 @@ internal partial class CssBox
     /// laid out that is 0px, and the rows of a <c>height: 100%</c> table in it stayed as short as their content; for a
     /// <c>height: 50%</c> one 50px tall it is 25px, and they came to 25px.
     /// </remarks>
-    /// <param name="captions">How tall the captions are together that the <c>height</c> has in it, as the one that a column
-    /// flexes the table to does (<see cref="HasFlexedHeight"/>).</param>
-    internal double LeastTableHeight(double captions)
+    /// <param name="width">How wide the border box of the table is.</param>
+    /// <param name="captions">How tall the captions are together that the <c>height</c> has in it: that of its container does
+    /// (<see cref="HasHeightFromItsContainer"/>).</param>
+    internal double LeastTableHeight(double width, double captions)
     {
         double height = 0, basis = 0;
 
@@ -73,8 +95,17 @@ internal partial class CssBox
         {
             height = ParseUsedHeight(Height, basis) - captions;
         }
+        else if (!IsLaidOutOnItsSide && TryParseAspectRatio(AspectRatio, out double ratio) && ratio > 0)
+        {
+            // In Chromium, it is the ratio of the width without the borders and the padding to the height with them, whatever
+            // the `box-sizing`.
+            height = (width - ToBorderBoxWidth(0)) / ratio - (UsesBorderBoxSizing ? 0 : ToBorderBoxHeight(0));
+        }
 
-        return ResolveSpecifiedHeightToBorderBox(ClampSpecifiedHeightToMinMax(double.IsNaN(height) ? 0 : height));
+        if (double.IsNaN(height))
+            height = 0;
+
+        return ResolveSpecifiedHeightToBorderBox(HasHeightFromItsContainer ? height : ClampSpecifiedHeightToMinMax(height));
     }
 
     /// <summary>How tall this cell's border box was in its last layout, as tall as its content.</summary>
@@ -134,11 +165,8 @@ internal partial class CssBox
     {
         double height = ActualBottom - Location.Y;
 
-        // Where the table alone has a height, browsers do so only for a cell that its row has made taller. Percentages stay
-        // `auto` in the cell that the row has its height from, however far down the page it has lost some hundredths of a
-        // pixel.
-        bool needsLayout = _awaitsItsRow && height > 0
-            && (TryGetOwnHeight(out _) || height > _heightForItsContent + 0.1);
+        // The flex containers and the grids in the cell have left their last layout to this one, too.
+        bool needsLayout = _awaitsItsRow && (KnowsTheHeightOfItsRow || HasUnfinishedContent || NeedsLayoutAtItsHeight);
 
         _awaitsItsRow = false;
 
@@ -154,8 +182,10 @@ internal partial class CssBox
             }
             else if (!IsInACellLaidOutAgain())
             {
-                if (needsLayout)
-                    LayOutAtItsRowsHeight(g, height);
+                if (FindGridLayoutContext().ProvisionalBox is { } provisional)
+                    provisional.HasUnfinishedContent = true;
+                else if (needsLayout)
+                    LayOutInItsRow(g);
                 else
                     FinishCellsIn(g, waitedFor: this);
             }
@@ -166,11 +196,20 @@ internal partial class CssBox
     }
 
     /// <summary>
-    /// Lays this cell out again where it is, with a <c>height</c> that makes it <paramref name="height"/> tall for the
-    /// percentages in it. It keeps the size it has.
+    /// Whether percentages in this cell refer to the height of its row, which it has. Where the table alone has a height,
+    /// browsers have them do so only in a cell that its row has made taller. They stay <c>auto</c> in the cell that the row
+    /// has its height from, however far down the page it has lost some hundredths of a pixel.
     /// </summary>
-    private void LayOutAtItsRowsHeight(ILayoutEnvironment g, double height)
+    private bool KnowsTheHeightOfItsRow =>
+        Size.Height > 0 && (TryGetOwnHeight(out _) || Size.Height > _heightForItsContent + 0.1);
+
+    /// <summary>
+    /// Lays this cell out again where it is, with a <c>height</c> that makes it as tall as it is for the percentages in it,
+    /// or with none for those to refer to (<see cref="KnowsTheHeightOfItsRow"/>). It keeps the size it has.
+    /// </summary>
+    private void LayOutInItsRow(ILayoutEnvironment g)
     {
+        double? height = KnowsTheHeightOfItsRow ? Size.Height : null;
         SizeF size = Size;
         double edges = ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
 
@@ -178,9 +217,11 @@ internal partial class CssBox
         Location = PlacedAt;
         Size = new SizeF(size.Width, 0);
 
-        HeightFromItsRow = FormatCssPx(StatedHeight(UsesBorderBoxSizing ? height : Math.Max(0, height - edges)));
+        HeightFromItsRow = height is { } known
+            ? FormatCssPx(StatedHeight(UsesBorderBoxSizing ? known : Math.Max(0, known - edges))) : CssConstants.Auto;
+        _measuresForAKnownHeight = height is null;
         PerformLayout(g);
-        HeightFromItsRow = null;
+        (HeightFromItsRow, _measuresForAKnownHeight) = (null, false);
 
         _heightForItsContent = ActualBottom - Location.Y;
         Size = size;

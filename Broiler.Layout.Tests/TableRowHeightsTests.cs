@@ -58,6 +58,20 @@ public sealed class TableRowHeightsTests
         AssertRows(places, "min-height:300px", $"body {rows}");
     }
 
+    /// <summary>
+    /// Rows with a length, a percentage and neither beside each other, in a 200px table with 10px in each cell. All of them
+    /// grew by the same, and one of <c>100%</c> ran out of the table.
+    /// </summary>
+    [Theory]
+    [InlineData("30px/10 /10 20px/10", "0+30 30+150 180+20")]
+    [InlineData("30px/10 100%/10 20px/10", "0+30 30+150 180+20")]
+    [InlineData("30px/10 50%/10 20px/10", "0+40 40+133.3 173.3+26.7")]
+    [InlineData("60%/10 60%/10", "0+120 120+80")]
+    [InlineData("100%/10 100%/10", "0+190 190+10")]
+    [InlineData("10%/10 /10 /10", "0+20 20+90 110+90")]
+    public void Rows_Of_Every_Kind_Come_To_The_Height_Of_The_Table(string rows, string places) =>
+        AssertRows(places, "height:200px", $"body {rows}");
+
     /// <summary>The spacing between the rows is part of the table's height, and of what a percentage is one of.</summary>
     [Theory]
     [InlineData("50px/10 /16", "6+50 62+232")]
@@ -80,6 +94,27 @@ public sealed class TableRowHeightsTests
     [InlineData("head /48 body 50%/10 /16", "0+48 48+126 174+126")]
     [InlineData("body / body /", "0+150 150+150")]
     public void The_Body_Of_The_Table_Grows(string groups, string places) => AssertRows(places, "height:300px", groups);
+
+    /// <summary>
+    /// A body without a row takes what a table is taller than its header and its footer, too, and counts as one that is 0px
+    /// tall beside others. The header of a table that waits for its data was as tall as the table.
+    /// </summary>
+    [Theory]
+    [InlineData("head /16 body", "0+16")]
+    [InlineData("body foot /16", "284+16")]
+    [InlineData("head /16 body foot /16", "0+16 284+16")]
+    [InlineData("head 50%/16 body body", "0+16")]
+    [InlineData("body foot /16", "272+16", "border-spacing:6px")]
+    [InlineData("head /16 body foot /16", "6+16 272+16", "border-spacing:6px")]
+    [InlineData("head body /16 foot", "6+276", "border-spacing:6px")]
+    [InlineData("body /16 body", "0+300")]
+    [InlineData("body body /16 body /48", "0+75 75+225")]
+    [InlineData("body body / body /", "100+100 200+100")]
+    public void So_Does_A_Body_Without_Rows(string groups, string places, string table = "")
+    {
+        AssertRows(places, "height:300px;" + table, groups);
+        AssertRows(places, "min-height:300px;" + table, groups);
+    }
 
     /// <summary>
     /// The rows that a 200px cell spans, here in the first column, share in what it needs more than they have. Those without
@@ -148,7 +183,7 @@ public sealed class TableRowHeightsTests
     /// <summary>
     /// Lays out a table with the row groups of <paramref name="groups"/> and, before the cell of the row that each of
     /// <paramref name="spans"/> starts in, a cell that spans that many rows, or all of them for 0. The rows have to be where
-    /// their cells are, too (<see cref="CssBox.RowBounds"/>).
+    /// their cells are, too (<see cref="CssBox.RowBounds"/>), after one layout and after two.
     /// </summary>
     private static void AssertRows(string places, string table, string groups, params (int Row, int Rows, string Cell)[] spans)
     {
@@ -177,15 +212,18 @@ public sealed class TableRowHeightsTests
             return $"<t{parts[0]} style='display:{display}'>{content}</t{parts[0]}>";
         }));
 
-        var page = new TableTestPage($"<table style='display:table;border-spacing:0;width:300px;{table}'>{markup}</table>");
-        Assert.Equal(places, page.Rows());
-        Assert.Equal(page.Table.ActualBottom, page.Next.Location.Y, 1);
-
-        foreach (CssBox cell in page.Cells.Where(static cell => HtmlTableSpans.GetRowSpan(cell) == 1))
+        foreach (int layouts in (int[])[1, 2])
         {
-            var bounds = Assert.NotNull(cell.ParentBox!.RowBounds);
-            Assert.Equal(cell.Location.Y, bounds.Top, 1);
-            Assert.Equal(cell.ActualBottom, bounds.Bottom, 1);
+            var page = new TableTestPage($"<table style='display:table;border-spacing:0;width:300px;{table}'>{markup}</table>", layouts);
+            Assert.Equal((layouts, places), (layouts, page.Rows()));
+            Assert.Equal(page.Table.ActualBottom, page.Next.Location.Y, 1);
+
+            foreach (CssBox cell in page.Cells.Where(static cell => HtmlTableSpans.GetRowSpan(cell) == 1))
+            {
+                var bounds = Assert.NotNull(cell.ParentBox!.RowBounds);
+                Assert.Equal(cell.Location.Y, bounds.Top, 1);
+                Assert.Equal(cell.ActualBottom, bounds.Bottom, 1);
+            }
         }
     }
 }

@@ -91,7 +91,7 @@ internal partial class CssBox
     /// </summary>
     private CssBox? FindItemToWaitFor()
     {
-        if (FindItemLaidOutAgain() is not { } item)
+        if (FindItemLaidOutAgain(orACell: false) is not { } item)
             return null;
 
         for (var box = this; box != item; box = box.ParentBox)

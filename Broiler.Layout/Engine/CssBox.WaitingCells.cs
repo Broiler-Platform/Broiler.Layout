@@ -107,7 +107,7 @@ internal partial class CssBox
         if (IsUnfinishedCell)
         {
             IsUnfinishedCell = false;
-            LayOutAtItsRowsHeight(g, size.Height);
+            LayOutInItsRow(g);
             AlignContentInItsRow(size.Height - _heightForItsContent);
         }
         else

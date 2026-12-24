@@ -638,7 +638,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // which otherwise collapse to zero height (WPT css-view-transitions nested tests).
         if (cbPadHeight <= 0
             && (cb.Position == CssConstants.Absolute || cb.Position == CssConstants.Fixed)
-            && (string.IsNullOrEmpty(cb.Height) || cb.Height == CssConstants.Auto)
+            && (string.IsNullOrEmpty(cb.Height) || cb.Height == CssConstants.Auto) && !cb.IsTable
             && cb.Top is not (null or CssConstants.Auto)
             && cb.Bottom is not (null or CssConstants.Auto))
         {
@@ -950,7 +950,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         contentHeight = 0;
 
-        if (!GetsItsHeightBetweenInsets)
+        // A table is as tall as its rows between the two.
+        if (!GetsItsHeightBetweenInsets || IsTable)
             return false;
 
         double cbHeight;
@@ -1404,8 +1405,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 return true;
 
             // A real element with an auto (or already-resolved percentage) height: its used block
-            // size, when layout has settled it, and otherwise indefinite.
-            if (cb.HtmlTag != null && !cb.IsBlockifiedInlineSplit)
+            // size, when layout has settled it, and otherwise indefinite. A table cell is one here in
+            // any case. In a table that its row or its grid makes 300px tall, `min-height: 50%` was
+            // 150px in a cell that no element made, where browsers have it as in any other cell.
+            if (cb.HtmlTag != null && !cb.IsBlockifiedInlineSplit || cb.Display == CssConstants.TableCell)
             {
                 basis = heightIsAuto ? 0 : cb.ContentHeightForPercentages();
                 return basis > 0;
