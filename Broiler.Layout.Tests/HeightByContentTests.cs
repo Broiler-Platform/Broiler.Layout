@@ -200,6 +200,8 @@ public sealed class HeightByContentTests
     [InlineData("display:flex;flex-direction:column-reverse;height:10px;min-height:fit-content", "", "0+50(10+40(0+40) 0+10)")]
     [InlineData("display:flex;flex-direction:column-reverse;height:100px;max-height:fit-content", "", "0+50(10+40(0+40) 0+10)")]
     [InlineData(Column + "flex-wrap:wrap;height:10px;min-height:fit-content", "", "0+40(0+40(0+40) 0+10)")]
+    [InlineData(Column + "flex-wrap:wrap;height:10px;min-height:fit-content;justify-content:flex-end", "", "0+40(0+40(0+40) 30+10)")]
+    [InlineData(Column + "flex-wrap:wrap;height:45px;max-height:fit-content;justify-content:flex-end", "", "0+40(0+40(0+40) 30+10)")]
     [InlineData("display:flex;align-items:center;height:100px;max-height:fit-content", "", "0+40(0+40(0+40) 15+10)")]
     [InlineData("display:flex;align-items:flex-end;height:10px;min-height:fit-content", "", "0+40(0+40(0+40) 30+10)")]
     [InlineData("display:flex;max-height:10px;min-height:fit-content", "", "0+40(0+40(0+40) 0+10)")]

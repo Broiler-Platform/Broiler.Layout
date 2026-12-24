@@ -280,7 +280,7 @@ internal static class CssBoxHelper
     /// widths are held to its <c>min-width</c> and <c>max-width</c> (CSS Sizing 3 §5.2, see
     /// <see cref="CssBox.HoldContributions"/>).
     /// </summary>
-    private static (double Min, double Max) MeasureContribution(CssBox box)
+    internal static (double Min, double Max) MeasureContribution(CssBox box)
     {
         var (min, max) = MeasureOnOwnLines(box, box.MinWidthOnThePage);
         box.HoldContributions(ref min, ref max);
@@ -378,11 +378,12 @@ internal static class CssBoxHelper
                 lines.AddWord(word, width, width);
             }
         }
-        else if (box.TryGetFlexRowIntrinsicContentWidths(out double flexMin, out double flexMax))
+        else if (box.TryGetFlexIntrinsicContentWidths(out double flexMin, out double flexMax))
         {
             // CSS Flexbox §9.9.1: a row flex container's items sit side by side on this box's line,
-            // so their widths add up. Walked as children below, each blockified item would start a
-            // line of its own and the row would measure as its widest item.
+            // so their widths add up, and so do the lines of a column that wraps. Walked as children
+            // below, each blockified item would start a line of its own and the container would
+            // measure as its widest item.
             lines.AddBox(flexMin, flexMax, box);
         }
         else if (box.TryGetGridIntrinsicContentWidths(out double gridMin, out double gridMax))
