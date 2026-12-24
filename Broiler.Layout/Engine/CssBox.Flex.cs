@@ -4401,8 +4401,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             else if (settles && !child.IsColumnFlexContainer() && GoesByItsStretchedHeight(child)
                 && (changes || child.HoldsUnresolvedPercentages || child.StillNeedsLayoutAtItsHeight(g, container: this)))
             {
-                LayoutFlexItemAtTargetSize(
-                    g, child, item.TargetOuterWidth, target + child.ActualMarginTop + child.ActualMarginBottom);
+                // One that has the height already, by its aspect ratio or by its content beside that, is not stretched, and
+                // percentages refer to that of the ratio still, as in a column (FinishStretchedFlexColumnLayout).
+                bool isStretched = changes || !child.TryGetContentHeightOfItsRatio(out _);
+
+                LayoutFlexItemAtTargetSize(g, child, item.TargetOuterWidth,
+                    isStretched ? target + child.ActualMarginTop + child.ActualMarginBottom : null, isFinal: true);
             }
 
             // One that is held to the height of its content is so last: a percentage in it refers to the height that it is

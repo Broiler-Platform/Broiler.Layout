@@ -131,6 +131,28 @@ public sealed class TableHeightFromItsContainerTests
         AssertPlaces($"0,0 800x{(row == "max-height:25px" ? 25 : 120)}({TableAt(0, heights)} 100,0 20x5)",
             Item("display:flex;" + row, Table("aspect-ratio:0.5;" + table, "30px auto"), Item("width:20px;height:5px")));
 
+    /// <summary>
+    /// A container with an <c>aspect-ratio</c> gives it the height that comes of that, 120px here, or the one that a taller box
+    /// beside the table makes of it. In a flex row, a percentage for the table is one of the 120px in both cases, also where
+    /// the row is in another that does not stretch it.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("display:flex", 5, "", "30 90")]
+    [InlineData("display:flex", 200, "", "30 170")]
+    [InlineData("display:flex", 200, "height:50%", "30 30")]
+    [InlineData("display:grid;grid-template-columns:100px 20px", 5, "", "30 90")]
+    [InlineData("display:grid;grid-template-columns:100px 20px", 200, "", "30 170")]
+    [InlineData("display:grid;grid-template-columns:100px 20px", 200, "height:50%", "30 70")]
+    public void The_Ratio_Of_Its_Container_Gives_It_A_Height(string container, int beside, string table, string heights)
+    {
+        int height = Math.Max(120, beside);
+        string places = $"0,0 240x{height}({TableAt(0, heights)} 100,0 20x{beside})";
+        var content = Item("width:240px;aspect-ratio:2;" + container, Table(table, "30px auto"), Item($"width:20px;height:{beside}px"));
+
+        AssertPlaces(places, content);
+        AssertPlaces($"0,0 800x{height}({places})", Item("display:flex", content));
+    }
+
     /// <summary>Each line of a flex row that wraps, and each row of a grid, gives its height to the table in it.</summary>
     [Fact(Timeout = 600000)]
     public void Each_Line_Has_A_Height_Of_Its_Own()
