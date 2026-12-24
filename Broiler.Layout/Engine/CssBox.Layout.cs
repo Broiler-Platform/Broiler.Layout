@@ -146,9 +146,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// it is decided here for each <c>&lt;br&gt;</c>, whatever the parser says.
     /// </para>
     /// <para>
-    /// The empty line is a line box holding nothing but the <c>&lt;br&gt;</c>, as tall as the line
-    /// height (CSS2.1 §10.8). The parser's .95em is shorter than that: 15.2px against a 20px line
-    /// height, where browsers make the line 20px, and against the 19px of a 16px font's own.
+    /// The empty line is a line box holding nothing but the <c>&lt;br&gt;</c>, as tall as the strut of
+    /// its block and that of the element the <c>&lt;br&gt;</c> is in make it together (CSS2.1 §10.8.1;
+    /// see <see cref="CssLayoutEngine.EmptyLineExtent"/>). The parser's .95em is shorter than that:
+    /// 15.2px against a 20px line height, where browsers make the line 20px, and against the 19px of a
+    /// 16px font's own. The line height of the element alone was, too, in a <c>&lt;small&gt;</c>.
     /// </para>
     /// <para>
     /// A block lays a <c>&lt;br&gt;</c> out through <see cref="PerformLayoutImp"/>, which calls
@@ -164,8 +166,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
         else if ((string.IsNullOrEmpty(Height) || Height is CssConstants.Auto or ParserEmptyLineHeight) && ActualLineHeight > 0)
         {
+            var (above, below) = CssLayoutEngine.EmptyLineExtent(lineOwner ?? CssLayoutEngine.BlockWithTheLinesOf(this), this);
+
             // Without the zoom the line height has: a height is zoomed when it is resolved.
-            Height = (ActualLineHeight / EffectiveZoom).ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + "px";
+            Height = ((above + below) / EffectiveZoom).ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + "px";
         }
     }
 
@@ -1129,6 +1133,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             double baseTop = ParentBox == null ? Location.Y : ParentBox.ClientTop;
             double advance = flowPrev != null ? flowPrevBottom - baseTop : 0;
 
+            // The parent has its relative offset by now if this box has waited for that (LayOutAfterItsInline), and the
+            // sibling is where it was without it.
+            if (flowPrev != null && ParentBox != null)
+                advance += ParentBox.RelativeShiftDown;
+
             if (flowPrev is { IsInline: true })
                 advance = Math.Max(0, advance);
 
@@ -1990,7 +1999,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // the block (cross) axis per align-items / align-self.
                 ApplyFlexGridCrossAxisAlignment();
 
-                FinishFlexColumnLayout(g);
+                // In an item that a column stretches, its passes wait for that, as on a line (CssLayoutEngine.LayOutOnLines).
+                if (IsColumnFlexContainer() && ItemLaidOutAgainByAStretch() is { } stretched)
+                    stretched.HasUnfinishedContent = true;
+                else
+                    FinishFlexColumnLayout(g);
             }
             else if (Boxes.Count > 0)
             {
@@ -2034,6 +2047,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 }
 
                 CssBox? previousInFlow = null;
+                BeginLayoutOfChildren();
                 for (int childIndex = 0; childIndex < Boxes.Count; childIndex++)
                 {
                     var childBox = Boxes[childIndex];
@@ -2065,6 +2079,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     if (childBox.Float != CssConstants.None && PageBreakInside == CssConstants.Avoid)
                         childBox.BreakPage();
                 }
+
+                EndLayoutOfChildren(g);
 
                 // Restore original width after children are laid out.
                 if (isMultiColumn)

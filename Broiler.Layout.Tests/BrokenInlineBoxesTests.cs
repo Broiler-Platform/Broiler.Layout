@@ -35,6 +35,7 @@ public sealed class BrokenInlineBoxesTests
     [InlineData("40<a>D</a>70", "40 a | 70 | D", "74,30")]
     [InlineData("<a>DE</a>70", "a | D | a | 70 | E", "34,10")]
     [InlineData("40<a>ED</a>70", "40 a | E | a | 70 | D", "74,30")]
+    [InlineData("40<a>D60</a>", "40 a | D | a(60)", "74,30")]
     [InlineData("<a><span>D60</span></a>70", "span | D | span(60) 70", "34,10")]
     public void A_Badge_Is_Placed_By_The_Link_Around_Its_Card(string markup, string boxes, string place)
     {
@@ -46,18 +47,6 @@ public sealed class BrokenInlineBoxesTests
             page.Layout();
             Assert.Equal($"{markup}: {place},10,10", $"{markup}: {LayoutTestPage.Boxes(badge)}");
         }
-    }
-
-    /// <summary>What is in the link after the card is laid out after the badge, and does not say where the link starts.</summary>
-    [Fact]
-    public void A_Badge_Is_Not_Placed_By_What_Comes_After_Its_Card()
-    {
-        // 40<a>D60</a>
-        var page = Page(out var block);
-        var badge = Add(block, "40 a | D | a(60)");
-        page.Layout();
-
-        Assert.Equal("74,30,10,10", LayoutTestPage.Boxes(badge));
     }
 
     /// <summary>
