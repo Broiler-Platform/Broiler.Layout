@@ -13,8 +13,8 @@ namespace Broiler.Layout.Engine;
 internal static class LayoutBoxUtils
 {
     /// <summary>
-    /// Whether <paramref name="box"/>'s children are all inline-level, besides floats and
-    /// <c>display: none</c> ones, where an inline table does not count as one.
+    /// Whether <paramref name="box"/>'s children are all inline-level, besides floats,
+    /// <c>display: none</c> ones and positioned ones among text, where an inline table does not count as one.
     /// </summary>
     /// <remarks>
     /// An inline table is inline-level (see <see cref="CssBox.IsInline"/>), but the rows in it are
@@ -28,8 +28,15 @@ internal static class LayoutBoxUtils
 
     /// <summary>
     /// Whether <paramref name="box"/> lays its children out on lines: they are all inline-level,
-    /// inline tables among them, besides floats and <c>display: none</c> ones.
+    /// inline tables among them, besides floats, <c>display: none</c> ones and positioned ones among text.
     /// </summary>
+    /// <remarks>
+    /// An absolutely or fixed positioned box is out of the flow (CSS2.1 §9.6.1), and so no block between two
+    /// lines, whatever its <c>display</c>. One that is block-level counted as one, and each text beside it was in
+    /// an anonymous block of its own: "aaaa", a <c>&lt;div&gt;</c> with <c>position: absolute</c> and "bbbb" were
+    /// two lines, where browsers make it one. Where nothing in the flow is on a line, there is none that it could
+    /// break, and it still is laid out as the blocks beside it are.
+    /// </remarks>
     public static bool LaysOutOnLines(CssBox box) => ContainsInlinesOnly(box, inlineTablesCount: true);
 
     private static bool ContainsInlinesOnly(CssBox box, bool inlineTablesCount)
@@ -43,6 +50,8 @@ internal static class LayoutBoxUtils
         // would make them expand to full container width).
         if (box.Display is "flex" or "inline-flex" or "grid" or "inline-grid")
             return true;
+
+        bool holdsText = false, holdsPositionedBlock = false;
 
         foreach (CssBox b in box.Boxes)
         {
@@ -61,14 +70,22 @@ internal static class LayoutBoxUtils
             // with only text + floats is laid out using CreateLineBoxes
             // instead of the block path (which would split the text around
             // the float and introduce unwanted line breaks).
-            if (!b.IsInline && b.Float == CssConstants.None)
+            if (b.Float != CssConstants.None)
+                continue;
+
+            bool isPositioned = CssBoxHelper.IsOutOfFlowPositioned(b);
+
+            if (!b.IsInline && !isPositioned)
                 return false;
 
-            if (b.Display == CssConstants.InlineTable && b.Float == CssConstants.None && !inlineTablesCount)
+            if (b.Display == CssConstants.InlineTable && !inlineTablesCount)
                 return false;
+
+            holdsText |= !isPositioned;
+            holdsPositionedBlock |= !b.IsInline;
         }
 
-        return true;
+        return holdsText || !holdsPositionedBlock;
     }
 
     public static CssBox? GetPreviousSibling(CssBox b)

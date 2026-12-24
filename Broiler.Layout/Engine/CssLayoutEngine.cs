@@ -1367,7 +1367,7 @@ internal static class CssLayoutEngine
         double shift = left - along.X;
         curx += shift;
         CarryOpenedInlineBoxes(previous, line, along.FirstOpening, shift, cury);
-        InlineStaticPositions.Carry(previous, line, along.FirstOutOfFlow, shift);
+        InlineStaticPositions.Carry(previous, line, along.FirstOpening, along.FirstOutOfFlow, shift);
 
         foreach (var floatOnLine in floats)
             InlineFloats.Place(g, floatOnLine.Box, line, floatOnLine.X + shift, maxbottom, isLaidOut: true);
@@ -1530,6 +1530,9 @@ internal static class CssLayoutEngine
             line.Openings.Add(new InlineBoxOpening(
                 box, startX - line.EdgesBefore(box),
                 line.ContentCount, startSpace, line.EmptyInlineBoxes.Count));
+
+            if (InlineStaticPositions.HasEdgeAtStart(box))
+                line.CountOpening();
 
             // An inline box is where its rectangles on the lines are. One that gets none, as with only a
             // <br> in it, can still be a containing block, and is where the flow opens it. Nothing gave it
@@ -2100,7 +2103,12 @@ internal static class CssLayoutEngine
             // inline box of its own: it has nothing to paint, and nothing to add to the boxes
             // around it.
             if (!IsInAbsposSubtree(box, blockbox) && !(box.HtmlTag == null && box.Text.Length > 0))
+            {
                 line.EmptyInlineBoxes.Add(new EmptyInlineBox(box, startSpace, line.ContentCount, startX, startOpportunities));
+
+                if (InlineStaticPositions.HoldsNothing(box))
+                    line.CountOpening();
+            }
         }
 
         // handle box that is only a whitespace, which takes room only where it does not collapse

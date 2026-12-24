@@ -57,6 +57,16 @@ internal sealed class CssLineBox
     internal int OpeningsBeforeBreak { get; private set; }
 
     /// <summary>
+    /// How many inline boxes the flow has opened on the line up to the last that counts there without content: one
+    /// with a margin, a border or padding at its start, or one that has ended with nothing in it, as an anchor does.
+    /// A positioned block after it is below the line, as after text (<see cref="OutOfFlowBox.IsAfterInlineBox"/>).
+    /// </summary>
+    internal int OpeningsThatCount { get; private set; }
+
+    /// <summary>Notes that the inline box the flow opened last counts on the line without content.</summary>
+    internal void CountOpening() => OpeningsThatCount = Openings.Count;
+
+    /// <summary>
     /// How many words and boxes placed whole the flow has put on the line, not counting the forced
     /// break that starts it.
     /// </summary>
@@ -290,7 +300,7 @@ internal sealed class CssLineBox
 
     /// <summary>What the flow has put on the line so far, for <see cref="RestoreFlowState"/>.</summary>
     internal FlowState SaveFlowState() =>
-        new(ContentCount, TrailingSpace, Openings.Count, OpeningsBeforeBreak, Justification?.Save() ?? default);
+        new(ContentCount, TrailingSpace, Openings.Count, OpeningsBeforeBreak, OpeningsThatCount, Justification?.Save() ?? default);
 
     /// <summary>
     /// Takes the line back to what the flow had put on it before it laid out a box out of the flow
@@ -301,6 +311,7 @@ internal sealed class CssLineBox
         ContentCount = state.ContentCount;
         TrailingSpace = state.TrailingSpace;
         OpeningsBeforeBreak = state.OpeningsBeforeBreak;
+        OpeningsThatCount = state.OpeningsThatCount;
 
         if (Openings.Count > state.Openings)
             Openings.RemoveRange(state.Openings, Openings.Count - state.Openings);
@@ -309,7 +320,8 @@ internal sealed class CssLineBox
     }
 
     internal readonly record struct FlowState(
-        int ContentCount, double? TrailingSpace, int Openings, int OpeningsBeforeBreak, LineJustification.State Justification);
+        int ContentCount, double? TrailingSpace, int Openings, int OpeningsBeforeBreak, int OpeningsThatCount,
+        LineJustification.State Justification);
 
     /// <summary>
     /// The top of the line, where the flow put it, before vertical alignment moved what is on it;

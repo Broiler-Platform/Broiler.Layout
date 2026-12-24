@@ -674,13 +674,17 @@ internal static class SoftWrapOpportunities
         box.Boxes.Count == 0 && box.HtmlTag == null && !box.Text.IsEmpty && box.Text.Span.IsWhiteSpace();
 
     /// <summary>
-    /// Whether <paramref name="box"/> is an inline box that is absolutely or fixed positioned: out
-    /// of the flow, and no break (CSS 2.1 §9.6). The white space beside it is kept.
+    /// Whether <paramref name="box"/> is absolutely or fixed positioned, whatever its <c>display</c>: out of
+    /// the flow, and no break (CSS 2.1 §9.6). The white space beside it is kept.
     /// </summary>
+    /// <remarks>
+    /// One that is a block or an inline-block was a break: "mmm", a positioned block and "eeee" went on two lines
+    /// where they did not fit on one, and browsers keep them together, as "mmmeeee".
+    /// </remarks>
     private static bool IsPositioned(CssBox box) =>
-        box.Display == CssConstants.Inline
+        box.Display != CssConstants.None
         && box.Float == CssConstants.None
-        && box.Position is CssConstants.Absolute or CssConstants.Fixed;
+        && CssBoxHelper.IsOutOfFlowPositioned(box);
 
     /// <summary>
     /// Whether the content of <paramref name="box"/> goes on the lines of the box around it: it is an

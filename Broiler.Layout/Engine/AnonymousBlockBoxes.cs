@@ -35,6 +35,10 @@ namespace Broiler.Layout.Engine;
 /// start of a line stays before the block of that line.
 /// </para>
 /// <para>
+/// Nor does a positioned block end a run (§9.6.1): it is among the text, whose lines go on past it, and where it is there
+/// says where it is on the page (<see cref="LayoutBoxUtils.LaysOutOnLines"/>).
+/// </para>
+/// <para>
 /// On its way it gives each table the rows and cells it lacks. A cell made for what is loose in a
 /// table may need such blocks itself, so they are there when the pass gets to them. And it resolves
 /// the borders of a table in the collapsing border model, which the table's layout did when it came to
@@ -114,11 +118,13 @@ internal static class AnonymousBlockBoxes
             // The block goes in before the run's first box, which it then takes, and the rest of
             // the run follows it in: each moves out of box.Boxes, so the next is at i again.
             bool isAfterText = EndsInLine(box.Boxes[i]) == true;
+            bool holdsText = !CssBoxHelper.IsOutOfFlowPositioned(box.Boxes[i]);
             var anonymousBlock = CssBoxHelper.CreateBlock(box, box.BaseUrl, null, box.Boxes[i++]);
 
-            while (i < box.Boxes.Count && IsInRun(box.Boxes[i], isAfterText))
+            while (i < box.Boxes.Count && IsInRun(box.Boxes[i], isAfterText, holdsText))
             {
                 isAfterText = EndsInLine(box.Boxes[i]) ?? isAfterText;
+                holdsText |= !IsOutOfTheLines(box.Boxes[i]) && !CssBoxHelper.IsOutOfFlowPositioned(box.Boxes[i]);
                 box.Boxes[i].ParentBox = anonymousBlock;
             }
         }
@@ -126,10 +132,20 @@ internal static class AnonymousBlockBoxes
 
     /// <summary>
     /// Whether <paramref name="box"/> belongs to the run of inline-level content before it, which has something on
-    /// its last line where <paramref name="isAfterText"/> says so.
+    /// its last line where <paramref name="isAfterText"/> says so, and anything in the flow where
+    /// <paramref name="holdsText"/> does.
     /// </summary>
-    private static bool IsInRun(CssBox box, bool isAfterText) =>
-        box.Display == CssConstants.None || (box.Float != CssConstants.None ? isAfterText : box.IsInline);
+    /// <remarks>
+    /// A positioned block is among the text of the run, as in <see cref="LayoutBoxUtils.LaysOutOnLines"/>. Without any
+    /// it stays a block: in the anonymous one, it would be beside inline-level boxes again, and need another.
+    /// </remarks>
+    private static bool IsInRun(CssBox box, bool isAfterText, bool holdsText)
+    {
+        if (box.Display == CssConstants.None || box.Float == CssConstants.None && box.IsInline)
+            return true;
+
+        return box.Float != CssConstants.None ? isAfterText : holdsText && CssBoxHelper.IsOutOfFlowPositioned(box);
+    }
 
     /// <summary>
     /// Whether <paramref name="box"/>, which is in a run, ends with something on a line, and what comes after it goes

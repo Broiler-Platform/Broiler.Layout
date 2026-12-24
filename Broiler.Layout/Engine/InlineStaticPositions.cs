@@ -74,6 +74,15 @@ internal sealed class OutOfFlowBox(CssBox box, CssLineBox line, double x, double
     /// <summary>Whether one of them opened after all the content and white space before the box.</summary>
     internal bool FollowsOpening => OpeningsBefore > OpeningsBeforeBreak;
 
+    /// <summary>How many of them there are up to the last that counts without content.</summary>
+    internal int OpeningsThatCount { get; } = line.OpeningsThatCount;
+
+    /// <summary>
+    /// Whether an inline box that counts without content comes before the box on its line
+    /// (<see cref="CssLineBox.OpeningsThatCount"/>).
+    /// </summary>
+    internal bool IsAfterInlineBox { get; init; } = line.OpeningsThatCount > 0;
+
     /// <summary>Whether the box is on a line of its own, whose place the other content does not move.</summary>
     internal bool IsAlone { get; set; }
 }
@@ -106,9 +115,10 @@ internal static class InlineStaticPositions
     {
         // A flex or grid container's lines are not lines of text, but how its items are laid out. And
         // vertical text is laid out in horizontal lines and turned afterwards, without the boxes that are
-        // out of the flow (CssBox.ApplyVerticalWritingModeFlow). In both, the box keeps this place.
+        // out of the flow (CssBox.ApplyVerticalWritingModeFlow). In both, the box keeps this place, but for
+        // a block in vertical text, which is not on the line, and is put below it all the same.
         if (InlineFloats.IsFlexOrGridContainer(block)
-            || (VerticalFlowPrototype.Enabled && CssBoxProperties.IsVerticalWritingMode(block.WritingMode)))
+            || (box.IsInline && VerticalFlowPrototype.Enabled && CssBoxProperties.IsVerticalWritingMode(block.WritingMode)))
         {
             SetPlace(box, new InlineStaticPosition(
                 block, x + line.FloatShift - block.Location.X, lineTop - block.Location.Y, Height: 0, IsRightToLeft: false, IsAligned: true));
@@ -121,17 +131,22 @@ internal static class InlineStaticPositions
     /// <summary>
     /// The flow has just gone on from <paramref name="line"/> to <paramref name="next"/>: takes along the boxes it
     /// came to after the point where the line broke, those from <paramref name="first"/> on, which are
-    /// <paramref name="shift"/> along there.
+    /// <paramref name="shift"/> along there. The inline boxes from <paramref name="firstOpening"/> on go along, too.
     /// </summary>
     /// <remarks>
     /// A box right after the white space the line breaks at stays, but an inline box that opens there begins
     /// the next line (<see cref="CssLineBox.StartOfNextLine"/>), and what comes after goes along: the tooltip in
     /// a link that wraps is at the start of the link.
     /// </remarks>
-    internal static void Carry(CssLineBox line, CssLineBox next, int first, double shift)
+    internal static void Carry(CssLineBox line, CssLineBox next, int firstOpening, int first, double shift)
     {
         foreach (var box in line.OutOfFlowBoxes.Skip(first))
-            next.OutOfFlowBoxes.Add(new OutOfFlowBox(box.Box, next, box.X + shift, next.FlowTop ?? box.LineTop));
+        {
+            next.OutOfFlowBoxes.Add(new OutOfFlowBox(box.Box, next, box.X + shift, next.FlowTop ?? box.LineTop)
+            {
+                IsAfterInlineBox = box.OpeningsThatCount > firstOpening,
+            });
+        }
 
         line.OutOfFlowBoxes.RemoveRange(first, line.OutOfFlowBoxes.Count - first);
     }
@@ -157,7 +172,12 @@ internal static class InlineStaticPositions
             var box = line.OutOfFlowBoxes[i];
 
             if (breakAfter == null || box.OpeningsBefore > breakAfter.OpeningsBefore)
-                line.OutOfFlowBoxes[i] = new OutOfFlowBox(box.Box, line, box.X + shift, line.FlowTop ?? box.LineTop);
+            {
+                line.OutOfFlowBoxes[i] = new OutOfFlowBox(box.Box, line, box.X + shift, line.FlowTop ?? box.LineTop)
+                {
+                    IsAfterInlineBox = box.IsAfterInlineBox,
+                };
+            }
         }
     }
 
@@ -267,7 +287,7 @@ internal static class InlineStaticPositions
             if (!box.Box.IsInline)
             {
                 x = line.IsRightToLeft ? block.ClientRight : block.ClientLeft;
-                top = bottom = box.ContentBefore > 0 ? bottom : top;
+                top = bottom = box.ContentBefore > 0 || box.IsAfterInlineBox ? bottom : top;
             }
 
             // Where line-height is 0 a line has no height, though its letters do.
@@ -282,6 +302,29 @@ internal static class InlineStaticPositions
                 box.Box.Words.ForEach(line.ReportExistanceOf);
         }
     }
+
+    /// <summary>
+    /// Whether <paramref name="box"/>, an inline box, has a margin, a border or padding where it starts, in the
+    /// direction of its own text. Any of them counts, also where a negative margin takes the padding back.
+    /// </summary>
+    /// <remarks>
+    /// This and <see cref="HoldsNothing"/> are what counts before a positioned block in Chromium 159, besides content.
+    /// An edge at the end does not, nor the inline box itself, if it holds a float or a positioned box, or goes on. Only
+    /// content counted: the block was at the top of the line, over the text, after <c>&lt;a id="top"&gt;&lt;/a&gt;</c>
+    /// and in a link with padding.
+    /// </remarks>
+    internal static bool HasEdgeAtStart(CssBox box) => box.Direction == CssConstants.Rtl
+        ? !(IsNothing(box.ActualMarginRight) && IsNothing(box.ActualBorderRightWidth) && IsNothing(box.ActualPaddingRight))
+        : !(IsNothing(box.ActualMarginLeft) && IsNothing(box.ActualBorderLeftWidth) && IsNothing(box.ActualPaddingLeft));
+
+    private static bool IsNothing(double width) => width is 0 or double.NaN;
+
+    /// <summary>
+    /// Whether <paramref name="box"/>, an inline box with no content, has nothing in it at all, but for hidden boxes and
+    /// white space that has collapsed.
+    /// </summary>
+    internal static bool HoldsNothing(CssBox box) => box.Boxes.TrueForAll(static child =>
+        child.Display == CssConstants.None || child is { HtmlTag: null, Words.Count: 0, Boxes.Count: 0 } && child.Text.Length > 0);
 
     /// <summary>
     /// Gives <paramref name="box"/> its static position, and puts it there if it holds words itself, which

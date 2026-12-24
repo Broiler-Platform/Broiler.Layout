@@ -23,7 +23,7 @@ namespace Broiler.Layout.Tests;
 public sealed class FloatInTextTests
 {
     /// <summary>The boxes that hold the content: the markup around it, whose first <c>div</c> is measured.</summary>
-    private static readonly Dictionary<string, string> Boxes = new()
+    internal static readonly Dictionary<string, string> Boxes = new()
     {
         ["200px block"] = "<div style='width:200px'>{0}</div>",
         ["200px list item"] = "<div style='display:list-item;list-style-type:none;width:200px'>{0}</div>",
