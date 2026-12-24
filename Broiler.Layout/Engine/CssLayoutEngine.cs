@@ -97,7 +97,11 @@ internal static class CssLayoutEngine
     /// </remarks>
     private static bool PercentageBlockBasisCrossesAGridArea(CssBox box)
     {
-        for (var cb = box.ContainingBlock; cb?.ParentBox != null; cb = cb.ContainingBlock)
+        // An image that is an item itself knows its area.
+        if (box.HeightOfAreaAroundThisImage is not null)
+            return false;
+
+        for (var cb = box.FirstBlockForPercentageHeights; cb?.ParentBox != null; cb = cb.ContainingBlock)
         {
             bool heightIsAuto = cb.HasAutoHeight;
 
@@ -2495,7 +2499,7 @@ internal static class CssLayoutEngine
                     if (child.IsLaidOutInItsGridArea)
                         continue;
 
-                    child.LayOutBeforeItsGridArea(g);
+                    child.PerformLayout(g);
                     childMaxBottom = Math.Max(childMaxBottom, child.ActualBottom);
                 }
 

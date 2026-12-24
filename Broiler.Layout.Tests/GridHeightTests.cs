@@ -146,6 +146,32 @@ public sealed class GridHeightTests
     }
 
     /// <summary>
+    /// Nor does a percentage in a limit of its height, which holds the item once the row is sized. A <c>max-height</c> leaves
+    /// the height that the item declares to its row. A padding goes by the width of the area, which is known, and a grid without
+    /// items has the rows of its template.
+    /// </summary>
+    [Theory]
+    [InlineData("height:70px", "height:80px;max-height:70%", "0,0,200,56 0,80,200,0", "0,0,200,56")]
+    [InlineData("height:70px", "min-height:50%", "0,0,200,35 0,35,200,35", "0,0,200,70")]
+    [InlineData("height:70px;align-content:center", "min-height:50%", "0,35,200,0 0,35,200,0", "0,35,200,0")]
+    [InlineData("height:90px", "display:flex;flex-direction:column;height:100%", "0,0,200,45 0,45,200,45", "0,0,200,90")]
+    [InlineData("height:60px", "display:grid;height:50%", "0,0,200,15 0,30,200,30", "0,0,200,30")]
+    [InlineData("height:60px", "display:grid;grid-template-rows:20px;height:50%", "0,0,200,20 0,40,200,20", "0,0,200,30")]
+    [InlineData("", "height:30px;padding:10%;box-sizing:border-box", "0,0,200,40 0,40,200,0", "0,0,200,40")]
+    [InlineData("", "height:15px;padding:10%;max-height:max-content", "0,0,200,40 0,40,200,0", "0,0,200,40")]
+    [InlineData("height:70px;align-content:start", "height:15px;min-height:5%;max-height:max-content", "0,0,200,0 0,0,200,0", "0,0,200,0")]
+    public void An_Empty_Item_Asks_For_No_Percentage_Of_Its_Row(string style, string item, string besideAnother, string alone)
+    {
+        var page = new LayoutTestPage("800px");
+        var grid = Styled(page.Block, $"display:grid;width:200px;{style}");
+        CssBox first = Styled(grid, item), second = Styled(grid, "");
+        var one = Styled(Styled(page.Block, $"display:grid;width:200px;position:absolute;top:0;{style}"), item);
+        page.Layout();
+
+        Assert.Equal((besideAnother, alone), (Boxes(first, second), Boxes(one)));
+    }
+
+    /// <summary>
     /// Control: that is not so of a positioned box in the grid. It has no row, and is half as tall as what it is positioned
     /// in, also where a column measures the grid as an item.
     /// </summary>

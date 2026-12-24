@@ -4167,6 +4167,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     private HeightReferences _heightReferences;
 
     /// <summary>
+    /// Whether this is the anonymous block around an image that is an item of a column, and the column had a height when the
+    /// block was laid out for the height of the image.
+    /// </summary>
+    private bool _holdsImageOfItsColumn;
+
+    /// <summary>
     /// Finds what refers to the height of this box, if it is a flex item, for the layout of the box that begins.
     /// </summary>
     /// <remarks>
@@ -4174,7 +4180,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// column flexes the item from there, and makes it no shorter than its content, and they refer to what comes of
     /// it. Not so if the item's own <c>height</c> is a percentage that has nothing to refer to: it is as tall as its
     /// ratio has it, then. Nor in vertical text, where they refer to its width, which the column does not flex. What is in
-    /// a table or a grid has other heights to refer to, except for the gaps between the grid's rows.
+    /// a table or a grid has other heights to refer to, except for the gaps between the grid's rows. Nor does an image refer
+    /// to the anonymous block that is an item of a column in its place, if the column has a height by now
+    /// (<see cref="FirstBlockForPercentageHeights"/>).
     /// </remarks>
     internal void NoteReferencesToItsHeight()
     {
@@ -4185,6 +4193,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             return;
         }
+
+        // That is found in the layout for the height of the image, and stays as it is in the one at the height that the column
+        // flexes the block to, which has returned above.
+        _holdsImageOfItsColumn = CssLayoutEngine.WrappedImageOf(this) is not null && IsColumnItem()
+            && (ParentBox!.TryGetDefiniteMainAxisContentHeight() is not null || ParentBox.TryGetContentHeightOfItsRatio(out _));
+
+        if (_holdsImageOfItsColumn)
+            return;
 
         bool isGrid = Display is "grid" or "inline-grid";
 
