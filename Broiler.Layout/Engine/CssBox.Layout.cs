@@ -2065,6 +2065,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     Size = new SizeF(savedWidth, Size.Height);
 
                 ActualRight = CalculateActualRight();
+
+                // A box with `height: 100%` has that height for what is in it, and is no shorter by its content. One that is held
+                // to the height of its content has to find that.
+                if (HasHeightLimitsByContent)
+                    ActualBottom = Location.Y;
+
                 ActualBottom = MarginBottomCollapse();
 
                 if (Display is "grid" or "inline-grid")
@@ -2149,6 +2155,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 + ActualPaddingTop + ActualPaddingBottom
                 + ActualBorderTopWidth + ActualBorderBottomWidth;
         }
+
+        HeightOfContent = ActualBottom - Location.Y;
 
         // CSS content-box model: 'height' specifies the content height only;
         // padding and border are additive (CSS2.1 §10.6.3). An intrinsic-sizing
@@ -2336,22 +2344,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // the anonymous block a block-inside-inline split leaves around a `display: block` <img>
         // and so treated its `max-height: 100%` as `none` (WPT
         // css-sizing/block-image-percentage-max-height-inside-inline).
-        HeightBeforeItsLimits = HeightBeforeItsRowsFlexed ?? ActualBottom - Location.Y;
-
-        // Those of a table hold its height (see LeastTableHeight), and not the rows, which may need more.
-        var bounds = IsTable ? ReplacedBoxSizing.Bounds.Unconstrained : ResolveBlockSizeBounds();
-        if (bounds.IsUnconstrained)
-            return;
+        double height = ActualBottom - Location.Y;
+        HeightBeforeItsLimits = HeightBeforeItsRowsFlexed ?? height;
 
         // Under `box-sizing: border-box` the limits are the border box's, and the height was held to
         // them without its padding and borders: 20px tall with 10px of padding, a box with
         // `min-height: 15px` was made 15px tall.
-        double edges = ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
-        double contentHeight = ActualBottom - Location.Y - edges;
-        double clamped = ToContentBoxBounds(bounds, edges).Clamp(contentHeight);
+        double held = HoldToHeightLimits(height, HeightOfContent);
 
-        if (clamped != contentHeight)
-            ActualBottom = Location.Y + clamped + edges;
+        if (held != height)
+            ActualBottom = Location.Y + held;
     }
 
     /// <summary>
@@ -2394,13 +2396,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // so without re-clamping here a float with height:100; min-height:200
                 // kept 100 (e.g. a float:left grid whose auto-fill row count already
                 // grew to min-height — WPT css-grid grid-auto-repeat-min-size-001).
-                // height and min/max-height share the box-sizing frame, so clamp the
-                // specified value; ResolveSpecifiedHeightToBorderBox normalizes it.
-                contentHeight = ClampSpecifiedHeightToMinMax(contentHeight);
-
-                double borderBoxHeight = ResolveSpecifiedHeightToBorderBox(contentHeight);
-
-                ActualBottom = Location.Y + borderBoxHeight;
+                ActualBottom = Location.Y + HoldToHeightLimits(ResolveSpecifiedHeightToBorderBox(contentHeight), HeightOfContent);
             }
         }
     }
