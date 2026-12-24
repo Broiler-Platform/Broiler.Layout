@@ -410,9 +410,9 @@ public sealed class HeightByContentTests
     }
 
     /// <summary>
-    /// Such a limit holds nothing for a frame, whose content layout does not see, nor for a field, which browsers hold to its
-    /// lines, and layout knows only the text in it, nor in browsers for a <c>&lt;fieldset&gt;</c>. All are empty here, and would
-    /// be gone if it did.
+    /// Such a limit holds nothing for a field, which browsers hold to its lines, and layout knows only the text in it, nor in
+    /// browsers for a <c>&lt;fieldset&gt;</c>. All are empty here, and would be gone if it did. A frame and a video are 150px tall
+    /// by their content (<see cref="ReplacedContentSizeTests"/>), and lower than that here.
     /// </summary>
     [Theory]
     [InlineData("iframe")]

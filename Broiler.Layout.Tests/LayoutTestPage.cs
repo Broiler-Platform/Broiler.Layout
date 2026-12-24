@@ -299,7 +299,7 @@ internal sealed class LayoutTestPage
     }
 
     /// <summary>Finds an image of the size its source names, as <c>20x10</c>, and none for any other source.</summary>
-    private sealed class ImageLoader(Action<object?, RectangleF, bool> onComplete) : ILayoutImageLoader
+    internal sealed class ImageLoader(Action<object?, RectangleF, bool> onComplete) : ILayoutImageLoader
     {
         public object? Image { get; private set; }
         public RectangleF Rectangle => RectangleF.Empty;
