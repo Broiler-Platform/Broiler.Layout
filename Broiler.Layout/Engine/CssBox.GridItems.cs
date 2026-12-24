@@ -133,6 +133,11 @@ internal partial class CssBox
     /// its height follows from its width. A replaced box and a form control have sizes of their own, a
     /// subgrid is laid out into the tracks of the grid around it, and a box with vertical text in a grid without
     /// is laid out turned by a right angle.
+    /// <para>
+    /// A button is laid out in its area, too. It was measured on the lines as the other form controls are, and wherever its
+    /// column was narrower than its text on one line, the grid gave up its columns, as it did not know how tall the button
+    /// was in one. A grid without a template for its rows had one column with any button in it.
+    /// </para>
     /// </remarks>
     internal bool IsLaidOutInItsGridArea =>
         (Boxes.Count > 0 || TryParseAspectRatio(AspectRatio, out _)) && Words.Count == 0
@@ -143,6 +148,7 @@ internal partial class CssBox
     /// Whether this is a grid item whose width and height follow from its declarations and its grid area
     /// alone: a block-level box in the flow that is not replaced or a form control, and has vertical
     /// text only if the grid has. Both are laid out on their sides then, as they would be with horizontal text.
+    /// A button is such a box as well.
     /// </summary>
     /// <remarks>
     /// A table is as large as its cells need besides. It was measured on the grid's lines and then only resized: in a 120px
@@ -154,7 +160,7 @@ internal partial class CssBox
         && (IsBlock || IsTable || Display == CssConstants.ListItem)
         && Float == CssConstants.None
         && Position is not (CssConstants.Absolute or CssConstants.Fixed)
-        && !IsReplaced && !IsFormControl
+        && !IsReplaced && (!IsFormControl || IsButton)
         && IsVerticalWritingMode(WritingMode) == IsVerticalWritingMode(grid.WritingMode);
 
     /// <summary>
