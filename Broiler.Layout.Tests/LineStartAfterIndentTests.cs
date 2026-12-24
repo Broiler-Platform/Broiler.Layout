@@ -1,0 +1,75 @@
+namespace Broiler.Layout.Tests;
+
+/// <summary>
+/// What comes first on a line stays on it (CSS Text 3 §5.1), and overflows it, where an indent or the left side of an inline box
+/// leaves it no room. Neither is content for the line to break after.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The flow broke the line before a box that did not fit wherever the box started past the left of the line. An inline-block lost
+/// the indent or the padding before it, and text that does not wrap went to a second line, below an empty one.
+/// </para>
+/// <para>
+/// The blocks are 80px wide, and a line is 20px tall. The numbers are how far a box or a word starts from the left of its block,
+/// and how tall the block is, as in Chromium 159 on the same markup in a font like the one here, with 8px characters.
+/// <see cref="LineStartBesideFloatTests"/> has more about floats.
+/// </para>
+/// </remarks>
+public sealed class LineStartAfterIndentTests
+{
+    private const string InlineBlock = "<i style='display:inline-block;width:48px;height:10px'/>";
+    private const string Float = "<s style='display:block;float:left;width:40px;height:30px'/>";
+
+    /// <summary>It was at 0 in all of these. Beside the float the line goes below it (CSS 2.1 §9.5), 30px down.</summary>
+    [Theory]
+    [InlineData("text-indent:35px", InlineBlock, 35, 20)]
+    [InlineData("", "<b style='padding-left:35px'>" + InlineBlock + "</b>", 35, 20)]
+    [InlineData("", "<b style='margin-left:35px'>" + InlineBlock + "</b>", 35, 20)]
+    [InlineData("", "<b style='border-left-width:35px;border-left-style:solid'>" + InlineBlock + "</b>", 35, 20)]
+    [InlineData("", "<b style='padding-left:35px'/>" + InlineBlock, 35, 20)]
+    [InlineData("text-indent:20px", "<b style='padding-left:15px'> " + InlineBlock + "</b>", 35, 20)]
+    [InlineData("text-indent:35px", InlineBlock + " aa", 35, 40)] // The text is on the second line.
+    [InlineData("", "aaaaaa <b style='padding-left:35px'>" + InlineBlock + "</b>", 35, 40)] // It is on the second line itself.
+    [InlineData("text-indent:35px", Float + InlineBlock, 35, 50)]
+    [InlineData("", Float + "<b style='padding-left:35px'>" + InlineBlock + "</b>", 35, 50)]
+    public void An_Inline_Block_Stays_Where_It_Starts(string style, string content, double left, double height)
+    {
+        var block = new InlineTestBlock(content, style, width: 80);
+
+        Assert.Equal(left, block.Element("i").Location.X - block.Block.ClientLeft, 1);
+        Assert.Equal(height, block.Block.Size.Height, 1);
+    }
+
+    /// <summary>"aaa bbb" was at 0 and 32, on the second line or below the float. A word was right already.</summary>
+    [Theory]
+    [InlineData("text-indent:35px", "<b style='white-space:nowrap'>aaa bbb</b>", "35 67", 20)]
+    [InlineData("", "<u style='padding-left:35px'><b style='white-space:nowrap'>aaa bbb</b></u>", "35 67", 20)]
+    [InlineData("text-indent:35px", "<b style='white-space:nowrap'>aaa bbb</b> cc", "35 67 | 0", 40)]
+    [InlineData("text-indent:35px", Float + "<b style='white-space:nowrap'>aaa bbb</b>", "35 67", 50)]
+    [InlineData("text-indent:35px", "aaaaaaa", "35", 20)]
+    public void So_Does_Text(string style, string content, string words, double height)
+    {
+        var block = new InlineTestBlock(content, style, width: 80);
+
+        block.AssertLefts(words);
+        Assert.Equal(height, block.Block.Size.Height, 1);
+    }
+
+    /// <summary>
+    /// The flow places the items of these containers as it does inline-blocks. The indent moves none of them, but what comes
+    /// first in them, which was at 0 as well.
+    /// </summary>
+    [Theory]
+    [InlineData("flex", 35)]
+    [InlineData("flex;flex-direction:column", 35)]
+    [InlineData("grid", 35)]
+    public void So_Does_What_Comes_First_In_An_Item(string display, double left)
+    {
+        var block = new InlineTestBlock(
+            $"<u style='display:block;width:80px'>{InlineBlock}</u>", $"text-indent:35px;display:{display}", width: 80);
+
+        Assert.Equal(0, block.Element("u").Location.X - block.Block.ClientLeft, 1);
+        Assert.Equal(left, block.Element("i").Location.X - block.Block.ClientLeft, 1);
+        Assert.Equal(20, block.Block.Size.Height, 1);
+    }
+}
