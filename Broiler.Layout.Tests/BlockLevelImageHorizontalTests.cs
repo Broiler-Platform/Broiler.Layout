@@ -29,10 +29,10 @@ namespace Broiler.Layout.Tests;
 /// where one 100px wide does, and stuck out of the wrapper at its end.
 /// </para>
 /// <para>
-/// Now that layout places an image by its own width and margins, the fix-up leaves them to most images
-/// (<see cref="WrapBlockLevelImages"/>). The wrapper got them wrong for some: it is in the flow, so it was centred, and not
-/// a floated image in it; a positioned image that fills it is as wide as the box it is positioned in; and an <c>em</c> was
-/// one of the font around the image.
+/// Now that layout places an image by its own width and margins, the fix-up leaves them to it, unless it is an item of a
+/// column or a grid. The wrapper got them wrong for some: it is in the flow, so it was centred, and not a floated image in it;
+/// a positioned image that fills it is as wide as the box it is positioned in; and an <c>em</c> was one of the font around the
+/// image.
 /// </para>
 /// <para>
 /// Each tree is built the way <c>DomParser.PrepareCssTree</c> leaves it:
@@ -552,11 +552,10 @@ public sealed class BlockLevelImageHorizontalTests
 
     /// <summary>
     /// What <c>DomParser.CorrectImgBoxes</c> does: a <c>display: block</c> image that is not a row
-    /// flex item is wrapped in an anonymous block and made inline. An image in the flow with an
-    /// <c>auto</c> side margin and a declared width hands both to the wrapper and fills it, if it is an
-    /// item of a column or a grid, which take the wrapper for the item, or has a percentage for its
-    /// <c>max-width</c> (<see cref="CssBox.GivesWayToItsContainer"/>); one a column flex container will
-    /// stretch is given <c>width: 100%</c> of the wrapper.
+    /// flex item is wrapped in an anonymous block and made inline. An item of a column or a grid, which
+    /// take the wrapper for the item, hands its width to it, and fills it, if it has an <c>auto</c> side
+    /// margin and a declared width; one a column flex container will stretch is given
+    /// <c>width: 100%</c> of the wrapper.
     /// </summary>
     internal static void WrapBlockLevelImages(CssBox box)
     {
@@ -572,13 +571,11 @@ public sealed class BlockLevelImageHorizontalTests
                 child.ParentBox = wrapper;
                 child.Display = CssConstants.Inline;
 
-                bool isInFlow = child.Float == CssConstants.None
+                bool isItem = box.Display is "flex" or "inline-flex" or "grid" or "inline-grid"
                     && child.Position is not (CssConstants.Absolute or CssConstants.Fixed);
-                bool isItem = box.Display is "flex" or "inline-flex" or "grid" or "inline-grid";
-                bool percentageLimit = child.MaxWidth.Contains('%');
                 bool autoMargin = child.MarginLeft == CssConstants.Auto || child.MarginRight == CssConstants.Auto;
                 bool declaredWidth = !string.IsNullOrEmpty(child.Width) && child.Width != CssConstants.Auto;
-                if (isInFlow && (isItem || percentageLimit) && autoMargin && declaredWidth)
+                if (isItem && autoMargin && declaredWidth)
                 {
                     wrapper.Width = child.Width;
                     wrapper.MarginLeft = child.MarginLeft;
