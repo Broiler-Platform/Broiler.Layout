@@ -13,9 +13,9 @@ namespace Broiler.Layout.Tests;
 /// not to be stretched, and it was as tall as the row.
 /// </para>
 /// <para>
-/// All heights are those of Chromium 159. Unless a test says otherwise, the grid has a column of 200px and a row of 120px, and
-/// the item holds a box of 60px by 10px. The heights are those of <see cref="Heights"/>. Each test writes <c>max-content</c>, and
-/// is run with the other two in its place as well.
+/// All heights are those of Chromium 159, but for one of a field (<see cref="A_Button_And_A_Field"/>). Unless a test says
+/// otherwise, the grid has a column of 200px and a row of 120px, and the item holds a box of 60px by 10px. The heights are those
+/// of <see cref="Heights"/>. Each test writes <c>max-content</c>, and is run with the other two in its place as well.
 /// </para>
 /// </remarks>
 public sealed class GridItemHeightLimitsByContentTests
@@ -69,8 +69,8 @@ public sealed class GridItemHeightLimitsByContentTests
         AssertHeights("0+25(0+10 10+15)", Area, item, [Box, "width:60px;height:15px"]);
 
     /// <summary>
-    /// A button, too. A field is as tall as its lines, whatever it holds, and its limits hold it as they did: the last two are
-    /// controls.
+    /// A button, too. The last two are controls, of a field, whose limits hold it as they did. By its content, a field is as tall
+    /// as its lines, and layout does not know those: browsers make the last one 32px tall, for two of them.
     /// </summary>
     [Theory]
     [InlineData("button", Most, "0+10(0+10)")]
