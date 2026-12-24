@@ -83,6 +83,8 @@ public sealed class FlexRowBasisWidthTests
     [InlineData("flex:0 0 10px;min-width:20px", "aaaa", 52)]
     [InlineData("flex:0 0 10px;overflow:hidden", "aaaa", 42)]
     [InlineData("width:100px;flex:0 0 20px", "aaaa", 64)]
+    [InlineData("width:max-content;flex:0 0 20px", "aaaa aa", 64)]
+    [InlineData("width:max-content;flex:0 0 50px", "aaaa aa", 82)]
     public void The_Limits_Of_The_Item_Hold_The_Width_Of_Its_Basis(string item, string content, double width) =>
         AssertWidth(width, item, content);
 

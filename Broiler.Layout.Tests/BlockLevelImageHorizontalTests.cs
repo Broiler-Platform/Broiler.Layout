@@ -290,9 +290,35 @@ public sealed class BlockLevelImageHorizontalTests
         AssertPlace("", image, x, width);
 
     /// <summary>
+    /// So it does as an item of a column, however that aligns its items. A column lays the wrapper out on a line first, where
+    /// the keyword was read as a length and came to 0: the image had its size, and was placed as if it was 0px wide. The two
+    /// with a minimum are controls, which pass before and after.
+    /// </summary>
+    [Theory]
+    [InlineData("width:fit-content", 185, 30)]
+    [InlineData("width:max-content", 185, 30)]
+    [InlineData("width:min-content", 185, 30)]
+    [InlineData("width:fit-content;height:40px", 170, 60)]
+    [InlineData("margin:0 0 0 auto;width:fit-content", 370, 30)]
+    [InlineData("padding:10px;width:max-content", 175, 50)]
+    [InlineData("border:5px solid;width:min-content", 180, 40)]
+    [InlineData("box-sizing:border-box;padding:10px;border:5px solid;width:fit-content", 170, 60)]
+    [InlineData("padding:10px;width:fit-content;max-width:20px", 180, 40)]
+    [InlineData("box-sizing:border-box;padding:10px;width:fit-content;max-width:40px", 180, 40)]
+    [InlineData("padding:10px;width:max-content;min-width:100px", 140, 120)]
+    [InlineData("box-sizing:border-box;padding:10px;width:max-content;min-width:100px", 150, 100)]
+    [InlineData("width:fit-content;max-width:5%", 190, 20)]
+    public void An_Image_With_A_Content_Based_Width_Is_Placed_By_It_In_A_Column(string image, double x, double width)
+    {
+        foreach (string align in (string[])["", ";align-items:flex-start", ";align-items:center", ";align-items:flex-end"])
+            AssertPlace("display:flex;flex-direction:column" + align, image, x, width);
+    }
+
+    /// <summary>
     /// With a percentage for its <c>max-width</c>, such an image does not make the box around it wider than that has room for:
     /// beside 100px in a row or a table, a 600px image is 300px wide, and with 10px of padding it sticks out of its 300px by
-    /// that, as in browsers. Without the limit, it is 600px wide, and so is the box.
+    /// that, as in browsers. Without the limit, it is 600px wide, and so is the box. The last two are controls: one with a
+    /// length for its width is as wide as that.
     /// </summary>
     [Theory]
     [InlineData("display:flex", "flex-grow:1;flex-basis:0px", "width:100px;flex-shrink:0", "width:fit-content;max-width:100%", 300, 300)]
@@ -301,6 +327,9 @@ public sealed class BlockLevelImageHorizontalTests
     [InlineData("display:grid;grid-template-columns:1fr 1fr", "", "", "width:fit-content;max-width:100%", 200, 200)]
     [InlineData("display:table;width:400px > display:table-row", "display:table-cell", "display:table-cell;width:100px", "width:fit-content;max-width:100%", 300, 300)]
     [InlineData("", "display:inline-block", "display:none", "width:max-content;max-width:100%;padding:10px", 400, 420)]
+    [InlineData("", "display:inline-block", "display:none", "width:min-content;max-width:100%", 400, 400)]
+    [InlineData("", "display:inline-block", "display:none", "width:200px;max-width:100%", 200, 200)]
+    [InlineData("", "float:left", "display:none", "width:200px;max-width:100%;padding:10px", 220, 220)]
     public void A_Wide_Image_With_A_Content_Based_Width_Gives_Way_To_Its_Container(
         string containers, string style, string beside, string image, double boxWidth, double width)
     {

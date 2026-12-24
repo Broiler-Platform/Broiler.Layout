@@ -56,8 +56,8 @@ public sealed class FlexColumnLimitsTests
         AssertItems("50: 0+25 25+25", "50: 25+25 0+25", style, Item("height:40px"), Item("height:40px"));
 
     /// <summary>
-    /// An item alone on its line shrinks in a column that wraps, too. Two are on lines of their own in browsers,
-    /// and on one here (<c>FlexColumnAlignmentTests.Items_That_Would_Wrap_Are_Not_Aligned_By_How_They_Overflow</c>).
+    /// An item alone on its line shrinks in a column that wraps, too. Two such are on a line each
+    /// (<see cref="FlexColumnWrapTests"/>).
     /// </summary>
     [Fact(Timeout = 600000)]
     public void A_Lone_Item_Shrinks_In_A_Column_That_Wraps() =>

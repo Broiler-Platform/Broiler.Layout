@@ -213,7 +213,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
         else if (isAutoWidth && SelfAlignmentStretches(child.JustifySelf, JustifyItems))
         {
-            double targetWidth = columnWidth - child.ActualMarginLeft - child.ActualMarginRight;
+            double targetWidth = child.IsHorizontalTable ? TableWidthInArea(child, columnWidth)
+                : columnWidth - child.ActualMarginLeft - child.ActualMarginRight;
 
             if (targetWidth > 0 && Math.Abs(child.Size.Width - targetWidth) > 0.5)
             {
@@ -236,16 +237,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // instead of hugging the content (WPT table-grid-item-dynamic-002).
                 if ((child.Display == CssConstants.Table || child.Display == CssConstants.InlineTable) && child.LayoutEnvironment != null)
                 {
-                    string savedWidth = child.SpecifiedWidth;
+                    var stated = child.StatedSizes;
                     float savedX = child.Location.X, savedY = child.Location.Y;
                     
                     // Make the filled width definite and re-run the box's own
                     // layout (not just the table algorithm) so the §10.7 min-height
                     // clamp still applies — a bare table-engine call would drop the
                     // table's min-height and collapse it to content height.
-                    child.Width = child.StatedWidth(targetWidth).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "px";
+                    child.StateWidth(child.StatedWidthOfBorderBox(targetWidth).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "px");
                     child.PerformLayout(child.LayoutEnvironment);
-                    child.Width = savedWidth;
+                    child.StatedSizes = stated;
 
                     // PerformLayout may reposition the box; the caller offsets it
                     // into its cell next, so restore the pre-relayout origin.
