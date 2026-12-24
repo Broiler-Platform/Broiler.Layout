@@ -547,8 +547,7 @@ internal partial class CssBox
         }
         else
         {
-            used = item.ResolveSpecifiedWidthToBorderBox(
-                item.ParseLengthWithLineHeight(item.Width, areaWidth, percentAgainstContainingBlock: true));
+            used = item.ResolveSpecifiedWidthToBorderBox(item.ParseLengthWithLineHeight(item.Width, areaWidth));
         }
 
         used = item.HoldToWidthLimits(used, areaWidth);

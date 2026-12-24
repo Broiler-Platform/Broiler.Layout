@@ -2496,7 +2496,7 @@ internal partial class CssBox
                 return true;
             }
 
-            double limit = ParseUsedLength(inner, 0, percentAgainstContainingBlock: false);
+            double limit = ParseUsedLength(inner, 0);
 
             if (double.IsNaN(limit) || double.IsInfinity(limit) || limit < 0)
                 return false;
@@ -2568,7 +2568,7 @@ internal partial class CssBox
 
         // A <length>. Resolve em-relative and absolute units to pixels now, with this
         // grid's zoom (the percent basis is irrelevant for a non-percentage length).
-        double px = ParseUsedLength(t, 0, percentAgainstContainingBlock: false);
+        double px = ParseUsedLength(t, 0);
 
         if (double.IsNaN(px) || double.IsInfinity(px) || px < 0)
             return false;
@@ -2599,7 +2599,7 @@ internal partial class CssBox
         if (string.IsNullOrEmpty(gap) || gap == "normal")
             return 0;
 
-        double v = ParseUsedLength(gap, percentBasis, percentAgainstContainingBlock: false);
+        double v = ParseUsedLength(gap, percentBasis);
         return v > 0 ? v : 0;
     }
 

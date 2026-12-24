@@ -404,7 +404,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             width = ResolveSpecifiedWidthToBorderBox(
                 string.Equals(Width, "inherit", StringComparison.OrdinalIgnoreCase) && GetParent() is { } wParent
                     ? wParent.ActualWidth
-                    : ParseLengthWithLineHeight(Width, width, percentAgainstContainingBlock: true));
+                    : ParseLengthWithLineHeight(Width, width));
         }
         else if ((Position == CssConstants.Absolute || Position == CssConstants.Fixed)
             && Left != null && Left != CssConstants.Auto
@@ -2000,7 +2000,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 {
                     // Auto column-count from column-width: compute the
                     // number of columns so we can pre-constrain width.
-                    double cwVal = ParseUsedLength(ColumnWidth, Size.Width, percentAgainstContainingBlock: false);
+                    double cwVal = ParseUsedLength(ColumnWidth, Size.Width);
                     double gap = ResolveColumnGap();
                     double available = Size.Width - ActualPaddingLeft - ActualPaddingRight
                         - ActualBorderLeftWidth - ActualBorderRightWidth;
@@ -2113,7 +2113,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (!hasExplicitCount && hasColumnWidth)
             {
                 // Auto column-count from column-width: CSS Multi-column §3.4
-                double cw = ParseUsedLength(ColumnWidth, Size.Width, percentAgainstContainingBlock: false);
+                double cw = ParseUsedLength(ColumnWidth, Size.Width);
                 double gap = GetEmHeight();
                 double available = Size.Width - ActualPaddingLeft - ActualPaddingRight
                     - ActualBorderLeftWidth - ActualBorderRightWidth;
