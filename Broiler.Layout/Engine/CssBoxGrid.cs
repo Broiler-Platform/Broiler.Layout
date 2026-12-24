@@ -790,8 +790,12 @@ internal partial class CssBox
         absposItems = null;
 
         // A grid that is as wide as its content is measured before its first layout sorts its items by `order`, and was as wide
-        // then as the columns that they would make without it.
-        foreach (var child in Boxes.OrderBy(static child => ParseOrder(child.Order)))
+        // then as the columns that they would make without it. Few grids have an item with one.
+        IEnumerable<CssBox> children = Boxes.Exists(static child => child.Order != "0")
+            ? Boxes.OrderBy(static child => ParseOrder(child.Order))
+            : Boxes;
+
+        foreach (var child in children)
         {
             if (child.Display == CssConstants.None)
                 continue;
