@@ -76,8 +76,11 @@ internal static class AnonymousBlockBoxes
     {
         // A flex or grid container's children are its items, and a table's are its rows and
         // captions: neither lays out a run of inline-level content as a block container does.
+        // A positioned link or span does: it is a block (CSS 2.1 §9.7) that keeps `display: inline`
+        // here. Text beside a block in one was not painted.
         if (box.Display is not (CssConstants.Block or CssConstants.InlineBlock or CssConstants.ListItem
-            or CssConstants.TableCell or CssConstants.TableCaption or "flow-root"))
+            or CssConstants.TableCell or CssConstants.TableCaption or "flow-root")
+            && !(box.Display == CssConstants.Inline && CssBoxHelper.IsOutOfFlowPositioned(box)))
         {
             return false;
         }
