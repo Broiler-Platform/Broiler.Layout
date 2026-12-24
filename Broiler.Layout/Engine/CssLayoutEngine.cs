@@ -366,7 +366,7 @@ internal static class CssLayoutEngine
             : blockBox.ActualFont.Height;
 
         double firstLineLeft = BandLeftAt(blockBox, starty, firstLineHeight, startx);
-        double curx = firstLineLeft + blockBox.ActualTextIndent;
+        double curx = firstLineLeft + FirstLineIndent(blockBox);
         double cury = starty;
 
         //Reminds the maximum bottom reached
@@ -858,6 +858,24 @@ internal static class CssLayoutEngine
         // its static line position instead of its top/left inset box.
         LayoutOutOfFlowInlineDescendants(g, blockBox);
     }
+
+    /// <summary>
+    /// How far in the first line of <paramref name="blockBox"/> starts: its <c>text-indent</c>, or 0 where it is an
+    /// anonymous block that goes on with the content of the block it is in, after a <c>&lt;br&gt;</c> or a block there.
+    /// </summary>
+    /// <remarks>
+    /// CSS Text 3 §8.1: <c>text-indent</c> indents the first formatted line of an element, and that of an
+    /// anonymous block only where it is the first child of its parent. Each was indented: in a paragraph
+    /// with an indent of 20px, the text after a <c>&lt;br&gt;</c> started 20px in, where browsers start it
+    /// at the paragraph's edge. What is loose in a flex or grid container is an item of its own, and
+    /// generated content a box like an element's.
+    /// </remarks>
+    internal static double FirstLineIndent(CssBox blockBox) =>
+        CssBoxHelper.IsAnonymousBlock(blockBox)
+        && blockBox.ParentBox is { } parent && !InlineFloats.IsFlexOrGridContainer(parent)
+        && LayoutBoxUtils.GetPreviousInFlowSibling(blockBox) != null
+            ? 0
+            : blockBox.ActualTextIndent;
 
     /// <summary>
     /// CSS Text 3 §4.1: a forced line break at the <em>end</em> of a block
@@ -2763,14 +2781,16 @@ internal static class CssLayoutEngine
         // was never moved: an inline-block too wide for the room beside a left float went to the
         // block's left edge, over the float, where browsers put it below the float.
         double lineHeight = blockbox.ActualLineHeight > 0 ? blockbox.ActualLineHeight : blockbox.ActualFont.Height;
-        double bandLeft = BandLeftAt(blockbox, cury, lineHeight, startx) - line.FloatShift;
-
         double lineRight = BandRightAt(blockbox, cury, lineHeight, limitRight) - line.FloatShift;
 
         if (edgeBeforeBox + totalExtent <= lineRight + FitTolerance)
             return;
 
-        bool isFirst = edgeBeforeBox <= bandLeft || !LineHoldsContent(line);
+        // First is what has no word and no other box before it. A box at the line's left edge was taken for it whatever
+        // was there: after an empty inline-block, as one that centres the next box vertically is, or after text that a
+        // negative margin or text-indent takes back to the edge, a box without room stayed on the line, where browsers
+        // put it on the next one.
+        bool isFirst = line.ContentCount == 0;
 
         // The strut's descent below a box on the line it leaves is already in maxbottom (see
         // FlowInlineBlock). It was added here too, below any line an inline-block wrapped from,

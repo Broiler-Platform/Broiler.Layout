@@ -561,14 +561,16 @@ internal static class CssBoxHelper
 
     /// <summary>
     /// Whether <paramref name="box"/> is an anonymous block around a run of the inline-level content between two
-    /// blocks (CSS 2.1 §9.2.1.1). A block-level <c>::before</c> or <c>::after</c> has no tag either, and is a block of
-    /// its own.
+    /// blocks (CSS 2.1 §9.2.1.1), and not around a block-level image.
     /// </summary>
-    internal static bool IsAnonymousTextBlock(CssBox box) =>
-        box.HtmlTag == null
-        && box.Display == CssConstants.Block
-        && box.Content == CssConstants.Normal
-        && !IsBlockLevelImage(box);
+    internal static bool IsAnonymousTextBlock(CssBox box) => IsAnonymousBlock(box) && !IsBlockLevelImage(box);
+
+    /// <summary>
+    /// Whether <paramref name="box"/> is an anonymous block. A block-level <c>::before</c> or <c>::after</c> has no tag
+    /// either, and is a block of its own.
+    /// </summary>
+    internal static bool IsAnonymousBlock(CssBox box) =>
+        box.HtmlTag == null && box.Display == CssConstants.Block && box.Content == CssConstants.Normal;
 
     /// <summary>
     /// Whether <paramref name="box"/> is the anonymous block that Broiler.HTML puts around a block-level image, which
