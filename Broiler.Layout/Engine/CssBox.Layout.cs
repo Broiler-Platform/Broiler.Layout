@@ -1990,7 +1990,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // the block (cross) axis per align-items / align-self.
                 ApplyFlexGridCrossAxisAlignment();
 
-                FinishFlexColumnLayout(g);
+                // In an item that a column stretches, its passes wait for that, as on a line (CssLayoutEngine.LayOutOnLines).
+                if (IsColumnFlexContainer() && ItemLaidOutAgainByAStretch() is { } stretched)
+                    stretched.HasUnfinishedContent = true;
+                else
+                    FinishFlexColumnLayout(g);
             }
             else if (Boxes.Count > 0)
             {

@@ -112,7 +112,8 @@ internal partial class CssBox
     /// <remarks>
     /// A grid lays an item out for its height first (<see cref="FinishItemLayout"/> follows), a column flex
     /// container lays one out as wide as its content before it stretches and flexes it
-    /// (<see cref="IsLaidOutAgainByItsColumn"/>), a table lays a cell with percentages of its height in it out
+    /// (<see cref="IsLaidOutAgainByItsColumn"/>), a row a grid with an aspect ratio before it stretches that
+    /// (<see cref="WillStretchItemForPercentages"/>), a table lays a cell with percentages of its height in it out
     /// for its row first (<see cref="FinishInItsRow"/> follows), and a box that goes by the height of its
     /// containing block is laid out before that has one (<see cref="LayOutAbsposAgainstResolvedHeight"/>). Were a
     /// grid in the box to finish its items in both layouts, each box around it of this kind would double the
@@ -122,6 +123,8 @@ internal partial class CssBox
         _gridItemLayout is { IsForItsHeightAlone: true }
         || _awaitsItsRow
         || IsLaidOutAgainByItsColumn
+        || IsGridInTheHeightOfItsRatio && _columnItemLayout != ColumnItemLayout.Finish
+            && ParentBox?.WillStretchItemForPercentages(this) == true
         || Position == CssConstants.Absolute && DependsOnContainingBlockHeight()
             && FindPositionedContainingBlock()._awaitsItsHeight;
 

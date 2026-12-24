@@ -66,6 +66,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         public bool IsLeftNoHeight { get; set; }
 
         /// <summary>
+        /// How tall the item's margin box is where the line stretches it to the height that an aspect ratio gives the line
+        /// at the least; <see langword="null"/> for any other.
+        /// </summary>
+        public double? OuterHeightInItsLine { get; set; }
+
+        /// <summary>Whether the item was laid out to find how tall that line is.</summary>
+        public bool IsLaidOut { get; set; }
+
+        /// <summary>Whether the line has come out taller than the item was laid out for then.</summary>
+        public bool IsOutgrown { get; set; }
+
+        /// <summary>
         /// Whether the item was laid out at the height it stretches to, as that of its line was known from the start.
         /// </summary>
         public bool IsLaidOutAtItsStretchedHeight { get; set; }
@@ -607,7 +619,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // One line is as tall as that, and an item stretched to it is laid out in it. The lines of a row that wraps
         // have heights of their own.
-        double? lineHeight = wrap ? null : definiteContentHeight ?? percentageBase;
+        double? lineHeight = !wrap && (definiteContentHeight ?? percentageBase) is { } definite
+            ? ClampToContentHeightBounds(definite)
+            : null;
 
         foreach (var child in Boxes)
         {
@@ -660,12 +674,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // A column stretched across its line flexes and aligns its items in the height that gives it,
         // and a row aligns and stretches its own. §9.8: where this container has a definite height and
-        // one line, that is known from the start, and they are laid out at it. Elsewhere, and where
-        // other items make the line taller than an aspect ratio does, the line is only as tall as the
-        // items turn out to be, and once it is, the column's passes run again, and the row is laid out
-        // again (StretchFlexLineItems). So is any other item in which something refers to its height.
-        // None of that is done in a layout that is itself done again (LeavesHeightsToALaterLayout), and
-        // without a flex container among them, the items have their heights in that already.
+        // one line, that is known from the start, and they are laid out at it. Elsewhere the line is
+        // only as tall as the items turn out to be, and once it is, the column's passes run again, and
+        // the row is laid out again (StretchFlexLineItems). So is any other item in which something
+        // refers to its height. None of that is done in a layout that is itself done again
+        // (LeavesHeightsToALaterLayout), and without a flex container among them, the items have their
+        // heights in that already.
         //
         // A table shares the height out over its rows, and is laid out at it from the start where it is known, too. No other
         // layout has to come for that.
@@ -676,30 +690,25 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             ResolveFlexLineWidths(line, contentWidth, columnGap);
 
+            if (lineHeight is { } leastHeight && definiteContentHeight is null)
+                lineHeight = LayOutItemsBesideStretchedOnes(g, line, leastHeight);
+
             foreach (var item in line.Items)
             {
-                double? stretchedHeight = lineHeight is { } height && StretchesAcrossRow(item.Box)
+                if (item.IsLaidOut)
+                    continue;
+
+                double? stretchedHeight = lineHeight is { } height
+                    && (StretchesTable(item.Box) || settlesHeights && GoesByItsStretchedHeight(item.Box))
                     ? StretchedFlexItemHeight(item.Box, height) + item.Box.ActualMarginTop + item.Box.ActualMarginBottom
                     : null;
 
                 item.IsLeftNoHeight = settlesHeights && lineHeight is not null && stretchedHeight is null
                     && StretchesFlexContainer(item.Box);
-                item.IsLaidOutAtItsStretchedHeight = stretchedHeight is not null
-                    && (StretchesTable(item.Box) || settlesHeights && GoesByItsStretchedHeight(item.Box));
-                LayoutFlexItemAtTargetSize(g, item.Box, item.TargetOuterWidth,
-                    item.IsLaidOutAtItsStretchedHeight ? stretchedHeight : null);
+                item.IsLaidOutAtItsStretchedHeight = stretchedHeight is not null;
+                LayoutFlexItemAtTargetSize(g, item.Box, item.TargetOuterWidth, stretchedHeight);
 
-                double itemHeight = GetFlexItemOuterHeight(item.Box);
-
-                // An item that is stretched to the height an aspect ratio gives the line does not make it taller, as
-                // browsers have it: what is in the item overflows it, but for the rows of a table, or with a
-                // `min-height` that goes by it.
-                if (definiteContentHeight is null && stretchedHeight is { } outerHeight
-                    && item.Box.Display is not (CssConstants.Table or CssConstants.InlineTable))
-                {
-                    double margins = item.Box.ActualMarginTop + item.Box.ActualMarginBottom;
-                    itemHeight = HoldStretchedItemToItsContent(item.Box, outerHeight - margins) + margins;
-                }
+                double itemHeight = item.OuterHeightInItsLine ?? GetFlexItemOuterHeight(item.Box);
 
                 if (itemHeight > line.CrossSize)
                     line.CrossSize = itemHeight;
@@ -723,9 +732,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         foreach (var line in lines)
         {
-            bool isAsTallAsExpected = lineHeight is { } expected && Math.Abs(line.CrossSize - expected) < 0.01;
-
-            StretchFlexLineItems(g, line, settlesHeights: settlesHeights && !isAsTallAsExpected);
+            StretchFlexLineItems(g, line, settlesHeights: settlesHeights && lineHeight is null);
 
             // A `min-height: fit-content` goes by the items as they are now, also by those stretched to the height that the
             // container has without it. They are stretched and aligned in the one that comes of that.
@@ -817,6 +824,73 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // The lines are stretched to those already. As an item of a column the container flexes from what
         // its items come to (HeightBeforeItsLimits), and it is as tall as that until they are applied.
         ActualBottom = contentTop + itemsExtent + ActualPaddingBottom + ActualBorderBottomWidth;
+    }
+
+    /// <summary>
+    /// How tall <paramref name="line"/>, the only one of this row, is where an aspect ratio makes it
+    /// <paramref name="leastHeight"/> tall at the least. The items that can make it taller are laid out for that.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// As browsers have it, what is in an item that is stretched across the line does not make it taller, and overflows the
+    /// item. Only its margins, its borders and its <c>min-height</c> can, which need no layout, unless that goes by its content,
+    /// as <c>fit-content</c> does. The rows of a table do, too.
+    /// </para>
+    /// <para>
+    /// So the stretched items are laid out after the others, once, in the height that the line then has. Laid out in that of
+    /// the ratio first, and again where the line comes to more, the items of a nest of such rows would take twice as many
+    /// layouts with every level. Those that can still make it taller come before the rest of them, and only they are laid out
+    /// again if one of them does.
+    /// </para>
+    /// </remarks>
+    private double LayOutItemsBesideStretchedOnes(ILayoutEnvironment g, FlexLineLayout line, double leastHeight)
+    {
+        var growing = new List<FlexItemLayout>();
+
+        foreach (var item in line.Items)
+        {
+            var child = item.Box;
+
+            if (!StretchesAcrossRow(child))
+            {
+                LayoutFlexItemAtTargetSize(g, child, item.TargetOuterWidth, targetOuterHeight: null);
+                item.IsLaidOut = true;
+            }
+            else if (child.IsTable || child.HasHeightLimitsByContent)
+            {
+                growing.Add(item);
+                continue;
+            }
+            else
+            {
+                item.OuterHeightInItsLine = (StretchedFlexItemHeight(child, leastHeight) ?? 0)
+                    + child.ActualMarginTop + child.ActualMarginBottom;
+            }
+
+            line.CrossSize = Math.Max(line.CrossSize, item.OuterHeightInItsLine ?? GetFlexItemOuterHeight(child));
+        }
+
+        foreach (var item in growing)
+        {
+            var child = item.Box;
+            double margins = child.ActualMarginTop + child.ActualMarginBottom;
+            double height = StretchedFlexItemHeight(child, HeightAroundItsContent(line.CrossSize)) ?? 0;
+
+            LayoutFlexItemAtTargetSize(g, child, item.TargetOuterWidth, height + margins);
+            item.IsLaidOut = item.IsLaidOutAtItsStretchedHeight = true;
+
+            if (!child.IsTable)
+                item.OuterHeightInItsLine = HoldStretchedItemToItsContent(child, height) + margins;
+
+            line.CrossSize = Math.Max(line.CrossSize, item.OuterHeightInItsLine ?? GetFlexItemOuterHeight(child));
+        }
+
+        double lineHeight = HeightAroundItsContent(line.CrossSize);
+
+        foreach (var item in growing)
+            item.IsOutgrown = item.OuterHeightInItsLine < lineHeight - 0.5 && !LeavesHeightsToALaterLayout();
+
+        return lineHeight;
     }
 
     /// <summary>
@@ -3338,7 +3412,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// (<see cref="GetsItsWidthFromItsRatio"/>), or at the height its width gives it (<see cref="NoteHeightOfItsRatio"/>).
     /// </summary>
     private static bool GetsASizeFromItsRatio(CssBox child) =>
-        IsHeightOfContent(child.Height) && IsSizedByItsRatio(child) || GetsItsWidthFromItsRatio(child);
+        IsSizedByItsRatio(child) && (IsHeightOfContent(child.Height) || child.HeightPercentageResolvesToAuto())
+        || GetsItsWidthFromItsRatio(child);
 
     /// <summary>
     /// The border-box width that its aspect ratio gives <paramref name="child"/> from the height it is laid
@@ -3355,20 +3430,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (!child.TryResolveAspectRatioInlineWidth(borderBoxHeight, out double borderBoxWidth))
             borderBoxWidth = child.ToBorderBoxWidth(0);
 
-        bool hasAutomaticMinimum = !IsAutoSize(child.Height) && !IsScrolled(child.OverflowX)
-            && (!child.IsMinWidthSpecified || child.MinWidth.Equals("auto", StringComparison.OrdinalIgnoreCase));
-
-        if (hasAutomaticMinimum)
-        {
-            // A border-box width, with the item's borders in it. They were added to it once more: around a
-            // 60px box, 10px borders made the item 100px wide, where browsers make it 80px.
-            child.GetContentMinMaxWidth(out double minBorderBoxWidth, out _);
-
-            borderBoxWidth = Math.Max(borderBoxWidth, Math.Min(minBorderBoxWidth,
-                child.ResolveSpecifiedWidthToBorderBox(child.ResolveInlineSizeBounds().Max)));
-        }
-
-        return borderBoxWidth;
+        return IsAutoSize(child.Height) ? borderBoxWidth : Math.Max(borderBoxWidth, child.LeastWidthBesideItsRatio());
     }
 
     /// <summary>
@@ -3833,6 +3895,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double least = _stackedLine?.Length ?? 0;
         double most = _stackedLine?.Length ?? double.PositiveInfinity;
 
+        // Where the column has its height from an aspect ratio, its items are likely to hold boxes that have, too. Those are
+        // taller at the width that the column stretches an item to than they were as the items were stacked.
+        if (TryGetContentHeightOfItsRatio(out _))
+            most = double.PositiveInfinity;
+
         // An item of a column that breaks its lines at its `max-height` can be on one shorter than another.
         double longest = _stackedLine?.Longest
             ?? (double.IsPositiveInfinity(FlexColumnLineLimit(definiteMain)) ? least : most);
@@ -3923,6 +3990,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         IsRowFlexContainer()
         && (item.Display == "flex" && item.IsRowFlexContainer() && StretchesFlexContainer(item) || StretchesTable(item))
         && (FlexWrap is "wrap" or "wrap-reverse" || TryGetDefiniteContentHeight() is null);
+
+    /// <summary>
+    /// Whether this row flex container lays <paramref name="item"/>, a column that it stretches, out again once it has laid
+    /// its items out: one that wraps, and has broken its lines at its <c>max-height</c> or at the height of its aspect ratio
+    /// until then. It breaks them at the height of the line it is on after.
+    /// </summary>
+    private bool WillBreakLinesOfItemAgain(CssBox item) =>
+        IsRowFlexContainer() && item.IsStretchedByItsRow() && item.IsColumnFlexContainer() && item.BreaksItsLinesWithoutAHeight;
+
+    private bool BreaksItsLinesWithoutAHeight => !double.IsPositiveInfinity(FlexColumnLineLimit(definiteMain: null));
 
     /// <summary>
     /// Whether the flex container of this item has to lay it out when it has settled the item's height,
@@ -4205,8 +4282,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// (<see cref="WillStretchColumnItem"/>), at its flexed height (<see cref="WillLayOutColumnItemAgain"/>), as
     /// its ratio has it (<see cref="WillFitColumnItemToItsRatio"/>), for the percentages in it
     /// (<see cref="WillResolvePercentages"/>) or after measuring its content or finding its lines
-    /// (<see cref="IsFindingItsLines"/>), or a row at its stretched height (<see cref="WillStretchRowItem"/>). Or it
-    /// is in a cell that its table lays out again at the height of its row (<see cref="FinishInItsRow"/>).
+    /// (<see cref="IsFindingItsLines"/>), or a row at its stretched height (<see cref="WillStretchRowItem"/>), and a
+    /// column that breaks its lines at that (<see cref="WillBreakLinesOfItemAgain"/>). Or it is in a cell that its table
+    /// lays out again at the height of its row (<see cref="FinishInItsRow"/>).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -4264,7 +4342,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 && (item._isMeasuredForItsColumn
                     || item._columnItemLayout != ColumnItemLayout.Finish
                     && (container.WillStretchColumnItem(item) || container.WillLayOutColumnItemAgain(item)
-                        || container.WillStretchRowItem(item)
+                        || container.WillStretchRowItem(item) || container.WillBreakLinesOfItemAgain(item)
                         || (haveTheirHeights || !isOnALine)
                             && (container.WillFitColumnItemToItsRatio(item) || item.WillResolvePercentages()
                                 || container.WillStretchItemForPercentages(item) || container.IsFindingItsLines
@@ -4298,11 +4376,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// and eight times as many for every six more. The stretch sets the item's width while it lays
     /// it out again, so in that layout the item no longer reads as one to stretch. Nor does one that a
     /// positioned box laid out after it is in (see <see cref="LeavesHeightsToALaterLayout"/>).
+    /// <para>
+    /// Not in an item of a grid that is in such an item: the grid keeps the height that this layout gives its item for the
+    /// later one (<see cref="GridItemLayout"/>). In a <c>column-reverse</c> with a height, a column with a 20px gap in a grid
+    /// was measured without the gap, and 20px too short.
+    /// </para>
     /// </remarks>
     internal CssBox? ItemLaidOutAgainByAStretch()
     {
         for (var item = this; item.LaidOutIn is { } container; item = container)
         {
+            if (item._gridItemLayout is { IsInProgress: true })
+                return null;
+
             // The item that this has waited for has been stretched by now.
             if (item._hasWaitedFor is { } waitedFor)
                 container = waitedFor.ParentBox!;
@@ -4363,7 +4449,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 continue;
             }
 
-            bool settles = settlesHeights || item.IsLeftNoHeight;
+            bool settles = settlesHeights || item.IsLeftNoHeight || item.IsOutgrown;
 
             // A line can be shorter than the item too, when its container's definite height or
             // max-height makes it so (ResolveFlexRowLineCrossSizes), and the item is then as short
@@ -4397,9 +4483,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             }
 
             // A row aligns and stretches its items in the height as it lays them out, and is laid out
-            // again for that. So is any other item in which something refers to its height.
-            else if (settles && !child.IsColumnFlexContainer() && GoesByItsStretchedHeight(child)
-                && (changes || child.HoldsUnresolvedPercentages || child.StillNeedsLayoutAtItsHeight(g, container: this)))
+            // again for that. So is any other item in which something refers to its height, and a grid
+            // whose items are not finished yet.
+            else if (settles && !child.IsColumnFlexContainer()
+                && (GoesByItsStretchedHeight(child) || item.IsOutgrown && child.Display is "grid" or "inline-grid")
+                && (changes || child.HoldsUnresolvedPercentages || child.HasUnfinishedContent
+                    || child.StillNeedsLayoutAtItsHeight(g, container: this)))
             {
                 // One that has the height already, by its aspect ratio or by its content beside that, is not stretched, and
                 // percentages refer to that of the ratio still, as in a column (FinishStretchedFlexColumnLayout).
@@ -4533,12 +4622,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// out twice at every level. They move the items the column has laid out, and lay out again only
     /// those that flex. The exception is a column that wraps and whose items do not fit on one line in
     /// that height, or have a percentage of it: it breaks them into lines by the sizes they had before
-    /// they were stretched across it, and only another layout gives them those. That is at the width the
-    /// row has flexed the column to, and not the one it declares.
+    /// they were stretched across it, and only another layout gives them those. So does one that has broken its
+    /// lines without that height, as what is in its items has waited for this (<see cref="WillBreakLinesOfItemAgain"/>).
+    /// That is at the width the row has flexed the column to, and not the one it declares.
     /// </para>
     /// </remarks>
     private void FinishStretchedFlexColumnLayout(ILayoutEnvironment g, double borderBoxHeight)
     {
+        bool isUnfinished = NeedsLayoutAtItsHeight && BreaksItsLinesWithoutAHeight;
         NeedsLayoutAtItsHeight = false;
 
         double contentHeight = Math.Max(0, borderBoxHeight
@@ -4556,7 +4647,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         _flexedHeightIsDefinite = isStretched ? null : false;
 
         bool isLaidOutAgain = FlexWrap is "wrap" or "wrap-reverse"
-            && (isStretched && _heightReferences != HeightReferences.None
+            && (isUnfinished || isStretched && _heightReferences != HeightReferences.None
                 || CollectFlexColumnLines(g, CollectFlexColumnItems(), definiteMain, ResolveFlexColumnRowGap(definiteMain)).Count > 1);
 
         if (!isLaidOutAgain)

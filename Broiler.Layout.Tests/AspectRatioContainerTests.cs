@@ -237,6 +237,10 @@ public sealed class AspectRatioContainerTests
     [InlineData("", "width:20px;min-height:fit-content > 10x50", "90x50 | 0,0 20x50 | 0,0 10x50", "90x50 | 0,0 20x50 | 0,0 10x50")]
     [InlineData("", "width:20px;min-height:fit-content;margin:3px 0 > 10x50", "90x56 | 0,3 20x50 | 0,3 10x50", "90x56 | 0,3 20x50 | 0,3 10x50")]
     [InlineData("", "width:20px;min-height:fit-content > 10x40 | 10x60", "90x60 | 0,0 20x60 | 0,0 10x40 | 20,0 10x60", "90x60 | 0,0 20x60 | 0,0 10x40 | 20,0 10x60")]
+    // What is in that one is laid out in the height of the line, too, where another item has made that taller.
+    [InlineData("", "width:20px;min-height:fit-content;display:flex;align-items:flex-end > 10x10 | 10x70;align-self:flex-start", "90x70 | 0,0 20x70 | 0,60 10x10 | 20,0 10x70", "90x70 | 0,0 20x70 | 0,60 10x10 | 20,0 10x70")]
+    [InlineData("", "width:20px;min-height:fit-content > width:9px;height:50% | 10x70;align-self:flex-start", "90x70 | 0,0 20x70 | 0,0 9x35 | 20,0 10x70", "90x70 | 0,0 20x70 | 0,0 9x35 | 20,0 10x70")]
+    [InlineData("", "width:20px;min-height:fit-content > width:9px;height:50% | width:10px;min-height:fit-content > 10x70", "90x70 | 0,0 20x70 | 0,0 9x35 | 20,0 10x70 | 20,0 10x70", "90x70 | 0,0 20x70 | 0,0 9x35 | 20,0 10x70 | 20,0 10x70")]
     [InlineData("flex-wrap:wrap", "width:20px > 10x50", "90x50 | 0,0 20x50 | 0,0 10x50", "90x50 | 0,0 20x50 | 0,0 10x50")]
     public void What_Is_In_A_Stretched_Item_Does_Not_Make_A_Row_Taller(string style, string items, string boxes, string inAColumn) =>
         AssertEverywhere(boxes, "flex", "width:90px;aspect-ratio:3;" + style, items, inAColumn);
@@ -254,6 +258,24 @@ public sealed class AspectRatioContainerTests
             page.Layout();
 
             Assert.Equal($"[{around}] 90x50 around 10x50", $"[{around}] {Size(row)} around {Size(table)}");
+        }
+    }
+
+    /// <summary>One with vertical text is stretched with its cells, too: the row is 30px tall here.</summary>
+    [Fact(Timeout = 600000)]
+    public void A_Table_With_Vertical_Text_Is_Stretched_With_Its_Cells()
+    {
+        foreach (var (around, own) in Places.Where(place => !place.Own.StartsWith("vertical-align")))
+        {
+            var page = new LayoutTestPage("800px");
+            var row = Styled(Styled(page.Block, around), "display:flex;width:90px;aspect-ratio:3;" + own);
+            var table = Styled(row, "display:table" + Vertical);
+            var cell = Styled(Styled(table, "display:table-row"), "display:table-cell");
+            Styled(cell, "width:20px;height:20px");
+            page.Layout();
+
+            Assert.Equal($"[{around}] 90x30 around 20x30 around 20x30",
+                $"[{around}] {Size(row)} around {Size(table)} around {Size(cell)}");
         }
     }
 
@@ -335,6 +357,115 @@ public sealed class AspectRatioContainerTests
 
         Assert.Equal("90x30", Size(grid));
     }
+
+    /// <summary>
+    /// With a <c>height</c> that is a percentage of nothing, a box 64px wide with a ratio of 2 is 32px tall whatever it holds. A
+    /// percentage of a grid's row is that until the row is sized, and half of it then.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("block")]
+    [InlineData("flex")]
+    [InlineData("grid")]
+    public void With_A_Percentage_Of_Nothing_It_Is_No_Taller_For_Its_Content(string display)
+    {
+        const string Style = "width:64px;aspect-ratio:2;height:50%";
+
+        foreach (var place in Places.Append(InAColumn).Where(place => !place.Around.Contains("height:")))
+            AssertBoxes(place.Around.StartsWith("display:grid") ? "64x16 | 0,0 20x80" : "64x32 | 0,0 20x80", place, display, Style, "20x80");
+    }
+
+    /// <summary>
+    /// Control: the inner column is laid out for its content first, in which the last item is 32px tall. Flexed to those 92px,
+    /// it has a height for the percentage, 46px, and the item is as wide as that makes it. It is not one of nothing then, and
+    /// the item does not shrink.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void Control_A_Percentage_Of_A_Flexed_Height_Is_One_Of_Something() =>
+        AssertBoxes("800x92 | 0,0 800x46 | 0,46 92x46 | 0,46 64x64", (Column + "height:150px", ""), "flex", "flex-direction:column",
+            "height:60px | aspect-ratio:2;height:50%;align-self:flex-start > 64x64");
+
+    /// <summary>
+    /// A row that stretches a grid to 100px lays its rows out in that, as it does with a flex container, and not in the 64px
+    /// that the ratio of the grid gives it.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("align-content:center", "height:10px", "64x100 | 0,45 64x10")]
+    [InlineData("align-items:end", "height:10px", "64x100 | 0,90 64x10")]
+    [InlineData("grid-template-rows:1fr 3fr", "width:64px | width:64px", "64x100 | 0,0 64x25 | 0,25 64x75")]
+    [InlineData("grid-template-rows:50% 50%", "width:64px | width:64px", "64x100 | 0,0 64x50 | 0,50 64x50")]
+    [InlineData("align-items:end", "display:flex;align-items:center;height:40px > 10x10", "64x100 | 0,60 64x40 | 0,75 10x10")]
+    // But not past a limit that goes by its content, which is the height that the ratio gives it.
+    [InlineData("max-height:fit-content", "width:10px", "64x64 | 0,0 10x64")]
+    public void A_Row_Stretches_A_Grid_With_Its_Rows(string style, string items, string boxes)
+    {
+        AssertBoxes(boxes, ("display:flex;height:100px", ""), "grid", Square + style, items);
+
+        var page = new LayoutTestPage("800px");
+        var row = Styled(page.Block, "display:flex");
+        Styled(row, "width:9px;height:100px");
+        var grid = Styled(row, $"display:grid;{Square}{style}");
+        Add(grid, items, " | ");
+        page.Layout();
+
+        Assert.Equal(boxes, Boxes(grid));
+    }
+
+    /// <summary>
+    /// Nor does a row that is 30px tall by its own ratio have such a grid any shorter than a <c>min-height</c> that goes by its
+    /// content. The rows of the grid are sized in the height that comes of the limit and the line, which another item can make
+    /// 100px tall.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("aspect-ratio:1;min-height:fit-content", "", "90x64 | 0,0 64x64 | 0,0 10x64")]
+    [InlineData("aspect-ratio:1;min-height:fit-content", " | 10x100;align-self:flex-start", "90x100 | 0,0 64x100 | 0,0 10x100 | 64,0 10x100")]
+    [InlineData("aspect-ratio:1;max-height:fit-content", " | 10x100;align-self:flex-start", "90x100 | 0,0 64x64 | 0,0 10x64 | 64,0 10x100")]
+    [InlineData("aspect-ratio:1;min-height:fit-content", " | min-height:fit-content > 10x100", "90x100 | 0,0 64x100 | 0,0 10x100 | 64,0 10x100 | 64,0 10x100")]
+    [InlineData("min-height:fit-content", " | min-height:fit-content > 10x100", "90x100 | 0,0 64x100 | 0,0 10x100 | 64,0 10x100 | 64,0 10x100")]
+    public void A_Row_With_A_Ratio_Holds_A_Grid_To_Its_Limits_With_Its_Rows(string grid, string beside, string boxes)
+    {
+        foreach (var place in Places)
+            AssertBoxes(boxes, place, "flex", "width:90px;aspect-ratio:3", $"display:grid;width:64px;{grid} > width:10px{beside}");
+    }
+
+    /// <summary>
+    /// Control: a column that breaks its lines at the height of its ratio, or at its <c>max-height</c>, is laid out again in
+    /// that of its row, which is 90px or what is in it makes it. What is in its items waits for that, and is stretched, flexed
+    /// and aligned then, also if all of them are on one line by now.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("aspect-ratio:1", "display:flex;height:40px > display:flex > width:20px", "0,0 20x40", "0,0 20x40")]
+    [InlineData("max-height:50px", "display:flex;height:40px > display:flex > width:20px", "0,0 20x40", "0,0 20x40")]
+    [InlineData("aspect-ratio:1", "display:grid;height:40px > display:flex > width:20px", "0,0 20x40", "0,0 20x40")]
+    [InlineData("aspect-ratio:1", Column + "max-height:50% > width:30px;height:30px", "0,0 30x15", "0,0 30x30")]
+    [InlineData("aspect-ratio:1", "width:100px > display:flex;flex-direction:column-reverse;aspect-ratio:1 > height:20px", "0,80 100x20", "0,80 100x20")]
+    [InlineData("aspect-ratio:1", "width:20px > display:flex;flex-direction:column;height:40px > flex:1", "0,0 20x40", "0,0 20x40")]
+    public void Control_What_Waits_In_A_Column_That_Wraps_Is_Finished(string style, string item, string alone, string beside90Px)
+    {
+        foreach (var (height, expected) in new[] { (0, alone), (90, beside90Px) })
+        {
+            var page = new LayoutTestPage("800px");
+            var row = Styled(page.Block, "display:flex");
+            Styled(row, $"width:9px;height:{height}px");
+            var column = Styled(row, Column + "flex-wrap:wrap;" + style);
+            var innermost = Nested(column, item);
+            page.Layout();
+
+            Assert.Equal($"{height}: {expected}", $"{height}: {Place(column, innermost)} {Size(innermost)}");
+            page.AssertNothingWaits();
+        }
+    }
+
+    /// <summary>
+    /// The second item makes the row 170px tall, where its ratio makes it 150px, and has a <c>min-height</c>, for which the row
+    /// around both lays this one out again in the height it has. The percentage still refers to the 150px.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("10x150", "10x150")]
+    [InlineData("width:10px;flex:1", "10x170")]
+    public void Percentages_Refer_To_The_Ratio_In_The_Height_A_Row_Finds(string content, string size) =>
+        AssertBoxes($"300x170 | 0,66.3 10x37.5 | 10,0 10x170 | 10,0 {size}", ("display:flex;width:300px", ""), "flex",
+            "align-items:center;aspect-ratio:2;flex:1",
+            $"width:10px;height:25% | {Column}width:10px;min-height:170px > {content}");
 
     /// <summary>
     /// A positioned container with a ratio of 1/2, in a box 200px by 120px. Between <c>top</c> and <c>bottom</c> it has its
@@ -494,6 +625,40 @@ public sealed class AspectRatioContainerTests
     }
 
     /// <summary>
+    /// Between its insets, a container 120px tall is 40px wide with a ratio of 1/3, but no narrower than the box of 70px in it
+    /// needs, unless it scrolls or has a <c>min-width</c>.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("", "70x120")]
+    [InlineData("padding:0 5px", "80x120")]
+    [InlineData("max-width:50px", "50x120")]
+    [InlineData("min-width:0", "40x120")]
+    [InlineData("overflow:hidden", "40x120")]
+    public void A_Positioned_Container_Is_As_Wide_As_Its_Content_Needs(string style, string size)
+    {
+        foreach (string display in (string[])["block", "flex", "grid"])
+        {
+            var (_, container) = LayOut(("position:relative;width:200px;height:120px", "position:absolute;top:0;bottom:0;align-self:stretch"),
+                display, "aspect-ratio:1/3;" + style, "70x10");
+
+            Assert.Equal($"{display} {size}", $"{display} {Size(container)}");
+        }
+    }
+
+    /// <summary>Nor than the longest word in it, 72px, which is measured before it is laid out.</summary>
+    [Fact(Timeout = 600000)]
+    public void A_Positioned_Container_Is_As_Wide_As_Its_Longest_Word()
+    {
+        var page = new LayoutTestPage("800px");
+        var around = Styled(page.Block, "position:relative;width:200px;height:120px");
+        var container = Styled(around, "position:absolute;top:0;bottom:0;align-self:stretch;aspect-ratio:1/3");
+        Words(container, "aaaaaaaaa bb");
+        page.Layout();
+
+        Assert.Equal("72x120", Size(container));
+    }
+
+    /// <summary>
     /// Containers with ratios in each other, ten deep, are laid out as often as those without. An item of a column is laid
     /// out twice, for its content first, and not each level twice as often as the one around it.
     /// </summary>
@@ -520,21 +685,77 @@ public sealed class AspectRatioContainerTests
 
         Styled(parent, "width:30px;height:40px");
 
+        long laidOut = BoxesLaidOut(page);
+
+        Assert.True(laidOut <= 100, $"{laidOut} boxes laid out for 10 nested containers");
+    }
+
+    /// <summary>
+    /// Nor do those with other boxes beside them, which make a container another height than its ratio or its
+    /// <c>max-height</c> does, double the work with every level. That would be 32 times as much for ten levels as for five. Each
+    /// box is laid out for its height first and for good after, and it is about four times as much, or five.
+    /// </summary>
+    /// <param name="level">The styles of the containers of one level in each other, with that of the box beside what is in
+    /// it, after <c> + </c>.</param>
+    [Theory(Timeout = 600000)]
+    [InlineData("display:flex;aspect-ratio:1/2;align-items:center + 1x900", "display:flex;aspect-ratio:1;align-self:center + 1x900")]
+    [InlineData("display:flex;aspect-ratio:1 + 1x900", "display:flex;flex-direction:column;aspect-ratio:3")]
+    [InlineData("display:flex + 1x900", "display:grid;aspect-ratio:40 + 1x30")]
+    [InlineData("display:flex;flex-wrap:wrap;aspect-ratio:2", "display:grid;aspect-ratio:3;width:90%")]
+    [InlineData("display:flex;aspect-ratio:1 + 1x900", "display:table")]
+    // The one beside is taller than the rest at every level here, however wide that is.
+    [InlineData("display:flex;aspect-ratio:1 + width:10%;aspect-ratio:1/20;align-self:flex-start", "display:table;flex:1")]
+    [InlineData("display:flex;aspect-ratio:1 + width:10%;aspect-ratio:1/20;align-self:flex-start", "display:grid;max-height:fit-content;flex:1")]
+    [InlineData("display:flex;aspect-ratio:1 + width:10%;aspect-ratio:1/20;align-self:flex-start", "max-height:fit-content;flex:1 + width:5px;height:50%")]
+    [InlineData("display:flex", "display:flex;aspect-ratio:1;flex:1 + order:1;width:10%;aspect-ratio:1/20;min-height:fit-content", "display:grid;min-height:fit-content;flex:1")]
+    [InlineData("display:flex;aspect-ratio:2 + 1x900", "display:table;width:100%", "display:flex;aspect-ratio:3 + 1x300")]
+    [InlineData("display:flex", "display:flex;flex-direction:column;flex-wrap:wrap;aspect-ratio:40 + 1x300")]
+    [InlineData("display:flex", "display:flex;flex-direction:column;flex-wrap:wrap;aspect-ratio:40 + 1x300", "display:grid")]
+    [InlineData("display:flex", "display:flex;flex-direction:column;flex-wrap:wrap;max-height:350px + 1x300")]
+    [InlineData("display:inline-flex;aspect-ratio:1/2 + width:9px;aspect-ratio:1", "display:flex;flex-direction:column;aspect-ratio:1 + 1x3", "")]
+    [InlineData("display:flex;flex-direction:column;aspect-ratio:2;min-height:0 + 9x9", "overflow:hidden")]
+    [InlineData("display:flex;flex-direction:column;aspect-ratio:1/2;height:50%", "", "display:flex;flex-direction:column-reverse + 1x30")]
+    public void Nor_Do_Those_Beside_Other_Boxes(params string[] level)
+    {
+        long Cost(int depth)
+        {
+            var page = new LayoutTestPage("600px");
+            var parent = page.Block;
+
+            for (int i = 0; i < depth; i++)
+            {
+                foreach (string[] styles in level.Select(container => container.Split(" + ")))
+                {
+                    parent = Styled(parent, styles[0]);
+
+                    if (styles.Length > 1)
+                        Add(parent, styles[1], " | ");
+                }
+            }
+
+            Styled(parent, "width:30px;height:40px");
+            return BoxesLaidOut(page);
+        }
+
+        long some = Cost(5), more = Cost(10);
+
+        Assert.True(more <= 6 * some, $"{some} boxes laid out for 5 levels, and {more} for 10");
+    }
+
+    private static long BoxesLaidOut(LayoutTestPage page)
+    {
         LayoutWorkTrace.Reset();
         LayoutWorkTrace.Enabled = true;
-        long laidOut;
         try
         {
             page.Layout();
-            laidOut = LayoutWorkTrace.Counts().GetValueOrDefault(LayoutWorkTrace.Counters.BoxesLaidOut);
+            return LayoutWorkTrace.Counts().GetValueOrDefault(LayoutWorkTrace.Counters.BoxesLaidOut);
         }
         finally
         {
             LayoutWorkTrace.Enabled = false;
             LayoutWorkTrace.Reset();
         }
-
-        Assert.True(laidOut <= 100, $"{laidOut} boxes laid out for 10 nested containers");
     }
 
     /// <summary>

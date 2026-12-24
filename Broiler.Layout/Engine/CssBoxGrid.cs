@@ -492,8 +492,8 @@ internal partial class CssBox
         double intrinsicRowHeight = SumTrackSizes(rowSizes, rowGap);
 
         // An aspect ratio gives a grid a height to size its rows in, but the grid is as tall as they are where that is
-        // more, and what depends on its height is sized again then.
-        if (GrowsWithItsRows(intrinsicRowHeight, ref definiteHeight))
+        // more, and what depends on its height is sized again then. So it is where a limit by its content holds the grid.
+        if (rowDefinite && GetsAnotherHeightFromItsRows(intrinsicRowHeight, ref definiteHeight))
         {
             double grownGap = ResolveGridGap(RowGap, definiteHeight);
 
