@@ -895,31 +895,40 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 || child.Position is not (CssConstants.Absolute or CssConstants.Fixed))
                 continue;
 
-            child.Location = new PointF((float)contentLeft, (float)contentTop);
-            child.ActualBottom = contentTop;
-            child.PerformLayout(g);
+            LayOutOutOfFlowFlexChild(g, child, contentLeft, contentTop);
+        }
+    }
 
-            // §4.1 again, for the axes no inset pinned: the static position is where the child
-            // would sit "as if it were the sole flex item", at the content box's top and where
-            // justify-content puts a lone item along it. PerformLayout starts the child from there
-            // (ComputeStaticAndFloatPosition), but can give it another width after that, a table for
-            // one, and moves it down by its align-self as it would a block container's child.
-            bool hasLeft = IsSpecifiedInset(child.Left), hasRight = IsSpecifiedInset(child.Right);
-            bool hasTop = IsSpecifiedInset(child.Top), hasBottom = IsSpecifiedInset(child.Bottom);
+    /// <summary>Lays out <paramref name="child"/>, one of those, at its static position in the container's content box.</summary>
+    private void LayOutOutOfFlowFlexChild(ILayoutEnvironment g, CssBox child, double contentLeft, double contentTop)
+    {
+        child.Location = new PointF((float)contentLeft, (float)contentTop);
+        child.ActualBottom = contentTop;
+        child.PerformLayout(g);
 
-            if (!hasLeft && !hasRight)
-            {
-                double dx = OutOfFlowFlexChildLeft(child) - child.Location.X;
-                if (Math.Abs(dx) > 0.1)
-                    child.OffsetLeft(dx);
-            }
+        if (child._waitsSince != null)
+            return;
 
-            if (!hasTop && !hasBottom)
-            {
-                double dy = contentTop + child.ActualMarginTop - child.Location.Y;
-                if (Math.Abs(dy) > 0.1)
-                    child.OffsetTop(dy);
-            }
+        // §4.1 again, for the axes no inset pinned: the static position is where the child
+        // would sit "as if it were the sole flex item", at the content box's top and where
+        // justify-content puts a lone item along it. PerformLayout starts the child from there
+        // (ComputeStaticAndFloatPosition), but can give it another width after that, a table for
+        // one, and moves it down by its align-self as it would a block container's child.
+        bool hasLeft = IsSpecifiedInset(child.Left), hasRight = IsSpecifiedInset(child.Right);
+        bool hasTop = IsSpecifiedInset(child.Top), hasBottom = IsSpecifiedInset(child.Bottom);
+
+        if (!hasLeft && !hasRight)
+        {
+            double dx = OutOfFlowFlexChildLeft(child) - child.Location.X;
+            if (Math.Abs(dx) > 0.1)
+                child.OffsetLeft(dx);
+        }
+
+        if (!hasTop && !hasBottom)
+        {
+            double dy = contentTop + child.ActualMarginTop - child.Location.Y;
+            if (Math.Abs(dy) > 0.1)
+                child.OffsetTop(dy);
         }
     }
 
@@ -4333,10 +4342,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// The box whose layout that of this box is a part of: its parent, or the containing block of a positioned box
-    /// that is laid out again for the height of that (<see cref="LayOutAbsposAgainstResolvedHeight"/>). Null for the
+    /// that is laid out again for the height of that (<see cref="LayOutAbsposAgainstResolvedHeight"/>), or the block around
+    /// the inline element that one has waited for (<see cref="LayOutAfterItsInline"/>). Null for the
     /// one that the whole layout is of (<see cref="_layoutRoot"/>).
     /// </summary>
-    private CssBox? LaidOutIn => this == _layoutRoot ? null : _laidOutForTheHeightOf ?? ParentBox;
+    private CssBox? LaidOutIn => this == _layoutRoot ? null : _laidOutIn ?? ParentBox;
 
     /// <summary>
     /// The nearest of this box and the flex items it is in that its column flex container will lay out again at

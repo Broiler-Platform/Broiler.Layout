@@ -808,8 +808,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <summary>
     /// The width a percentage <c>width</c>, <c>min-width</c> or <c>max-width</c> of this box refers to
     /// (CSS2.1 §10.1, §10.2): its containing block's content box, or the padding box a positioned box is
-    /// placed in. Not above 0 before the containing block has a width, and <see cref="double.NaN"/> where that is an
-    /// inline box that is not laid out yet (<see cref="IsStillToBeLaidOut"/>).
+    /// placed in. Not above 0 before the containing block has a width.
     /// </summary>
     /// <remarks>
     /// The limits of an image, and its width, took the border box: in a 400px block with 20px of
@@ -825,12 +824,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     internal double PercentageSizeBasisWidth()
     {
         if (Position is CssConstants.Absolute or CssConstants.Fixed)
-        {
-            // An icon before the text of a link would give way to nothing.
-            return Position == CssConstants.Absolute && IsStillToBeLaidOut(FindPositionedContainingBlock())
-                ? double.NaN
-                : PositionedContainingBlockWidth();
-        }
+            return PositionedContainingBlockWidth();
 
         if (IsInVerticalText)
             return ContainingBlock?.AvailableWidth ?? 0;

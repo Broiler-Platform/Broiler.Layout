@@ -208,8 +208,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         var box = ParentBox;
         while (box != null)
         {
+            // A piece of a broken inline element stands for all of it.
             if (box.IsPositioned || box.ParentBox == null)
-                return box;
+                return box.SplitFrom ?? box;
 
             // Native anchor mode (P5.8d.2b transform/contain CB expansion): a box that
             // establishes a containing block for absolutely-positioned descendants through a
@@ -275,7 +276,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return false;
         }
 
-        for (var box = FindPositionedContainingBlock(); box != null; box = box.ParentBox)
+        var containingBlock = FindPositionedContainingBlock();
+
+        // The pieces of a broken inline element are in several boxes. Once the element is laid out, and the box with it, those
+        // move only together, as the content of a table cell does.
+        if (moved.ParentBox != null && BlockAroundPiecesOf(containingBlock) == moved.ParentBox)
+            return false;
+
+        for (var box = containingBlock; box != null; box = box.ParentBox)
         {
             if (ReferenceEquals(box, moved))
                 return false;
@@ -515,8 +523,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         if (IsInlineContainingBlock(cb))
         {
-            var bbox = GetInlineBoundingBox(cb);
-            if (bbox != RectangleF.Empty)
+            var bbox = cb.SplitFragments != null ? GetBoxOfPieces(cb) : GetInlineBoundingBox(cb);
+            if (cb.SplitFragments != null || bbox != RectangleF.Empty)
             {
                 cbPadLeft = bbox.Left;
                 cbPadTop = bbox.Top;
@@ -526,24 +534,22 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             }
 
             // One with no rectangle is where the flow opened it, which is the left of its content, at
-            // the top of its line (CssLayoutEngine.FlowBox). Of one that the host broke around a block,
-            // that is the first piece.
-            var opened = cb.SplitFragments is [var first, ..] ? first : cb;
-            cbPadLeft = opened.Location.X - opened.ActualPaddingLeft;
-            cbPadTop = opened.Location.Y + opened.ActualBorderTopWidth;
+            // the top of its line (CssLayoutEngine.FlowBox).
+            cbPadLeft = cb.Location.X - cb.ActualPaddingLeft;
+            cbPadTop = cb.Location.Y + cb.ActualBorderTopWidth;
             cbPadWidth = cb.ActualPaddingLeft + cb.ActualPaddingRight;
             cbPadHeight = 0;
 
             // Of an element around another inline one, which the block was in, an older host leaves no piece. It is where the
             // block is.
-            if (cb.SplitFragments == null && BlockTakenOutOf(cb) is { } block)
+            if (BlockTakenOutOf(cb) is { } block)
                 (cbPadLeft, cbPadTop) = (block.ContainingBlock.ClientLeft, block.Location.Y);
 
             // Its text is still to come on that line where the block is only around something positioned.
-            if (opened.LastHostingLineBox is { } hosting && CssLayoutEngine.IsBrokenAroundNothing(opened, hosting.OwnerBox))
+            if (cb.LastHostingLineBox is { } hosting && CssLayoutEngine.IsBrokenAroundNothing(cb, hosting.OwnerBox))
             {
-                cbPadTop = opened.Location.Y + CssLayoutEngine.HalfLeading(opened) - opened.ActualPaddingTop;
-                cbPadHeight = opened.ActualPaddingTop + opened.ActualFont.Height + opened.ActualPaddingBottom;
+                cbPadTop = cb.Location.Y + CssLayoutEngine.HalfLeading(cb) - cb.ActualPaddingTop;
+                cbPadHeight = cb.ActualPaddingTop + cb.ActualFont.Height + cb.ActualPaddingBottom;
             }
 
             return;
@@ -689,14 +695,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// the bounding box around the padding boxes of the first and last inline
     /// boxes generated for that element.  Returns the bounding rectangle in
     /// absolute coordinates, or <see cref="RectangleF.Empty"/> if the inline
-    /// has no line-box rectangles and no laid-out children.
+    /// has no line-box rectangles and no laid-out children.  For one that is
+    /// broken around a block, see <see cref="GetBoxOfPieces"/>.
     /// </summary>
     private static RectangleF GetInlineBoundingBox(CssBox cb)
     {
         float minX = float.MaxValue, minY = float.MaxValue;
         float maxX = float.MinValue, maxY = float.MinValue;
 
-        // Accumulate extents from one box (the original or a fragment).
         void AccumulateBox(CssBox box)
         {
             // Try the inline's own Rectangles (populated when the
@@ -756,23 +762,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             }
         }
 
-        // Scan the original box.
         AccumulateBox(cb);
-
-        // If the positioned inline was split by the block-inside-inline
-        // correction, also scan inline fragment copies that received its
-        // children so the bounding box covers the full inline extent.
-        // Only include fragments that are still inline — block-level
-        // anonymous wrappers created during the split are structural
-        // containers, not inline fragments.
-        if (cb.SplitFragments != null)
-        {
-            foreach (var frag in cb.SplitFragments)
-            {
-                if (frag.Display == CssConstants.Inline)
-                    AccumulateBox(frag);
-            }
-        }
 
         if (minX > maxX || minY > maxY)
             return RectangleF.Empty;
@@ -790,43 +780,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </remarks>
     private static bool IsInlineContainingBlock(CssBox cb) =>
         cb.Display == CssConstants.Inline && !CssBoxHelper.IsOutOfFlowPositioned(cb);
-
-    /// <summary>
-    /// Whether <paramref name="cb"/> is an inline box with a part on a line that is not laid out yet, so that nothing says how wide
-    /// it is. The host breaks an inline box around a block, also around one that is positioned against it, and what comes after the
-    /// block is laid out after it.
-    /// </summary>
-    private static bool IsStillToBeLaidOut(CssBox cb)
-    {
-        if (!IsInlineContainingBlock(cb))
-            return false;
-
-        foreach (var part in cb.SplitFragments ?? [cb])
-        {
-            if (part.Rectangles.Count == 0 && HasContentForALine(part))
-                return true;
-        }
-
-        return false;
-    }
-
-    /// <summary>Whether <paramref name="box"/> has a word in it, or a box that a line holds whole, and that is in the flow.</summary>
-    private static bool HasContentForALine(CssBox box)
-    {
-        if (box.Words.Count > 0)
-            return true;
-
-        foreach (var child in box.Boxes)
-        {
-            if (child.Display != CssConstants.None && child.Float == CssConstants.None && !CssBoxHelper.IsOutOfFlowPositioned(child)
-                && (CssBoxHelper.IsAtomicInlineLevel(child.Display) || HasContentForALine(child)))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
 
     /// <summary>
     /// Returns true when <see cref="Height"/> is a percentage that resolves
@@ -1097,9 +1050,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         foreach (var box in stale)
         {
-            box._laidOutForTheHeightOf = this;
+            box._laidOutIn = this;
             box.PerformLayout(g);
-            box._laidOutForTheHeightOf = null;
+            box._laidOutIn = null;
         }
     }
 
@@ -1115,9 +1068,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// While this absolutely positioned box is laid out again for the height of its containing block, that
-    /// block. The boxes between the two have been laid out by then, and are not again after it.
+    /// block, or while it is after the inline element it is placed by, the block around that
+    /// (<see cref="LayOutAfterItsInline"/>). The boxes between the two have been laid out by then, and are not
+    /// again after it.
     /// </summary>
-    private CssBox? _laidOutForTheHeightOf;
+    private CssBox? _laidOutIn;
 
     private void CollectAbsposPlacedAgainstAnotherHeight(CssBox parent, ref List<CssBox>? stale)
     {
