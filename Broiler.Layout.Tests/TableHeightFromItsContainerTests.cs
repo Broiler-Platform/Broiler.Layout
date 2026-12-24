@@ -308,8 +308,8 @@ public sealed class TableHeightFromItsContainerTests
             for (int i = 1; i <= depth; i++)
             {
                 content = Item(container,
-                    Item("display:table;" + table, Item("display:table-row", Item("display:table-cell;" + cell, content),
-                        Item("display:table-cell", Item($"width:20px;height:{5 + 10 * i}px")))),
+                    Item("display:table;" + table, Item("display:table-row", Item("display:table-cell;vertical-align:top;" + cell, content),
+                        Item("display:table-cell;vertical-align:top", Item($"width:20px;height:{5 + 10 * i}px")))),
                     Item($"width:20px;height:{10 + 10 * i}px"));
             }
 
