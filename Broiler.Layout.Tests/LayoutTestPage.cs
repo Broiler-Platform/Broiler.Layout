@@ -228,8 +228,10 @@ internal sealed class LayoutTestPage
 
         page.Layout();
         Assert.Equal(expected, PlacesOnThePage(page.Block));
+        page.AssertNothingWaits();
         page.Layout();
         Assert.Equal("again: " + expected, "again: " + PlacesOnThePage(page.Block));
+        page.AssertNothingWaits(" after another layout");
     }
 
     /// <summary>Lays the page out, and fails if layout reports an error, which it goes on after.</summary>

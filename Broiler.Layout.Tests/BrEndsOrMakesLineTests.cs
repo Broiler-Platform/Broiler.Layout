@@ -105,8 +105,36 @@ public sealed class BrEndsOrMakesLineTests
         ("<a style='padding-left:6px'></a><br><i></i><br>bb", 60, "//bb"),
         ("aa<br><a style='padding-top:6px'></a><br>bb", 60, "aa//bb"),
 
+        // Beside a float, the lines are laid out twice, each as tall as it was. That goes for the one with the empty element, and
+        // not for what is left over around the <br>.
+        (Float + "<a style='padding-left:6px'></a><br>bb", 40, "/bb"),
+        (Float + "<a style='padding-left:6px'></a><br>", 20, ""),
+        (Float + "aa<br><a style='padding-left:6px'></a><br><br>bb", 80, "aa///bb"),
+
         // Without an empty element in it, the one with the padding makes no line, and the <br> does. White space is none.
         ("aa<br><b style='padding-left:6px'> " + Positioned + "<br>bb</b>", 60, "aa//bb"),
+
+        // At the end, an empty line is as tall as anywhere else, and the <br> that only ends a line begins no other one.
+        ("aa<br>", 20, "aa"),
+        ("aa<br><br>", 40, "aa/"),
+        ("aa<br><br><br>", 60, "aa//"),
+        ("<br>", 20, ""),
+        ("<br><br>", 40, "/"),
+        ("<b>aa<br><br></b>", 40, "aa/"),
+        ("<b>aa<br></b> <i><br></i> ", 40, "aa/"),
+        ("aa<br><br>" + Hidden + Positioned + "<i></i>", 40, "aa/"),
+        ("<div>aa<br><br></div>", 40, "aa/"),
+        ("<div>aa<br><br></div><div>bb<br></div>", 60, "aa//bb"),
+        ("<b style='vertical-align:20px'>aa</b><br><br>", 60, "aa//"),
+        ("<b style='line-height:40px'>aa<br><br></b>", 80, "aa///"),
+
+        // It is no less tall than the others where the element that the <br> is in has a smaller line height.
+        ("<b style='line-height:10px'>aa<br><br>bb</b>", 60, "aa//bb"),
+        ("<b style='line-height:10px'>aa<br><br></b>", 40, "aa/"),
+        ("aa<br><b style='line-height:10px'><br></b>bb", 60, "aa//bb"),
+
+        // So is a block with nothing in it, which the last four of the boxes have on their lines.
+        ("aa<div style='height:20px'></div>", 40, "aa/"),
     ];
 
     /// <summary>
@@ -265,6 +293,117 @@ public sealed class BrEndsOrMakesLineTests
             before.Content = "'aa'";
             LayoutTestPage.Words(before, "aa");
             return block;
+        });
+
+    /// <summary>
+    /// The text beside an inline-block is level with its last line, and that beside an inline flex container with its first one,
+    /// also where that is an empty line.
+    /// </summary>
+    /// <remarks>
+    /// An inline-block with nothing on its lines is one, too: it was 0px tall, and is as tall as they are. The last line is
+    /// the last one in the content, and not the lowest, which one block after the other can have where the first one is too
+    /// low for its lines. An offset moves it, and nothing beside the box (CSS 2.1 §9.4.3). A flex or grid container at the end
+    /// counts with the first line of its first item.
+    /// </remarks>
+    [Theory]
+    [InlineData("inline-block", "aa<br>", 20, 0)]
+    [InlineData("inline-block", "aa<br><br>", 40, 20)]
+    [InlineData("inline-block", "<b>aa<br><br></b><br>", 60, 40)]
+    [InlineData("inline-block", "<br>", 20, 0)]
+    [InlineData("inline-block", "<br><br>", 40, 20)]
+    [InlineData("inline-block", "<div>aa</div><div><br></div>", 40, 20)]
+    [InlineData("inline-block", "aa<br><br><b style='padding-left:6px'></b>", 60, 40)]
+    [InlineData("inline-block", "<div style='height:20px'>aa<br><br><br><br></div><div>bb</div>", 40, 20)]
+    [InlineData("inline-block", "<div>aa</div><div style='position:relative;top:9px'>bb<br><br></div>", 60, 40)]
+    [InlineData("inline-block", "<div>aa</div><div style='position:relative;top:-90px'>bb</div>", 40, 20)]
+    [InlineData("inline-block", "<b style='vertical-align:20px'>aa</b><br><br>", 60, 40)]
+    [InlineData("inline-block", "<b style='line-height:10px'>aa<br><br></b>", 40, 20)]
+    [InlineData("inline-block", "<b style='font-size:26px;line-height:32px'>aa<br><br></b>", 64, 41)]
+    [InlineData("inline-block", "<div>aa</div><div><br style='line-height:10px'/></div>", 40, 20)]
+    [InlineData("inline-block", "<section style='display:flex'><article style='display:block;padding-top:20px'>aa</article></section>", 40, 20)]
+    [InlineData("inline-block", "<section style='display:flex'><article style='display:block'>aa<br><br></article></section>", 40, 0)]
+    [InlineData("inline-block", "<section style='display:flex;align-items:flex-end'><article style='display:block'>aa</article><article style='display:block'>bb<br>cc</article></section>", 40, 20)]
+    [InlineData("inline-block", "<section style='display:grid'><article style='display:block'>aa<br>bb</article></section><div>cc<br><br></div>", 80, 60)]
+    [InlineData("inline-flex", "aa<br><br>", 40, 0)]
+    [InlineData("inline-flex", "<br>aa", 40, 0)]
+    [InlineData("inline-flex", "<br><br>", 40, 0)]
+    [InlineData("inline-flex", "<div><br></div><div style='margin-top:-10px'>aa</div>", 30, 0)]
+    public void Text_Beside_The_Box_Is_Level_With_An_Empty_Line_Too(string display, string content, int height, int top)
+    {
+        var page = new LayoutTestPage("800px", scalesFont: true);
+        LayoutTestPage.Style(page.Block, "line-height:20px");
+        var line = CssBoxHelper.CreateBlock(page.Block, BaseUrl);
+        MarkupBoxes.Add(line, "<b>x</b>");
+        var box = Add(line, "inline-block", content);
+        box.Width = CssConstants.Auto;
+
+        if (display == "inline-flex")
+        {
+            var container = CssBoxHelper.CreateBox(line, BaseUrl, new HtmlTag("section", false, null));
+            (container.Display, box.Display) = (display, CssConstants.Block);
+            box.ParentBox = container;
+        }
+
+        for (int layout = 0; layout < 2; layout++)
+        {
+            page.Layout();
+
+            Assert.Equal((height, top, height), (box.Size.Height, Math.Round(MarkupBoxes.WordsIn(line).First().Top - 2 - box.Location.Y, 3), line.Size.Height));
+        }
+    }
+
+    /// <summary>
+    /// With nothing beside the <c>&lt;br&gt;</c> in an element, Broiler.HTML makes a block of the element. The line is still one
+    /// of the block around it, and no less tall than the others there.
+    /// </summary>
+    [Fact]
+    public void A_Br_Alone_In_An_Element_Makes_A_Line_Of_The_Block() =>
+        AssertLines(20, "", page =>
+        {
+            var block = Add(page, "block", "<b style='line-height:10px'><br></b>");
+            var element = new CssBox(block, new HtmlTag("b", false, null), BaseUrl) { Display = CssConstants.Block, IsBlockifiedInlineSplit = true, LineHeight = "10px" };
+            var br = Brs(block).Single();
+            br.ParentBox = element;
+            block.Boxes.RemoveAll(child => child != element);
+            return block;
+        });
+
+    /// <summary>
+    /// In quirks mode, a block with no text of its own on a line does not count for the height of that, and the element that the
+    /// <c>&lt;br&gt;</c> is in does alone (br-line-height-shrink-quirks, and br-line-height-shrink for the other mode).
+    /// </summary>
+    [Theory]
+    [InlineData("block", true, 10)]
+    [InlineData("block", false, 20)]
+    [InlineData("flex item", true, 10)]
+    [InlineData("flex item", false, 20)]
+    public void In_Quirks_Mode_An_Empty_Line_Goes_By_The_Element_Alone(string box, bool isQuirksMode, int height)
+    {
+        try
+        {
+            AssertLines(height, "", page =>
+            {
+                DocumentModeContext.CurrentQuirksMode = isQuirksMode;
+                return Add(page, box, "<b style='line-height:10px'><br></b>");
+            });
+        }
+        finally
+        {
+            DocumentModeContext.CurrentQuirksMode = false;
+        }
+    }
+
+    /// <summary>
+    /// The flow has room for the strut below an inline-block with only another one in it, and begins the line after the
+    /// <c>&lt;br&gt;</c> 5px too low. That is left over, and the list item ends with the line above it.
+    /// </summary>
+    [Fact]
+    public void The_Line_That_Is_Left_Over_After_A_Br_Is_None() =>
+        AssertLines(20, "aa", page =>
+        {
+            var item = Add(page, "block in a flex item", "<s style='display:inline-block'><s style='display:inline-block;vertical-align:top'>aa</s></s><br>");
+            (item.Display, item.Kind) = (CssConstants.ListItem, BoxKind.ListItem);
+            return item;
         });
 
     /// <summary>

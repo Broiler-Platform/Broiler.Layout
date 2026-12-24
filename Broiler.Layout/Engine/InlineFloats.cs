@@ -291,17 +291,26 @@ internal static class InlineFloats
         if (line.ContentCount == 0 && Math.Abs(before - (line == block.LineBoxes[0] ? CssLayoutEngine.FirstLineIndent(block) : 0)) < 0.01)
             return null;
 
-        double after = 0;
+        return Math.Max(0, before - (line.TrailingSpace ?? 0) + SidesEndingAfter(floatBox, line));
+    }
 
-        for (var box = floatBox; box.ParentBox is { } parent && parent != block; box = parent)
+    /// <summary>
+    /// How wide the sides are with which the inline boxes on <paramref name="line"/> end that end right after
+    /// <paramref name="floatBox"/>, or after more floats (<see cref="CssLineBox.EdgesAfter"/>).
+    /// </summary>
+    internal static double SidesEndingAfter(CssBox floatBox, CssLineBox line)
+    {
+        double width = 0;
+
+        for (var box = floatBox; box.ParentBox is { } parent && parent != line.OwnerBox; box = parent)
         {
             if (parent.Boxes.FindIndex(box.SiblingIndex + 1, child => !TakesNoRoomOnLine(child)) >= 0)
                 break;
 
-            after += line.EdgesAfter(parent);
+            width += line.EdgesAfter(parent);
         }
 
-        return Math.Max(0, before - (line.TrailingSpace ?? 0) + after);
+        return width;
     }
 
     /// <summary>

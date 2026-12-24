@@ -80,15 +80,17 @@ public sealed class InlineStaticPositionTests
         AssertAcross("abc (de *)", "", $"justify-self:{justifySelf};direction:{boxDirection}", leftToRight, rightToLeft);
 
     /// <summary>
-    /// The start of a box of vertical text is its first line, on the right with <c>vertical-rl</c> and on the
-    /// left with <c>vertical-lr</c>, in either direction of that text. In right-to-left lines see the remarks
-    /// above.
+    /// The start of a box of vertical text is its first line, on the right with <c>vertical-rl</c> and
+    /// <c>sideways-rl</c> and on the left with <c>vertical-lr</c> and <c>sideways-lr</c>, in either direction
+    /// of that text. In right-to-left lines see the remarks above.
     /// </summary>
     [Theory(Timeout = 600000)]
     [InlineData("self-start", "vertical-rl", "ltr", 28, 132)]
     [InlineData("self-end", "vertical-rl", "ltr", 48, 152)]
     [InlineData("self-start", "vertical-lr", "rtl", 48, 152)]
     [InlineData("self-end", "vertical-lr", "rtl", 28, 132)]
+    [InlineData("self-start", "sideways-rl", "ltr", 28, 132)]
+    [InlineData("self-start", "sideways-lr", "rtl", 48, 152)]
     public void A_Box_Of_Vertical_Text_Starts_At_Its_First_Line(
         string justifySelf, string writingMode, string boxDirection, int leftToRight, int rightToLeft) =>
         AssertAcross("abc (de *)", "", $"justify-self:{justifySelf};writing-mode:{writingMode};direction:{boxDirection}", leftToRight, rightToLeft);
