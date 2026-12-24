@@ -340,12 +340,12 @@ internal partial class CssBox
     }
 
     /// <summary>
-    /// Whether <paramref name="line"/> holds anything, or is an empty line that a forced break makes, and is as tall as
-    /// one.
+    /// Whether layout has found something on <paramref name="line"/> that makes it one, be it only an empty inline box with
+    /// a margin, padding or a border at its sides (CSS 2.1 §9.4.2), or it is an empty one that a forced break makes, and as
+    /// tall as one. The line that is left over after the break at the end of another is neither.
     /// </summary>
     private static bool IsClampedLine(CssBox owner, CssLineBox line) =>
-        line.Words.Count > 0 || EmptyLineHeight(owner, line) > 0.01
-        || line.Rectangles.Keys.Any(static box => !box.IsInlineNonReplaced);
+        line.SettledBottom != null || EmptyLineHeight(owner, line) > 0.01;
 
     /// <summary>
     /// How tall <paramref name="line"/> is, which has nothing on it to tell by: as tall as the flow made it, or as the
@@ -425,10 +425,14 @@ internal partial class CssBox
     /// </remarks>
     private static double TrimClampedHeight(CssBox box)
     {
-        double contentBottom = box.Location.Y + box.ActualPaddingTop + box.ActualBorderTopWidth;
+        double contentBottom = box.ClientTop;
 
         foreach (var lineBox in box.LineBoxes)
             contentBottom = Math.Max(contentBottom, ClampedLineBottom(box, lineBox, contentBottom));
+
+        // An offset has moved the lines with the box, and not the place where the box takes its room.
+        double moved = box.Location.Y - box.PlacedAt.Y;
+        contentBottom -= moved;
 
         foreach (var child in box.Boxes)
         {
@@ -445,9 +449,9 @@ internal partial class CssBox
         bool autoHeight = string.IsNullOrEmpty(box.Height) || box.Height == CssConstants.Auto;
         double clampedBottom = contentBottom + box.ActualPaddingBottom + box.ActualBorderBottomWidth;
 
-        if (autoHeight && clampedBottom < box.ActualBottom)
+        if (autoHeight && clampedBottom < box.PlacedBottom)
         {
-            box.ActualBottom = clampedBottom;
+            box.ActualBottom = clampedBottom + moved;
             box.ApplyMinMaxHeightConstraints();
         }
 
@@ -455,8 +459,13 @@ internal partial class CssBox
     }
 
     /// <summary>The bottom of <paramref name="line"/>, which begins at <paramref name="top"/> if it has nothing on it.</summary>
+    /// <remarks>
+    /// It is where layout has put it: the line stays as tall as it was, whatever the ellipsis takes the place of, and
+    /// however large its font is. It was measured again from what was on the line, with the ellipsis: a line of 16px text in
+    /// a block with a larger font was too tall, and one with an image was too short by its bottom margin.
+    /// </remarks>
     private static double ClampedLineBottom(CssBox owner, CssLineBox line, double top) =>
-        line.Words.Count > 0 || line.Rectangles.Count > 0 ? LineBoxBottom(owner, line) : top + EmptyLineHeight(owner, line);
+        line.Baseline + line.BelowBaseline ?? top + EmptyLineHeight(owner, line);
 
     /// <summary>
     /// Places the block ellipsis at the end of the last line a clamp kept.
@@ -540,90 +549,6 @@ internal partial class CssBox
 
         double lineHeight = lineOwner.ActualLineHeight > 0 ? lineOwner.ActualLineHeight : lineOwner.ActualFont.Height;
         return top + (lineHeight - ActualFont.Height) / 2;
-    }
-
-    /// <summary>
-    /// The bottom edge of one line box, measured the way
-    /// <see cref="CssLayoutEngine.CreateLineBoxes"/> measures it when it sizes a
-    /// block to its lines: the lowest inline content, but never less than the
-    /// line's own top plus the block's line height (CSS2.1 §10.8 — the strut
-    /// keeps a line box as tall as <c>line-height</c> even when its glyphs are
-    /// shorter). Measuring only the content is what leaves a clamped block a
-    /// half-leading too short.
-    /// </summary>
-    private static double LineBoxBottom(CssBox owner, CssLineBox line)
-    {
-        double bottom = 0;
-        double top = double.MaxValue;
-        double inlineBoxBottom = 0;
-        double inlineBoxTop = double.MaxValue;
-
-        foreach (var (box, rect) in line.Rectangles)
-        {
-            // An inline, non-replaced box reaches as far as its words, measured below: its
-            // vertical padding and border are not part of the line (CSS2.1 §10.6.1). As in
-            // CreateLineBoxes, its rectangle measures the line only when no word is on it.
-            if (box.IsInlineNonReplaced)
-            {
-                inlineBoxBottom = Math.Max(inlineBoxBottom, rect.Bottom);
-                inlineBoxTop = Math.Min(inlineBoxTop, rect.Top);
-                continue;
-            }
-
-            double moved = OffsetOnLine(owner, box);
-            bottom = Math.Max(bottom, rect.Bottom - moved);
-            top = Math.Min(top, rect.Top - moved);
-        }
-
-        // A word of text starts and ends where its inline box does, half the box's leading above
-        // its glyphs and the rest below.
-        foreach (var word in line.Words)
-        {
-            double moved = OffsetOnLine(owner, word.OwnerBox);
-            bottom = Math.Max(bottom, CssLayoutEngine.WordLayoutBottom(word) - moved);
-            top = Math.Min(top, CssLayoutEngine.WordLayoutTop(word) - moved);
-        }
-
-        if (top == double.MaxValue)
-        {
-            bottom = Math.Max(bottom, inlineBoxBottom);
-            top = inlineBoxTop;
-        }
-
-        if (owner.ActualLineHeight > 0 && top < double.MaxValue)
-            bottom = Math.Max(bottom, top + owner.ActualLineHeight);
-
-        // The strut ends its descent below the line's baseline, as CreateLineBoxes measures it.
-        if (owner.ActualLineHeight > 0 && top < double.MaxValue && line.Baseline is double baseline)
-            bottom = Math.Max(bottom, baseline + CssLayoutEngine.StrutDescent(owner));
-
-        // A line holding an inline box with a taller line height is as tall as its inline boxes
-        // together, as CreateLineBoxes measures it.
-        if (top < double.MaxValue)
-            bottom = Math.Max(bottom, CssLayoutEngine.TallInlineBoxLineBottom(owner, line, top));
-
-        return bottom;
-    }
-
-    /// <summary>
-    /// How far down relative offsets have moved <paramref name="box"/> on a line of <paramref name="owner"/>, which leaves
-    /// the line as tall as it is (CSS 2.1 §9.4.3).
-    /// </summary>
-    private static double OffsetOnLine(CssBox owner, CssBox box)
-    {
-        double moved = 0;
-
-        for (CssBox? inline = box; inline != null; inline = inline.ParentBox)
-        {
-            if (inline == owner)
-                return moved;
-
-            if (inline.Position == CssConstants.Relative)
-                moved += CssBoxHelper.GetRelativeOffsetY(inline);
-        }
-
-        // The ellipsis is the clamped block's, whose line may be that of a block in it.
-        return 0;
     }
 
     /// <summary>The left edge of the words currently on <paramref name="line"/>, null if there are none.</summary>

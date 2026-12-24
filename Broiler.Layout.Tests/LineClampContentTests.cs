@@ -30,15 +30,32 @@ public sealed class LineClampContentTests
     [InlineData("aa bb cc dd ee ff <b style='display:inline-block;height:30px'>gg</b>", "16 32 48")]
     [InlineData("aa bb <b style='display:inline-block;height:30px;vertical-align:top'>cc</b> dd ee ff gg", "16 46 62")]
     [InlineData("aa bb cc dd ee ff <img src='16x30'/> gg", "16 32 48")]
+    [InlineData("aa <img src='16x30' style='margin:3px 0 5px;vertical-align:top'/> cc dd ee ff gg", "38 54 70")]
     [InlineData("aa bb cc dd ee ff <b style='position:absolute'>x</b> gg", "16 32 48")]
     [InlineData("aa bb cc dd ee ff gg<div style='position:absolute;height:90px'>x</div>", "16 32 48")]
     [InlineData("aa bb <i style='position:relative;top:5px'>cc dd</i> ee ff gg", "16 32 48")]
+    [InlineData("aa " + Tall + " cc dd ee ff gg", "30 46 62")]
+    [InlineData("aa <i style='position:relative;top:5px'>" + Tall + "</i> cc dd ee ff gg", "30 46 62")]
+    [InlineData("aa <i style='position:relative;top:-5px'>" + Tall + "</i> cc dd ee ff gg", "30 46 62")]
+    [InlineData("<div style='position:relative;top:5px'>aa " + Tall + " cc dd ee ff gg</div>", "30 46 62")]
+    [InlineData("<div style='position:relative;top:5px'>aa <i style='position:relative;top:5px'>" + Tall + "</i> cc dd ee ff gg</div>", "30 46 62")]
+    [InlineData("<div style='position:relative;top:5px'><div>aa bb</div><div>cc dd ee ff gg</div></div>", "16 32 48")]
+    [InlineData("<div style='position:relative;top:-50px'><div style='position:relative;top:9px'>aa bb</div><div>cc dd ee ff gg</div></div>", "16 32 48")]
     [InlineData("<div>aa bb cc dd <i>ee</i> ff</div><div><i>gg</i> hh</div>", "16 32 48")]
     [InlineData("<div style='padding:5px 0 7px'>aa bb cc dd <i>ee ff</i> gg</div>hh", "28 44 60")]
     [InlineData("<div style='margin:5px 0 7px'>aa bb cc dd <i>ee ff</i> gg</div>hh", "21 37 53")]
     [InlineData("<div style='min-height:40px'>aa bb cc dd <i>ee ff</i> gg</div>hh", "40 40 48")]
     [InlineData("<div style='height:70px'>aa bb cc dd <i>ee ff</i> gg</div>hh", "70 70 70")]
     public void A_Clamped_Block_Is_As_Tall_As_The_Lines_It_Keeps(string content, string heights) => AssertHeights(heights, content);
+
+    /// <summary>
+    /// The ellipsis leaves its line as tall as it is, also where it takes the place of the image that made it so, and where
+    /// its font, which is that of the clamped block, is larger than that of the line.
+    /// </summary>
+    [Theory]
+    [InlineData("aa bb <img src='12x30' style='margin:3px 0 5px;vertical-align:top'/> cc dd ee ff gg", "38 54 70")]
+    [InlineData("<div style='font-size:8px;line-height:10px'>aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt</div>", "10 20 30")]
+    public void The_Ellipsis_Does_Not_Change_The_Height_Of_Its_Line(string content, string heights) => AssertHeights(heights, content);
 
     /// <summary>
     /// A clamped block does not contain its floats, whether they are beside its lines or after them, and whether anything is
@@ -48,6 +65,7 @@ public sealed class LineClampContentTests
     [InlineData("<s style='float:left;width:8px;height:90px'/>aa bb cc dd ee ff gg", "16 32 48")]
     [InlineData("aa bb cc dd ee ff <s style='float:left;width:8px;height:90px'/>gg", "16 32 48")]
     [InlineData("<div>aa bb</div><s style='float:left;width:8px;height:90px'/><div>cc dd ee ff gg</div>", "16 32 48")]
+    [InlineData("<s style='float:left;width:30px;height:20px'/>aaaaaa bb cc dd ee", "36 52 68")]
     [InlineData("aa <s style='float:left;width:8px;height:90px'/>", "16 16 16")]
     [InlineData("<s style='float:left;width:8px;height:90px'/>", "0 0 0")]
     public void A_Clamped_Block_Does_Not_Contain_Its_Floats(string content, string heights) => AssertHeights(heights, content);
@@ -69,6 +87,16 @@ public sealed class LineClampContentTests
         AssertHeights(heights, content);
         Assert.False(Clamped(3, content).Boxes.First(box => box.HtmlTag != null).ClampedAway);
     }
+
+    /// <summary>
+    /// An empty inline box is on a line if it has a margin, padding or a border at its sides, and on none otherwise
+    /// (CSS 2.1 §9.4.2). The first makes a line of 16px, and is the one that a clamp to one line leaves.
+    /// </summary>
+    [Theory]
+    [InlineData("<div><b style='margin-right:3px'/></div><div style='padding-top:5px'>aa bb cc dd ee ff gg</div>", "16 37 53")]
+    [InlineData("<div><b style='padding-left:3px'><i/></b></div><div style='padding-top:5px'>aa bb cc dd ee ff gg</div>", "16 37 53")]
+    [InlineData("<div><b style='margin:3px 0'/></div><div style='padding-top:5px'>aa bb cc dd ee ff gg</div>", "21 37 53")]
+    public void An_Empty_Inline_Box_Makes_A_Line_With_Something_At_Its_Sides(string content, string heights) => AssertHeights(heights, content);
 
     /// <summary>
     /// The three words in the middle are on two lines in a block of their own, which the clamp neither counts nor cuts off
@@ -289,6 +317,9 @@ public sealed class LineClampContentTests
     }
 
     private const string LegacyBox = "display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden";
+
+    /// <summary>An inline-block that is taller than a line.</summary>
+    private const string Tall = "<b style='display:inline-block;height:30px;vertical-align:top'>bb</b>";
 
     /// <summary>A <c>&lt;br&gt;</c> that makes an empty line has this height from Broiler.HTML.</summary>
     private const string EmptyLine = "<br style='height:.95em'/>";
