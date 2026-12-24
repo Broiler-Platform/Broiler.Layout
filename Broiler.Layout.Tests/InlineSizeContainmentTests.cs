@@ -45,6 +45,47 @@ public sealed class InlineSizeContainmentTests
             AssertSize($"{width}x0", $"display:block;{NoWrap};{style};container-type:size");
     }
 
+    /// <summary>
+    /// So it is where the width of the box itself goes by the content, by a keyword or as it is a float, positioned or an
+    /// inline-block. Under size containment, all but the inline-block and the one with <c>min-content</c> were as wide as the
+    /// 96px in them. What does not come of the content still counts: the columns of a grid, and what the height of a
+    /// <c>&lt;canvas&gt;</c> makes of the ratio of its attributes.
+    /// </summary>
+    [Theory]
+    [InlineData("width:max-content")]
+    [InlineData("width:min-content")]
+    [InlineData("width:fit-content")]
+    [InlineData("float:left")]
+    [InlineData("float:right;width:fit-content")]
+    [InlineData("position:absolute")]
+    [InlineData("position:absolute;left:10px;width:max-content")]
+    [InlineData("position:absolute;left:0;right:0;justify-self:center")]
+    [InlineData("display:inline-block")]
+    [InlineData("display:inline-block;width:max-content")]
+    public void A_Box_As_Wide_As_Its_Content_Is_As_Wide_As_An_Empty_One(string box)
+    {
+        void AssertWidth(int width, string markup)
+        {
+            var page = new LayoutTestPage("300px");
+            var laidOut = MarkupBoxes.Add(page.Block, markup);
+            page.Layout();
+            Assert.Equal($"{markup} {width}", $"{markup} {Rounded(laidOut.Size.Width)}");
+        }
+
+        foreach (string containment in (string[])["contain:size", "contain:strict", "container-type:size", "contain:inline-size", "container-type:inline-size"])
+        {
+            foreach (var (style, width) in new[] { ("", 0), ("padding:0 7px", 14), ("contain-intrinsic-width:55px", 55), ("min-width:40px", 40) })
+                AssertWidth(width, $"<div style='{NoWrap};{box};{containment};{style}'>aaaa bbbb cc</div>");
+        }
+
+        if (box.StartsWith("display:"))
+            return;
+
+        AssertWidth(65, $"<div style='display:grid;grid-template-columns:40px 20px;column-gap:5px;{box};contain:size'>aaaa bbbb cc</div>");
+        AssertWidth(40, $"<canvas width='100' height='50' style='display:block;{box};height:20px;contain:size'></canvas>");
+        AssertWidth(0, $"<canvas width='100' height='50' style='display:block;{box};contain:size'></canvas>");
+    }
+
     /// <summary>Other values do not say that, and a box whose width is not its own takes no notice: in a line, a table or
     /// a cell.</summary>
     [Theory]
