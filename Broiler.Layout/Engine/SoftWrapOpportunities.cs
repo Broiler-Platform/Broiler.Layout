@@ -311,111 +311,18 @@ internal static class SoftWrapOpportunities
     }
 
     /// <summary>
-    /// Whether a box placed whole, as an image or an inline-block is, or a <c>&lt;wbr&gt;</c> comes
-    /// before <paramref name="box"/> in its inline formatting context, and not text: the line may break
-    /// after it whatever the box starts with.
+    /// Whether the line ends after <paramref name="box"/>, a text, however much room it has: whether its inline formatting
+    /// context ends there or a forced line break follows, with only white space that collapses, empty inline boxes and boxes out
+    /// of the flow between.
     /// </summary>
-    internal static bool FollowsBreak(CssBox box)
+    internal static bool LineEndsAfter(CssBox box)
     {
         for (var node = box; SharesLines(node) && node.ParentBox is { } parent; node = parent)
         {
-            for (int i = IndexIn(parent, node) - 1; i >= 0; i--)
-            {
-                if (EndsInBreak(parent.Boxes[i]) is { } breaks)
-                    return breaks;
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// Whether the last thing in the flow in <paramref name="box"/> is a box placed whole or a
-    /// <c>&lt;wbr&gt;</c>, and not text; null when it holds neither.
-    /// </summary>
-    private static bool? EndsInBreak(CssBox box)
-    {
-        if (IsPositioned(box) || box.Display == CssConstants.None || box.Float != CssConstants.None)
-            return null;
-
-        if (MakesOpportunity(box))
-            return true;
-
-        if (box.Words.Count > 0)
-            return box.Words[^1].IsImage;
-
-        for (int i = box.Boxes.Count - 1; i >= 0; i--)
-        {
-            if (EndsInBreak(box.Boxes[i]) is { } breaks)
-                return breaks;
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// How far the content after <paramref name="box"/>'s last word reaches before a line may break
-    /// in it, or its inline formatting context ends: the right margin, border and padding of each
-    /// inline box that ends there, the box's own first, the left ones of each that begins there, and
-    /// the words between. Where the line runs from right to left (<paramref name="rightToLeft"/>), a
-    /// box ends with its left ones and begins with its right ones. The walk stops as soon as it is
-    /// past <paramref name="limit"/>.
-    /// </summary>
-    /// <remarks>
-    /// The flow measures a box's words as it reaches the box, so the walk measures those of the
-    /// boxes after it with <paramref name="g"/>.
-    /// </remarks>
-    internal static double RunAfterLastWord(ILayoutEnvironment g, CssBox box, bool rightToLeft, double limit)
-    {
-        double width = 0;
-        var previous = box.Words[^1];
-
-        for (var node = box; SharesLines(node) && node.ParentBox is { } parent; node = parent)
-        {
-            width += CssLineBox.SideEdges(node, right: !rightToLeft);
-
-            if (width > limit || MakesOpportunity(node))
-                return width;
-
-            for (int i = IndexIn(parent, node) + 1; i < parent.Boxes.Count; i++)
-            {
-                if (RunInto(g, parent.Boxes[i], rightToLeft, ref width, limit, ref previous))
-                    return width;
-            }
-        }
-
-        return width;
-    }
-
-    /// <summary>
-    /// Whether the line ends after the last word of <paramref name="box"/>, a box that does not wrap,
-    /// however much room it has: whether its inline formatting context ends there or a forced line
-    /// break follows, with only white space that collapses, empty inline boxes and boxes out of the
-    /// flow between. <paramref name="edges"/> is the room taken there by the right margin, border and
-    /// padding of each inline box that ends with the word, the box's own first, or the left ones where
-    /// the line runs from right to left, and by the empty boxes that do not wrap with it.
-    /// </summary>
-    /// <remarks>
-    /// Where more follows, browsers take the space after the word to be on the line, whether the line
-    /// may break after it or not: a nowrap span holding "bar " with "baz" or " baz" after it goes to
-    /// the next line where "bar " does not fit. And an empty box after the box that does not wrap may
-    /// overflow the line, where one in it goes to the next line with its text.
-    /// </remarks>
-    internal static bool LineEndsAfter(CssBox box, bool rightToLeft, out double edges)
-    {
-        edges = 0;
-
-        for (var node = box; SharesLines(node) && node.ParentBox is { } parent; node = parent)
-        {
-            edges += CssLineBox.SideEdges(node, right: !rightToLeft);
-
-            for (int i = IndexIn(parent, node) + 1; i < parent.Boxes.Count; i++)
+            for (int i = node.SiblingIndex + 1; i < parent.Boxes.Count; i++)
             {
                 if (StartsWithLineBreak(parent.Boxes[i]) is { } breaks)
                     return breaks;
-
-                if (parent.WhiteSpace is CssConstants.NoWrap or CssConstants.Pre)
-                    edges += EmptyBoxWidth(parent.Boxes[i]);
             }
         }
 
@@ -452,111 +359,6 @@ internal static class SoftWrapOpportunities
     }
 
     /// <summary>
-    /// The room <paramref name="box"/> takes along its line, an inline box that holds nothing in the
-    /// flow, or a box out of the flow, which takes none.
-    /// </summary>
-    private static double EmptyBoxWidth(CssBox box)
-    {
-        if (!SharesLines(box) || box.Float != CssConstants.None)
-            return 0;
-
-        double width = box.ActualMarginLeft + box.ActualBorderLeftWidth + box.ActualPaddingLeft
-                     + box.ActualMarginRight + box.ActualBorderRightWidth + box.ActualPaddingRight;
-
-        foreach (var child in box.Boxes)
-            width += EmptyBoxWidth(child);
-
-        return width;
-    }
-
-    /// <summary>
-    /// Adds to <paramref name="width"/> how far <paramref name="box"/>'s content reaches before a
-    /// line may break in it, and says whether one may: false when the run goes on past its end.
-    /// <paramref name="previous"/> is the last word of the run so far, and becomes the box's.
-    /// </summary>
-    private static bool RunInto(
-        ILayoutEnvironment g, CssBox box, bool rightToLeft, ref double width, double limit, ref CssRect previous)
-    {
-        if (IsPositioned(box))
-            return false;
-
-        if (MakesOpportunity(box))
-            return true;
-
-        if (box.Words.Count == 0 && IsCollapsedSpace(box))
-            return true;
-
-        // Where the line breaks before the first content of inline boxes, their left margins,
-        // borders and padding go to the next line with it: browsers carry the start of an inline box
-        // that would end a line over to the next one. Counted in the run before them, they moved it
-        // on too. In a 60px block, "x aaa" then a span with 25px of left padding holding a 10px
-        // inline-block took three lines, "aaa" moved to the second and the inline-block to the
-        // third, where browsers keep "x aaa" on the first; and so did a span holding " bbb", or one
-        // holding "[1]" after "aaa.", and one holding a float or a hidden box before the inline-block.
-        if (BreaksBeforeContentOf(box, previous) == true)
-            return true;
-
-        width += CssLineBox.SideEdges(box, right: rightToLeft);
-
-        if (box.Words.Count > 0)
-        {
-            box.MeasureWordsSize(g);
-
-            var first = box.Words[0];
-            if (Before(first))
-                return true;
-
-            // CSS Text 3 §4.1.3: a space or a tab that `pre-wrap` keeps is a word of its own, the
-            // line may break after it, and at the end of a line it hangs, so it is no part of what
-            // has to fit. Counted, it moved a word that ends an element to the next line before a
-            // box starting with a space, as syntax highlighters put spaces between their tokens:
-            // "x ", a span holding "aaa", then a span holding " bbb" went on three lines of a 41px
-            // pre-wrap block, where browsers keep "x aaa" on the first.
-            if (box.WhiteSpace == CssConstants.PreWrap && first.Text is " " or "\t")
-                return true;
-
-            // A box that does not wrap has no break between its words, and a line break that `pre`
-            // keeps ends the word. The words after one were measured with it: "aaa" then a pre span
-            // holding "b", a line break and "cccccc" did not fit after "x " in a 60px block, and
-            // "aaa" went to the next line, where browsers keep "aaab" beside "x".
-            if (box.WhiteSpace is CssConstants.NoWrap or CssConstants.Pre)
-            {
-                for (int i = 0; i < box.Words.Count; i++)
-                {
-                    var word = box.Words[i];
-                    if (word.IsLineBreak)
-                        return true;
-
-                    width += i < box.Words.Count - 1 ? word.FullWidth : word.Width;
-                }
-            }
-            else
-            {
-                width += first.Width;
-
-                if (box.Words.Count > 1)
-                    return true;
-            }
-
-            previous = box.Words[^1];
-
-            if (width > limit || After(previous))
-                return true;
-        }
-        else
-        {
-            foreach (var child in box.Boxes)
-            {
-                if (RunInto(g, child, rightToLeft, ref width, limit, ref previous))
-                    return true;
-            }
-        }
-
-        width += CssLineBox.SideEdges(box, right: !rightToLeft);
-        return width > limit;
-    }
-
-    /// <summary>
     /// Whether a line may break after the in-flow content of <paramref name="box"/>, before
     /// <paramref name="next"/> where that is given: null when it has none, and the line may break
     /// there or not as though the box were not there.
@@ -585,53 +387,11 @@ internal static class SoftWrapOpportunities
     }
 
     /// <summary>
-    /// Whether a line may break before the first in-flow content of <paramref name="box"/>, an
-    /// inline box, after <paramref name="previous"/>: before an atomic inline, a float or a box that
-    /// is not displayed (<see cref="MakesOpportunity"/>), white space that collapses, or a word the
-    /// line may break before by its text, or with <paramref name="previous"/>. Not before a
-    /// <c>&lt;wbr&gt;</c> or a line break, after which browsers keep the start of the box on the line
-    /// before. Null when the box holds no in-flow content.
+    /// Whether <paramref name="box"/>, an inline-level one in the flow, is put on the line whole: an inline-block or another box
+    /// that lays out lines of its own, or a replaced element.
     /// </summary>
-    private static bool? BreaksBeforeContentOf(CssBox box, CssRect previous)
-    {
-        if (box.Words.Count > 0)
-        {
-            var first = box.Words[0];
-            return first.IsImage
-                || (first.HasSpaceBefore && box.WhiteSpace is CssConstants.Normal or CssConstants.PreLine)
-                || (!string.IsNullOrEmpty(first.Text) && BreaksBefore(first.Text[0]))
-                || Between(previous, first);
-        }
-
-        foreach (var child in box.Boxes)
-        {
-            if (IsPositioned(child))
-                continue;
-
-            if (IsAtomicInline(child) || child.Display == CssConstants.None || child.Float != CssConstants.None
-                || (child.Words.Count == 0 && IsCollapsedSpace(child)))
-                return true;
-
-            if (MakesOpportunity(child))
-                return false;
-
-            if (BreaksBeforeContentOf(child, previous) is { } breaks)
-                return breaks;
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// Whether <paramref name="box"/> is an atomic inline in the flow: an inline-block or another box
-    /// laid out whole on the line, a replaced element, or a <c>&lt;math&gt;</c> element.
-    /// </summary>
-    private static bool IsAtomicInline(CssBox box) =>
-        box.Float == CssConstants.None
-        && box.Position is not (CssConstants.Absolute or CssConstants.Fixed)
-        && (CssBoxHelper.IsAtomicInlineLevel(box.Display)
-            || (box.Display == CssConstants.Inline
-                && (box.IsReplaced || box.HtmlTag?.Name.Equals("math", StringComparison.OrdinalIgnoreCase) == true)));
+    internal static bool IsPlacedWhole(CssBox box) =>
+        CssBoxHelper.IsAtomicInlineLevel(box.Display) || box.Display == CssConstants.Inline && box.IsReplaced;
 
     /// <summary>
     /// Whether a line may break before and after <paramref name="box"/> whatever is around it: a
@@ -666,11 +426,11 @@ internal static class SoftWrapOpportunities
             && !box.IsImage && box.IntrinsicReplacedSize is null;
 
     /// <summary>Whether <paramref name="box"/> is a <c>&lt;wbr&gt;</c>, which puts nothing on the line.</summary>
-    private static bool IsWordBreak(CssBox box) =>
+    internal static bool IsWordBreak(CssBox box) =>
         box.HtmlTag?.Name.Equals("wbr", StringComparison.OrdinalIgnoreCase) == true;
 
     /// <summary>A text box that held only white space, collapsed to the space between its neighbours.</summary>
-    private static bool IsCollapsedSpace(CssBox box) =>
+    internal static bool IsCollapsedSpace(CssBox box) =>
         box.Boxes.Count == 0 && box.HtmlTag == null && !box.Text.IsEmpty && box.Text.Span.IsWhiteSpace();
 
     /// <summary>
@@ -688,7 +448,7 @@ internal static class SoftWrapOpportunities
     /// but lays its content out on lines of its own. The walks went on out of one into the text after
     /// it: "x aaa" in a 60px positioned span, followed by "bbbbbbbb" outside it, went on two lines.
     /// </summary>
-    private static bool SharesLines(CssBox box) => box.Display == CssConstants.Inline && !IsPositioned(box);
+    internal static bool SharesLines(CssBox box) => box.Display == CssConstants.Inline && !IsPositioned(box);
 
     /// <summary>
     /// Where <paramref name="node"/> is among <paramref name="parent"/>'s boxes. The flow reaches
