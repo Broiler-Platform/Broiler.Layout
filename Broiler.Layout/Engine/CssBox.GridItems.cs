@@ -545,8 +545,9 @@ internal partial class CssBox
         string width = item.SpecifiedWidth;
         double used;
 
-        // A column can be 0px wide, as in `0fr 1fr`. A grid that is has its items as wide as they need.
-        if (ItemFillsAreaWidth(item) && (filled > 0 || ClientRight > ClientLeft))
+        // A column can be 0px wide, as in `0fr 1fr`. In a grid that is, and whose columns are not sized, the items are as wide as
+        // they need.
+        if (ItemFillsAreaWidth(item) && (filled > 0 || _hasColumns || ClientRight > ClientLeft))
         {
             used = Math.Max(0, filled);
         }
