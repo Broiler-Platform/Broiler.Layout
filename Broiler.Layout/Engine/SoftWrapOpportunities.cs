@@ -666,7 +666,7 @@ internal static class SoftWrapOpportunities
             && !box.IsImage && box.IntrinsicReplacedSize is null;
 
     /// <summary>Whether <paramref name="box"/> is a <c>&lt;wbr&gt;</c>, which puts nothing on the line.</summary>
-    private static bool IsWordBreak(CssBox box) =>
+    internal static bool IsWordBreak(CssBox box) =>
         box.HtmlTag?.Name.Equals("wbr", StringComparison.OrdinalIgnoreCase) == true;
 
     /// <summary>A text box that held only white space, collapsed to the space between its neighbours.</summary>
