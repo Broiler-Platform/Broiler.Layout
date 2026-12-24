@@ -184,7 +184,7 @@ internal static class CssBoxHelper
         // <script>, <title> — were measured, and their source text set the min/max-content width of
         // any shrink-to-fit ancestor. A <div style="display:inline-block"> holding one <li> and a
         // stylesheet measured 861px wide instead of 65px.
-        if (box.Display == CssConstants.None || box.GivesWayToItsContainer)
+        if (box.Display == CssConstants.None)
             return;
 
         if (box.Words.Count > 0)
@@ -320,7 +320,7 @@ internal static class CssBoxHelper
             && (box.Float != CssConstants.None || box.Display is not (CssConstants.Inline or CssConstants.TableCell))
             && box.TryGetWidthForContentMeasurement(out double borderBoxWidth))
         {
-            lines.AddBox(borderBoxWidth, borderBoxWidth, box);
+            lines.AddBox(box.LeastBorderBoxWidth(borderBoxWidth), borderBoxWidth, box);
             return;
         }
 
@@ -361,27 +361,21 @@ internal static class CssBoxHelper
         // a shrink-to-fit box around one came out as wide as its other content and no wider. The
         // canvas of css-sizing/intrinsic-percent-replaced-001 sizes itself correctly from its
         // `height: 100%` and its ratio; it was the float around it that collapsed to nothing.
-        else if (box.Words.Count == 0
-            && box.IntrinsicReplacedSize is { Width: > 0, Height: > 0 } natural)
+        //
+        // Nor is the word of an <img> as wide as what it asks for: it has been measured for a line.
+        else if (box.TryGetReplacedContentWidths(out double replacedMin, out double replacedMax))
         {
-            box.ResolveReplacedContentSize(box.ZoomNaturalSize(natural.Width, natural.Height), box.ContainingBlock?.Size.Width ?? 0,
-                out double replacedContentWidth, out _);
-
-            lines.AddBox(replacedContentWidth, replacedContentWidth, box);
+            if (box.Words is [var picture])
+                lines.AddWord(picture, replacedMin, replacedMax);
+            else
+                lines.AddBox(replacedMin, replacedMax, box);
         }
         else if (box.Words.Count > 0)
         {
             foreach (CssRect word in box.Words)
             {
-                double width = word.Width, least = width;
-
-                if (box is CssBoxImage image)
-                {
-                    width = image.ContributedWidth;
-                    least = image.GivesWayToItsContainer ? 0 : width;
-                }
-
-                lines.AddWord(word, least, width);
+                double width = box is CssBoxImage image ? image.ContributedWidth : word.Width;
+                lines.AddWord(word, width, width);
             }
         }
         else if (box.TryGetFlexRowIntrinsicContentWidths(out double flexMin, out double flexMax))
@@ -459,16 +453,6 @@ internal static class CssBoxHelper
                     var (min, max) = MeasureContribution(childBox);
                     lines.AddFloat(min + marginLeft + marginRight, max + marginLeft + marginRight, childBox.Float, childBox.Clear);
                 }
-                else if (!wraps && (childBox.Display == CssConstants.Inline || IsAtomicInlineLevel(childBox.Display))
-                    && childBox.TryGetWidthWhereItGivesWay(out double leastOfImage))
-                {
-                    // An image that gives way to the box around it makes no line longer that does not wrap: with
-                    // `max-width: 100%`, one of 100px beside 80px of text made a flex item 180px wide at least, where
-                    // browsers go by the text. By itself, it counts as it does where the line wraps.
-                    var (min, max) = MeasureContribution(childBox);
-                    lines.CountAlone(min + marginLeft + marginRight);
-                    lines.AddBox(Math.Min(leastOfImage, min) + marginLeft + marginRight, max + marginLeft + marginRight, box);
-                }
                 else if (IsAtomicInlineLevel(childBox.Display))
                 {
                     var (min, max) = MeasureContribution(childBox);
@@ -500,7 +484,15 @@ internal static class CssBoxHelper
                     double outside = childBox.Display == CssConstants.TableCaption ? edges : 0;
                     double outerStart = lines.StartBlock(marginLeft + marginRight - outside);
 
-                    if (childBox.HasWidthLimits)
+                    if (childBox.Display == CssConstants.TableCaption)
+                    {
+                        // A table is no narrower than its captions can be, and what is in them wraps in that (CSS 2.1 §17.5.2). So
+                        // a caption that could be wider makes neither the table nor the box around it any wider: a float around a
+                        // table 48px wide was as wide as the whole text of its caption, 221px.
+                        double least = MeasureContribution(childBox).Min;
+                        lines.AddBox(least, least, childBox);
+                    }
+                    else if (childBox.HasWidthLimits)
                     {
                         var (min, max) = MeasureContribution(childBox);
                         lines.AddBox(min, max, childBox);
@@ -536,7 +528,8 @@ internal static class CssBoxHelper
     /// <c>&lt;select&gt;</c> can be as narrow as the box around them leaves them (CSS Sizing 3 §5.2.2). A field inherits
     /// <c>white-space: nowrap</c> from a toolbar or a table cell, and then all of its text counted: in 300px, a value of 48
     /// characters in an <c>&lt;input&gt;</c> with <c>width: 100%</c> made the item of a flex row around it 390px wide, where
-    /// browsers make it 268px wide, beside one of 32px. A button is as wide as its text in browsers, too.
+    /// browsers make it 268px wide, beside one of 32px. A button is as wide as its text in browsers, too. A field with blocks
+    /// in it is as wide as those: Broiler.HTML gives it one for its <c>size</c> or <c>cols</c>, and the text no width.
     /// </remarks>
     private static bool TryGetLeastWidthOfField(CssBox box, out double least)
     {
@@ -551,6 +544,9 @@ internal static class CssBoxHelper
         bool givesWay = CssBox.IsPercentageWidth(box.Width);
 
         if (!scrollsText && !(isSelect && givesWay))
+            return false;
+
+        if (!givesWay && box.Boxes.Exists(static child => child.Display is not (CssConstants.Inline or CssConstants.None)))
             return false;
 
         CssRect? longest = null;
@@ -693,25 +689,9 @@ internal static class CssBoxHelper
             if (!matchesDirection)
                 return;
 
-            // Compute the float's margin-box bottom ("bottom outer edge"
-            // per CSS2.1 §9.5.2) so that clearance positions the cleared
-            // element below the float's full margin box.
-            // CSS2.1 §10.5: Percentage heights resolve to auto when the
-            // containing block's height is not explicitly specified —
-            // use OuterBottom (layout-computed) in that case, and for a
-            // table, whose rows may need more than its height, and where the
-            // height, or a limit of it, goes by the content.
-            double bottom;
-            bool hasExplicitHeight = box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height) && !box.IsTable
-                && !CssBox.IsIntrinsicSizingHeightKeyword(box.Height) && !box.HasHeightLimitsByContent;
-
-            if (hasExplicitHeight && !box.HeightPercentageResolvesToAuto())
-                bottom = box.PlacedAt.Y + box.ActualHeight
-                    + box.ActualPaddingTop + box.ActualPaddingBottom
-                    + box.ActualBorderTopWidth + box.ActualBorderBottomWidth
-                    + box.ActualMarginBottom;
-            else
-                bottom = box.OuterBottom;
+            // The float's margin-box bottom ("bottom outer edge" per CSS2.1 §9.5.2), where its layout put it, so that
+            // clearance positions the cleared element below all of the float.
+            double bottom = box.OuterBottom;
 
             // One without a place is not there to clear, though the page's origin, where it stands,
             // is below a box above the page's top.

@@ -712,12 +712,18 @@ internal abstract partial class CssBoxProperties
     /// stated a width or a height of its own for a pass, that is the one (<see cref="StatedSizes"/>). One that
     /// goes by the content has its name of today (<see cref="WithoutPrefix"/>).
     /// </summary>
-    internal string SpecifiedWidth => _statedWidth ?? WithoutPrefix(ResolvePhysicalSize(_width, isWidth: true));
+    internal string SpecifiedWidth => _statedWidth ?? OwnWidth;
     internal string SpecifiedMinWidth => WithoutPrefix(ResolvePhysicalBound(_minWidth, MinInlineSize, MinBlockSize, "0"));
     internal string SpecifiedMaxWidth => WithoutPrefix(ResolvePhysicalBound(_maxWidth, MaxInlineSize, MaxBlockSize, "none"));
-    internal string SpecifiedHeight => _statedHeight ?? WithoutPrefix(ResolvePhysicalSize(_height, isWidth: false));
+    internal string SpecifiedHeight => _statedHeight ?? OwnHeight;
     internal string SpecifiedMinHeight => WithoutPrefix(ResolvePhysicalBound(_minHeight, MinBlockSize, MinInlineSize, "0"));
     internal string SpecifiedMaxHeight => WithoutPrefix(ResolvePhysicalBound(_maxHeight, MaxBlockSize, MaxInlineSize, "none"));
+
+    /// <summary>The width that the author gave the box, also while layout has stated another for a pass.</summary>
+    private protected string OwnWidth => WithoutPrefix(ResolvePhysicalSize(_width, isWidth: true));
+
+    /// <summary>The height that the author gave the box, as <see cref="OwnWidth"/>.</summary>
+    private protected string OwnHeight => WithoutPrefix(ResolvePhysicalSize(_height, isWidth: false));
 
     /// <summary>
     /// <paramref name="size"/>, or <c>max-content</c> for <c>-webkit-max-content</c> or <c>-moz-max-content</c>, the older names
@@ -752,9 +758,6 @@ internal abstract partial class CssBoxProperties
 
     private string? _statedWidth;
     private string? _statedHeight;
-
-    /// <summary>Whether the author gave the box a <c>width</c>, whatever layout has stated for it for a pass.</summary>
-    internal bool HasOwnWidth => ResolvePhysicalSize(_width, isWidth: true) is not (null or "" or CssConstants.Auto);
 
     /// <summary>
     /// <paramref name="size"/>, one of the box's sizes, as layout reads it: <c>stretch</c> worked out for

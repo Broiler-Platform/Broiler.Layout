@@ -12,9 +12,8 @@ namespace Broiler.Layout.Tests;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The layout of a box on a line, which the items of a flex column come through first, read such a height as a length, and
-/// that came to 0: an inline-block and an item that its column does not stretch were 0px tall, and what came next was drawn
-/// over them. As a limit, they held nothing, but for an item of a column with a height.
+/// Before these tests, an <c>aspect-ratio</c> counted for nothing beside such a height, and as a limit they held nothing, but
+/// for an item of a column with a height. <see cref="InlineBlockContentSizeTests"/> has more of such heights without either.
 /// </para>
 /// <para>
 /// All sizes are those of Chromium 159. Unless a test says otherwise, a box holds one of 30px by 40px, in a block 400px
@@ -223,18 +222,76 @@ public sealed class HeightByContentTests
     }
 
     /// <summary>
-    /// A block that its row would stretch, or make shorter than its content, is held, too, here beside one of 100px or in a row
-    /// of 20px. A grid is as tall as its row: its own rows stretch with it.
+    /// An item that its row would stretch, or make shorter than its content, is held, too, here beside one of 100px or in a row
+    /// of 20px. A grid is as tall as its row: its own rows stretch with it. Where such a limit makes the row itself taller,
+    /// that is what the item is stretched to.
     /// </summary>
     [Theory]
     [InlineData("display:flex", "max-height:fit-content", 40)]
     [InlineData("display:flex", "max-height:fit-content;padding:5px", 50)]
     [InlineData("display:flex", "max-height:fit-content;width:50px;aspect-ratio:1", 50)]
     [InlineData("display:flex", "min-height:fit-content", 100)]
+    [InlineData("display:flex", "max-height:fit-content;" + Column, 40)]
+    [InlineData("display:flex", "max-height:fit-content;display:flex", 40)]
     [InlineData("display:flex", "max-height:fit-content;display:grid", 100)]
     [InlineData("display:flex;height:20px", "min-height:fit-content", 40)]
-    public void A_Block_Stretched_By_Its_Row_Is_Held(string row, string item, double height) =>
-        AssertHeight(height, row, item, next: row.Contains("height") ? null : "width:10px;height:100px");
+    [InlineData("display:flex;height:20px;min-height:fit-content", "", 100)]
+    [InlineData("display:flex;height:20px;min-height:fit-content", Column, 100)]
+    [InlineData("display:flex;height:20px;min-height:fit-content", "max-height:fit-content", 40)]
+    public void An_Item_Stretched_By_Its_Row_Is_Held(string row, string item, double height) =>
+        AssertHeight(height, row, item, next: row.EndsWith("height:20px") ? null : "width:10px;height:100px");
+
+    /// <summary>
+    /// It is held after its row has stretched it, here to 60px: a percentage in it refers to those, and what comes of that is
+    /// part of the height of its content. The item holds a box 10px tall and then <paramref name="inner"/>.
+    /// </summary>
+    [Theory]
+    [InlineData("max-height:fit-content", "height:100%", "60(0+10 10+60)")]
+    [InlineData("max-height:fit-content", "height:50%", "40(0+10 10+30)")]
+    [InlineData("max-height:fit-content", "min-height:50%", "40(0+10 10+30)")]
+    [InlineData("max-height:fit-content;padding:5px", "height:50%", "45(0+10 10+25)")]
+    [InlineData("min-height:fit-content", "height:100%", "70(0+10 10+60)")]
+    [InlineData("max-height:10px;min-height:fit-content", "height:100%", "20(0+10 10+10)")]
+    [InlineData("max-height:fit-content;" + Column, "height:50%", "40(0+10 10+30)")]
+    [InlineData("min-height:fit-content;" + Column, "height:100%", "70(0+10 10+60)")]
+    [InlineData("max-height:fit-content;display:flex", "height:50%", "30(0+10 0+30)")]
+    public void A_Percentage_In_It_Counts_In_Its_Content(string item, string inner, string expected)
+    {
+        foreach (string row in (string[])["", "height:60px", "min-height:60px", "flex-wrap:wrap"])
+        {
+            AssertBox(expected, "display:flex;" + row, item, HeightAndContent, next: "width:20px;height:60px",
+                content: ["width:30px;height:10px", "width:30px;" + inner]);
+        }
+    }
+
+    /// <summary>
+    /// An item of a column is held to the height that its content has without the item's own, where a percentage is
+    /// <c>auto</c>. That refers to the height that comes of it, also where that is one by a ratio, held to a length.
+    /// </summary>
+    [Theory]
+    [InlineData("height:20px;min-height:fit-content", "height:100%", "20(0+10 10+20)")]
+    [InlineData("height:50px;max-height:fit-content", "height:100%", "10(0+10 10+10)")]
+    [InlineData("height:50px;max-height:fit-content", "height:50%", "10(0+10 10+5)")]
+    [InlineData("height:20px;min-height:fit-content;padding:5px", "height:50%", "30(0+10 10+10)")]
+    [InlineData("height:50px;max-height:fit-content;" + Column, "height:100%", "10(0+5 5+5)")]
+    [InlineData("height:50px;max-height:fit-content;display:flex", "height:50%", "10(0+10 0+5)")]
+    [InlineData("height:fit-content;aspect-ratio:2;max-height:10px", "height:100%", "10(0+10 10+10)")]
+    public void In_A_Column_It_Does_Not(string item, string inner, string expected)
+    {
+        foreach (string column in (string[])["", "align-items:flex-start", "flex-wrap:wrap", "height:200px", "min-height:200px"])
+        {
+            AssertBox(expected, Column + column, item, HeightAndContent,
+                content: ["width:30px;height:10px", "width:30px;" + inner]);
+        }
+    }
+
+    /// <summary>
+    /// A control: a grid gives an item the width that follows from its height by its ratio, but lays it out as wide as its area
+    /// before, and the limit does not go by that.
+    /// </summary>
+    [Fact]
+    public void Control_A_Grid_Item_Has_The_Width_That_Its_Height_Gives_It() =>
+        AssertSize("40x20", "display:grid", "aspect-ratio:2;height:20px;min-height:fit-content");
 
     /// <summary>What comes next is below the box, whether it is an item of a column, on a line or a float that is cleared.</summary>
     [Theory]
@@ -281,6 +338,7 @@ public sealed class HeightByContentTests
     [InlineData(UnstretchedColumn, "", "", "0+0 0+40 35+5")]
     [InlineData(UnstretchedColumn, "", "aspect-ratio:1;", "0+25 25+40 45+5")]
     [InlineData(UnstretchedColumn, "", "aspect-ratio:5;", "0+5 5+40 5+5")]
+    [InlineData(UnstretchedColumn, "", "aspect-ratio:1;max-height:30px;", "0+15 15+40 25+5")]
     [InlineData("", "display:inline-block;vertical-align:top;", "", "0+0 0+40 35+5")]
     [InlineData("", "display:inline-block;vertical-align:top;", "aspect-ratio:1;", "0+25 25+40 60+5")]
     [InlineData("", "", "aspect-ratio:1;", "0+25 25+40 60+5")]
@@ -324,11 +382,12 @@ public sealed class HeightByContentTests
     }
 
     /// <summary>
-    /// Vertical text is laid out on its side, and its width is the height of that. An inline-block with
-    /// <c>width: fit-content</c> was 0px wide.
+    /// Vertical text is laid out on its side, and its width is the height of that. A ratio is not turned with it, and counts for
+    /// nothing here. In browsers, one of 1/2 makes 20px of the 40px, which is less than the content needs.
     /// </summary>
     [Theory]
     [InlineData("width:fit-content")]
+    [InlineData("width:fit-content;aspect-ratio:1/2")]
     [InlineData("width:10px;min-width:fit-content")]
     [InlineData("width:100px;max-width:fit-content")]
     public void Vertical_Text_Has_Such_A_Width(string style)
@@ -350,13 +409,15 @@ public sealed class HeightByContentTests
 
     /// <summary>
     /// Such a limit holds nothing for a frame, whose content layout does not see, nor for a field, which browsers hold to its
-    /// lines, and layout knows only the text in it. Both are empty here, and would be gone if it did.
+    /// lines, and layout knows only the text in it, nor in browsers for a <c>&lt;fieldset&gt;</c>. All are empty here, and would
+    /// be gone if it did.
     /// </summary>
     [Theory]
     [InlineData("iframe")]
     [InlineData("video")]
     [InlineData("textarea")]
     [InlineData("input")]
+    [InlineData("fieldset")]
     public void Frames_And_Fields_Keep_Their_Height(string tag)
     {
         foreach (string keyword in Keywords)
@@ -374,21 +435,45 @@ public sealed class HeightByContentTests
     }
 
     /// <summary>
+    /// A <c>&lt;fieldset&gt;</c> with a legend is as tall by its content as with <c>height: auto</c>: the legend stands in the
+    /// border, and is no part of the content under it. It was 60px tall, by the 1px of the border.
+    /// </summary>
+    [Fact]
+    public void A_Legend_Stands_In_The_Border()
+    {
+        foreach (string height in (string[])["auto", .. Keywords])
+        {
+            var page = new LayoutTestPage("400px");
+            var box = Tagged(Styled(page.Block, ""), "fieldset", $"padding:4px;border:1px solid;height:{height}");
+            Tagged(box, "legend", "width:20px;height:10px");
+            Styled(box, "width:30px;height:40px");
+
+            page.Layout();
+
+            Assert.Equal($"{height} 59", $"{height} {Rounded(box.Size.Height)}");
+        }
+    }
+
+    /// <summary>
     /// Ten columns, each in an item of the one around it, lay out 100 boxes at the most, as with <c>height: auto</c>. Growing
     /// items in a column with a <c>min-height</c> took 3,532, as each was laid out once more to find the height of its content.
+    /// It takes some more where a percentage in each item refers to the item's own height, and that layout is needed.
     /// </summary>
     [Theory]
-    [InlineData("height:500px", "flex-grow:1;height:fit-content")]
-    [InlineData("min-height:500px", "flex-grow:1;height:fit-content")]
-    [InlineData("height:500px;display:inline-flex", "flex-grow:1;height:fit-content")]
-    [InlineData("height:500px;align-items:flex-start", "height:fit-content")]
-    [InlineData("align-items:flex-start", "height:fit-content;aspect-ratio:2")]
-    [InlineData("display:inline-flex", "height:fit-content;aspect-ratio:2")]
-    [InlineData("height:500px", "height:fit-content;aspect-ratio:1/2;width:500px")]
-    [InlineData("height:500px;min-height:fit-content", "flex-grow:1")]
-    [InlineData("height:500px;max-height:fit-content", "flex-grow:1")]
-    [InlineData("height:500px", "flex-grow:1;height:20px;min-height:fit-content")]
-    public void Nested_Boxes_Do_Not_Double_The_Work_Per_Level(string column, string item)
+    [InlineData(100, Column + "height:500px", "flex-grow:1;height:fit-content")]
+    [InlineData(100, Column + "min-height:500px", "flex-grow:1;height:fit-content")]
+    [InlineData(100, Column + "height:500px;display:inline-flex", "flex-grow:1;height:fit-content")]
+    [InlineData(100, UnstretchedColumn + "height:500px", "height:fit-content")]
+    [InlineData(100, UnstretchedColumn, "height:fit-content;aspect-ratio:2")]
+    [InlineData(100, Column + "display:inline-flex", "height:fit-content;aspect-ratio:2")]
+    [InlineData(100, Column + "height:500px", "height:fit-content;aspect-ratio:1/2;width:500px")]
+    [InlineData(100, Column + "height:500px;min-height:fit-content", "flex-grow:1")]
+    [InlineData(100, Column + "height:500px;max-height:fit-content", "flex-grow:1")]
+    [InlineData(100, Column + "height:500px", "flex-grow:1;height:20px;min-height:fit-content")]
+    [InlineData(100, Column, Column + "height:100px;min-height:fit-content", "height:50%")]
+    [InlineData(300, UnstretchedColumn, "height:100px;max-height:fit-content", "height:50%")]
+    [InlineData(1200, Column, "height:100px;min-height:fit-content", "height:50%")]
+    public void Nested_Boxes_Do_Not_Double_The_Work_Per_Level(int most, params string[] boxes)
     {
         foreach (string keyword in Keywords)
         {
@@ -396,7 +481,10 @@ public sealed class HeightByContentTests
             var parent = page.Block;
 
             for (int level = 0; level < 10; level++)
-                parent = Styled(Styled(parent, With(keyword, Column + column)), With(keyword, item));
+            {
+                foreach (string box in boxes)
+                    parent = Styled(parent, With(keyword, box));
+            }
 
             Styled(parent, "width:30px;height:40px");
 
@@ -414,7 +502,7 @@ public sealed class HeightByContentTests
                 LayoutWorkTrace.Reset();
             }
 
-            Assert.True(laidOut <= 100, $"{keyword}: {laidOut} boxes laid out for 10 nested columns");
+            Assert.True(laidOut <= most, $"{keyword}: {laidOut} boxes laid out for 10 nested columns");
             page.AssertNothingWaits();
         }
     }
@@ -427,23 +515,26 @@ public sealed class HeightByContentTests
         AssertBox(Rounded(height), container, style, box => Rounded(box.Size.Height), next);
 
     /// <summary>
-    /// Lays out a box with <paramref name="style"/>, around one of 30px by 40px, with each keyword, and compares what
-    /// <paramref name="measure"/> says of it, after one layout of the page and after two.
+    /// Lays out a box with <paramref name="style"/>, around <paramref name="content"/> or one of 30px by 40px, with each
+    /// keyword, and compares what <paramref name="measure"/> says of it, after one layout of the page and after two.
     /// </summary>
     private static void AssertBox(
-        string expected, string container, string style, Func<CssBox, string> measure, string? next = null)
+        string expected, string container, string style, Func<CssBox, string> measure, string? next = null,
+        string[]? content = null)
     {
         foreach (string keyword in Keywords)
         {
             var page = new LayoutTestPage("400px");
-            var parent = Styled(page.Block, container);
+            var parent = Styled(page.Block, With(keyword, container));
             var box = Styled(parent, With(keyword, style));
-            Styled(box, "width:30px;height:40px");
+
+            foreach (string child in content ?? ["width:30px;height:40px"])
+                Styled(box, child);
 
             if (next is not null)
                 Styled(parent, next);
 
-            string where = $"[{container}] [{With(keyword, style)}]";
+            string where = $"[{With(keyword, container)}] [{With(keyword, style)}]";
 
             for (int layout = 0; layout < 2; layout++)
             {
@@ -465,4 +556,7 @@ public sealed class HeightByContentTests
     }
 
     private static string Size(CssBox box) => $"{Rounded(box.Size.Width)}x{Rounded(box.Size.Height)}";
+
+    /// <summary>How tall <paramref name="box"/> is, and in brackets where the boxes in it are (<see cref="Heights"/>).</summary>
+    private static string HeightAndContent(CssBox box) => $"{Rounded(box.Size.Height)}({Heights(box)})";
 }
