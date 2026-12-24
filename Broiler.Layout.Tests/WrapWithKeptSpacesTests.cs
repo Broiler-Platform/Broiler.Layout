@@ -42,18 +42,19 @@ public sealed class WrapWithKeptSpacesTests
 
     /// <summary>
     /// What is wider than the block stays on the line that the line feed starts, and overflows it. It was a line lower, below an
-    /// empty one, but for the image in the block itself. An empty line that two line feeds make stays, and no other comes with it.
+    /// empty one, but for the last three, which are controls. An empty line that two line feeds make stays, and no other comes
+    /// with it.
     /// </summary>
     [Theory]
     [InlineData("ccccc\naaaaaaaaaaa", "0 | 0")]
     [InlineData("ccccc\naaaaaaaaaaa bb", "0 | 0 | 0")]
     [InlineData("ccccc\n<b>aaaaaaaaaaa</b>", "0 | 0")]
-    [InlineData("ccccc\n<b style='white-space:nowrap'>aaaaaa aaaaa</b>", "0 | 0 56")]
-    [InlineData("ccccc\n<b style='white-space:pre'>aaaaaa aaaaa</b>", "0 | 0 56")]
     [InlineData("ccccc\n<b style='white-space:normal'>{90}</b>", "0 | 0")]
-    [InlineData("ccccc\n{90}", "0 | 0")]
     [InlineData("ccccc\n\naaaaaaaaaaa", "0 |  | 0")]
     [InlineData("\naaaaaaaaaaa", " | 0")]
+    [InlineData("ccccc\n{90}", "0 | 0")]
+    [InlineData("ccccc\n<b style='white-space:nowrap'>aaaaaa aaaaa</b>", "0 | 0 56")]
+    [InlineData("ccccc\n<b style='white-space:pre'>aaaaaa aaaaa</b>", "0 | 0 56")]
     public void What_Comes_First_After_A_Line_Feed_Stays_On_Its_Line(string content, string lefts) =>
         AssertLeftsWithBoth(lefts, content);
 
