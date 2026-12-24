@@ -98,7 +98,7 @@ internal partial class CssBox
         // below `contentTop` (the content begins at the legend's margin-box bottom whenever the
         // legend is the taller). So the measured bottom shifts with the children, floored at an
         // empty content box.
-        if (Height == CssConstants.Auto || string.IsNullOrEmpty(Height))
+        if (IsHeightOfContent(Height))
         {
             ActualBottom = Math.Max(
                 contentTop + ActualPaddingBottom + ActualBorderBottomWidth,

@@ -187,9 +187,6 @@ internal static class CssBoxHelper
         if (box.Display == CssConstants.None)
             return;
 
-        if (!asMeasured && box is CssBoxImage { HasPercentageForItsWidth: true, IsInVerticalText: false })
-            return;
-
         if (box.Words.Count > 0)
         {
             foreach (CssRect cssRect in box.Words)
@@ -259,77 +256,50 @@ internal static class CssBoxHelper
     /// edge: <paramref name="min"/> is the widest thing that cannot be broken, <paramref name="max"/>
     /// the widest line.
     /// </summary>
-    internal static void GetMinMaxSumWords(CssBox box, out double min, out double max, CssBox? suppressExplicitWidthFor = null)
-    {
-        double paddingSum = 0, marginSum = 0;
-        min = 0;
-        max = MeasureOnOwnLines(
-            box, ref min, ref paddingSum, ref marginSum, suppressExplicitWidthFor, rowMarginBase: 0, box.FrameMinWidth);
-    }
+    internal static void GetMinMaxSumWords(CssBox box, out double min, out double max, CssBox? suppressExplicitWidthFor = null) =>
+        (min, max) = MeasureOnOwnLines(box, box.FrameMinWidth, suppressExplicitWidthFor);
 
     /// <summary>
     /// Measures <paramref name="box"/>, which lays out lines of its own, as <see cref="MeasureOnLines"/>
-    /// does, and returns how wide the widest of them makes it, from border edge to border edge.
+    /// does, and returns how wide the widest thing in it that cannot be broken and the widest of its lines
+    /// make it, from border edge to border edge.
     /// </summary>
-    /// <param name="minWidth">The minimum of the width that is measured (<see cref="AtomicInlineMinWidth"/>), where that is
-    /// not the one the box has in the box around it.</param>
-    private static double MeasureOnOwnLines(
-        CssBox box, ref double min, ref double paddingSum, ref double marginSum, CssBox? suppressExplicitWidthFor,
-        double rowMarginBase, string? minWidth = null)
+    /// <param name="minWidth">The minimum of the width that is measured (<see cref="AtomicInlineMinWidth"/>).</param>
+    private static (double Min, double Max) MeasureOnOwnLines(CssBox box, string minWidth, CssBox? suppressExplicitWidthFor = null)
     {
-        var lines = new MaxContentLines();
-        MeasureOnLines(box, lines, ref min, ref paddingSum, ref marginSum, suppressExplicitWidthFor, rowMarginBase);
-        return HoldToMinWidth(AtomicInlineMinWidth(box, minWidth ?? box.MinWidthOnThePage), lines.End(),
-            paddingSum + marginSum - rowMarginBase, ref min);
+        var lines = new ContentLines();
+        MeasureOnLines(box, lines, suppressExplicitWidthFor, hasOwnLines: true);
+
+        var (min, max) = lines.End();
+        double least = AtomicInlineMinWidth(box, minWidth);
+        return (Math.Max(min, least), Math.Max(max, least));
     }
 
     /// <summary>
-    /// Measures <paramref name="box"/> as <see cref="MeasureOnOwnLines"/> does, for the box around it: its
-    /// width and its minimum are held to its <c>min-width</c> and <c>max-width</c> (CSS Sizing 3 §5.2, see
+    /// Measures <paramref name="box"/> as <see cref="MeasureOnOwnLines"/> does, for the box around it: both
+    /// widths are held to its <c>min-width</c> and <c>max-width</c> (CSS Sizing 3 §5.2, see
     /// <see cref="CssBox.HoldContributions"/>).
     /// </summary>
-    private static double MeasureContribution(CssBox box, ref double min, ref double paddingSum, ref double marginSum, double rowMarginBase)
+    internal static (double Min, double Max) MeasureContribution(CssBox box)
     {
-        if (!box.HasWidthLimits)
-            return MeasureOnOwnLines(box, ref min, ref paddingSum, ref marginSum, null, rowMarginBase);
-
-        // Its limits hold the box itself, so its minimum is taken apart from what is around it.
-        double path = paddingSum + marginSum - rowMarginBase, boxMin = 0;
-        double width = MeasureOnOwnLines(box, ref boxMin, ref paddingSum, ref marginSum, null, rowMarginBase);
-
-        double least = boxMin - path;
-        box.HoldContributions(ref least, ref width);
-        min = Math.Max(min, path + least);
-        return width;
+        var (min, max) = MeasureOnOwnLines(box, box.MinWidthOnThePage);
+        box.HoldContributions(ref min, ref max);
+        return (min, max);
     }
 
     /// <summary>
-    /// Puts <paramref name="box"/>, from border edge to border edge, on <paramref name="lines"/>, and
-    /// raises <paramref name="min"/> to the widest thing in it that cannot be broken.
+    /// Puts <paramref name="box"/>, from border edge to border edge, on <paramref name="lines"/>, or its content,
+    /// where <paramref name="hasOwnLines"/> says that they are its own.
     /// </summary>
     /// <remarks>
-    /// <paramref name="marginSum"/> and <paramref name="paddingSum"/> are the horizontal margins and
-    /// the horizontal border and padding of the boxes on the path to the box being visited: each box
-    /// adds its own on the way in and takes them off on the way out, and a word's minimum is measured
-    /// with those around it (CSS Sizing 3 §5.2). <paramref name="rowMarginBase"/> is the part of
-    /// <paramref name="marginSum"/> outside the table cell the box is in, if any (see HoldToMinWidth).
-    /// <para>
-    /// <paramref name="paddingSum"/> used to be a running total that nothing took off, added to both
-    /// widths by the caller at the end, so the padding of boxes stacked one above another was
-    /// counted as if they sat side by side. Ten rows with 100px of left padding made their
-    /// shrink-to-fit container 1008px wide around an 8px word. html5test.com's results column, a
-    /// padded table cell per feature, came out 12,060px wide in a 900px page.
-    /// </para>
-    /// <para>
-    /// The lines used to be a running total as well, which knew no line's end: what came after a
-    /// block, or after a &lt;br&gt; in an inline box, was added to the widest line so far, and the space
-    /// before a &lt;br&gt; counted. A block in an inline-block or in a table cell was measured from the
-    /// start of the line around that box: "aa", an inline-block holding a block of "ddd", and "cc"
-    /// came to 48px, where browsers make them 72px wide.
-    /// </para>
+    /// The margins, the border and the padding of a box are around what is in it, and count where they are (CSS
+    /// Sizing 3 §5.2): those of a block on each of its lines, and those of an inline box on the one it begins and the one it
+    /// ends on. As running totals that nothing took off, they made boxes stacked one above another as wide as if they sat
+    /// side by side: html5test.com's results column, a padded table cell per feature, came out 12,060px wide in a 900px
+    /// page. And the lines of a block in an inline-block or in a table cell are not those around that box: "aa", an
+    /// inline-block holding a block of "ddd", and "cc" came to 48px, where browsers make them 72px wide.
     /// </remarks>
-    private static void MeasureOnLines(
-        CssBox box, MaxContentLines lines, ref double min, ref double paddingSum, ref double marginSum, CssBox? suppressExplicitWidthFor, double rowMarginBase)
+    private static void MeasureOnLines(CssBox box, ContentLines lines, CssBox? suppressExplicitWidthFor = null, bool hasOwnLines = false)
     {
         LayoutWorkTrace.Count(LayoutWorkTrace.Counters.IntrinsicVisits);
 
@@ -338,54 +308,52 @@ internal static class CssBoxHelper
         if (box.Display == CssConstants.None)
             return;
 
-        // What is around the box on its path, and so around each thing in it that cannot be broken.
-        double path = paddingSum + marginSum - rowMarginBase;
-
         // When measuring a grid item's content contribution, its own explicit
         // width is ignored (a percentage width resolves against the track being
         // sized, so it is treated as auto/content — CSS Grid §11.5); descendants'
         // explicit widths still count.
         //
         // CSS2.1 §10.3.5, §10.3.7, §17.5.2: any other box with a width is that wide, whatever it
-        // holds. An inline box, which has no width, is as wide as its content, and a table cell is
-        // held to its width by its row (see HoldToCellWidth).
+        // holds. An inline box, which has no width, is as wide as its content, and what the width of a
+        // table cell makes of its column is for the table (see CssLayoutEngineTable.MeasureWidths).
         if (box != suppressExplicitWidthFor
             && (box.Float != CssConstants.None || box.Display is not (CssConstants.Inline or CssConstants.TableCell))
             && box.TryGetWidthForContentMeasurement(out double borderBoxWidth))
         {
-            lines.AddBox(borderBoxWidth);
-            min = Math.Max(min, path + box.LeastWidth(borderBoxWidth));
+            lines.AddBox(box.LeastBorderBoxWidth(borderBoxWidth), borderBoxWidth, box);
             return;
         }
 
-        // This box's own border and padding, and the border spacing a table and its rows have, are on
-        // the path of everything inside it: its line and each word in it are that much wider. They
-        // come off again below, once the box is done, so its siblings do not carry them.
+        // This box's own border and padding are around everything inside it: each of its lines is
+        // that much wider.
         //
         // A table in the collapsing border model and its cells take halves of the borders they
         // share, resolved when the table is laid out; one measured before that is resolved here.
         if (box.Display is CssConstants.Table or CssConstants.InlineTable)
             CssLayoutEngineTable.EnsureCollapsedBorders(box);
 
-        double edges = box.ActualBorderLeftWidth + box.ActualBorderRightWidth + box.ActualPaddingRight + box.ActualPaddingLeft
-            + CssLayoutEngineTable.GetSpacingInside(box);
+        double edges = box.ActualBorderLeftWidth + box.ActualBorderRightWidth + box.ActualPaddingRight + box.ActualPaddingLeft;
 
-        // They are around every line of the box, but an inline box has its left ones on the line it
-        // starts on and its right ones on the line it ends on (CSS 2.1 §8.6).
-        bool isInline = box.Display == CssConstants.Inline;
-        if (isInline)
-            lines.Add(box.ActualBorderLeftWidth + box.ActualPaddingLeft);
+        // An inline box is on the lines of the box around it, and has its left border and padding on
+        // the line it begins on and its right ones on the line it ends on (CSS 2.1 §8.6). One that is
+        // positioned keeps its display here, but has lines of its own.
+        bool isOnLines = box.Display == CssConstants.Inline && !hasOwnLines;
+        if (isOnLines)
+            lines.Begin(box);
         else
             lines.Indent(edges);
 
-        paddingSum += edges;
-        path += edges;
-        min = Math.Max(min, path);
+        // The lines in a form field count in its greatest width alone.
+        var around = lines;
+        bool isField = TryGetLeastWidthOfField(box, out double fieldMin);
 
-        if (box != suppressExplicitWidthFor && box.TryGetContentIndependentWidths(out double ownMin, out double ownMax))
+        if (isField)
+            lines = new ContentLines();
+
+        if ((box != suppressExplicitWidthFor || box.AppliesInlineSizeContainment)
+            && box.TryGetContentIndependentWidths(out double ownMin, out double ownMax))
         {
-            lines.AddBox(ownMax);
-            min = Math.Max(min, path + ownMin);
+            lines.AddBox(ownMin, ownMax, box);
         }
         // CSS Sizing 3 §5.2.1: a replaced box's intrinsic inline size is its own — it has no
         // contents to walk for one. An <img> carries a word to be measured, but a <canvas>, a
@@ -397,59 +365,45 @@ internal static class CssBoxHelper
         // Nor is the word of an <img> as wide as what it asks for: it has been measured for a line.
         else if (box.TryGetReplacedContentWidths(out double replacedMin, out double replacedMax))
         {
-            lines.AddBox(replacedMax);
-            min = Math.Max(min, path + replacedMin);
+            if (box.Words is [var picture])
+                lines.AddWord(picture, replacedMin, replacedMax);
+            else
+                lines.AddBox(replacedMin, replacedMax, box);
         }
         else if (box.Words.Count > 0)
         {
-            // calculate the min and max for all the words in the box
             foreach (CssRect word in box.Words)
             {
                 double width = box is CssBoxImage image ? image.ContributedWidth : word.Width;
-                lines.AddWord(word, width);
-                min = Math.Max(min, path + width);
-            }
-
-            // CSS Text 3 §5.1: the edge of an element inside a word is no place to break a line
-            // (SoftWrapOpportunities), so the widest thing that cannot be broken can reach from
-            // this box's last word into the boxes after it. Only the words were measured: a float
-            // holding "aaa<b>bbb</b>" was as wide as "bbb", where browsers make it as wide as both.
-            // The word is measured from where it starts, so each one once.
-            //
-            // The run takes in the right margin, border and padding of each inline box it walks out
-            // of, where they are, so they come off the path, which holds them for every box on it,
-            // and so do the left ones where the word is not the box's first. Counted twice,
-            // they made a table cell holding a <code> with 6px of padding on each side, then a
-            // full stop, 72.25px wide, where browsers make it 66.27px.
-            var last = box.Words[^1];
-            if (box.WhiteSpace is not (CssConstants.NoWrap or CssConstants.Pre) && !SoftWrapOpportunities.After(last)
-                && (box.Words.Count > 1 || SoftWrapOpportunities.BeforeFirstWord(box)))
-            {
-                double start = path - SoftWrapOpportunities.InlinePathEdges(box, left: box.Words.Count > 1);
-                min = Math.Max(min, start + last.Width + SoftWrapOpportunities.RunAfterLastWord(null, box, double.PositiveInfinity));
+                lines.AddWord(word, width, width);
             }
         }
-        else if (box.TryGetFlexRowIntrinsicContentWidths(out double flexMin, out double flexMax))
+        else if (box.TryGetFlexIntrinsicContentWidths(out double flexMin, out double flexMax))
         {
             // CSS Flexbox §9.9.1: a row flex container's items sit side by side on this box's line,
-            // so their widths add up. Walked as children below, each blockified item would start a
-            // line of its own and the row would measure as its widest item.
-            lines.AddBox(flexMax);
-            min = Math.Max(min, path + flexMin);
+            // so their widths add up, and so do the lines of a column that wraps. Walked as children
+            // below, each blockified item would start a line of its own and the container would
+            // measure as its widest item.
+            lines.AddBox(flexMin, flexMax, box);
         }
         else if (box.TryGetGridIntrinsicContentWidths(out double gridMin, out double gridMax))
         {
             // CSS Grid §5.2: nor do the items of a grid each start a line of their own, but those in
             // one column share its width, and the columns add up.
-            lines.AddBox(gridMax);
-            min = Math.Max(min, path + gridMin);
+            lines.AddBox(gridMin, gridMax, box);
         }
         else
         {
-            // A table row's cells sit side by side and nothing wraps between them, so its minimum is
-            // the sum of theirs, where anywhere else a minimum is the widest thing on any one path.
-            bool sumsChildMinimums = box.Display == CssConstants.TableRow;
-            double rowMin = path;
+            bool wraps = SoftWrapTracker.Wraps(box);
+
+            // The rows of a table share its columns, so it is as wide as those, and only its captions have lines beside them.
+            bool isTable = box.Display is CssConstants.Table or CssConstants.InlineTable;
+
+            if (isTable)
+            {
+                CssLayoutEngineTable.MeasureWidths(box, out double leastColumns, out double greatestColumns);
+                lines.AddColumns(leastColumns, greatestColumns);
+            }
 
             // recursively on all the child boxes
             foreach (CssBox childBox in box.Boxes)
@@ -459,7 +413,15 @@ internal static class CssBoxHelper
                 // or in any word's path. This walk measured it like any other child, so a dropdown
                 // menu 300px wide, positioned in an inline-block, a float or a table cell, made the
                 // box around it 300px wide, where browsers size that box to the rest of its content.
-                if (IsOutOfFlowPositioned(childBox) || childBox.Display == CssConstants.None)
+                if (IsOutOfFlowPositioned(childBox) || isTable && childBox.Display != CssConstants.TableCaption)
+                    continue;
+
+                bool isBreak = SoftWrapOpportunities.IsBreakWithoutContent(childBox, wraps);
+
+                if (isBreak)
+                    lines.AddBreak();
+
+                if (childBox.Display == CssConstants.None)
                     continue;
 
                 // A <br> forces a line break, so max-content is the widest line.
@@ -481,102 +443,134 @@ internal static class CssBoxHelper
                 if (IsCollapsedWhitespaceSeparator(childBox))
                 {
                     double space = LoneSpaceWidth(childBox);
-                    lines.AddSpace(childBox, double.IsNaN(space) ? LoneSpaceWidth(box) : space);
+                    lines.AddSpace(childBox, double.IsNaN(space) ? LoneSpaceWidth(box) : space, isAlone: true);
                     continue;
                 }
 
                 double marginLeft = childBox.ActualMarginLeft, marginRight = childBox.ActualMarginRight;
-                marginSum += marginLeft + marginRight;
 
-                // A row's cells share the margins of the boxes around the row, and a cell has no margins
-                // of its own (CSS 2.1 §8.3): the path in a cell starts at the cell.
-                double childRowMarginBase = sumsChildMinimums ? marginSum : rowMarginBase;
-
-                // CSS 2.1 §17.4: a caption stands outside the table's border, and is as wide as the table
-                // with it. Measured inside, one wider than its table made the box around them wider by the
-                // border, the padding and the spacing of the table.
-                double outside = childBox.Display == CssConstants.TableCaption ? edges : 0;
-                paddingSum -= outside;
-
-                if (sumsChildMinimums || childBox.Display == CssConstants.TableCell)
+                if (childBox.Float != CssConstants.None)
                 {
-                    // The cell's minimum is measured with this row's path; what the cell adds to it
-                    // is its share of the row. A cell straight in a table, before the table has given
-                    // it the anonymous row it is in, has its minimum taken as any other child's.
-                    double childMin = 0;
-                    double cellWidth = MeasureOnOwnLines(childBox, ref childMin, ref paddingSum, ref marginSum, null, childRowMarginBase);
-                    double cellMin = Math.Max(0, childMin - (paddingSum + marginSum - childRowMarginBase));
-
-                    if (sumsChildMinimums)
-                        rowMin += cellMin;
-                    else
-                        min = Math.Max(min, childMin);
-
-                    lines.Add(HoldToCellWidth(childBox, cellWidth, cellMin) + marginLeft + marginRight);
-                }
-                else if (childBox.Float != CssConstants.None)
-                {
-                    double width = MeasureContribution(childBox, ref min, ref paddingSum, ref marginSum, childRowMarginBase);
-                    lines.AddFloat(width + marginLeft + marginRight, childBox.Float, childBox.Clear);
+                    var (min, max) = MeasureContribution(childBox);
+                    lines.AddFloat(min + marginLeft + marginRight, max + marginLeft + marginRight, childBox.Float, childBox.Clear);
                 }
                 else if (IsAtomicInlineLevel(childBox.Display))
                 {
-                    double width = MeasureContribution(childBox, ref min, ref paddingSum, ref marginSum, childRowMarginBase);
-                    lines.AddBox(width + marginLeft + marginRight);
+                    var (min, max) = MeasureContribution(childBox);
+                    lines.AddBox(min + marginLeft + marginRight, max + marginLeft + marginRight, box);
                 }
                 else if (childBox.Display == CssConstants.Inline)
                 {
-                    lines.Add(marginLeft);
-                    MeasureOnLines(childBox, lines, ref min, ref paddingSum, ref marginSum, null, childRowMarginBase);
-                    lines.Add(marginRight);
+                    MeasureOnLines(childBox, lines);
+
+                    if (isBreak)
+                        lines.AddBreak();
                 }
                 else if (lines.HoldsOnlyFloats && childBox.Clear == CssConstants.None
                     && (EstablishesBfc(childBox) || IsBlockLevelImage(childBox)))
                 {
-                    double width = MeasureContribution(childBox, ref min, ref paddingSum, ref marginSum, childRowMarginBase);
-                    lines.AddBlockBesideFloats(width, marginLeft, marginRight);
+                    var (min, max) = MeasureContribution(childBox);
+                    lines.AddBlockBesideFloats(min, max, marginLeft, marginRight);
                 }
                 else if (IsAnonymousTextBlock(childBox))
                 {
                     lines.StartAnonymousBlock();
-                    MeasureOnLines(childBox, lines, ref min, ref paddingSum, ref marginSum, null, childRowMarginBase);
+                    MeasureOnLines(childBox, lines);
                 }
                 else
                 {
+                    // CSS 2.1 §17.4: a caption stands outside the table's border, and is as wide as the table
+                    // with it. Measured inside, one wider than its table made the box around them wider by the
+                    // border, the padding and the spacing of the table.
+                    double outside = childBox.Display == CssConstants.TableCaption ? edges : 0;
                     double outerStart = lines.StartBlock(marginLeft + marginRight - outside);
 
-                    if (childBox.HasWidthLimits)
-                        lines.AddBox(MeasureContribution(childBox, ref min, ref paddingSum, ref marginSum, childRowMarginBase));
+                    if (childBox.Display == CssConstants.TableCaption)
+                    {
+                        // A table is no narrower than its captions can be, and what is in them wraps in that (CSS 2.1 §17.5.2). So
+                        // a caption that could be wider makes neither the table nor the box around it any wider: a float around a
+                        // table 48px wide was as wide as the whole text of its caption, 221px.
+                        double least = MeasureContribution(childBox).Min;
+                        lines.AddBox(least, least, childBox);
+                    }
+                    else if (childBox.HasWidthLimits)
+                    {
+                        var (min, max) = MeasureContribution(childBox);
+                        lines.AddBox(min, max, childBox);
+                    }
                     else
-                        MeasureOnLines(childBox, lines, ref min, ref paddingSum, ref marginSum, null, childRowMarginBase);
+                    {
+                        MeasureOnLines(childBox, lines);
+                    }
 
                     lines.EndBlock(outerStart);
                 }
-
-                paddingSum += outside;
-                marginSum -= marginLeft + marginRight;
             }
-
-            if (sumsChildMinimums)
-                min = Math.Max(min, rowMin);
         }
 
-        if (isInline)
-            lines.Add(box.ActualPaddingRight + box.ActualBorderRightWidth);
+        if (isField)
+        {
+            around.AddBox(fieldMin, lines.End().Greatest, box);
+            lines = around;
+        }
 
-        paddingSum -= edges;
+        if (isOnLines)
+            lines.End(box);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="box"/> is a form field with text in it that does not make it any wider at least by the length of its
+    /// lines, and how wide the text is at least then: as its longest word, or not at all where the width of the field is a
+    /// percentage.
+    /// </summary>
+    /// <remarks>
+    /// The text in an <c>&lt;input&gt;</c> or a <c>&lt;textarea&gt;</c> scrolls in it. Browsers go by its <c>size</c> or
+    /// <c>cols</c>, for which the longest word stands here. With a percentage for its width, such a field and a
+    /// <c>&lt;select&gt;</c> can be as narrow as the box around them leaves them (CSS Sizing 3 §5.2.2). A field inherits
+    /// <c>white-space: nowrap</c> from a toolbar or a table cell, and then all of its text counted: in 300px, a value of 48
+    /// characters in an <c>&lt;input&gt;</c> with <c>width: 100%</c> made the item of a flex row around it 390px wide, where
+    /// browsers make it 268px wide, beside one of 32px. A button is as wide as its text in browsers, too. A field with blocks
+    /// in it is as wide as those: Broiler.HTML gives it one for its <c>size</c> or <c>cols</c>, and the text no width.
+    /// </remarks>
+    private static bool TryGetLeastWidthOfField(CssBox box, out double least)
+    {
+        least = 0;
+
+        string? name = box.HtmlTag?.Name;
+        bool isSelect = string.Equals(name, "select", StringComparison.OrdinalIgnoreCase);
+        bool scrollsText = string.Equals(name, "textarea", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "input", StringComparison.OrdinalIgnoreCase)
+                && box.GetAttribute("type")?.Trim().ToLowerInvariant() is not ("submit" or "reset" or "button");
+
+        bool givesWay = CssBox.IsPercentageWidth(box.Width);
+
+        if (!scrollsText && !(isSelect && givesWay))
+            return false;
+
+        if (!givesWay && box.Boxes.Exists(static child => child.Display is not (CssConstants.Inline or CssConstants.None)))
+            return false;
+
+        CssRect? longest = null;
+        GetMinimumWidth_LongestWord(box, asMeasured: false, ref least, ref longest);
+
+        if (givesWay)
+            least = 0;
+
+        return longest != null;
     }
 
     /// <summary>
     /// Whether <paramref name="box"/> is an anonymous block around a run of the inline-level content between two
-    /// blocks (CSS 2.1 §9.2.1.1). A block-level <c>::before</c> or <c>::after</c> has no tag either, and is a block of
-    /// its own.
+    /// blocks (CSS 2.1 §9.2.1.1), and not around a block-level image.
     /// </summary>
-    private static bool IsAnonymousTextBlock(CssBox box) =>
-        box.HtmlTag == null
-        && box.Display == CssConstants.Block
-        && box.Content == CssConstants.Normal
-        && !IsBlockLevelImage(box);
+    internal static bool IsAnonymousTextBlock(CssBox box) => IsAnonymousBlock(box) && !IsBlockLevelImage(box);
+
+    /// <summary>
+    /// Whether <paramref name="box"/> is an anonymous block. A block-level <c>::before</c> or <c>::after</c> has no tag
+    /// either, and is a block of its own.
+    /// </summary>
+    internal static bool IsAnonymousBlock(CssBox box) =>
+        box.HtmlTag == null && box.Display == CssConstants.Block && box.Content == CssConstants.Normal;
 
     /// <summary>
     /// Whether <paramref name="box"/> is the anonymous block that Broiler.HTML puts around a block-level image, which
@@ -635,65 +629,6 @@ internal static class CssBoxHelper
             && (name.Equals("input", StringComparison.OrdinalIgnoreCase)
                 || name.Equals("select", StringComparison.OrdinalIgnoreCase)
                 || name.Equals("textarea", StringComparison.OrdinalIgnoreCase));
-    }
-
-    /// <summary>
-    /// Holds <paramref name="width"/>, a box's widest line, and its minimum, past
-    /// <paramref name="pathBeforeBox"/>, to at least <paramref name="minWidthEdge"/>
-    /// (<see cref="AtomicInlineMinWidth"/>), and returns the width.
-    /// </summary>
-    /// <remarks>
-    /// CSS Sizing 3 §5.2: a box's contributions include its margins, and a negative margin takes
-    /// room off. The path is measured with the margins of the boxes the box is in, as its line is.
-    /// Vector's main menu dropdown is a block with <c>margin: 0 -12px</c> around a button with
-    /// <c>min-width: 44px</c>, and browsers make the flex item holding it 20px wide. Held past the
-    /// padding alone, the button made that item's minimum 44px, 24px more than its line, and the
-    /// item, which cannot be narrower than its minimum, came out 44px wide: the logo after it
-    /// stood 24px right of where browsers put it.
-    /// <para>
-    /// In a table row the path starts at each cell. The margins of the boxes around the row are
-    /// shared by its cells, not part of any one cell's share of the row's minimum, and a cell has no
-    /// margins (CSS 2.1 §8.3). Counted in each cell, the side margins of a card around a row of ten
-    /// such buttons made the flex item holding it 1462px wide, where browsers make it 582px.
-    /// </para>
-    /// </remarks>
-    private static double HoldToMinWidth(double minWidthEdge, double width, double pathBeforeBox, ref double min)
-    {
-        if (minWidthEdge <= 0)
-            return width;
-
-        min = Math.Max(min, pathBeforeBox + minWidthEdge);
-        return Math.Max(width, minWidthEdge);
-    }
-
-    /// <summary>
-    /// What <paramref name="cell"/> adds to its row's line: <paramref name="contentWidth"/>, its widest
-    /// line, or where it is given a width of its own, that width from border edge to border edge, or
-    /// the cell's minimum, <paramref name="cellMin"/>, where that is wider.
-    /// </summary>
-    /// <remarks>
-    /// CSS 2.1 §17.5.2.2: a column given a width is that wide unless its cells need more, as
-    /// CssLayoutEngineTable.MeasureColumns makes it, and browsers measure a table from outside it
-    /// the same way: a <c>width: 152px</c> cell holding "I'm not a robot" makes a 152px table and a
-    /// shrink-to-fit box around it 152px wide, and a <c>width: 50px</c> cell holding a sentence a
-    /// 50px table. Its minimum stays its content's: in a 20px container that table is 20px wide.
-    /// This walk took the cell for its content: reCAPTCHA's label, a <c>width: 152px</c> cell in a
-    /// table in an inline-block, made the inline-block as wide as its text, 89px, and the table ran
-    /// out of it. A percentage resolves against the width being measured, and holds nothing here
-    /// (CSS Sizing 3 §5.2.1).
-    /// </remarks>
-    private static double HoldToCellWidth(CssBox cell, double contentWidth, double cellMin)
-    {
-        if (cell.Display != CssConstants.TableCell
-            || string.IsNullOrEmpty(cell.Width)
-            || cell.Width == CssConstants.Auto
-            || cell.Width.Contains('%'))
-        {
-            return contentWidth;
-        }
-
-        double width = cell.ParseUsedWidth(cell.Width, 0);
-        return width > 0 ? Math.Max(cell.ResolveSpecifiedWidthToBorderBox(width), cellMin) : contentWidth;
     }
 
     /// <summary>
@@ -757,23 +692,9 @@ internal static class CssBoxHelper
             if (!matchesDirection)
                 return;
 
-            // Compute the float's margin-box bottom ("bottom outer edge"
-            // per CSS2.1 §9.5.2) so that clearance positions the cleared
-            // element below the float's full margin box.
-            // CSS2.1 §10.5: Percentage heights resolve to auto when the
-            // containing block's height is not explicitly specified —
-            // use OuterBottom (layout-computed) in that case, and for a
-            // table, whose rows may need more than its height.
-            double bottom;
-            bool hasExplicitHeight = box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height) && !box.IsTable;
-
-            if (hasExplicitHeight && !box.HeightPercentageResolvesToAuto())
-                bottom = box.PlacedAt.Y + box.ActualHeight
-                    + box.ActualPaddingTop + box.ActualPaddingBottom
-                    + box.ActualBorderTopWidth + box.ActualBorderBottomWidth
-                    + box.ActualMarginBottom;
-            else
-                bottom = box.OuterBottom;
+            // The float's margin-box bottom ("bottom outer edge" per CSS2.1 §9.5.2), where its layout put it, so that
+            // clearance positions the cleared element below all of the float.
+            double bottom = box.OuterBottom;
 
             // One without a place is not there to clear, though the page's origin, where it stands,
             // is below a box above the page's top.
@@ -810,8 +731,7 @@ internal static class CssBoxHelper
     /// that reason — the black body border ended up flush with the bottom edge of the image
     /// with none of the blue canvas below it.
     /// </remarks>
-    internal static bool IsRootElement(CssBox box) =>
-        box.HtmlTag is { } tag && tag.Name.Equals("html", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsRootElement(CssBox box) => box.IsRootElement;
 
     /// <summary>
     /// Whether <paramref name="box"/> has top padding or a top border, which separates its top
@@ -1086,7 +1006,11 @@ internal static class CssBoxHelper
             || box.Display is "flex" or "inline-flex" or "grid" or "inline-grid"
             || box.Position == CssConstants.Absolute
             || box.Position == CssConstants.Fixed
-            || (box.Overflow != null && box.Overflow != CssConstants.Visible)
+            || box.IsScrollContainer
+            // CSS Display 3 §2.8: the root element does in any case. Its overflow is the viewport's,
+            // so a page is laid out in the same way with one and without. It held its floats only
+            // with one.
+            || IsRootElement(box)
             || (box.AlignContent != null && box.AlignContent != "normal")
             // The document in a frame is laid out on its own: no margin and no float gets out
             // of it into the page, nor any float of the page into it.

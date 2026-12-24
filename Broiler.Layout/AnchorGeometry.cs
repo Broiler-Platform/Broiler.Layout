@@ -38,8 +38,8 @@ public static class AnchorGeometry
     /// <summary>
     /// Resolves an <c>anchor(&lt;side&gt;)</c> reference to a length in the containing
     /// block's coordinate frame. The chosen anchor edge is shifted by the scroll
-    /// adjustment (x for the inline edges, y for the block edges and
-    /// <see cref="AnchorSide.Center"/>, which uses the anchor's vertical centre), then,
+    /// adjustment (x for the inline edges, y for the block edges;
+    /// <see cref="AnchorSide.Center"/> is the anchor's centre on the axis of the inset), then,
     /// when resolving a right/bottom inset (<paramref name="property"/>), converted to
     /// the distance from the containing block's opposite edge.
     /// </summary>
@@ -54,6 +54,8 @@ public static class AnchorGeometry
             AnchorSide.Right => anchorRight - scrollAdjX,
             AnchorSide.Bottom => anchorBottom - scrollAdjY,
             AnchorSide.Left => anchorLeft - scrollAdjX,
+            AnchorSide.Center when property is AnchorInsetProperty.Left or AnchorInsetProperty.Right =>
+                (anchorLeft + anchorRight) / 2 - scrollAdjX,
             AnchorSide.Center => (anchorTop + anchorBottom) / 2 - scrollAdjY,
             _ => 0,
         };

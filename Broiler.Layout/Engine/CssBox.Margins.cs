@@ -561,7 +561,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // extend to contain all descendant floats — not only direct-child
         // floats.  Walk the subtree (stopping at nested BFC boundaries)
         // to find the maximum float bottom.
-        if (isBfc)
+        //
+        // Not where it clamps its lines (CSS Overflow 4 §5): that is as tall as those, and cuts
+        // off the floats beside them.
+        if (isBfc && ResolveLineClamp() is null)
             FindMaxDescendantFloatBottom(this, ref contentBottom);
 
         return Math.Max(ActualBottom, contentBottom + ActualPaddingBottom + ActualBorderBottomWidth);

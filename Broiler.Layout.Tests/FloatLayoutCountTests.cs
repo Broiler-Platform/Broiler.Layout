@@ -62,10 +62,18 @@ public sealed class FloatLayoutCountTests
     }
 
     /// <summary>
-    /// Lays <paramref name="content"/> out in a block, and asserts that each of the floats in it is laid out once, and so are
-    /// the root, the block of the page and the one around the content.
+    /// A line feed that ends the text begins no line, and a float after it is below the line before. That is laid out once, and so
+    /// is the block in the inline-block on it.
     /// </summary>
-    private static void AssertLaidOutOnce(string content, int floats)
+    [Fact]
+    public void The_Line_Before_A_Float_After_The_Last_Line_Feed_Is_Laid_Out_Once() => AssertLaidOutOnce(
+        $"<div style='white-space:pre'><s style='display:inline-block'><div>aa</div></s>\n{Right}</div>", floats: 1, others: 2);
+
+    /// <summary>
+    /// Lays <paramref name="content"/> out in a block, and asserts that each of the floats in it is laid out once, and so are
+    /// the <paramref name="others"/>, the root, the block of the page and the one around the content.
+    /// </summary>
+    private static void AssertLaidOutOnce(string content, int floats, int others = 0)
     {
         // One endless page, as on a screen: a float that a page ends in is laid out again where it is moved to.
         var page = new LayoutTestPage("500px") { View = new SizeF(1024, 99999) };
@@ -78,7 +86,7 @@ public sealed class FloatLayoutCountTests
         try
         {
             page.Layout();
-            Assert.Equal(floats + 3, LayoutWorkTrace.Counts()[LayoutWorkTrace.Counters.BoxesLaidOut]);
+            Assert.Equal(floats + others + 3, LayoutWorkTrace.Counts()[LayoutWorkTrace.Counters.BoxesLaidOut]);
         }
         finally
         {

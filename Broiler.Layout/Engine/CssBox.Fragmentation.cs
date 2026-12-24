@@ -213,9 +213,9 @@ internal partial class CssBox
             return true;
 
         // A scroll container fragments as a unit — its content scrolls rather than continuing on
-        // the next page.
-        if (!string.IsNullOrEmpty(Overflow)
-            && !Overflow.Equals(CssConstants.Visible, StringComparison.OrdinalIgnoreCase))
+        // the next page. But not the body, which is what the pages are cut from: a document of
+        // about one page went to the second, with `overflow: hidden` on the root element and the body.
+        if (IsScrollContainer && !IsBody)
             return true;
 
         // Size containment makes a box's contents unobservable from outside, so it cannot be

@@ -42,6 +42,10 @@ public sealed class CompressibleImageTests
         ["an item of an inline-flex"] = ["display:inline-flex", ""],
         ["an item of an inline-grid"] = ["display:inline-grid", ""],
         ["a block in a float in a float"] = ["float:left", "float:left", ""],
+        ["a cell that is an item of a row"] = ["display:flex", "display:table-cell"],
+        ["a cell that floats"] = ["display:table-cell;float:left"],
+        ["a box in a cell, positioned against the table"] =
+            ["display:table;width:100%;position:relative", "display:table-row", "display:table-cell", "position:absolute"],
     };
 
     /// <summary>
@@ -156,6 +160,10 @@ public sealed class CompressibleImageTests
     [InlineData("max-width:50%;margin:0 auto", "100x66.7 in 200 at 50", "100x66.7 in 200 at 50")]
     [InlineData("width:50%;margin:0 auto", "100x66.7 in 200 at 50", "100x66.7 in 200 at 50", "60x40")]
     [InlineData("max-width:100%;margin:0 10px", "200x133.3 in 200", "200x133.3 in 200 at -10")]
+    [InlineData("width:50%;margin:0 5%", "100x66.7 in 200 at 50", "100x66.7 in 200 at 90")]
+    [InlineData("width:50%;padding:0 5%", "120x66.7 in 200 at 40", "120x66.7 in 200 at 80")]
+    [InlineData("max-width:50%;padding:0 5%", "120x66.7 in 200 at 40", "120x66.7 in 200 at 80")]
+    [InlineData("width:50%;padding:0 5%;box-sizing:border-box", "100x53.3 in 200 at 50", "100x53.3 in 200 at 100")]
     public void It_Is_Aligned_By_Its_Percentage_Of_Its_Container(
         string style, string centred, string atTheEnd, string natural = "300x200")
     {
@@ -181,6 +189,52 @@ public sealed class CompressibleImageTests
             ["a grid"] = ["display:grid"],
             ["a grid that floats"] = ["float:left;display:grid"],
         }, style, "300x200", in200, in120);
+
+    /// <summary>
+    /// The host does the same to a floating and to a positioned image. Its size is the one its own <c>width</c> gives it: here,
+    /// where it floats, in a block of 160px, and positioned, against one of 300px.
+    /// </summary>
+    [Theory]
+    [InlineData("width:120px", "120,80", "120,80")]
+    [InlineData("width:50%", "80,53.3", "150,100")]
+    [InlineData("width:calc(50% - 30px)", "50,33.3", "120,80")]
+    [InlineData("width:100%;max-width:120px", "120,80", "120,80")]
+    [InlineData("width:max-content", "300,200", "300,200")]
+    [InlineData("width:max-content;max-width:50%", "80,53.3", "150,100")]
+    [InlineData("width:50%;padding:0 10px", "100,53.3", "170,100")]
+    [InlineData("width:50%;padding:0 10px;box-sizing:border-box", "80,40", "150,86.7")]
+    [InlineData("width:20px;min-width:50%", "80,53.3", "150,100")]
+    public void With_An_Auto_Margin_It_Keeps_Its_Size_Out_Of_Flow(string style, string floating, string positioned)
+    {
+        foreach (var (place, expected) in new[] { ("float:left", floating), ("float:right", floating), ("position:absolute", positioned) })
+        {
+            var page = new LayoutTestPage("300px");
+            var image = Picture(Nested(page.Block, "position:relative", "width:160px"), "img", "300x200", $"margin:0 auto;{place};{style}");
+            Lay(page);
+
+            Assert.Equal((place, expected), (place, SizeOf(image)));
+        }
+    }
+
+    /// <summary>
+    /// A float around one that floats is as wide as that, with its limits. The numbers are the width of the box and the size of the
+    /// image.
+    /// </summary>
+    [Theory]
+    [InlineData("300px", "width:100%;max-width:120px", "120 120,80")]
+    [InlineData("100px", "width:100%;max-width:120px", "100 100,66.7")]
+    [InlineData("300px", "width:100%;max-width:50%", "300 150,100")]
+    [InlineData("100px", "width:50%", "100 50,33.3")]
+    [InlineData("100px", "width:100%;min-width:350px", "350 350,233.3")]
+    public void With_An_Auto_Margin_It_Can_Float_In_A_Float(string room, string style, string expected)
+    {
+        var page = new LayoutTestPage(room);
+        var around = Styled(page.Block, "float:left");
+        var image = Picture(around, "img", "300x200", "float:left;margin:0 auto;" + style);
+        Lay(page);
+
+        Assert.Equal(expected, $"{Rounded(around.Size.Width)} {SizeOf(image)}");
+    }
 
     /// <summary>
     /// A column flex container stretches the image from margin edge to margin edge, and the host has it fill the anonymous block for
@@ -397,19 +451,77 @@ public sealed class CompressibleImageTests
     }
 
     /// <summary>
-    /// A table has no width yet when what is in it is laid out. An image that is positioned against it and has a percentage for its
-    /// <c>max-width</c> alone is as wide as it is there, and not 0px wide.
+    /// A table gets its size after what is in it is laid out. An image that is positioned against it, or against a row or a cell of it,
+    /// takes its percentage of the width it has all the same, here 80px.
+    /// </summary>
+    [Theory]
+    [InlineData("max-width:100%", "60,40")]
+    [InlineData("max-width:50%", "40,26.7")]
+    [InlineData("width:100%", "80,53.3")]
+    [InlineData("width:50%", "40,26.7")]
+    [InlineData("width:calc(100% - 20px)", "60,40")]
+    public void A_Positioned_Image_Goes_By_The_Table_It_Is_In(string style, string expected)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            var page = new LayoutTestPage("200px");
+            string[] table = ["display:table", "display:table-row", "display:table-cell"];
+            table[i] += ";position:relative";
+            var cell = Nested(page.Block, table);
+            Styled(cell, "width:80px;height:10px");
+            var image = Picture(cell, "img", "60x40", "position:absolute;left:0;top:0;" + style);
+            Lay(page);
+
+            Assert.Equal((table[i], expected), (table[i], SizeOf(image)));
+        }
+    }
+
+    /// <summary>
+    /// A table is no narrower than its captions can be, and no wider for them (CSS 2.1 §17.5.2), and so is the box around it. The
+    /// image is a percentage of that. The numbers are the widths of the box and the table, which has a cell of 40px, and the size of
+    /// the image.
+    /// </summary>
+    [Theory]
+    [InlineData("", "width:100%", "40 40 40,26.7")]
+    [InlineData("", "max-width:50%", "40 40 20,13.3")]
+    [InlineData("padding:0 5px", "max-width:100%", "40 40 30,20")]
+    [InlineData("", "width:100%;min-width:60px", "60 60 60,40")]
+    [InlineData("width:80px", "max-width:100%", "80 80 80,53.3")]
+    [InlineData("", "width:120px", "120 120 120,80")]
+    public void In_A_Caption_It_Does_Not_Widen_The_Table(string caption, string style, string expected)
+    {
+        foreach (string box in new[] { "float:left", "display:inline-block" })
+        {
+            foreach (string element in new[] { "img", "canvas" })
+            {
+                var page = new LayoutTestPage("300px");
+                var around = Styled(page.Block, box);
+                var table = Styled(around, "display:table");
+                var image = Picture(Styled(table, "display:table-caption;" + caption), element, "300x200", style);
+                Styled(Nested(table, "display:table-row", "display:table-cell"), "width:40px;height:10px");
+                Lay(page);
+
+                Assert.Equal((box, element, expected),
+                    (box, element, $"{Rounded(around.Size.Width)} {Rounded(table.Size.Width)} {SizeOf(image)}"));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Vertical text is laid out on its side, and a percentage of an <c>auto</c> size there is none. The image is square, as its two
+    /// sizes are mixed up.
     /// </summary>
     [Fact]
-    public void Control_A_Limit_Of_A_Table_Without_A_Width_Yet_Is_None()
+    public void Control_In_Vertical_Text_It_Has_The_Width_It_Is_Given()
     {
-        var page = new LayoutTestPage("200px");
-        var cell = Nested(page.Block, "display:table;position:relative", "display:table-row", "display:table-cell");
-        Styled(cell, "width:80px;height:10px");
-        var image = Picture(cell, "img", "60x40", "position:absolute;left:0;top:0;max-width:100%");
+        const string vertical = "writing-mode:vertical-rl;";
+        var page = new LayoutTestPage("300px");
+        var link = Nested(page.Block, vertical + "display:inline-block", vertical + "display:inline");
+        var image = Picture(link, "img", "30x30", vertical + "width:250px;max-width:50%;margin-left:auto");
+        var canvas = Picture(Styled(page.Block, vertical + "width:200px"), "canvas", "100x300", vertical + "width:50%;height:100%");
         Lay(page);
 
-        Assert.Equal("60,40", SizeOf(image));
+        Assert.Equal("250,250 100,300", $"{SizeOf(image)} {SizeOf(canvas)}");
     }
 
     /// <summary>
@@ -432,20 +544,165 @@ public sealed class CompressibleImageTests
     }
 
     /// <summary>
-    /// Where the host leaves a block in an inline box, as in an inline-block, what is in the block is laid out on the line the inline
-    /// box is on, and the block has no width. The image takes its percentage of the inline-block then, and does not vanish.
+    /// So it does to a block in it, which was as wide as the block around the link, and to what is positioned in it. The numbers are the
+    /// widths of the block or the link, and the size of the image.
     /// </summary>
     [Theory]
-    [InlineData("display:block")]
-    [InlineData("display:list-item")]
-    public void A_Block_On_A_Line_Without_A_Width_Leaves_It_That_Of_The_Line(string block)
+    [InlineData("position:absolute;width:100px", "", "max-width:100%", "100 100,66.7")]
+    [InlineData("position:absolute;width:100px", "width:50%", "max-width:100%", "50 50,33.3")]
+    [InlineData("position:absolute;width:100px", "padding:0 10px", "max-width:100%", "100 80,53.3")]
+    [InlineData("position:absolute;left:50px;right:50px", "", "width:50%", "100 50,33.3")]
+    [InlineData("position:absolute", "", "max-width:100%", "200 200,133.3")]
+    [InlineData("position:absolute;width:100px", "display:block > width:min-content", "max-width:100%", "0 0,0")]
+    [InlineData("position:absolute;width:100px", null, "position:absolute;max-width:100%", "100 100,66.7")]
+    [InlineData("position:absolute;width:80px;padding:0 10px", null, "position:absolute;width:50%", "100 50,33.3")]
+    [InlineData("position:absolute;left:50px;right:50px", null, "position:absolute;width:100%", "100 100,66.7")]
+    public void And_What_Is_In_It(string link, string? blocks, string style, string expected)
     {
         var page = new LayoutTestPage("200px");
-        var around = Styled(page.Block, "display:inline-block");
-        var image = Picture(Nested(around, "display:inline", block), "img", "300x200", "display:inline;vertical-align:top;max-width:100%");
+        var box = Styled(Styled(page.Block, "position:relative;height:200px"), "display:inline;" + link);
+
+        if (blocks is not null)
+            box = Nested(box, blocks.Split(" > "));
+
+        var image = Picture(box, "img", "300x200", style);
         Lay(page);
 
-        Assert.Equal("200x133.3 in 200", Describe(around, image, "ltr"));
+        Assert.Equal(expected, $"{Rounded(box.Size.Width)} {SizeOf(image)}");
+    }
+
+    /// <summary>
+    /// The host breaks a link around a block-level image that is positioned against it, and lays out the text after the image last.
+    /// Nothing says yet how wide the link is then. The image keeps its natural size, and does not give way to nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("max-width:100%", true, "60,40")]
+    [InlineData("width:50%", true, "60,40")]
+    [InlineData("max-width:50%", false, "40,26.7")]
+    [InlineData("width:50%", false, "40,26.7")]
+    public void In_A_Link_That_Is_Not_Laid_Out_Yet_It_Has_Its_Natural_Size(string style, bool isFirst, string expected)
+    {
+        var page = new LayoutTestPage("200px");
+        var link = Styled(page.Block, "display:inline;position:relative");
+        page.Block.Boxes.Remove(link);
+        var before = Styled(Styled(page.Block, ""), "display:inline;position:relative");
+        var image = Picture(Styled(page.Block, ""), "img", "60x40", "position:absolute;left:0;top:0;" + style);
+        var after = Styled(Styled(page.Block, ""), "display:inline;position:relative");
+        Styled(isFirst ? after : before, "display:inline-block;width:80px;height:10px");
+        link.AddSplitFragment(before);
+        link.AddSplitFragment(after);
+        image.ParentBox!.SplitPositionedAncestor = link;
+        page.Layout();
+
+        Assert.Equal(expected, SizeOf(image));
+    }
+
+    /// <summary>
+    /// Where the host leaves a block in an inline box, as in an inline-block, what is in the block is laid out on the line the inline
+    /// box is on, and the block has no width. The image goes by the one that the block would have, and does not vanish.
+    /// </summary>
+    [Theory]
+    [InlineData("", "max-width:50%", "150,100", "75,50")]
+    [InlineData("display:list-item", "max-width:50%", "150,100", "75,50")]
+    [InlineData("width:50%", "width:100%", "150,100", "75,50")]
+    [InlineData("max-width:50%", "width:100%", "150,100", "75,50")]
+    [InlineData("width:120px;margin:0 20px", "width:100%", "120,80", "120,80")]
+    [InlineData("padding:0 10px", "width:100%", "280,186.7", "130,86.7")]
+    [InlineData("margin:0 20px", "max-width:50%", "130,86.7", "55,36.7")]
+    [InlineData("width:50%;padding:0 10px;box-sizing:border-box", "width:100%", "130,86.7", "55,36.7")]
+    [InlineData("width:50%;min-width:250px", "max-width:50%", "125,83.3", "125,83.3")]
+    [InlineData("width:50% > padding:0 10px", "max-width:50%", "65,43.3", "27.5,18.3")]
+    [InlineData("max-width:max-content", "max-width:100%", "300,200", "150,100")] // Its width goes by the image, and not back again.
+    public void In_A_Block_On_A_Line_It_Goes_By_The_Width_That_The_Block_Would_Have(string blocks, string style, string in300, string in150)
+    {
+        foreach (var (element, display) in new[] { ("img", "display:block;"), ("img", "display:inline;"), ("canvas", "display:inline-block;") })
+        {
+            foreach (var (room, expected) in new[] { ("300px", in300), ("150px", in150) })
+            {
+                var page = new LayoutTestPage(room);
+                var link = Nested(page.Block, "display:inline-block", "display:inline");
+                var image = Picture(Nested(link, blocks.Split(" > ")), element, "300x200", $"{display}vertical-align:top;{style}");
+                Lay(page);
+
+                Assert.Equal((element, display, room, expected), (element, display, room, SizeOf(image)));
+            }
+        }
+    }
+
+    /// <summary>
+    /// So does one that is positioned against such a block, or that is in a positioned box there. The inline-block is 120px wide, and
+    /// 140px with the padding.
+    /// </summary>
+    [Theory]
+    [InlineData("position:relative", "position:absolute;width:50%", "60,40")]
+    [InlineData("position:relative;width:50%", "position:absolute;width:100%", "60,40")]
+    [InlineData("position:relative;padding:0 10px", "position:absolute;width:100%", "140,93.3")]
+    [InlineData("position:relative;width:50% > position:absolute;left:0", "width:100%", "60,40")]
+    [InlineData("position:relative;padding:0 10px > position:absolute;left:0", "width:100%", "140,93.3")]
+    [InlineData("position:relative > position:absolute;left:10px;right:10px", "width:50%", "50,33.3")]
+    [InlineData("position:relative > position:absolute;left:0;width:50%", "max-width:50%", "30,20")]
+    [InlineData("position:relative > display:inline > position:absolute;left:0;width:50%", "width:100%", "60,40")]
+    [InlineData("position:relative > display:inline;position:absolute;left:0;width:50%", "width:100%", "60,40")]
+    public void So_It_Does_Where_It_Is_Positioned_In_One(string blocks, string style, string expected)
+    {
+        var page = new LayoutTestPage("300px");
+        var link = Nested(page.Block, "display:inline-block", "display:inline");
+        var styles = blocks.Split(" > ");
+        var block = Styled(link, styles[0]);
+        Styled(block, "width:120px;height:10px");
+        var image = Picture(Nested(block, styles[1..]), "img", "300x200", style);
+        Lay(page);
+
+        Assert.Equal(expected, SizeOf(image));
+    }
+
+    /// <summary>What is on such a line whole, or beside or above it, has a width of its own, also one of 0px as here.</summary>
+    [Theory]
+    [InlineData("float:left")]
+    [InlineData("display:inline-block")]
+    [InlineData("position:absolute")]
+    public void Control_In_A_Box_There_That_Is_0px_Wide_It_Is_Gone(string box)
+    {
+        foreach (int beside in new[] { 120, 0 })
+        {
+            var page = new LayoutTestPage("300px");
+            var link = Nested(page.Block, "display:inline-block", "display:inline");
+            Styled(link, $"display:inline-block;width:{beside}px;height:10px");
+            var image = Picture(Styled(link, "width:min-content;" + box), "img", "300x200", "max-width:100%");
+            Lay(page);
+
+            Assert.Equal((beside, "0,0"), (beside, SizeOf(image)));
+        }
+    }
+
+    /// <summary>
+    /// With size containment, <c>contain-intrinsic-width</c> is the natural width (CSS Containment 2 §3.2), and the box around can be
+    /// narrower than that, too.
+    /// </summary>
+    [Theory]
+    [InlineData("width:50%", "50 in 100", "30 in 60")]
+    [InlineData("max-width:50%", "50 in 100", "30 in 60")]
+    [InlineData("max-width:50%;width:80px", "40 in 80", "30 in 60")]
+    [InlineData("max-width:50%;min-width:40px", "50 in 100", "40 in 60")]
+    public void With_Size_Containment_It_Gives_Way_Too(string style, string in300, string in60)
+    {
+        foreach (string box in new[] { "float:left", "display:inline-block", "position:absolute", "display:inline-flex" })
+        {
+            foreach (string element in new[] { "img", "canvas" })
+            {
+                foreach (var (room, expected) in new[] { ("300px", in300), ("60px", in60) })
+                {
+                    var page = new LayoutTestPage(room);
+                    Style(page.Block, "position:relative");
+                    var around = Styled(page.Block, box);
+                    var image = Picture(around, element, "300x200", "contain:size;contain-intrinsic-size:100px 50px;" + style);
+                    Lay(page);
+
+                    Assert.Equal((box, element, room, expected),
+                        (box, element, room, $"{Rounded(Rectangle(image).Width)} in {Rounded(around.Size.Width)}"));
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -456,6 +713,7 @@ public sealed class CompressibleImageTests
     [InlineData("float:left;max-width:100%", "0,0,200,136 4,4,192,128")]
     [InlineData("float:right;width:50%", "0,0,200,72 100,4,96,64")]
     [InlineData("float:left", "0,0,308,208 4,4,300,200")]
+    [InlineData("float:left;position:absolute", "0,0,8,8 4,4,300,200")] // Positioned, it does not float (§9.7).
     public void An_Inline_Block_Is_As_Tall_As_An_Image_That_Floats_In_It(string style, string expected)
     {
         var page = new LayoutTestPage("200px");

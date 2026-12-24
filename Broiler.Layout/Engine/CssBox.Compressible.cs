@@ -34,7 +34,10 @@ internal partial class CssBox
         }
         else if (Words.Count == 0 && IntrinsicReplacedSize is { Width: > 0, Height: > 0 } natural)
         {
-            ResolveReplacedContentSize(ZoomNaturalSize(natural.Width, natural.Height), double.NaN, out max, out _, limitBasis: double.NaN);
+            // In vertical text, it is measured as it is laid out (IsInVerticalText).
+            double? unknown = IsInVerticalText ? null : double.NaN;
+            ResolveReplacedContentSize(ZoomNaturalSize(natural.Width, natural.Height),
+                unknown ?? ContainingBlock?.Size.Width ?? 0, out max, out _, limitBasis: unknown);
         }
         else
         {
@@ -43,41 +46,27 @@ internal partial class CssBox
         }
 
         min = IsCompressible ? LeastContentWidth() : max;
-
-        if (_compressesImages)
-            max = min;
-
         return true;
+    }
+
+    /// <summary>
+    /// The same for any box whose content does not count (CSS Containment 2 §3.2): both are what <c>contain-intrinsic-width</c>
+    /// says, but for an image. That has the greatest width by a <c>width</c> of its own, and can give way as any other.
+    /// </summary>
+    private (double Least, double Greatest) ContainedContentWidths()
+    {
+        double greatest = this is CssBoxImage { AppliesSizeContainment: true, IsInVerticalText: false } image
+            ? image.ContentWidthWithoutPercentages()
+            : ContainedIntrinsicContentWidth;
+
+        return (IsCompressible ? LeastContentWidth() : greatest, greatest);
     }
 
     /// <summary>
     /// The least width this box asks for where its <c>width</c> makes it <paramref name="borderBoxWidth"/> wide.
     /// </summary>
-    internal double LeastWidth(double borderBoxWidth) =>
+    internal double LeastBorderBoxWidth(double borderBoxWidth) =>
         IsCompressible ? ResolveSpecifiedWidthToBorderBox(ResolveInlineSizeBounds(double.NaN).Min) : borderBoxWidth;
-
-    /// <summary>
-    /// The width of the widest line of this box where nothing wraps, but with the compressible images on it as narrow as they
-    /// can be. That is the least a line that does not wrap needs.
-    /// </summary>
-    private double WidthWithImagesCompressed()
-    {
-        bool before = _compressesImages;
-        _compressesImages = true;
-
-        try
-        {
-            GetMinMaxWidth(out _, out double width);
-            return width;
-        }
-        finally
-        {
-            _compressesImages = before;
-        }
-    }
-
-    // Whether the measurement in progress on this thread is one of WidthWithImagesCompressed.
-    [ThreadStatic] private static bool _compressesImages;
 
     /// <summary>
     /// Whether this is an image, the anonymous block around a block-level one, or a <c>&lt;canvas&gt;</c>, that a percentage

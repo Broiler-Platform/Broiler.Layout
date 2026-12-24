@@ -130,14 +130,29 @@ internal sealed class LayoutTestPage
 
     /// <summary>
     /// How far each box in <paramref name="box"/> is from the top of its content box, and how tall it is, as
-    /// <c>0+10 10+80</c>, with the same of what is in it in brackets after it.
+    /// <c>0+10 10+80</c>, with the same of what is in it in brackets after it. What an anonymous block holds
+    /// stands in its place.
     /// </summary>
     internal static string Heights(CssBox box) =>
+        string.Join(" ", box.Boxes.SelectMany(child => child.HtmlTag is null ? child.Boxes : [child])
+            .Where(child => child.HtmlTag is not null).Select(child =>
+            {
+                string content = Heights(child);
+                string height = $"{Rounded(child.Location.Y - box.ClientTop)}+{Rounded(child.Size.Height)}";
+                return content.Length == 0 ? height : $"{height}({content})";
+            }));
+
+    /// <summary>
+    /// How far each box in <paramref name="box"/> is from the left and from the top of its content box, and how
+    /// wide and tall it is, as <c>0,0 20x40 100,0 20x40</c>, with the same of what is in it in brackets after it.
+    /// </summary>
+    internal static string Places(CssBox box) =>
         string.Join(" ", box.Boxes.Where(child => child.HtmlTag is not null).Select(child =>
         {
-            string content = Heights(child);
-            string height = $"{Rounded(child.Location.Y - box.ClientTop)}+{Rounded(child.Size.Height)}";
-            return content.Length == 0 ? height : $"{height}({content})";
+            string content = Places(child);
+            string place = $"{Rounded(child.Location.X - box.ClientLeft)},{Rounded(child.Location.Y - box.ClientTop)} "
+                + $"{Rounded(child.Size.Width)}x{Rounded(child.Size.Height)}";
+            return content.Length == 0 ? place : $"{place}({content})";
         }));
 
     /// <summary><paramref name="value"/> to a tenth of a pixel, and never as <c>-0</c>.</summary>
@@ -180,6 +195,41 @@ internal sealed class LayoutTestPage
         var boxes = Array.ConvertAll(items, item => Styled(grid, "height:20px;" + item));
         page.Layout();
         return Boxes(boxes);
+    }
+
+    /// <summary>
+    /// Where each box in <paramref name="box"/> is on the page and how large, as <c>0,0 30x40</c>, with the same of
+    /// what is in it in brackets after it. An inline box, and a row of a table and a group of them, have no place of their
+    /// own, and what is in them stands for them.
+    /// </summary>
+    internal static string PlacesOnThePage(CssBox box) =>
+        string.Join(" ", box.Boxes.Where(child => child.HtmlTag is not null).Select(child =>
+        {
+            string content = PlacesOnThePage(child);
+
+            if (child.Display is CssConstants.Inline or CssConstants.TableRow || AnonymousTableBoxes.IsRowGroup(child.Display))
+                return content;
+
+            string place = $"{Rounded(child.Location.X)},{Rounded(child.Location.Y)} "
+                + $"{Rounded(child.Size.Width)}x{Rounded(child.ActualBottom - child.Location.Y)}";
+            return content.Length == 0 ? place : $"{place}({content})";
+        }).Where(static place => place.Length > 0));
+
+    /// <summary>
+    /// Puts <paramref name="content"/> in an 800px wide block, and asserts its <see cref="PlacesOnThePage"/> after one layout
+    /// and after another.
+    /// </summary>
+    internal static void AssertPlaces(string expected, params Action<CssBox>[] content)
+    {
+        var page = new LayoutTestPage("800px");
+
+        foreach (var add in content)
+            add(page.Block);
+
+        page.Layout();
+        Assert.Equal(expected, PlacesOnThePage(page.Block));
+        page.Layout();
+        Assert.Equal("again: " + expected, "again: " + PlacesOnThePage(page.Block));
     }
 
     /// <summary>Lays the page out, and fails if layout reports an error, which it goes on after.</summary>
