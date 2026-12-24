@@ -196,6 +196,23 @@ public sealed class UnbrokenRunTests
         AssertWords(expected, style, content);
 
     /// <summary>
+    /// CSS Text 3 §5.5: <c>overflow-wrap</c> lets a line break after any character of a text that wraps, where it has no room even on a
+    /// line of its own with all that. So the line can break between the text and a box that a space which does not wrap ties to it. After
+    /// a text that does not wrap itself, it can not. The block is 40px wide.
+    /// </summary>
+    [Theory]
+    [InlineData("mn abcd<nowrap> </nowrap>[30] op", "mn@0 / abcd@0 / x@0 / op@0")]
+    [InlineData("mn abcd<nowrap> [30]</nowrap> op", "mn@0 / abcd@0 / x@0 / op@0")]
+    [InlineData("mn abcdefg<nowrap> [15]</nowrap> op", "mn@0 / abcde@0 / fg@0 x@24 / op@0")]
+    [InlineData("mn abcd<nowrap> <img src='30x10'/></nowrap> op", "mn@0 / abcd@0 / / op@0")]
+    [InlineData("{left 10x50}abc<nowrap> [30]</nowrap>", "abc@10 / x@10")]
+    [InlineData("mn ab<nowrap> [15]</nowrap> op", "mn@0 / ab@0 x@24 / op@0")] // Has room on a line of its own.
+    [InlineData("mn <nowrap>abcd </nowrap>[30] op", "mn@0 / abcd@0 x@40 / op@0")]
+    [InlineData("mn <nowrap>abcd [30]</nowrap> op", "mn@0 / abcd@0 x@40 / op@0")]
+    public void Overflow_Wrap_Breaks_It_After_A_Text_That_Wraps(string content, string expected) =>
+        AssertWords(expected, "width:40px;overflow-wrap:break-word", content);
+
+    /// <summary>
     /// CSS 2.1 §9.5: beside floats, all of it has to fit in the room that they leave. Where it does not, it goes to the next line, and a
     /// line that begins with it goes down below them. A float in it that goes beside the line leaves less, too. The block is 130px wide.
     /// </summary>

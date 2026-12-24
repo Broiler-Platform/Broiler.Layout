@@ -71,6 +71,93 @@ public sealed class FlexAnonymousTextItemTests
         Assert.Same(element, root.Boxes[1]);
     }
 
+    // A <br> breaks a line of the text, and a <wbr> lets it break: they are part of it, and no items.
+    [Theory(Timeout = 600000)]
+    [InlineData("flex", "br")]
+    [InlineData("inline-grid", "br")]
+    [InlineData("flex", "wbr")]
+    public void A_Line_Break_Is_Part_Of_The_Run(string display, string tag)
+    {
+        var root = Container(display);
+        var first = TextRun(root, "Hello");
+        var lineBreak = Element(root, tag);
+        var second = TextRun(root, "World");
+
+        FlexGridItemBlockification.Generate(root);
+
+        var wrapper = Assert.Single(root.Boxes);
+        Assert.Equal([first, lineBreak, second], wrapper.Boxes);
+    }
+
+    // Between two elements it is a run of its own, with the white space around it.
+    [Fact(Timeout = 600000)]
+    public void A_Line_Break_Between_Two_Elements_Is_An_Item()
+    {
+        var root = Container("flex");
+        var first = Element(root, "span");
+        var space = TextRun(root, " ");
+        var lineBreak = Element(root, "br");
+        var second = Element(root, "span");
+
+        FlexGridItemBlockification.Generate(root);
+
+        Assert.Equal(3, root.Boxes.Count);
+        Assert.Same(first, root.Boxes[0]);
+        Assert.Equal([space, lineBreak], root.Boxes[1].Boxes);
+        Assert.Same(second, root.Boxes[2]);
+    }
+
+    // `display: none` generates no box, a <br> for small screens only as little as a <script>, and the run goes on.
+    [Theory(Timeout = 600000)]
+    [InlineData("script")]
+    [InlineData("br")]
+    public void A_Hidden_Child_Does_Not_End_The_Run(string tag)
+    {
+        var root = Container("flex");
+        var first = TextRun(root, "Hello ");
+        var hidden = Element(root, tag);
+        hidden.Display = CssConstants.None;
+        var second = TextRun(root, "World");
+
+        FlexGridItemBlockification.Generate(root);
+
+        var wrapper = Assert.Single(root.Boxes);
+        Assert.Equal([first, hidden, second], wrapper.Boxes);
+    }
+
+    // Nor does it make one: there is still nothing to render.
+    [Fact(Timeout = 600000)]
+    public void A_Hidden_Line_Break_Is_No_Run()
+    {
+        var root = Container("flex");
+        var space = TextRun(root, " ");
+        var hidden = Element(root, "br");
+        hidden.Display = CssConstants.None;
+
+        FlexGridItemBlockification.Generate(root);
+
+        Assert.Equal([space, hidden], root.Boxes);
+    }
+
+    // A positioned child is a box, though out of the flow, and the text after it is an item of its own.
+    [Fact(Timeout = 600000)]
+    public void A_Positioned_Child_Ends_The_Run()
+    {
+        var root = Container("flex");
+        var first = TextRun(root, "Hello");
+        var badge = Element(root, "span");
+        badge.Position = CssConstants.Absolute;
+        var lineBreak = Element(root, "br");
+        var second = TextRun(root, "World");
+
+        FlexGridItemBlockification.Generate(root);
+
+        Assert.Equal(3, root.Boxes.Count);
+        Assert.Equal([first], root.Boxes[0].Boxes);
+        Assert.Same(badge, root.Boxes[1]);
+        Assert.Equal([lineBreak, second], root.Boxes[2].Boxes);
+    }
+
     // White space between two items is not a flex item — it is not rendered at all.
     [Fact(Timeout = 600000)]
     public void A_White_Space_Only_Sequence_Is_Not_Wrapped()

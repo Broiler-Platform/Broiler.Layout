@@ -303,6 +303,78 @@ public sealed class ReplacedContentSizeTests
     }
 
     /// <summary>
+    /// And the width by the content goes by the height that such a limit leaves, which is what the ratio makes of the width that
+    /// the element has by itself. It went by the <c>height</c> alone, and an <c>&lt;svg&gt;</c> of 40px by 20px was 400px wide.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData(Svg, "height:200px;max-height:max-content", "40x20")]
+    [InlineData(Svg, "height:10px;min-height:fit-content", "40x20")]
+    [InlineData(Svg, "height:10px;min-height:min-content;max-height:8px", "40x20")]
+    [InlineData(Svg, "height:10px;max-height:max-content", "20x10")]
+    [InlineData("svg height='20' viewBox='0 0 40 20'", "height:200px;max-height:max-content", "40x20")]
+    [InlineData(Frame, "height:200px;max-height:max-content", "300x150")]
+    public void The_Width_Goes_By_The_Height_That_Such_A_Limit_Leaves(string element, string style, string size)
+    {
+        foreach (string width in (string[])["max-content", "min-content", "600px;max-width:fit-content", "5px;min-width:max-content"])
+        {
+            foreach (string place in (string[])["", "float:left", "display:flex"])
+                Assert.Equal((width, place, size), (width, place, SizeOf(Lay("400px", place, element, $"display:block;width:{width};{style}"))));
+        }
+    }
+
+    /// <summary>
+    /// The width that an element with nothing but a ratio has by itself is what room there is, here 400px, but nothing to a
+    /// <c>min-width</c> that goes by it, and any to a <c>max-width</c>. Both were passed over, and so was its <c>min-height</c>.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("", "400x200", "600x300", "10x5")]
+    [InlineData("height:200px;max-height:max-content", "400x200", "400x200", "10x5")]
+    [InlineData("height:300px;max-height:max-content", "400x200", "600x300", "10x5")]
+    [InlineData("height:20px;min-height:max-content", "400x200", "600x300", "40x20")]
+    [InlineData("height:300px;min-height:max-content", "600x300", "600x300", "600x300")]
+    [InlineData("height:20px;min-height:max-content;max-height:8px", "400x200", "600x300", "16x8")]
+    [InlineData("height:300px;max-height:max-content;min-height:250px", "500x250", "600x300", "500x250")]
+    [InlineData("min-height:250px", "500x250", "600x300", "500x250")]
+    [InlineData("max-height:50px", "100x50", "100x50", "10x5")]
+    [InlineData("min-height:30px;max-height:50px", "100x50", "100x50", "60x30")]
+    [InlineData("height:300px;max-height:100px", "200x100", "200x100", "200x100")]
+    [InlineData("padding:10px;height:200px;max-height:max-content", "400x210", "420x220", "30x25")]
+    [InlineData("padding:10px;height:20px;min-height:max-content", "400x210", "620x320", "60x40")]
+    [InlineData("margin:0 20px;height:300px;max-height:max-content", "360x180", "600x300", "10x5")]
+    public void With_A_Ratio_Alone_It_Goes_By_The_Room(string style, string width, string atMost, string atLeast)
+    {
+        foreach (string place in (string[])["", "display:flex;flex-direction:column;align-items:flex-start;"])
+            AssertSizesOfARatioAlone(place, style, width, atMost, atLeast);
+    }
+
+    /// <summary>
+    /// A row sizes its items before there is a width that such a limit of the height could go by, and only the lengths hold the
+    /// height then.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("height:200px;max-height:max-content", "400x200", "400x200", "400x200")]
+    [InlineData("height:20px;min-height:max-content", "40x20", "40x20", "40x20")]
+    [InlineData("height:20px;min-height:max-content;max-height:8px", "16x8", "16x8", "16x8")]
+    public void With_A_Ratio_Alone_In_A_Row(string style, string width, string atMost, string atLeast)
+    {
+        foreach (string place in (string[])["display:flex", "display:flex;height:120px", "display:flex;align-items:center"])
+            AssertSizesOfARatioAlone(place, style, width, atMost, atLeast);
+    }
+
+    private static void AssertSizesOfARatioAlone(string place, string style, string width, string atMost, string atLeast)
+    {
+        foreach (string keyword in (string[])["max-content", "min-content", "fit-content"])
+        {
+            foreach (var (size, declaration) in new[]
+                { (width, $"width:{keyword}"), (atMost, $"width:600px;max-width:{keyword}"), (atLeast, $"width:10px;min-width:{keyword}") })
+            {
+                var box = Lay("400px", place, "svg viewBox='0 0 40 20'", $"display:block;{declaration};{style.Replace("max-content", keyword)}");
+                Assert.Equal((place, declaration, size), (place, declaration, SizeOf(box)));
+            }
+        }
+    }
+
+    /// <summary>
     /// A video that floats or is an item is a block, whatever the host makes of it. As a float and in an inline grid it was 0px
     /// wide, with any <c>width</c>. A column left the room for text below its baseline under it, as a line does.
     /// </summary>

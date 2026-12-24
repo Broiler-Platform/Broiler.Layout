@@ -82,8 +82,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// When the block-inside-inline correction splits a positioned inline
     /// element, the original box loses its children to anonymous "left" and
     /// "right" copies.  This list tracks those copies so that
-    /// <see cref="GetInlineBoundingBox"/> can compute the bounding box
-    /// across <em>all</em> fragments, not just the (now-empty) original.
+    /// <see cref="GetBoxOfPieces"/> can compute the box from the first of
+    /// them to the last, and not that of the (now-empty) original.
     /// Only populated on the original box that serves as
     /// <see cref="SplitPositionedAncestor"/> for hoisted descendants.
     /// </summary>
@@ -567,6 +567,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     public void PerformLayout(ILayoutEnvironment g)
     {
+        if (WaitsForItsInline())
+            return;
+
         if (_layoutDepth++ == 0)
         {
             _layoutPass = Interlocked.Increment(ref _layoutPasses);

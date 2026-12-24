@@ -365,7 +365,7 @@ internal static class SoftWrapOpportunities
     /// </summary>
     private static bool? AfterContentOf(CssBox box, CssRect? next)
     {
-        if (IsPositioned(box))
+        if (IsOffTheLines(box))
             return null;
 
         if (MakesOpportunity(box))
@@ -400,12 +400,8 @@ internal static class SoftWrapOpportunities
     /// block-level box, which takes lines of its own, as a <c>&lt;br&gt;</c> does here.
     /// </summary>
     /// <remarks>
-    /// A float, block-level, and a box that is not displayed are taken for one too. They are no
-    /// break in themselves, but the white space beside them does not reach the layout: a text box
-    /// holding only white space is dropped when the tree is built where a block-level box or a box
-    /// that is not displayed is its neighbour. Taken for none, they joined the words around them
-    /// into one: "gggg&lt;i style=float:left&gt;&lt;/i&gt; &lt;span&gt;after&lt;/span&gt;" kept
-    /// "after" on the line after "gggg", past the block's edge, where browsers break at the space.
+    /// A float, block-level, is taken for one too. It is no break in itself, but Broiler.HTML up to
+    /// 0.1.0-preview.36 drops white space that is alone beside one.
     /// </remarks>
     private static bool MakesOpportunity(CssBox box) =>
         box.Display != CssConstants.Inline
@@ -419,11 +415,12 @@ internal static class SoftWrapOpportunities
     /// <see cref="MakesOpportunity"/> where the box around them <paramref name="wraps"/>.
     /// </summary>
     internal static bool IsBreakWithoutContent(CssBox box, bool wraps) =>
-        IsWordBreak(box)
-        || wraps
-            && (box.Display is CssConstants.None or CssConstants.Inline || box.Float != CssConstants.None)
-            && MakesOpportunity(box)
-            && !box.IsImage && box.IntrinsicReplacedSize is null;
+        !IsOffTheLines(box)
+        && (IsWordBreak(box)
+            || wraps
+                && (box.Display == CssConstants.Inline || box.Float != CssConstants.None)
+                && MakesOpportunity(box)
+                && !box.IsImage && box.IntrinsicReplacedSize is null);
 
     /// <summary>Whether <paramref name="box"/> is a <c>&lt;wbr&gt;</c>, which puts nothing on the line.</summary>
     internal static bool IsWordBreak(CssBox box) =>
@@ -432,6 +429,17 @@ internal static class SoftWrapOpportunities
     /// <summary>A text box that held only white space, collapsed to the space between its neighbours.</summary>
     internal static bool IsCollapsedSpace(CssBox box) =>
         box.Boxes.Count == 0 && box.HtmlTag == null && !box.Text.IsEmpty && box.Text.Span.IsWhiteSpace();
+
+    /// <summary>
+    /// Whether <paramref name="box"/> has no part in the lines around it, and is no break in them, as though it were not there:
+    /// one that is not displayed makes no box at all (CSS 2.1 §9.2.4), and one that is positioned is out of the flow.
+    /// </summary>
+    /// <remarks>
+    /// A box that is not displayed was taken for a break. Broiler.HTML up to 0.1.0-preview.36 drops white space that is alone beside
+    /// one, and the line had to break somewhere. So it broke inside a word, too: "ab&lt;script&gt;&lt;/script&gt;cd" was on two lines
+    /// of a narrow column.
+    /// </remarks>
+    private static bool IsOffTheLines(CssBox box) => box.Display == CssConstants.None || IsPositioned(box);
 
     /// <summary>
     /// Whether <paramref name="box"/> is an inline box that is absolutely or fixed positioned: out

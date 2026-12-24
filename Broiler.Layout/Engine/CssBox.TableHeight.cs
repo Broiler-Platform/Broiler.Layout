@@ -174,19 +174,55 @@ internal partial class CssBox
             // hundredths of a pixel.
             bool isKnown = height > 0 && (TryGetOwnHeight(out _) || height > _heightForItsContent + 0.1);
 
-            if (isKnown || HasUnfinishedContent || NeedsLayoutAtItsHeight)
-            {
-                // That is for the last layout of the table. Done in one that a cell, a flex container or a grid around it follows
-                // with another, it would double the work for each table of a nest with `height: 100%`.
-                if (FindGridLayoutContext().ProvisionalBox is { } provisional)
-                    provisional.HasUnfinishedContent = true;
-                else if (!LeavesHeightsToALaterLayout())
-                    LayOutInItsRow(g, isKnown ? height : null);
-            }
+            if ((isKnown || HasUnfinishedContent || NeedsLayoutAtItsHeight) && !LeavesItsRowToALaterLayout())
+                LayOutInItsRow(g, isKnown ? height : null);
         }
 
         AlignContentInItsRow(height - _heightForItsContent);
         LayOutAbsposAgainstResolvedHeight(g);
+    }
+
+    /// <summary>
+    /// Whether this cell leaves its layout at the height of its row to the next layout of a box around its table: a cell, or an
+    /// item of a flex container or a grid. That box gets one then.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The cell is as tall either way. Laid out for good in a layout that is followed by another, it would double the work for
+    /// each table of a nest with <c>height: 100%</c>.
+    /// </para>
+    /// <para>
+    /// But the line that an inline table is on goes by where the text in its cells is, and so does the height of the box around,
+    /// unless that is an item that its column stretches. Such a cell is laid out for good in the first layout of that box. In
+    /// one that is part of the first layout of another box, it is not, as that would double the work as well.
+    /// </para>
+    /// </remarks>
+    private bool LeavesItsRowToALaterLayout()
+    {
+        CssBox? item = FindItemLaidOutAgain(), stretched = ItemLaidOutAgainByAStretch(), inner = null;
+        bool setsABaseline = false;
+
+        for (CssBox? box = LaidOutIn; box is not null; box = box.LaidOutIn)
+        {
+            // What has waited in a column is laid out for the item that it has waited for.
+            box = box._hasWaitedFor ?? box;
+            setsABaseline |= box.Display is CssConstants.InlineTable or "inline-flex" or "inline-grid";
+
+            if (box != item && !box.IsLaidOutProvisionally)
+                continue;
+
+            if (setsABaseline && box != stretched && inner is null)
+            {
+                inner = box;
+                continue;
+            }
+
+            inner ??= box;
+            inner.NeedsLayoutAtItsHeight = inner.HasUnfinishedContent = true;
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>

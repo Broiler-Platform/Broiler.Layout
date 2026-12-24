@@ -411,7 +411,8 @@ internal sealed class CssLineBox
     /// <summary>
     /// Where <c>ApplyVerticalAlignment</c> put the line's baseline, and where moving the line or
     /// the box it belongs to has taken it since; null before the alignment has put it, or for a
-    /// line with nothing on it.
+    /// line with nothing on it. An empty line that a <c>&lt;br&gt;</c> makes has one, too: where the
+    /// text would stand (<see cref="EmptyLineBreak"/>).
     /// </summary>
     internal double? Baseline { get; set; }
 
@@ -434,6 +435,9 @@ internal sealed class CssLineBox
     /// </para>
     /// </remarks>
     internal double? SettledBottom { get; set; }
+
+    /// <summary>The <c>&lt;br&gt;</c> that makes this line, an empty one, or null for any other line.</summary>
+    internal CssBox? EmptyLineBreak { get; set; }
 
     /// <summary>
     /// How far below its <see cref="Baseline"/> the line ends. The baseline moves with the box that the line is in, and
@@ -855,7 +859,7 @@ internal readonly record struct InlineBoxOpening(CssBox Box, double X, int Conte
 /// </remarks>
 internal sealed class SettledLineHeights
 {
-    private readonly Dictionary<(int Start, int Count), double> _heights = [];
+    private readonly Dictionary<(int Start, int Count, CssBox? Empty), double> _heights = [];
 
     /// <summary>Notes how tall each line of <paramref name="block"/> is, which have been laid out.</summary>
     internal void Note(CssBox block)
@@ -863,7 +867,7 @@ internal sealed class SettledLineHeights
         foreach (var line in block.LineBoxes)
         {
             if (line.SettledBottom is double bottom && line.FlowTop is double top)
-                _heights[(line.ContentStart, line.ContentCount)] = bottom - top - line.RestackTop;
+                _heights[ContentOf(line)] = bottom - top - line.RestackTop;
         }
     }
 
@@ -872,7 +876,15 @@ internal sealed class SettledLineHeights
     /// what is on it was not on one line before.
     /// </summary>
     internal double? BottomOf(CssLineBox line) =>
-        line.FlowTop is double top && _heights.TryGetValue((line.ContentStart, line.ContentCount), out double height)
+        line.FlowTop is double top && _heights.TryGetValue(ContentOf(line), out double height)
             ? top + height
             : null;
+
+    /// <summary>
+    /// What a line is known by: which of the block's words are on it, and the first empty inline box, which can make it one
+    /// without any. The line that is left over around a <c>&lt;br&gt;</c> has neither, and was taken for such a one: beside a
+    /// float, the text after <c>&lt;a style="padding-left: 6px"&gt;&lt;/a&gt;&lt;br&gt;</c> was a line too low.
+    /// </summary>
+    private static (int Start, int Count, CssBox? Empty) ContentOf(CssLineBox line) =>
+        (line.ContentStart, line.ContentCount, line.EmptyInlineBoxes is [var first, ..] ? first.Box : null);
 }

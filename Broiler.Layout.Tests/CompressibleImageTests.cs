@@ -572,15 +572,16 @@ public sealed class CompressibleImageTests
     }
 
     /// <summary>
-    /// The host breaks a link around a block-level image that is positioned against it, and lays out the text after the image last.
-    /// Nothing says yet how wide the link is then. The image keeps its natural size, and does not give way to nothing.
+    /// The host breaks a link around a block-level image that is positioned against it. The image is laid out after all of the link, and
+    /// its percentages are of the 80px that the link is wide, by what comes before the image or after it. Before the text after it
+    /// was laid out, the image kept its natural size.
     /// </summary>
     [Theory]
     [InlineData("max-width:100%", true, "60,40")]
-    [InlineData("width:50%", true, "60,40")]
+    [InlineData("width:50%", true, "40,26.7")]
     [InlineData("max-width:50%", false, "40,26.7")]
     [InlineData("width:50%", false, "40,26.7")]
-    public void In_A_Link_That_Is_Not_Laid_Out_Yet_It_Has_Its_Natural_Size(string style, bool isFirst, string expected)
+    public void In_A_Broken_Link_It_Goes_By_The_Whole_Link(string style, bool isFirst, string expected)
     {
         var page = new LayoutTestPage("200px");
         var link = Styled(page.Block, "display:inline;position:relative");

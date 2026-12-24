@@ -556,12 +556,12 @@ public sealed class BreakAtElementEdgeTests
     }
 
     /// <summary>
-    /// Control, which passes before and after: "aaa", a span that is not displayed, then a span
-    /// holding "bbb", in a 30px block: the line breaks at the hidden span, as at the white space
-    /// dropped beside it, and "bbb" starts the second line, 0px along and 22px down.
+    /// "aaa", a span that is not displayed, then a span holding "bbb", in a 30px block: "aaabbb" is
+    /// one word, as without the hidden span, and stays on the first line, "bbb" 24px along and 2px
+    /// down. The line broke at the hidden span, and "bbb" was on the second.
     /// </summary>
     [Fact]
-    public void Control_A_Box_That_Is_Not_Displayed_Between_Two_Words_Is_A_Break()
+    public void A_Box_That_Is_Not_Displayed_Inside_A_Word_Is_No_Break()
     {
         var block = Block(30);
         Text(block, "aaa");
@@ -571,8 +571,9 @@ public sealed class BreakAtElementEdgeTests
         Text(Span(block), "bbb");
         Layout(block);
 
-        Assert.Equal(0, Word(block, "bbb").Left - block.Location.X, 1);
-        Assert.Equal(22, Word(block, "bbb").Top - block.Location.Y, 1);
+        Assert.Equal(24, Word(block, "bbb").Left - block.Location.X, 1);
+        Assert.Equal(2, Word(block, "bbb").Top - block.Location.Y, 1);
+        Assert.Equal(20, block.Size.Height, 1);
     }
 
     /// <summary>

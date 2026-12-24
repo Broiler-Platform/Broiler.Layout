@@ -43,6 +43,29 @@ public sealed class ListMarkerTests
         Assert.Equal(item.Location.Y + 8, marker.Words[0].Top, 1);
     }
 
+    /// <summary>
+    /// An empty line at the start of an item, which a <c>&lt;br&gt;</c> makes, is its first line. The marker stood beside the
+    /// text further down.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("li")]
+    [InlineData("div")]
+    public void The_Marker_Stands_On_An_Empty_First_Line(string around)
+    {
+        var (root, item) = Item("disc");
+        var block = around == "li" ? item : new CssBox(item, new HtmlTag(around, false, null), BaseUrl) { Display = CssConstants.Block };
+
+        for (int i = 0; i < 2; i++)
+            new CssBox(block, new HtmlTag("br", true, null), BaseUrl) { Display = CssConstants.Block, LineHeight = "20px" };
+
+        Text(CssBoxHelper.CreateBlock(block, BaseUrl), "Item");
+
+        root.PerformLayout(root.LayoutEnvironment);
+
+        var words = block.Boxes[2].Boxes[0].Words;
+        Assert.Equal((40, 2), (words[0].Top - item.Location.Y, item.ListItemMarkerBox!.Words[0].Top - item.Location.Y));
+    }
+
     /// <summary>An item with nothing on a line keeps its marker at its top.</summary>
     [Fact(Timeout = 600000)]
     public void An_Item_Without_A_Line_Keeps_Its_Marker_At_Its_Top()
