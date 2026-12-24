@@ -878,7 +878,7 @@ internal static class CssLayoutEngine
     /// </para>
     /// </remarks>
     internal static double FirstLineIndent(CssBox blockBox) =>
-        IndentsFirstLine(blockBox) ? blockBox.ActualTextIndent : 0;
+        IndentsFirstLine(blockBox, isMeasured: false) ? blockBox.ActualTextIndent : 0;
 
     /// <summary>
     /// The same where <paramref name="blockBox"/> is measured by its content, and has no width yet that a percentage in its
@@ -887,11 +887,13 @@ internal static class CssLayoutEngine
     internal static double ContributedFirstLineIndent(CssBox blockBox)
     {
         double indent = blockBox.ContributedTextIndent;
-        return indent != 0 && IndentsFirstLine(blockBox) ? indent : 0;
+        return indent != 0 && IndentsFirstLine(blockBox, isMeasured: true) ? indent : 0;
     }
 
     /// <summary>Whether the first line of <paramref name="blockBox"/> is that of an element as well, which its <c>text-indent</c> is for.</summary>
-    private static bool IndentsFirstLine(CssBox blockBox)
+    /// <param name="blockBox">The block.</param>
+    /// <param name="isMeasured">See <see cref="EndsFirstLine"/>.</param>
+    private static bool IndentsFirstLine(CssBox blockBox, bool isMeasured)
     {
         for (var box = blockBox;
             box.ParentBox is { } parent && IsAnonymousOrSplitBlock(box) && !InlineFloats.IsFlexOrGridContainer(parent);
@@ -899,7 +901,7 @@ internal static class CssLayoutEngine
         {
             for (int i = box.SiblingIndex - 1; i >= 0; i--)
             {
-                if (EndsFirstLine(parent.Boxes[i]))
+                if (EndsFirstLine(parent.Boxes[i], isMeasured))
                     return false;
             }
         }
@@ -917,13 +919,19 @@ internal static class CssLayoutEngine
     /// image, which is out of the flow, leave the first line to what comes next, though the element is broken
     /// around both.
     /// </remarks>
-    private static bool EndsFirstLine(CssBox box)
+    /// <param name="box">The box.</param>
+    /// <param name="isMeasured">
+    /// Whether the content is being measured, and not laid out. An empty block in an inline element ends the first line then, too:
+    /// in browsers, the indent of what comes after it does not count, though that is laid out with it. Nor could one tell which
+    /// blocks are empty. None has a height or a line before it is laid out.
+    /// </param>
+    private static bool EndsFirstLine(CssBox box, bool isMeasured)
     {
         if (EndsOnFilledLine(box, isFlowed: false) == null || box.IsOutsideContentOfParent)
             return false;
 
-        return !box.IsBlockifiedInlineSplit || box.Boxes.Exists(child =>
-            EndsFirstLine(child) && (IsAnonymousOrSplitBlock(child) || !CssBoxHelper.IsEmptyCollapsible(child)));
+        return !box.IsBlockifiedInlineSplit || box.Boxes.Exists(child => EndsFirstLine(child, isMeasured)
+            && (isMeasured || IsAnonymousOrSplitBlock(child) || !CssBoxHelper.IsEmptyCollapsible(child)));
     }
 
     /// <summary>

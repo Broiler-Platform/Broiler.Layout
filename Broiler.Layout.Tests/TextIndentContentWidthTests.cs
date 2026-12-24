@@ -83,6 +83,8 @@ public sealed class TextIndentContentWidthTests
     [InlineData("<div style='float:left;text-indent:0'>aaaaaa<div style='text-indent:30px'>bbbb</div></div>", "62x32")]
     [InlineData("<div style='float:left'><div style='width:60px'>aaaa</div></div>", "60x16")]
     [InlineData("<div style='float:left'>aa <b style='float:left'><i>bb</i></b></div>", "132x16")]
+    // What is after the legend of a fieldset is in a box of its own in browsers.
+    [InlineData("<div style='float:left'><fieldset style='display:block'><legend style='display:block'>aa</legend>bbbbbbbb</fieldset></div>", "114x32")]
     public void Each_Block_Has_A_First_Line(string markup, string size) => AssertSize(size, "50px", markup);
 
     /// <summary>
@@ -92,6 +94,33 @@ public sealed class TextIndentContentWidthTests
     [Fact]
     public void A_Block_In_An_Inline_Box_Has_Room_For_Its_Text_As_It_Is_Laid_Out() =>
         Assert.EndsWith("x32", Size(Lay("-20px", "<div style='display:inline-block'><i>aa<div>aaaa bbbb</div></i></div>")));
+
+    /// <summary>
+    /// Broiler.HTML breaks an inline element around a block in it. What comes after the block counts without the indent, also where
+    /// the block is empty and that is laid out with it, as in browsers. None had a height yet when the box was measured, all of them
+    /// passed for empty, and the box had another width in the next layout. A positioned image leaves the first line to what comes next.
+    /// </summary>
+    [Theory]
+    [InlineData("50px", "<div>aa</div>", "bbbbbbbb", "66x32")]
+    [InlineData("50px", "<div><div>aa</div></div>", "bbbbbbbb", "66x32")]
+    [InlineData("50px", "<div style='height:10px'></div>", "bbbb bbbb", "72x26")]
+    [InlineData("50px", "<div></div>", "bbbb bbbb", "72x32")]
+    [InlineData("-20px", "<div>aa</div>", "bbbb bbbb", "72x32")]
+    [InlineData("50px", "<img src='10x10' style='position:absolute;display:block'/>", "bbbb bbbb", "122x16")]
+    public void What_Comes_After_A_Block_In_An_Inline_Element_Does_Not_Have_It(string indent, string block, string after, string size)
+    {
+        var page = new LayoutTestPage("400px");
+        var box = MarkupBoxes.Add(page.Block, $"<div style='float:left;text-indent:{indent}'></div>");
+        var part = CssBoxHelper.CreateBlock(box, box.BaseUrl, new HtmlTag("b", false, null));
+        part.IsBlockifiedInlineSplit = true;
+        MarkupBoxes.Add(part, block);
+        MarkupBoxes.Add(CssBoxHelper.CreateBlock(box, box.BaseUrl), $"<b>{after}</b>");
+
+        page.Layout();
+        Assert.Equal(size, Size(box));
+        page.Layout();
+        Assert.Equal("again: " + size, "again: " + Size(box));
+    }
 
     /// <summary>
     /// It takes something on the line for the indent to count: an image, or an inline box, even an empty one. A float alone is on no
