@@ -791,8 +791,7 @@ internal partial class CssBox
 
             p.Item.GridAreaHeight = rowEndEdge[p.PlacedRow + p.RowSpan - 1] - rowStartEdge[p.PlacedRow];
 
-            double width = image.ToBorderBoxWidth(image.ContentWidthWithoutPercentages())
-                + image.ActualMarginLeft + image.ActualMarginRight;
+            double width = image.ToBorderBoxWidth(image.ContentWidthWithoutPercentages()) + SideMarginsWithoutPercentages(image);
             var before = contributions[i];
 
             if (Math.Abs(width - before.MaxContent) < 0.01)
@@ -853,22 +852,43 @@ internal partial class CssBox
     /// </summary>
     private static double GridItemMinimumWidth(CssBox item, double minContent, bool acrossFlexible)
     {
+        if (!item.IsSizedByItsGridArea && !item.IsCanvasItem(out _) || HasWidthOfItsOwn(item))
+            return minContent;
+
+        double margins = 0;
+
+        // The block around an image has none of the image's widths, unless they come with `auto` margins
+        // (CssLayoutEngine.WrappedImageOf).
+        if (CssLayoutEngine.BlockLevelImageOf(item) is { IsInVerticalText: false } image)
+        {
+            margins = SideMarginsWithoutPercentages(image);
+            item = image;
+        }
+
         string minWidth = item.FrameMinWidth;
 
-        if (!item.IsSizedByItsGridArea && !item.IsCanvasItem(out _)
-            || !string.IsNullOrEmpty(item.Width) && item.Width != CssConstants.Auto && !IsPercentageWidth(item.Width)
-                && ContentSizeOf(item.Width) != ContentSize.Fit
-            || IsSizeByContent(minWidth))
+        if (HasWidthOfItsOwn(item) || IsSizeByContent(minWidth))
             return minContent;
 
         // The border box of a table has its borders and padding, too, but its own layout sees to that.
         if (item.IsMinWidthOnThePageSpecified && !string.IsNullOrEmpty(minWidth) && minWidth != CssConstants.Auto)
-            return Math.Max(item.ToBorderBoxWidth(0), item.ResolveSpecifiedWidthToBorderBox(item.ResolveMinWidthLength(0)));
+            return margins + Math.Max(item.ToBorderBoxWidth(0), item.ResolveSpecifiedWidthToBorderBox(item.ResolveMinWidthLength(0)));
 
         return acrossFlexible || IsScrolled(item.OverflowX)
-            ? item.ActualPaddingLeft + item.ActualPaddingRight + item.ActualBorderLeftWidth + item.ActualBorderRightWidth
+            ? margins + item.ActualPaddingLeft + item.ActualPaddingRight + item.ActualBorderLeftWidth + item.ActualBorderRightWidth
             : minContent;
+
+        static bool HasWidthOfItsOwn(CssBox box) =>
+            !string.IsNullOrEmpty(box.Width) && box.Width != CssConstants.Auto && !IsPercentageWidth(box.Width)
+            && ContentSizeOf(box.Width) != ContentSize.Fit;
     }
+
+    /// <summary>
+    /// The side margins of <paramref name="image"/>, which are not those of the block around it. A percentage in them counts for
+    /// nothing in the columns, as in those of any other item.
+    /// </summary>
+    private static double SideMarginsWithoutPercentages(CssBoxImage image) =>
+        (IsPercentage(image.MarginLeft) ? 0 : image.ActualMarginLeft) + (IsPercentage(image.MarginRight) ? 0 : image.ActualMarginRight);
 
     /// <summary>
     /// The least height <paramref name="item"/> asks of tracks with an <c>auto</c> minimum, its margins

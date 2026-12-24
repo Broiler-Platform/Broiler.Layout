@@ -93,6 +93,42 @@ public sealed class GridTrackSizingTests
         AssertItems(grid, expected, item, "height:5px|");
 
     /// <summary>
+    /// An image that is 120px wide asks for its own width and its own least width. The host puts it in an anonymous block, which is
+    /// the item, and that has neither: <c>min-width: 0</c> on the image did not let its column be narrower. <paramref name="next"/>
+    /// is where the next column begins.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("width:400px;grid-template-columns:minmax(auto,80px) 1fr", "", 80)]
+    [InlineData("width:400px;grid-template-columns:minmax(auto,80px) 1fr", "width:120px", 120)]
+    [InlineData("width:400px;grid-template-columns:minmax(auto,80px) 1fr", "width:max-content", 120)]
+    [InlineData("width:400px;grid-template-columns:minmax(auto,80px) 1fr", "width:fit-content", 80)]
+    [InlineData("width:400px;grid-template-columns:minmax(auto,80px) 1fr", "min-width:120px", 120)]
+    [InlineData("width:400px;grid-template-columns:minmax(auto,80px) 1fr", "min-width:100px;margin:0 5px", 110)]
+    [InlineData("width:400px;grid-template-columns:minmax(auto,80px) 1fr", "width:90px;margin:0 auto", 90)]
+    [InlineData("width:100px;grid-template-columns:auto 20px", "", 120)]
+    [InlineData("width:100px;grid-template-columns:auto 20px", "min-width:0", 80)]
+    [InlineData("width:100px;grid-template-columns:auto 20px", "min-width:90px;margin:0 5px", 100)]
+    [InlineData("width:100px;grid-template-columns:auto 20px", "min-width:90px;margin:0 10%", 90)]
+    [InlineData("width:100px;grid-template-columns:auto 20px", "overflow:hidden", 80)]
+    [InlineData("width:100px;grid-template-columns:auto 20px", "width:120px;min-width:0", 120)]
+    [InlineData("width:100px;grid-template-columns:1fr 20px", "", 120)]
+    [InlineData("width:100px;grid-template-columns:1fr 20px", "min-width:0", 80)]
+    public void An_Image_Asks_For_Its_Own_Width(string grid, string image, int next)
+    {
+        var page = new LayoutTestPage("800px");
+        var box = MarkupBoxes.Add(page.Block,
+            $"<div style='display:grid;{grid}'><img src='120x10' style='display:block;{image}'/><div style='height:5px'/></div>");
+        FlexGridItemBlockification.Generate(page.Root);
+        BlockLevelImageHorizontalTests.WrapBlockLevelImages(page.Root);
+
+        for (int layout = 0; layout < 2; layout++)
+        {
+            page.Layout();
+            Assert.Equal((layout, next), (layout, Math.Round(box.Boxes[1].Location.X)));
+        }
+    }
+
+    /// <summary>
     /// An item over several columns has the space in its area that <c>justify-content</c> puts between them, also while its row is
     /// sized. A heading over two 20px columns broke at 40px, and its row was as tall as that made it. A table that does not
     /// stretch was as wide as 40px let it be: it had been right there before it was laid out in its area.
