@@ -481,8 +481,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // CSS Fragmentation 3 §4.1: a scroll container and anything that says so outright is
         // monolithic — it moves to the next column whole rather than being cut.
-        return (string.IsNullOrEmpty(box.Overflow)
-                || box.Overflow.Equals(CssConstants.Visible, StringComparison.OrdinalIgnoreCase))
+        return !box.IsScrollContainer
             && !BreakInsideAvoids(box.BreakInside)
             && !BreakInsideAvoids(box.PageBreakInside);
     }

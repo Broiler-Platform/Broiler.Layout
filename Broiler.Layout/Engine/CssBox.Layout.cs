@@ -79,43 +79,49 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </remarks>
     internal void ApplyViewportOverflowPropagation()
     {
-        if (HtmlTag == null || !HtmlTag.Name.Equals("body", StringComparison.OrdinalIgnoreCase))
-            return;
+        // The value goes to the *viewport*, not to the root element's box: Broiler's canvas already
+        // clips there, so the propagation is exactly the removal of the body's own clip. Putting it
+        // on the root box instead would clip at the root's border box, which is not the same
+        // rectangle once the body has margins.
+        if (IsBody && HandsItsOverflowToTheViewport())
+            Overflow = CssConstants.Visible;
+    }
 
-        if (ParentBox is not { HtmlTag: not null } root
-            || !root.HtmlTag.Name.Equals("html", StringComparison.OrdinalIgnoreCase))
-            return;
-
-        if (string.IsNullOrEmpty(Overflow) || Overflow == CssConstants.Visible)
-            return;
+    /// <summary>
+    /// Whether the <c>overflow</c> that this <c>&lt;body&gt;</c> has is the viewport's (see
+    /// <see cref="ApplyViewportOverflowPropagation"/>).
+    /// </summary>
+    private bool HandsItsOverflowToTheViewport()
+    {
+        if (Overflow == CssConstants.Visible || ParentBox is not { IsRootElement: true } root)
+            return false;
 
         // The root's own value wins and is what the viewport already uses; the body's is then not
         // propagated, and (per §3.3) it keeps it.
-        if (!string.IsNullOrEmpty(root.Overflow) && root.Overflow != CssConstants.Visible)
-            return;
+        if (root.Overflow != CssConstants.Visible)
+            return false;
 
         // Only the *first* <body> propagates, and only if it generates a box. A document with two
         // of them (WPT css-overflow/overflow-body-propagation-016) must leave the second one's
         // `overflow: hidden` clipping its own contents — and if the first generates no box, nothing
         // propagates at all rather than the turn passing to the second.
-        foreach (var child in root.Boxes)
-        {
-            if (child.HtmlTag == null
-                || !child.HtmlTag.Name.Equals("body", StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            if (child != this || child.Display == CssConstants.None)
-                return;
-
-            break;
-        }
-
-        // The value goes to the *viewport*, not to the root element's box: Broiler's canvas already
-        // clips there, so the propagation is exactly the removal of the body's own clip. Putting it
-        // on the root box instead would clip at the root's border box, which is not the same
-        // rectangle once the body has margins.
-        Overflow = CssConstants.Visible;
+        return root.Boxes.Find(static box => box.IsBody) == this && Display != CssConstants.None;
     }
+
+    /// <summary>
+    /// Whether this is a <c>&lt;body&gt;</c> that scrolls down in place of the viewport, for no more than its
+    /// <c>overflow-x</c>, as with <c>html, body { height: 100%; overflow-x: hidden }</c>. The one of the root element is the
+    /// viewport's there, so the body keeps its own, and it has a height that is not that of what is in it.
+    /// </summary>
+    /// <remarks>
+    /// A browser scrolls such a body to the end of the page. Here, the page would end with the body, after one view of it. So
+    /// the body is painted as if it cut off nothing, which looks the same in that view, unless the host has scrolled it
+    /// (<see cref="ScrollTopAttr"/>) and there is something above the view to cut off.
+    /// </remarks>
+    internal bool ScrollsInPlaceOfTheViewport =>
+        ScrollsDownForItsOverflowX && IsBody && IsScrollContainer
+        && (!IsAutoSize(Height) && !HeightPercentageResolvesToAuto() || MaxHeight is not (null or "" or CssConstants.None))
+        && string.IsNullOrEmpty(GetAttribute(ScrollTopAttr)) && string.IsNullOrEmpty(GetAttribute(ScrollLeftAttr));
 
     /// <summary>
     /// The height the host's DOM parser gives a <c>&lt;br&gt;</c> it takes to make an empty line
