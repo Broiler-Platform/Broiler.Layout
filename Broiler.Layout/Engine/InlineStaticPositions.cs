@@ -137,6 +137,31 @@ internal static class InlineStaticPositions
     }
 
     /// <summary>
+    /// <paramref name="line"/>, which holds nothing in the flow yet, has moved down below floats that left no
+    /// room for its first content, and <paramref name="shift"/> along: takes the boxes on it along.
+    /// </summary>
+    /// <remarks>
+    /// Browsers can break the line after a float on it in text that wraps. A box before that, or right after it,
+    /// stays where the line would have begun, as one does right after the white space a line breaks at
+    /// (<see cref="Carry"/>), and is on its own there (<see cref="Settle"/>). One in an inline box that opens
+    /// after the float goes along, and all of them do where there is no such float. They stayed: the tooltip
+    /// in a link whose text went below a float was beside the float, away from the link.
+    /// </remarks>
+    internal static void GoAlong(CssLineBox line, double shift)
+    {
+        var breakAfter = line.Floats.FindLast(floatOnLine =>
+            floatOnLine.Box.ParentBox?.WhiteSpace is not (CssConstants.NoWrap or CssConstants.Pre));
+
+        for (int i = breakAfter?.OutOfFlowBefore ?? 0; i < line.OutOfFlowBoxes.Count; i++)
+        {
+            var box = line.OutOfFlowBoxes[i];
+
+            if (breakAfter == null || box.OpeningsBefore > breakAfter.OpeningsBefore)
+                line.OutOfFlowBoxes[i] = new OutOfFlowBox(box.Box, line, box.X + shift, line.FlowTop ?? box.LineTop);
+        }
+    }
+
+    /// <summary>
     /// Readies the places on <paramref name="line"/> for its alignment. One at the end of the line moves
     /// back over the collapsible white space before it, which is removed there (CSS Text 3 §4.1.3). One on
     /// a line that holds nothing in the flow, or left on its own when the first content did not fit beside

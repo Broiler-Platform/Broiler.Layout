@@ -30,9 +30,25 @@ internal partial class CssBox
     /// Whether this table has a height that is known: a length, or a percentage of one that is. Percentages of the heights
     /// of its cells refer to those then, once its rows have theirs. They do not for a <c>min-height</c>, as in browsers.
     /// </summary>
+    /// <remarks>
+    /// A column measures the table without its height, and lays it out at the one that it has flexed it to. What counts in
+    /// browsers is whether the table has a <c>height</c> of its own, and not what that comes to.
+    /// </remarks>
     internal bool HasKnownTableHeight =>
-        !HasAutoHeight && !IsIntrinsicSizingHeightKeyword(Height)
-        && (!Height.Contains('%') || TryGetHeightLimitBasis(out _));
+        HasFlexedHeight || _isMeasuredForItsColumn
+            ? !IsAutoSize(OwnHeight)
+            : !HasAutoHeight && !IsIntrinsicSizingHeightKeyword(Height)
+                && (!Height.Contains('%') || TryGetHeightLimitBasis(out _));
+
+    /// <summary>
+    /// How tall this table is at the least, from border edge to border edge, as its last layout found: as its rows are by
+    /// what is in them, and its captions, whatever its own <c>height</c>. <see cref="CssLayoutEngineTable.GetLeastWidth"/>
+    /// is that for its width.
+    /// </summary>
+    internal double LeastHeight { get; set; }
+
+    /// <summary>How tall the captions of this table were together in its last layout.</summary>
+    internal double CaptionsHeight { get; set; }
 
     /// <summary>
     /// The least height of this table's border box, without its captions: its <c>height</c>, held to its <c>min-height</c>
@@ -46,14 +62,16 @@ internal partial class CssBox
     /// laid out that is 0px, and the rows of a <c>height: 100%</c> table in it stayed as short as their content; for a
     /// <c>height: 50%</c> one 50px tall it is 25px, and they came to 25px.
     /// </remarks>
-    internal double LeastTableHeight()
+    /// <param name="captions">How tall the captions are together that the <c>height</c> has in it, as the one that a column
+    /// flexes the table to does (<see cref="HasFlexedHeight"/>).</param>
+    internal double LeastTableHeight(double captions)
     {
         double height = 0, basis = 0;
 
         if (!string.IsNullOrEmpty(Height) && Height != CssConstants.Auto && !IsIntrinsicSizingHeightKeyword(Height)
             && (!Height.Contains('%') || TryGetHeightLimitBasis(out basis)))
         {
-            height = ParseUsedHeight(Height, basis);
+            height = ParseUsedHeight(Height, basis) - captions;
         }
 
         return ResolveSpecifiedHeightToBorderBox(ClampSpecifiedHeightToMinMax(double.IsNaN(height) ? 0 : height));
@@ -310,13 +328,14 @@ internal partial class CssBox
     /// that the row leaves it. With what is in it counted, the row would grow until nothing scrolls.
     /// </summary>
     private bool OnlyTakesTheRoomInItsRow =>
-        Overflow is CssConstants.Auto or CssConstants.Scroll && !IsTable
+        ScrollsDown && !IsTable
         && Float == CssConstants.None && !StretchesHeight
         && ContainingBlock is { _measuresForAKnownHeight: true };
 
     /// <summary>
     /// Whether a cell around the table that this one is in is laid out for its row now, and is sure to be laid out again at
-    /// the row's height, and all in it once more: one with a height of its own.
+    /// the row's height, and all in it once more: one with a height of its own. The same goes for a column that only
+    /// measures the table, or a box around it.
     /// </summary>
     /// <remarks>
     /// This cell needs no second layout in the first of the other then. With one in both, a nest of tables with
@@ -326,7 +345,7 @@ internal partial class CssBox
     {
         for (CssBox? box = ParentBox; box != null; box = box.ParentBox)
         {
-            if (box._awaitsItsRow && box.TryGetOwnHeight(out _))
+            if (box._awaitsItsRow && box.TryGetOwnHeight(out _) || box._isMeasuredForItsColumn)
                 return true;
         }
 

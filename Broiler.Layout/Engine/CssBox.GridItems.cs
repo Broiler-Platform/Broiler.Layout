@@ -22,7 +22,8 @@ internal readonly record struct GridAreaLines(double? Left, double? Top, double?
 /// its content where the narrow layout had put it: in a 200px grid, the two items of a flex container
 /// with <c>justify-content: flex-end</c> stood 0 and 40px in, where browsers have them 130 and 170px in.
 /// The columns are sized from what the items measure (<see cref="GetMinMaxWidth"/>), which takes no
-/// layout, so an item is laid out only where its area is known.
+/// layout but of what is in a column that wraps (<see cref="TryGetFlexIntrinsicContentWidths"/>), so an
+/// item is laid out only where its area is known.
 /// </para>
 /// <para>
 /// Its height sizes the rows, and the rows can then make it taller, which what is in a flex container or
@@ -691,7 +692,10 @@ internal partial class CssBox
             used = Math.Max(least, Math.Min(used, most));
         }
 
-        return HoldToStretch(item, used, filled, isWidth: false);
+        used = HoldToStretch(item, used, filled, isWidth: false);
+
+        // CSS 2.1 §17.5.3: a table is as tall as its rows need at the least, and runs out of an area that is lower.
+        return item.IsTable && !item.IsLaidOutOnItsSide ? Math.Max(used, item.LeastHeight) : used;
     }
 
     /// <summary>

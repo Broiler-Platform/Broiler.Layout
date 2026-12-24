@@ -869,6 +869,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (containingBlock.TryGetInsetDerivedContentHeight(out _))
             return false;
 
+        // CSS Flexbox §9.8: so does an item that a row with a height stretches.
+        if (containingBlock.TryGetHeightInItsRow(out _))
+            return false;
+
         return containingBlock.HasIndefiniteHeight && !TryGetOwnHeightOfCell(containingBlock, out _);
     }
 
@@ -963,6 +967,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return false;
 
         if (Top is null or CssConstants.Auto || Bottom is null or CssConstants.Auto)
+            return false;
+
+        // Aligned between the two, it is as tall as its content.
+        if (AlignsBetweenBlockInsets())
             return false;
 
         double cbHeight;
@@ -1153,8 +1161,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <c>aspect-ratio</c>, so its used height is definite for percentage-height
     /// descendants. Scoped by <see cref="CanTransferAspectRatioToBlockHeight"/>,
     /// matching <see cref="TryResolveAspectRatioBlockHeight"/>'s applicability.</summary>
-    internal bool HasDefiniteAspectRatioBlockHeight() =>
-        TryGetAspectRatioBlockHeight(out _);
+    /// <remarks>
+    /// Not where a column flexes the box from that height, and percentages in it refer to the one it is flexed to
+    /// (<see cref="HoldsUnresolvedPercentages"/>).
+    /// </remarks>
+    internal bool HasDefiniteAspectRatioBlockHeight() => TryGetDefiniteAspectRatioBlockHeight(out _);
+
+    /// <inheritdoc cref="HasDefiniteAspectRatioBlockHeight"/>
+    private bool TryGetDefiniteAspectRatioBlockHeight(out double borderBoxHeight)
+    {
+        borderBoxHeight = 0;
+        return !HoldsUnresolvedPercentages && TryGetAspectRatioBlockHeight(out borderBoxHeight);
+    }
 
     /// <summary>CSS Sizing 4 §4: the used border-box height this box's auto block
     /// axis takes from its used width and preferred aspect ratio, for the layout
@@ -1247,6 +1265,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (flowCb != null && flowCb.TryGetInsetDerivedContentHeight(out double insetHeight))
             return insetHeight;
 
+        // And §9.8 of CSS Flexbox: it is an item that its row gives a height.
+        if (flowCb != null && flowCb.TryGetHeightInItsRow(out double heightInItsRow))
+            return heightInItsRow;
+
         return flowCb?.ContentHeightForPercentages() ?? 0;
     }
 
@@ -1336,7 +1358,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // CSS Sizing 4 §4: an auto block axis that the box's aspect ratio makes definite is a
             // definite basis, the same exception HeightPercentageResolvesToAuto makes. Within the
             // box's own min-height and max-height, as above.
-            if (heightIsAuto && cb.TryGetAspectRatioBlockHeight(out basis))
+            if (heightIsAuto && cb.TryGetDefiniteAspectRatioBlockHeight(out basis))
             {
                 basis = cb.ClampToContentHeightBounds(Math.Max(0, basis
                     - cb.ActualPaddingTop - cb.ActualPaddingBottom
@@ -1345,8 +1367,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             }
 
             // CSS2.1 §10.6.4: so is an auto block axis an out-of-flow box's own top/bottom pair
-            // solves for — the same exception, and made in the same two places.
-            if (heightIsAuto && cb.TryGetInsetDerivedContentHeight(out basis))
+            // solves for — the same exception, and made in the same two places. And so is that of an
+            // item that a row with a height stretches (CSS Flexbox §9.8).
+            if (heightIsAuto && (cb.TryGetInsetDerivedContentHeight(out basis) || cb.TryGetHeightInItsRow(out basis)))
                 return true;
 
             // A real element with an auto (or already-resolved percentage) height: its used block

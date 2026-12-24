@@ -28,7 +28,14 @@ internal readonly record struct InlineFloatPlacement(CssLineBox Line, double Lin
 internal readonly record struct InlineFloatFloor(double Top, bool IsBelowLine);
 
 /// <summary>A float the flow came to on a line (<see cref="CssLineBox.Floats"/>), at <paramref name="x"/>.</summary>
-internal sealed class FloatOnLine(CssBox box, CssLineBox line, double x)
+/// <param name="box">The float.</param>
+/// <param name="line">The line.</param>
+/// <param name="x">Where the flow was along the line.</param>
+/// <param name="before">
+/// The float before the line moved down, and it along (<see cref="InlineFloats.TakeBackAfterEdge"/>). It has as much
+/// before it on the line still, but the flow has gone on.
+/// </param>
+internal sealed class FloatOnLine(CssBox box, CssLineBox line, double x, FloatOnLine? before = null)
 {
     internal CssBox Box { get; } = box;
 
@@ -48,10 +55,10 @@ internal sealed class FloatOnLine(CssBox box, CssLineBox line, double x)
     internal double? SpaceBefore { get; } = line.TrailingSpace;
 
     /// <summary>How many inline boxes the flow had opened on the line (<see cref="CssLineBox.Openings"/>).</summary>
-    internal int OpeningsBefore { get; } = line.Openings.Count;
+    internal int OpeningsBefore { get; } = before?.OpeningsBefore ?? line.Openings.Count;
 
     /// <summary>How many positioned boxes it had come to there (<see cref="CssLineBox.OutOfFlowBoxes"/>).</summary>
-    internal int OutOfFlowBefore { get; } = line.OutOfFlowBoxes.Count;
+    internal int OutOfFlowBefore { get; } = before?.OutOfFlowBefore ?? line.OutOfFlowBoxes.Count;
 }
 
 /// <summary>
@@ -138,8 +145,9 @@ internal static class InlineFloats
     /// Whether the float has been laid out already, on the line before. It also has where the block lays its
     /// lines out again (<see cref="CssBox.LayOutFloatedChildren"/>).
     /// </param>
+    /// <param name="before">The float on this line before the line moved down, if it was.</param>
     internal static void Place(
-        ILayoutEnvironment g, CssBox floatBox, CssLineBox line, double x, double bottom, bool isLaidOut = false)
+        ILayoutEnvironment g, CssBox floatBox, CssLineBox line, double x, double bottom, bool isLaidOut = false, FloatOnLine? before = null)
     {
         var block = line.OwnerBox;
 
@@ -162,7 +170,7 @@ internal static class InlineFloats
             line.Floats.Exists(earlier => earlier.IsBelowLine) ? double.PositiveInfinity : WidthBeside(floatBox, line, x));
         LayOut(g, floatBox, block, isLaidOut);
 
-        var floatOnLine = new FloatOnLine(floatBox, line, x) { IsBelowLine = floatBox.InlineFloatFloor is { IsBelowLine: true } };
+        var floatOnLine = new FloatOnLine(floatBox, line, x, before) { IsBelowLine = floatBox.InlineFloatFloor is { IsBelowLine: true } };
         line.Floats.Add(floatOnLine);
 
         if (floatOnLine.IsBelowLine)
@@ -215,6 +223,23 @@ internal static class InlineFloats
         while (first > 0 && (line.Floats[first - 1].OpeningsBefore > opening || line.Floats[first - 1].OutOfFlowBefore > outOfFlow))
             first--;
 
+        return TakeBackFrom(line, first);
+    }
+
+    /// <summary>
+    /// Takes back the floats on <paramref name="line"/>, which holds nothing yet and has to move down, that
+    /// come after the left edge of an inline box, and returns them to be placed where it goes. Those that begin
+    /// the line stay.
+    /// </summary>
+    internal static IReadOnlyList<FloatOnLine> TakeBackAfterEdge(CssLineBox line)
+    {
+        int first = line.Floats.FindIndex(floatOnLine => floatOnLine.Box.InlineFloatPlacement is { ContentWidth: not null });
+        return TakeBackFrom(line, first < 0 ? line.Floats.Count : first);
+    }
+
+    /// <summary>Takes back the floats on <paramref name="line"/> from the one at <paramref name="first"/> on.</summary>
+    private static IReadOnlyList<FloatOnLine> TakeBackFrom(CssLineBox line, int first)
+    {
         if (first == line.Floats.Count)
             return [];
 

@@ -1258,6 +1258,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// Nor does what a side margin came to in an earlier layout count into the measurement, but the
     /// margin as it is specified: see <see cref="CssBoxProperties.SetSolvedSideMargins"/>.
     /// </para>
+    /// <para>
+    /// What is in an item of a column that wraps is not measured, but laid out, where that column finds its
+    /// lines (<see cref="StackFlexColumnLines"/>). The item has its width then, and a percentage of it counts:
+    /// it can make the item taller, and with that the lines other ones.
+    /// </para>
     /// </remarks>
     protected override bool IsInsideContentMeasurement()
     {
@@ -1268,6 +1273,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             if (box._contentMeasurementDepth > 0)
                 return true;
+
+            if (box.ParentBox is { IsFindingItsLines: true })
+                return false;
         }
 
         return false;
@@ -1925,6 +1933,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// 60px word came out 960px wide in a 1000px page, where browsers make it 60px wide.
     /// </remarks>
     internal static bool IsPercentageWidth(string? width) => width is not null && width.Contains('%');
+
+    /// <summary>
+    /// Whether this box scrolls down to what is too tall for it: whether its <c>overflow</c>, or the second value of it
+    /// where it has two, is <c>auto</c> or <c>scroll</c>.
+    /// </summary>
+    private bool ScrollsDown => Overflow is not null
+        && (Overflow.EndsWith(CssConstants.Auto, StringComparison.OrdinalIgnoreCase)
+            || Overflow.EndsWith(CssConstants.Scroll, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Computes the shrink-to-fit content width of this box: the maximum

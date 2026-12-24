@@ -403,6 +403,25 @@ public sealed class RightToLeftLineTests
     }
 
     /// <summary>
+    /// "אאא", which does not wrap, has to fit beside a 55px float together with "בב", which it runs into, and with the
+    /// right side of the element around that. With 20px of padding there, a line of 100px goes below the float.
+    /// </summary>
+    [Theory]
+    [InlineData("0 0 0 20px", "21 5 | 84")]
+    [InlineData("0 20px 0 0", "76 40 16")]
+    public void Text_That_Does_Not_Wrap_Has_To_Fit_Beside_A_Float_With_What_It_Runs_Into(string padding, string words) =>
+        AssertLefts(words, "<i style='display:block;float:right;width:55px;height:20px'/><b style='white-space:nowrap'>אאא</b>"
+            + $"<s style='padding:{padding}'>בב גג</s>", RightToLeft, 100);
+
+    /// <summary>
+    /// A line that does not wrap stays beside a float at its end, and sticks out over it and at the left of the block.
+    /// </summary>
+    [Fact]
+    public void A_Line_That_Does_Not_Wrap_Starts_At_The_Right_Beside_A_Float_At_The_Left() =>
+        AssertLefts("84 60 36 12 -12", "<i style='display:block;float:left;width:30px;height:20px'/>אא בב גג דד הה",
+            RightToLeft + "white-space:nowrap", 100);
+
+    /// <summary>
     /// Control, which passes before and after: the 40px line of the first word is beside a second, wider float further
     /// down, which the flow does not go by when it puts the other word on it. Chromium has that on the next line. The
     /// line stays in its block for that, however it is aligned, and is over the second float.
