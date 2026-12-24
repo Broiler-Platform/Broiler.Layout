@@ -54,6 +54,19 @@ public sealed class Fragment
     /// </summary>
     public int? TopLayerOrder { get; init; }
 
+    /// <summary>
+    /// How the box sticks to the window (<c>position: sticky</c>), or null if it does not. A host scrolls the page without
+    /// another layout, and so the box is not where the layout has it then. What sticks in a box or a frame that scrolls has
+    /// none: the layout has it where it is.
+    /// </summary>
+    public StickyPosition? Sticky { get; init; }
+
+    /// <summary>
+    /// Where the box goes with its anchor (<c>position-anchor</c>) when the page is scrolled, also if it is fixed in the
+    /// window or in the top layer. Null if it has none.
+    /// </summary>
+    public AnchoredPosition? Anchored { get; init; }
+
     /// <summary>Whether this fragment or one of its ancestors establishes a transformed containing block.</summary>
     public bool HasTransformAncestor { get; init; }
 

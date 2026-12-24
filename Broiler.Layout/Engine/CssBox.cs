@@ -82,12 +82,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// When the block-inside-inline correction splits a positioned inline
     /// element, the original box loses its children to anonymous "left" and
     /// "right" copies.  This list tracks those copies so that
-    /// <see cref="GetInlineBoundingBox"/> can compute the bounding box
-    /// across <em>all</em> fragments, not just the (now-empty) original.
+    /// <see cref="GetBoxOfPieces"/> can compute the box from the first of
+    /// them to the last, and not that of the (now-empty) original.
     /// Only populated on the original box that serves as
     /// <see cref="SplitPositionedAncestor"/> for hoisted descendants.
     /// </summary>
     internal List<CssBox>? SplitFragments { get; private set; }
+
+    /// <summary>
+    /// The box of the positioned inline element that this one is a fragment of (<see cref="SplitFragments"/>),
+    /// or null for the only box of an element.
+    /// </summary>
+    internal CssBox? SplitFrom { get; private set; }
 
     /// <summary>
     /// Register a box as a fragment of this positioned inline that was
@@ -97,6 +103,20 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         SplitFragments ??= [];
         SplitFragments.Add(fragment);
+        fragment.SplitFrom = this;
+    }
+
+    /// <summary>
+    /// Gives this box of a broken inline element <paramref name="parent"/> as its parent, without being among the boxes of that, and
+    /// <paramref name="fragments"/> in place of the ones it has (<see cref="BrokenInlineBoxes"/>).
+    /// </summary>
+    internal void ReturnToTree(CssBox parent, IEnumerable<CssBox> fragments)
+    {
+        _parentBox = parent;
+        SplitFragments = null;
+
+        foreach (var fragment in fragments)
+            AddSplitFragment(fragment);
     }
 
     protected bool _wordsSizeMeasured;
@@ -190,7 +210,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
 
         HtmlTag = tag;
+        IsRootElement = string.Equals(tag?.Name, "html", StringComparison.OrdinalIgnoreCase);
+        IsBody = string.Equals(tag?.Name, "body", StringComparison.OrdinalIgnoreCase);
+        IsSvg = string.Equals(tag?.Name, "svg", StringComparison.OrdinalIgnoreCase);
+        IsFrameOrVideo = string.Equals(tag?.Name, "iframe", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(tag?.Name, "video", StringComparison.OrdinalIgnoreCase);
         BaseUrl = baseUrl;
+
+        // Browsers' default style has `table, button { box-sizing: border-box }`, which the host's lacks: the sizes
+        // of a <table> count its border and padding unless its own style says otherwise, and those of
+        // another box with `display: table` do not. A button with `width: 100%` reached out of what it is in.
+        if (string.Equals(tag?.Name, "table", StringComparison.OrdinalIgnoreCase) || IsButton)
+            BoxSizing = "border-box";
     }
 
     /// <summary>
@@ -379,6 +410,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     public HtmlTag? HtmlTag { get; }
 
+    /// <summary>Whether this is the root element's box (see <see cref="CssBoxHelper.IsRootElement"/>).</summary>
+    internal bool IsRootElement { get; }
+
+    /// <summary>Whether this is the box of a <c>&lt;body&gt;</c>.</summary>
+    private bool IsBody { get; }
+
+    /// <summary>Whether this is the box of an <c>&lt;svg&gt;</c>.</summary>
+    private bool IsSvg { get; }
+
+    /// <summary>Whether this is the box of an <c>&lt;iframe&gt;</c> or a <c>&lt;video&gt;</c>.</summary>
+    private bool IsFrameOrVideo { get; }
+
     public bool IsImage => Words.Count == 1 && Words[0].IsImage;
 
     /// <summary>
@@ -403,12 +446,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <remarks>
     /// The spec gives an <c>inline-block</c> the baseline of its <em>last in-flow line box</em>,
     /// and falls back to the bottom margin edge in two cases: it has no in-flow line box, or its
-    /// <c>overflow</c> is not <c>visible</c>. Both are common and neither was modelled — an empty
+    /// <c>overflow</c> is not <c>visible</c>, for which browsers have it that it scrolls along the
+    /// y axis. Both are common and neither was modelled — an empty
     /// <c>inline-block</c> and an inline <c>&lt;svg&gt;</c> (which the parser gives
     /// <c>overflow: hidden</c>) were left at the top of the line instead of standing on its
     /// baseline, so two of different heights came out top-aligned rather than bottom-aligned.
     /// <para>
-    /// An <c>inline-block</c> that does have line boxes and clips nothing is not covered: its
+    /// An <c>inline-block</c> that does have line boxes and does not scroll is not covered: its
     /// baseline is its last line's, which <see cref="CssLayoutEngine.LastLineBaseline"/> finds.
     /// </para>
     /// <para>
@@ -419,8 +463,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </remarks>
     internal bool UsesBottomMarginEdgeBaseline =>
         (Display == CssConstants.InlineBlock
-            && ((!string.IsNullOrEmpty(Overflow) && Overflow != CssConstants.Visible)
-                || !HasInFlowLineContent(this)))
+            && (IsScrolled(OverflowY)
+                || (!HasInFlowLineContent(this) && CssLayoutEngine.LastEmptyLineBaseline(this) == null)))
         || (Display is "inline-flex" or "inline-grid" && CssLayoutEngine.FirstFlexOrGridItem(this) == null);
 
     /// <summary>
@@ -496,6 +540,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     internal LineFloatBands? LineFloatBands { get; set; }
 
+    /// <summary>
+    /// How tall this block's lines came out before, where it has laid them out again beside the floats
+    /// among them (<see cref="LayOutFloatedChildren"/>). Null in its first layout of them.
+    /// </summary>
+    internal SettledLineHeights? SettledLineHeights { get; set; }
+
     internal Uri BaseUrl { get; set; }
 
     private static long _layoutPasses;
@@ -508,10 +558,23 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private static long LayoutPass => _layoutPass;
 
+    /// <summary>
+    /// The box that the layout in progress on this thread is of: the root of a page, or that of the document in a
+    /// frame, which is laid out by itself once the page is (<see cref="LayoutSubdocument"/>). No box around it is
+    /// laid out again after.
+    /// </summary>
+    [ThreadStatic] private static CssBox? _layoutRoot;
+
     public void PerformLayout(ILayoutEnvironment g)
     {
+        if (WaitsForItsInline())
+            return;
+
         if (_layoutDepth++ == 0)
+        {
             _layoutPass = Interlocked.Increment(ref _layoutPasses);
+            _layoutRoot = this;
+        }
 
         try
         {
@@ -523,6 +586,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // document's boxes, and re-walking them would find nothing pending but pay for the walk.
             if (ParentBox == null)
             {
+                _pageLayout = new object();
+
                 PrefetchDocumentImages(this, g);
 
                 // The quirks-mode "tables inherit color from body" rule, which needs the whole
@@ -596,7 +661,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // (and everything downstream) sees the scrolled content.
                 RunScrollSimulation(this);
                 // position:sticky pinning (P5.8d.2b sticky expansion): after scroll so it reads
-                // the scrolled geometry; independent of the anchor pass that follows.
+                // the scrolled geometry; before the anchors, one of which may stick.
                 RunStickyPositioning(this);
                 RunNativeAnchorPlacement(this);
             }
@@ -609,7 +674,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // gated on it, a renderer that bakes anchor positions itself never centred them, and a
             // modal dialog or a popover stood at the top of the viewport.
             if (ParentBox == null)
+            {
                 CenterOutOfFlowBlockAxis(this);
+                RecordScrolledPositions(this, placed: NativeAnchorPlacement.Enabled);
+            }
 
             // Multithreading item #13: count how much of the finished tree sits under a subtree
             // the item proposes to claim. One walk at the root, only while the layout-composition
@@ -623,7 +691,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
         finally
         {
-            _layoutDepth--;
+            _pageLayout = null;
+
+            if (--_layoutDepth == 0)
+                _layoutRoot = null;
         }
     }
 
@@ -678,7 +749,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         subdocRoot.Width = subdocRoot.StatedWidth(contentWidth).ToString(System.Globalization.CultureInfo.InvariantCulture) + "px";
         subdocRoot.Height = subdocRoot.StatedHeight(contentHeight).ToString(System.Globalization.CultureInfo.InvariantCulture) + "px";
 
-        subdocRoot.PerformLayoutImp(g);
+        var pageRoot = _layoutRoot;
+        _layoutRoot = subdocRoot;
+        try
+        {
+            subdocRoot.PerformLayoutImp(g);
+        }
+        finally
+        {
+            _layoutRoot = pageRoot;
+        }
     }
 
     public void SetBeforeBox(CssBox before)

@@ -30,7 +30,8 @@ internal partial class CssBox
 {
     /// <summary>
     /// CSS Containment 2 §3.2: whether size containment applies to this box — the <c>contain</c>
-    /// value asks for it <em>and</em> the box is of a kind it can apply to.
+    /// value asks for it, or <c>container-type: size</c> does (CSS Conditional 5 §2.1), <em>and</em>
+    /// the box is of a kind it can apply to.
     /// </summary>
     /// <remarks>
     /// The applicability list is not a detail: containment is defined to have no effect on a box
@@ -38,7 +39,38 @@ internal partial class CssBox
     /// and an internal table box by the table's row and column algorithm, so honouring
     /// <c>contain: size</c> on either would zero out a size the box never owned.
     /// </remarks>
-    internal bool AppliesSizeContainment => AppliesSizeContainmentKeyword(Contain) && CanContainSize;
+    internal bool AppliesSizeContainment =>
+        (AppliesSizeContainmentKeyword(Contain) || HasKeyword(ContainerType, "size")) && CanContainSize;
+
+    /// <summary>
+    /// CSS Containment 3 §3.1, inline-size containment: whether the content of this box counts for nothing where
+    /// its width, or that of a box around it, goes by the content. <c>contain: inline-size</c> asks for it, and so
+    /// does <c>container-type: inline-size</c>, as what is in the box goes by its width there. Its height still
+    /// goes by the content.
+    /// </summary>
+    /// <remarks>
+    /// There was none, and such a box was measured by its content. In most of them the longest word has room, but a
+    /// line that does not wrap counts whole: a long title in a container that is an item of a flex row pushed the
+    /// next item out of the row, where it is to end in an ellipsis. A grid still has its columns, as wide as they
+    /// are with nothing in them.
+    /// </remarks>
+    internal bool AppliesInlineSizeContainment =>
+        (HasKeyword(Contain, "inline-size") || HasKeyword(ContainerType, "inline-size")) && CanContainSize;
+
+    private static bool HasKeyword(string value, string keyword)
+    {
+        // Every box that is measured is asked, and nearly all have the initial values.
+        if (value is null or "" or CssConstants.None or CssConstants.Normal)
+            return false;
+
+        foreach (var token in value.Split((char[]?)null, System.StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (token.Equals(keyword, System.StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// CSS Containment 2 §2: whether a <c>contain</c> value asks for <b>size</b> containment.
@@ -52,24 +84,12 @@ internal partial class CssBox
     /// right to for its own question: paint containment clips the box, so a page break inside it
     /// would cut content that cannot show. Two questions, two predicates.)
     /// </remarks>
-    private static bool AppliesSizeContainmentKeyword(string value)
-    {
-        if (string.IsNullOrWhiteSpace(value) || value == CssConstants.None)
-            return false;
-
-        foreach (var token in value.Split((char[]?)null, System.StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (token.Equals("size", System.StringComparison.OrdinalIgnoreCase)
-                || token.Equals("strict", System.StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-
-        return false;
-    }
+    private static bool AppliesSizeContainmentKeyword(string value) =>
+        HasKeyword(value, "size") || HasKeyword(value, "strict");
 
     /// <summary>
     /// CSS Containment 2 §3.2: the box types size containment applies to — everything except a
-    /// <b>non-atomic</b> inline-level box, an internal table box, and an internal ruby box.
+    /// <b>non-atomic</b> inline-level box, a table, an internal table box, and an internal ruby box.
     /// </summary>
     /// <remarks>
     /// "Non-atomic" is the load-bearing word in the inline case. A replaced element generates an
@@ -89,7 +109,8 @@ internal partial class CssBox
             return display switch
             {
                 CssConstants.Inline => IsReplaced,
-                CssConstants.TableRow or CssConstants.TableRowGroup or CssConstants.TableCell
+                CssConstants.Table or CssConstants.InlineTable
+                    or CssConstants.TableRow or CssConstants.TableRowGroup or CssConstants.TableCell
                     or CssConstants.TableColumn or CssConstants.TableColumnGroup
                     or CssConstants.TableHeaderGroup or CssConstants.TableFooterGroup
                     or CssConstants.TableCaption => false,
@@ -205,11 +226,15 @@ internal partial class CssBox
     internal bool TryGetContainedPresentationalRatio(out double ratio)
     {
         ratio = 0;
+        return AppliesSizeContainment && TryGetPresentationalRatio(out ratio);
+    }
 
-        if (!AppliesSizeContainment || HtmlTag is null)
-            return false;
+    /// <summary>The same whether or not the size of the box is contained.</summary>
+    private bool TryGetPresentationalRatio(out double ratio)
+    {
+        ratio = 0;
 
-        if (!IsPresentationalRatioElement(HtmlTag.Name))
+        if (HtmlTag is null || !IsPresentationalRatioElement(HtmlTag.Name))
             return false;
 
         if (!TryParsePresentationalDimension(GetAttribute("width"), out double width)
@@ -266,11 +291,9 @@ internal partial class CssBox
         if (!AppliesSizeContainment)
             return false;
 
-        double borderBox = ContainedIntrinsicContentWidth
-            + ActualPaddingLeft + ActualPaddingRight
-            + ActualBorderLeftWidth + ActualBorderRightWidth;
-
-        minWidth = maxWidth = borderBox;
+        var (least, greatest) = ContainedContentWidths();
+        minWidth = ToBorderBoxWidth(least);
+        maxWidth = ToBorderBoxWidth(greatest);
         return true;
     }
 }

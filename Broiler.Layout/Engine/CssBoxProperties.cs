@@ -30,6 +30,8 @@ internal abstract partial class CssBoxProperties
     private string _outlineWidth = "medium";
     private string _outlineStyle = "none";
     private string _outlineOffset = "0";
+    private string _overflowX = "visible";
+    private string _overflowY = "visible";
     private string _overflowClipMargin = "0px";
     private string _bottom = "auto";
     private string _color = "black";
@@ -622,7 +624,7 @@ internal abstract partial class CssBoxProperties
             _left = value;
 
             if (Position == CssConstants.Fixed)
-                _location = GetActualLocation(Left, Top);
+                Location = GetActualLocation(Left, Top);
         }
     }
 
@@ -634,7 +636,7 @@ internal abstract partial class CssBoxProperties
             _top = value;
 
             if (Position == CssConstants.Fixed)
-                _location = GetActualLocation(Left, Top);
+                Location = GetActualLocation(Left, Top);
         }
     }
 
@@ -652,23 +654,46 @@ internal abstract partial class CssBoxProperties
 
     public string Width
     {
-        get => ResolveStretch(SpecifiedWidth, CssConstants.Auto, isWidth: true);
+        get => ResolveWidth(SpecifiedWidth, CssConstants.Auto);
         set
         {
+            // Of vertical text, this is the height that layout reads (ResolvePhysicalSize).
             _width = value;
             _actualWidth = double.NaN;
+            _actualHeight = double.NaN;
         }
     }
     public string MaxWidth
     {
-        get => ResolveStretch(SpecifiedMaxWidth, "none", isWidth: true);
+        get => ResolveWidth(SpecifiedMaxWidth, "none");
         set { _maxWidth = value; _actualMaxWidth = double.NaN; }
     }
     public string MinWidth
     {
-        get => ResolveStretch(SpecifiedMinWidth, "0", isWidth: true);
+        get => ResolveWidth(SpecifiedMinWidth, "0");
         set { _minWidth = value; _actualMinWidth = double.NaN; }
     }
+
+    /// <summary>
+    /// The limits of <see cref="Width"/> and <see cref="Height"/>, whichever sizes of the box on the page those are. A box
+    /// with vertical text is laid out on its side and turned afterwards: its height on the page is its width until then
+    /// (see <see cref="ResolvePhysicalSize"/>), and these are turned with it (<see cref="HasTurnedLimits"/>).
+    /// </summary>
+    /// <remarks>
+    /// <see cref="MinWidth"/> and the others are always the limits of the width and the height on the page. Layout held the
+    /// turned sizes to them: a float with vertical text and <c>min-width: 200px</c> was no wider than its lines, and one with
+    /// <c>min-height: 200px</c> was 200px wide as well.
+    /// </remarks>
+    internal string FrameMinWidth => HasTurnedLimits() ? ResolveWidth(SpecifiedMinHeight, "0") : MinWidth;
+
+    /// <inheritdoc cref="FrameMinWidth"/>
+    internal string FrameMaxWidth => HasTurnedLimits() ? ResolveWidth(SpecifiedMaxHeight, "none") : MaxWidth;
+
+    /// <inheritdoc cref="FrameMinWidth"/>
+    internal string FrameMinHeight => HasTurnedLimits() ? ResolveStretch(SpecifiedMinWidth, "0", isWidth: false) : MinHeight;
+
+    /// <inheritdoc cref="FrameMinWidth"/>
+    internal string FrameMaxHeight => HasTurnedLimits() ? ResolveStretch(SpecifiedMaxWidth, "none", isWidth: false) : MaxHeight;
 
     /// <summary>
     /// Whether the author gave the box a <c>min-width</c>, or the flow-relative minimum that is one in its
@@ -685,15 +710,56 @@ internal abstract partial class CssBoxProperties
 
     /// <summary>
     /// The sizes as the author gave them, <c>stretch</c> among them, which <see cref="Width"/> and the
-    /// others give layout worked out for this box: what a copy of the box, or a child that inherits one,
-    /// takes, and what is put back after layout has stated a size of its own for a pass.
+    /// others give layout worked out for this box: what a child that inherits one takes. While layout has
+    /// stated a width or a height of its own for a pass, that is the one (<see cref="StatedSizes"/>). One that
+    /// goes by the content has its name of today (<see cref="WithoutPrefix"/>).
     /// </summary>
-    internal string SpecifiedWidth => ResolvePhysicalSize(_width, isWidth: true);
-    internal string SpecifiedMinWidth => ResolvePhysicalBound(_minWidth, MinInlineSize, MinBlockSize, "0");
-    internal string SpecifiedMaxWidth => ResolvePhysicalBound(_maxWidth, MaxInlineSize, MaxBlockSize, "none");
-    internal string SpecifiedHeight => ResolvePhysicalSize(_height, isWidth: false);
-    internal string SpecifiedMinHeight => ResolvePhysicalBound(_minHeight, MinBlockSize, MinInlineSize, "0");
-    internal string SpecifiedMaxHeight => ResolvePhysicalBound(_maxHeight, MaxBlockSize, MaxInlineSize, "none");
+    internal string SpecifiedWidth => _statedWidth ?? OwnWidth;
+    internal string SpecifiedMinWidth => WithoutPrefix(ResolvePhysicalBound(_minWidth, MinInlineSize, MinBlockSize, "0"));
+    internal string SpecifiedMaxWidth => WithoutPrefix(ResolvePhysicalBound(_maxWidth, MaxInlineSize, MaxBlockSize, "none"));
+    internal string SpecifiedHeight => _statedHeight ?? OwnHeight;
+    internal string SpecifiedMinHeight => WithoutPrefix(ResolvePhysicalBound(_minHeight, MinBlockSize, MinInlineSize, "0"));
+    internal string SpecifiedMaxHeight => WithoutPrefix(ResolvePhysicalBound(_maxHeight, MaxBlockSize, MaxInlineSize, "none"));
+
+    /// <summary>The width that the author gave the box, also while layout has stated another for a pass.</summary>
+    private protected string OwnWidth => WithoutPrefix(ResolvePhysicalSize(_width, isWidth: true));
+
+    /// <summary>The height that the author gave the box, as <see cref="OwnWidth"/>.</summary>
+    private protected string OwnHeight => WithoutPrefix(ResolvePhysicalSize(_height, isWidth: false));
+
+    /// <summary>
+    /// <paramref name="size"/>, or <c>max-content</c> for <c>-webkit-max-content</c> or <c>-moz-max-content</c>, the older names
+    /// that pages still give beside it or alone, and so on for <c>min-content</c> and <c>fit-content</c>.
+    /// </summary>
+    private static string WithoutPrefix(string size) =>
+        size is ['-', 'w' or 'W' or 'm' or 'M', ..] && size.EndsWith("-content", StringComparison.OrdinalIgnoreCase)
+            ? size[(size.IndexOf('-', 1) + 1)..]
+            : size;
+
+    /// <summary>
+    /// The sizes that layout has stated for this box for a pass, which it reads as <see cref="Width"/> and
+    /// <see cref="Height"/> in place of the box's own, each null where it has stated none. What they were
+    /// before the pass is put back after it.
+    /// </summary>
+    /// <remarks>
+    /// They are not written over the box's own, because those are not always read as they are written
+    /// (<see cref="ResolvePhysicalSize"/>). The two sizes of vertical text are swapped where they are read, and
+    /// an <c>inline-size</c> or a <c>block-size</c> is read before them, or in horizontal text in place of an
+    /// <c>auto</c>.
+    /// </remarks>
+    internal (string? Width, string? Height) StatedSizes
+    {
+        get => (_statedWidth, _statedHeight);
+        set
+        {
+            (_statedWidth, _statedHeight) = value;
+            _actualWidth = double.NaN;
+            _actualHeight = double.NaN;
+        }
+    }
+
+    private string? _statedWidth;
+    private string? _statedHeight;
 
     /// <summary>
     /// <paramref name="size"/>, one of the box's sizes, as layout reads it: <c>stretch</c> worked out for
@@ -702,6 +768,29 @@ internal abstract partial class CssBoxProperties
     /// <param name="initial">What the size is where a box can't stretch in it.</param>
     private protected string ResolveStretch(string size, string initial, bool isWidth) =>
         IsStretch(size) ? StretchSize(size, initial, isWidth) : size;
+
+    /// <summary>
+    /// The same for <paramref name="size"/>, the width that the box is laid out with, or a minimum or a maximum of that. One that
+    /// goes by the content, as <c>max-content</c>, is worked out as well where layout cannot measure that
+    /// (<see cref="HasContentWidth"/>).
+    /// </summary>
+    private string ResolveWidth(string size, string initial)
+    {
+        size = ResolveStretch(size, initial, isWidth: true);
+        return CssBox.IsSizeByContent(size) && !HasContentWidth() ? WidthOfReplacedContent(size, initial) : size;
+    }
+
+    /// <summary>
+    /// Whether layout can tell how wide the content of this box makes it. Overridden in <see cref="CssBox"/>, which has it.
+    /// </summary>
+    protected virtual bool HasContentWidth() => true;
+
+    /// <summary>
+    /// <paramref name="size"/>, one that goes by the content, as the length that it comes to for this box, a replaced one whose
+    /// content layout cannot measure. Where that has no width either, a width stays as it is, and a limit is
+    /// <paramref name="initial"/>, none. Overridden in <see cref="CssBox"/>, which has the element.
+    /// </summary>
+    protected virtual string WidthOfReplacedContent(string size, string initial) => size;
 
     /// <summary>
     /// Whether a size is <c>stretch</c> (CSS Sizing 3 §3.2), or <c>-webkit-fill-available</c>, its older
@@ -721,18 +810,18 @@ internal abstract partial class CssBoxProperties
     protected virtual string StretchSize(string size, string initial, bool isWidth) => size;
 
     /// <summary>
-    /// Resolves <see cref="MaxWidth"/> against a percentage basis, caching the
+    /// Resolves <see cref="FrameMaxWidth"/> against a percentage basis, caching the
     /// result when it is basis-independent (an absolute length with no
     /// percentage term) so the repeated max-width clamps in width resolution do
     /// not re-tokenize a fixed cap such as <c>"300px"</c>. Percentage caps still
     /// resolve against the supplied basis every call.
     /// </summary>
     protected double ResolveMaxWidthLength(double basis)
-        => ResolveCachedConstraintLength(MaxWidth, basis, ref _actualMaxWidth);
+        => ResolveCachedConstraintLength(FrameMaxWidth, basis, ref _actualMaxWidth);
 
-    /// <summary>Cached <see cref="MinWidth"/> resolution; see <see cref="ResolveMaxWidthLength"/>.</summary>
+    /// <summary>Cached <see cref="FrameMinWidth"/> resolution; see <see cref="ResolveMaxWidthLength"/>.</summary>
     protected double ResolveMinWidthLength(double basis)
-        => ResolveCachedConstraintLength(MinWidth, basis, ref _actualMinWidth);
+        => ResolveCachedConstraintLength(FrameMinWidth, basis, ref _actualMinWidth);
 
     private double ResolveCachedConstraintLength(string value, double basis, ref double cache)
     {
@@ -766,7 +855,7 @@ internal abstract partial class CssBoxProperties
     /// The height of its containing block's padding box this absolutely positioned box was last
     /// placed against, or null before it was. A containing block whose height comes from its content
     /// has none yet while the box is laid out, and lays the box out again once it has
-    /// (<c>CssBox.LayOutAbsposAgainstResolvedHeight</c>).
+    /// (<c>CssBox.LayOutAbsposAgainstResolvedHeight</c>). Of one with vertical text, the width.
     /// </summary>
     internal double? AbsposContainingBlockHeight { get; set; }
 
@@ -791,19 +880,22 @@ internal abstract partial class CssBoxProperties
     /// <summary>
     /// For a float placed from <see cref="InlineFloatPlacement"/>: the highest its margin box
     /// could go, from where the content before it was then. The block lays its lines out again
-    /// beside its floats and places them again only when that has moved.
+    /// only when that has moved.
     /// </summary>
-    internal double? InlineFloatTopFloor { get; set; }
+    internal InlineFloatFloor? InlineFloatFloor { get; set; }
 
     /// <summary>
-    /// When this box is an absolutely-positioned grid item, the grid container's
-    /// track-sizing pass records the item's resolved grid area here in absolute
-    /// coordinates (X/Y = area origin, Width/Height = area size). CSS Grid §9
-    /// makes that area — not the grid container's padding box — the box's
-    /// containing block, so <see cref="CssBox.GetAbsoluteContainingBlockPaddingBox"/>
-    /// returns it when set. Null for every other box.
+    /// The lines this absolutely positioned child of a grid is placed between (CSS Grid §9), where it names
+    /// any: the grid's track-sizing pass finds them, and
+    /// <see cref="CssBox.GetAbsoluteContainingBlockPaddingBox"/> has the area between them as the containing
+    /// block. Null for every other box.
     /// </summary>
-    internal RectangleF? GridAreaContainingBlock { get; set; }
+    internal GridAreaLines? AbsposGridLines { get; set; }
+
+    /// <summary>
+    /// <see cref="AbsposGridLines"/> as they were on the page when this box was last placed.
+    /// </summary>
+    internal GridAreaLines? PlacedBetweenGridLines { get; set; }
 
     /// <summary>
     /// When this box is an in-flow grid item, the width of the grid area the grid container's
@@ -831,24 +923,45 @@ internal abstract partial class CssBoxProperties
 
     public string Height
     {
-        get => ResolveStretch(SpecifiedHeight, CssConstants.Auto, isWidth: false);
+        get => _heightFromItsRow ?? ResolveStretch(SpecifiedHeight, CssConstants.Auto, isWidth: false);
         set
         {
             _height = value;
+            _actualWidth = double.NaN;
             _actualHeight = double.NaN;
         }
     }
 
+    /// <summary>
+    /// What <see cref="Height"/> is while a table lays this cell out, whose height is that of its row (see
+    /// <c>CssBox.LayOutForItsRow</c>). Null at any other time, when it is the box's own.
+    /// </summary>
+    /// <remarks>
+    /// Not one of the <see cref="StatedSizes"/>, as what other passes state is: this pass asks for the height that the cell
+    /// declares, too (<c>CssBox.TryGetOwnHeight</c>).
+    /// </remarks>
+    private protected string? HeightFromItsRow
+    {
+        get => _heightFromItsRow;
+        set
+        {
+            _heightFromItsRow = value;
+            _actualHeight = double.NaN;
+        }
+    }
+
+    private string? _heightFromItsRow;
+
     public string MaxHeight
     {
         get => ResolveStretch(SpecifiedMaxHeight, "none", isWidth: false);
-        set => _maxHeight = value;
+        set { _maxHeight = value; _actualMaxWidth = double.NaN; }
     }
 
     public string MinHeight
     {
         get => ResolveStretch(SpecifiedMinHeight, "0", isWidth: false);
-        set => _minHeight = value;
+        set { _minHeight = value; _actualMinWidth = double.NaN; }
     }
 
     private string _maxHeight = "none";
@@ -1327,6 +1440,7 @@ internal abstract partial class CssBoxProperties
     public string PositionArea { get; set; } = "none";
     public string PositionTry { get; set; } = "normal";
     public string PositionTryFallbacks { get; set; } = "none";
+    public string PositionTryOrder { get; set; } = "normal";
     // Default "normal" is a sentinel for UNSET (the cascade only emits position-visibility
     // when authored, since it is not in CssComputedDefaults). It lets the visibility pass
     // distinguish an unset target — which, when it has position-area + position-anchor, takes
@@ -1499,6 +1613,12 @@ internal abstract partial class CssBoxProperties
     public string Visibility { get; set; } = "visible";
 
     /// <summary>
+    /// <c>pointer-events</c>, which is inherited. With <c>none</c> the box gets no clicks: they go to what is behind it.
+    /// Layout does not read it; who looks for what is at a point does.
+    /// </summary>
+    public string PointerEvents { get; set; } = "auto";
+
+    /// <summary>
     /// CSS Image Animation 1 <c>image-animation</c>: whether the animated images this box paints
     /// advance with the document's timeline (<c>normal</c>, the initial value), hold the frame
     /// they had reached (<c>paused</c>), or reset to the first one (<c>stopped</c>). Inherited,
@@ -1598,6 +1718,13 @@ internal abstract partial class CssBoxProperties
     /// background propagation.
     /// </summary>
     public string Contain { get; set; } = "none";
+
+    /// <summary>
+    /// CSS Conditional 5 §2.1: <c>container-type</c>, which says what <c>@container</c> queries can ask of
+    /// the box. Layout reads it for the containment that comes with <c>inline-size</c> and <c>size</c>: see
+    /// <see cref="CssBox.AppliesInlineSizeContainment"/>.
+    /// </summary>
+    public string ContainerType { get; set; } = "normal";
 
     /// <summary>
     /// CSS Sizing 4 §5: <c>contain-intrinsic-width</c> — the size a size-contained box reports as
@@ -1761,6 +1888,8 @@ internal abstract partial class CssBoxProperties
             _writingMode = value;
             _actualWidth = double.NaN;
             _actualHeight = double.NaN;
+            _actualMaxWidth = double.NaN;
+            _actualMinWidth = double.NaN;
         }
     }
     public string ColumnCount { get; set; } = "auto";
@@ -1776,6 +1905,7 @@ internal abstract partial class CssBoxProperties
     // (CssBoxGrid.TryApplyGridTrackLayout). "none"/empty means no explicit grid.
     public string GridTemplateColumns { get; set; } = "none";
     public string GridTemplateRows { get; set; } = "none";
+    public string GridTemplateAreas { get; set; } = "none";
     public string GridAutoFlow { get; set; } = "row";
     public string GridAutoRows { get; set; } = "auto";
     public string GridAutoColumns { get; set; } = "auto";
@@ -1972,7 +2102,99 @@ internal abstract partial class CssBoxProperties
     public string FontVariant { get; set; } = "normal";
     public string FontWeight { get; set; } = "normal";
     public string ListStyle { get; set; } = string.Empty;
-    public string Overflow { get; set; } = "visible";
+
+    /// <summary>
+    /// The <c>overflow</c> along both axes: one keyword where that is the same, and otherwise <see cref="OverflowX"/> and
+    /// <see cref="OverflowY"/> after it. Setting it sets both, as the shorthand does.
+    /// </summary>
+    public string Overflow
+    {
+        get
+        {
+            string x = OverflowX, y = OverflowY;
+            return x == y ? x : $"{x} {y}";
+        }
+        set
+        {
+            var (x, y) = value?.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries) switch
+            {
+                [var both] => (both, both),
+                [var first, var second] => (first, second),
+                _ => (null, null),
+            };
+
+            SetOverflow(ReadOverflow(x), ReadOverflow(y));
+        }
+    }
+
+    /// <summary>
+    /// The <c>overflow</c> along the x axis, as browsers compute it. That goes by the other axis, too: a box cannot scroll
+    /// along one alone.
+    /// </summary>
+    /// <remarks>
+    /// <c>visible</c> is <c>auto</c> beside an axis that scrolls, if only for a script, as with <c>hidden</c> (CSS Overflow 3
+    /// §3.1). <c>clip</c> would be <c>hidden</c> there, but browsers leave it. A table does not scroll: it is <c>hidden</c>
+    /// along both axes, or <c>visible</c>.
+    /// </remarks>
+    internal string OverflowX
+    {
+        get => ComputeOverflow(_overflowX, _overflowY);
+        set => SetOverflow(ReadOverflow(value), _overflowY);
+    }
+
+    /// <summary>The <c>overflow</c> along the y axis (see <see cref="OverflowX"/>).</summary>
+    internal string OverflowY
+    {
+        get => ComputeOverflow(_overflowY, _overflowX);
+        set => SetOverflow(_overflowX, ReadOverflow(value));
+    }
+
+    /// <summary>
+    /// Whether <see cref="OverflowY"/> is <c>auto</c> for <c>overflow-x</c> alone: the box has no other <c>overflow-y</c>
+    /// than <c>visible</c>.
+    /// </summary>
+    private protected bool ScrollsDownForItsOverflowX => IsScrolled(_overflowX) && _overflowY == CssConstants.Visible;
+
+    /// <summary>
+    /// Whether either axis was given an <c>overflow</c> that scrolls (<see cref="IsScrolled"/>). It is kept, as whether a box
+    /// is a scroll container is asked of every box around a float, over and over.
+    /// </summary>
+    private protected bool HasOverflowThatScrolls { get; private set; }
+
+    private void SetOverflow(string x, string y)
+    {
+        (_overflowX, _overflowY) = (x, y);
+        HasOverflowThatScrolls = IsScrolled(x) || IsScrolled(y);
+    }
+
+    private string ComputeOverflow(string axis, string otherAxis)
+    {
+        if (!HasOverflowThatScrolls)
+            return axis;
+
+        if (Display is CssConstants.Table or CssConstants.InlineTable)
+            return axis == CssConstants.Hidden && otherAxis == CssConstants.Hidden ? axis : CssConstants.Visible;
+
+        return axis == CssConstants.Visible ? CssConstants.Auto : axis;
+    }
+
+    /// <summary>
+    /// Whether a box scrolls along an axis with this <c>overflow</c>, if only for a script: whether it is neither
+    /// <c>visible</c> nor <c>clip</c>.
+    /// </summary>
+    internal static bool IsScrolled(string overflow) =>
+        overflow is CssConstants.Hidden or CssConstants.Auto or CssConstants.Scroll;
+
+    /// <summary>The keyword that <paramref name="value"/> is, whatever its case, and <c>visible</c> for anything else.</summary>
+    private static string ReadOverflow(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        CssConstants.Hidden => CssConstants.Hidden,
+        CssConstants.Auto => CssConstants.Auto,
+        CssConstants.Scroll => CssConstants.Scroll,
+        "clip" => "clip",
+        _ => CssConstants.Visible,
+    };
+
     public string ListStylePosition { get; set; } = "outside";
     public string ListStyleImage { get; set; } = string.Empty;
     public string ListStyleType { get; set; } = "disc";
@@ -1996,14 +2218,52 @@ internal abstract partial class CssBoxProperties
         get
         {
             if (_location.IsEmpty && Position == CssConstants.Fixed)
-                _location = GetActualLocation(Left, Top);
+                Location = GetActualLocation(Left, Top);
 
             return _location;
         }
         set
         {
             _location = value;
+            _placedAt = value;
         }
+    }
+
+    private PointF _placedAt;
+
+    /// <summary>
+    /// Where layout placed this box: its <see cref="Location"/> without the relative offsets that have moved it
+    /// since, its own and those of the boxes it is in.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// CSS2.1 §9.4.3: a relative offset moves a box, and has no effect on the boxes after it. A box has its
+    /// offset as soon as it is laid out, and that of a box it is in as soon as that one is, before the lines and
+    /// boxes after it are laid out, so what goes by the room it takes goes by this. The lines, floats and blocks
+    /// beside a float went by its <see cref="Location"/>: after a left float of 60 × 20px with <c>top: 5px</c>,
+    /// the second line of 20px began beside it, 60px in, where browsers begin it at the left edge.
+    /// </para>
+    /// <para>
+    /// It is kept, and not worked out from the offsets, so that everything around the box is laid out exactly as
+    /// it is without them. An offset that is added and taken off again leaves a rounding error, and a line that
+    /// starts a millionth of a pixel above the end of a float is beside that float.
+    /// </para>
+    /// <para>
+    /// Setting <see cref="Location"/> places a box. What moves one that may have an offset already has to use
+    /// <see cref="MoveAlone"/>, or the box takes its room where the offset has it from then on.
+    /// </para>
+    /// </remarks>
+    internal PointF PlacedAt => _placedAt;
+
+    /// <summary>
+    /// Moves this box, and nothing that is in it, and with it the place where it takes its room
+    /// (<see cref="PlacedAt"/>), unless it <paramref name="keepsPlace"/>, as it does for a relative offset.
+    /// </summary>
+    internal virtual void MoveAlone(double dx, double dy, bool keepsPlace = false)
+    {
+        PointF placedAt = _placedAt;
+        Location = new PointF((float)(Location.X + dx), (float)(Location.Y + dy));
+        _placedAt = keepsPlace ? placedAt : new PointF((float)(placedAt.X + dx), (float)(placedAt.Y + dy));
     }
 
     public SizeF Size
@@ -2027,6 +2287,21 @@ internal abstract partial class CssBoxProperties
         get { return Location.Y + Size.Height; }
         set { Size = new SizeF(Size.Width, (float)(value - Location.Y)); }
     }
+
+    /// <summary>The bottom edge of this box where layout placed it (<see cref="PlacedAt"/>).</summary>
+    internal double PlacedBottom => PlacedAt.Y + Size.Height;
+
+    /// <summary>The left edge of the room this box takes, that of its margin box where layout placed it (<see cref="PlacedAt"/>).</summary>
+    internal double OuterLeft => PlacedAt.X - ActualMarginLeft;
+
+    /// <summary>The top edge of the room this box takes; see <see cref="OuterLeft"/>.</summary>
+    internal double OuterTop => PlacedAt.Y - ActualMarginTop;
+
+    /// <summary>The right edge of the room this box takes; see <see cref="OuterLeft"/>.</summary>
+    internal double OuterRight => PlacedAt.X + Size.Width + ActualMarginRight;
+
+    /// <summary>The bottom edge of the room this box takes; see <see cref="OuterLeft"/>.</summary>
+    internal double OuterBottom => PlacedBottom + ActualMarginBottom;
 
     public double ClientLeft => Location.X + ActualBorderLeftWidth + ActualPaddingLeft;
     public double ClientTop => Location.Y + ActualBorderTopWidth + ActualPaddingTop;
@@ -2100,6 +2375,11 @@ internal abstract partial class CssBoxProperties
 
     private static bool IsPercentageDependent(string? length) =>
         length != null && length.Contains('%');
+
+    /// <summary>Whether any of the box's padding is a percentage.</summary>
+    private protected bool HasPercentagePadding =>
+        IsPercentageDependent(PaddingLeft) || IsPercentageDependent(PaddingRight)
+        || IsPercentageDependent(PaddingTop) || IsPercentageDependent(PaddingBottom);
 
     /// <summary>
     /// The used value of a margin or padding. A percentage refers to the width of the box's
@@ -2591,6 +2871,12 @@ internal abstract partial class CssBoxProperties
     /// </summary>
     protected virtual bool WillBeVerticalTransposed() => false;
 
+    /// <summary>
+    /// Whether the limits of this box's width and height are turned for its layout, as the two are. Overridden in
+    /// <see cref="CssBox"/>, as <see cref="WillBeVerticalTransposed"/> is.
+    /// </summary>
+    internal virtual bool HasTurnedLimits() => false;
+
     private static bool HasExplicitSize(string? value) =>
         !string.IsNullOrWhiteSpace(value) &&
         !value.Equals("auto", StringComparison.OrdinalIgnoreCase);
@@ -2632,6 +2918,25 @@ internal abstract partial class CssBoxProperties
     internal static bool InVerticalFrameLayout => _verticalFrameLayoutDepth > 0;
     internal static void PushVerticalFrameLayout() => _verticalFrameLayoutDepth++;
     internal static void PopVerticalFrameLayout() => _verticalFrameLayoutDepth--;
+
+    /// <summary>
+    /// A frame layout from <see cref="PushVerticalFrameLayout"/> to <see cref="PopVerticalFrameLayout"/> for a method that
+    /// ends it before it returns. With <c>using</c>, it ends where the method fails, too, and only once.
+    /// </summary>
+    internal sealed class VerticalFrameLayout : IDisposable
+    {
+        private bool _ended;
+
+        public VerticalFrameLayout() => PushVerticalFrameLayout();
+
+        public void Dispose()
+        {
+            if (!_ended)
+                PopVerticalFrameLayout();
+
+            _ended = true;
+        }
+    }
 
     /// <summary>
     /// PROTOTYPE (BROILER_VERTICAL_FLOW): whether this box's physical border and
@@ -3494,6 +3799,7 @@ internal abstract partial class CssBoxProperties
         WhiteSpace = p.WhiteSpace;
         TextTransform = p.TextTransform;
         Visibility = p.Visibility;
+        PointerEvents = p.PointerEvents;
         ImageAnimation = p.ImageAnimation;
         // CSS Color Adjust §2.1: `color-scheme` is an inherited property. It was read only off the
         // root element (for the canvas backdrop), which never inherits anything, so its absence
@@ -3590,7 +3896,7 @@ internal abstract partial class CssBoxProperties
         MaxBlockSize = p.MaxBlockSize;
         MinInlineSize = p.MinInlineSize;
         MaxInlineSize = p.MaxInlineSize;
-        Height = p.SpecifiedHeight;
+        _height = p._height;
         InlineSize = p.InlineSize;
         MarginBottom = p.MarginBottom;
         MarginLeft = p.MarginLeft;
@@ -3599,7 +3905,7 @@ internal abstract partial class CssBoxProperties
         MarginTrim = p.MarginTrim;
         _left = p._left;
         _lineHeight = p._lineHeight;
-        Overflow = p.Overflow;
+        SetOverflow(p._overflowX, p._overflowY);
         _paddingLeft = p._paddingLeft;
         _paddingBottom = p._paddingBottom;
         _paddingRight = p._paddingRight;
@@ -3611,7 +3917,7 @@ internal abstract partial class CssBoxProperties
         _top = p._top;
         Position = p.Position;
         VerticalAlign = p.VerticalAlign;
-        Width = p.SpecifiedWidth;
+        _width = p._width;
         MaxWidth = p.SpecifiedMaxWidth;
         MinWidth = p.SpecifiedMinWidth;
         IsMinWidthSpecified = p.IsMinWidthSpecified;

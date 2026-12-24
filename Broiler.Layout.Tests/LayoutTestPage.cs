@@ -130,14 +130,29 @@ internal sealed class LayoutTestPage
 
     /// <summary>
     /// How far each box in <paramref name="box"/> is from the top of its content box, and how tall it is, as
-    /// <c>0+10 10+80</c>, with the same of what is in it in brackets after it.
+    /// <c>0+10 10+80</c>, with the same of what is in it in brackets after it. What an anonymous block holds
+    /// stands in its place.
     /// </summary>
     internal static string Heights(CssBox box) =>
+        string.Join(" ", box.Boxes.SelectMany(child => child.HtmlTag is null ? child.Boxes : [child])
+            .Where(child => child.HtmlTag is not null).Select(child =>
+            {
+                string content = Heights(child);
+                string height = $"{Rounded(child.Location.Y - box.ClientTop)}+{Rounded(child.Size.Height)}";
+                return content.Length == 0 ? height : $"{height}({content})";
+            }));
+
+    /// <summary>
+    /// How far each box in <paramref name="box"/> is from the left and from the top of its content box, and how
+    /// wide and tall it is, as <c>0,0 20x40 100,0 20x40</c>, with the same of what is in it in brackets after it.
+    /// </summary>
+    internal static string Places(CssBox box) =>
         string.Join(" ", box.Boxes.Where(child => child.HtmlTag is not null).Select(child =>
         {
-            string content = Heights(child);
-            string height = $"{Rounded(child.Location.Y - box.ClientTop)}+{Rounded(child.Size.Height)}";
-            return content.Length == 0 ? height : $"{height}({content})";
+            string content = Places(child);
+            string place = $"{Rounded(child.Location.X - box.ClientLeft)},{Rounded(child.Location.Y - box.ClientTop)} "
+                + $"{Rounded(child.Size.Width)}x{Rounded(child.Size.Height)}";
+            return content.Length == 0 ? place : $"{place}({content})";
         }));
 
     /// <summary><paramref name="value"/> to a tenth of a pixel, and never as <c>-0</c>.</summary>
@@ -162,11 +177,84 @@ internal sealed class LayoutTestPage
         return box;
     }
 
+    /// <summary>
+    /// Where <paramref name="boxes"/> are, each as <c>left,top,width,height</c> of its border box from the top
+    /// left of the page, to a tenth of a pixel.
+    /// </summary>
+    internal static string Boxes(params CssBox[] boxes) => string.Join(" ", boxes.Select(box => string.Create(
+        CultureInfo.InvariantCulture, $"{box.Location.X:0.#},{box.Location.Y:0.#},{box.Size.Width:0.#},{box.Size.Height:0.#}")));
+
+    /// <summary>
+    /// Where the items of a grid with the declarations of <paramref name="style"/> are, alone on a page that is 800px wide:
+    /// one box, 20px tall, with the declarations of each of <paramref name="items"/>.
+    /// </summary>
+    internal static string GridItems(string style, params string[] items)
+    {
+        var page = new LayoutTestPage("800px");
+        var grid = Styled(page.Block, "display:grid;" + style);
+        var boxes = Array.ConvertAll(items, item => Styled(grid, "height:20px;" + item));
+        page.Layout();
+        return Boxes(boxes);
+    }
+
+    /// <summary>
+    /// Where each box in <paramref name="box"/> is on the page and how large, as <c>0,0 30x40</c>, with the same of
+    /// what is in it in brackets after it. An inline box, and a row of a table and a group of them, have no place of their
+    /// own, and what is in them stands for them.
+    /// </summary>
+    internal static string PlacesOnThePage(CssBox box) =>
+        string.Join(" ", box.Boxes.Where(child => child.HtmlTag is not null).Select(child =>
+        {
+            string content = PlacesOnThePage(child);
+
+            if (child.Display is CssConstants.Inline or CssConstants.TableRow || AnonymousTableBoxes.IsRowGroup(child.Display))
+                return content;
+
+            string place = $"{Rounded(child.Location.X)},{Rounded(child.Location.Y)} "
+                + $"{Rounded(child.Size.Width)}x{Rounded(child.ActualBottom - child.Location.Y)}";
+            return content.Length == 0 ? place : $"{place}({content})";
+        }).Where(static place => place.Length > 0));
+
+    /// <summary>
+    /// Puts <paramref name="content"/> in an 800px wide block, and asserts its <see cref="PlacesOnThePage"/> after one layout
+    /// and after another.
+    /// </summary>
+    internal static void AssertPlaces(string expected, params Action<CssBox>[] content)
+    {
+        var page = new LayoutTestPage("800px");
+
+        foreach (var add in content)
+            add(page.Block);
+
+        page.Layout();
+        Assert.Equal(expected, PlacesOnThePage(page.Block));
+        page.Layout();
+        Assert.Equal("again: " + expected, "again: " + PlacesOnThePage(page.Block));
+    }
+
     /// <summary>Lays the page out, and fails if layout reports an error, which it goes on after.</summary>
     internal void Layout()
     {
         Root.PerformLayout(_environment);
         Assert.Empty(_environment.Errors);
+    }
+
+    /// <summary>
+    /// Fails if a box on the page still waits for a layout at the height its flex container has settled on
+    /// (<see cref="CssBox.NeedsLayoutAtItsHeight"/>), or something in it for any at all
+    /// (<see cref="CssBox.HasWaitingContent"/>, <see cref="CssBox.HasUnfinishedContent"/>). After a layout of the page
+    /// none does.
+    /// </summary>
+    internal void AssertNothingWaits(string where = "") => AssertNothingWaits(Root, where);
+
+    private static void AssertNothingWaits(CssBox box, string where)
+    {
+        Assert.False(box.NeedsLayoutAtItsHeight, "a box waits for a layout at its height" + where);
+        Assert.False(box.HasWaitingContent, "what is in a column waits to be laid out" + where);
+        Assert.False(box.HasUnfinishedContent, "something in a box waits to be finished" + where);
+
+        foreach (var child in box.Boxes)
+            AssertNothingWaits(child, where);
     }
 
     private sealed class TestEnvironment(bool scalesFont) : ILayoutEnvironment
@@ -211,7 +299,7 @@ internal sealed class LayoutTestPage
     }
 
     /// <summary>Finds an image of the size its source names, as <c>20x10</c>, and none for any other source.</summary>
-    private sealed class ImageLoader(Action<object?, RectangleF, bool> onComplete) : ILayoutImageLoader
+    internal sealed class ImageLoader(Action<object?, RectangleF, bool> onComplete) : ILayoutImageLoader
     {
         public object? Image { get; private set; }
         public RectangleF Rectangle => RectangleF.Empty;

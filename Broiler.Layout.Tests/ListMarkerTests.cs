@@ -17,6 +17,7 @@ namespace Broiler.Layout.Tests;
 /// its sections as <c>&lt;li&gt;&lt;h2&gt;</c>. Circle was drawn as a letter "o" and square as a spade.
 /// Words are 8px wide and 16px tall.
 /// </remarks>
+[StandardsMode]
 public sealed class ListMarkerTests
 {
     private static readonly Uri BaseUrl = new("file:///list.html");
@@ -40,6 +41,29 @@ public sealed class ListMarkerTests
         var marker = item.ListItemMarkerBox!;
         Assert.Equal(heading.Boxes[0].Words[0].Top, marker.Words[0].Top, 1);
         Assert.Equal(item.Location.Y + 8, marker.Words[0].Top, 1);
+    }
+
+    /// <summary>
+    /// An empty line at the start of an item, which a <c>&lt;br&gt;</c> makes, is its first line. The marker stood beside the
+    /// text further down.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("li")]
+    [InlineData("div")]
+    public void The_Marker_Stands_On_An_Empty_First_Line(string around)
+    {
+        var (root, item) = Item("disc");
+        var block = around == "li" ? item : new CssBox(item, new HtmlTag(around, false, null), BaseUrl) { Display = CssConstants.Block };
+
+        for (int i = 0; i < 2; i++)
+            new CssBox(block, new HtmlTag("br", true, null), BaseUrl) { Display = CssConstants.Block, LineHeight = "20px" };
+
+        Text(CssBoxHelper.CreateBlock(block, BaseUrl), "Item");
+
+        root.PerformLayout(root.LayoutEnvironment);
+
+        var words = block.Boxes[2].Boxes[0].Words;
+        Assert.Equal((40, 2), (words[0].Top - item.Location.Y, item.ListItemMarkerBox!.Words[0].Top - item.Location.Y));
     }
 
     /// <summary>An item with nothing on a line keeps its marker at its top.</summary>

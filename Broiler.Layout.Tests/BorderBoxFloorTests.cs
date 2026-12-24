@@ -266,7 +266,7 @@ public sealed class BorderBoxFloorTests
     {
         var page = new LayoutTestPage("800px");
         var image = MarkupBoxes.Add(Styled(page.Block, "display:grid"),
-            $"<img style='display:block;{BorderBox}{Padding}width:5px;height:5px'></img>");
+            $"<img src='40x20' style='display:block;{BorderBox}{Padding}width:5px;height:5px'></img>");
         page.Layout();
 
         Assert.Equal("20x20", SizeOf(image));
@@ -341,7 +341,7 @@ public sealed class BorderBoxFloorTests
 
     /// <summary>
     /// Control, which passes before and after: laid out on a line, as an inline-block and the item of a grid
-    /// are, it has its sizes turned and not its padding. What is above and below it is no floor for its width.
+    /// are, it has the floors of its axes, too. What is above and below it is no floor for its width.
     /// </summary>
     [Theory(Timeout = 600000)]
     [InlineData("", "display:inline-block")]

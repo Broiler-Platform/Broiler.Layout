@@ -49,26 +49,96 @@ public sealed class TrailingForcedBreakLineTests
     [InlineData("Line 1\nLine 2\n", 2)]
     [InlineData("Line 1\n\n", 2)]        // the interior break is content
     [InlineData("Line 1\n\nLine 3", 3)]
+    [InlineData("\n", 1)]                // the break is on the line it ends
+    [InlineData("\n\n", 2)]
+    [InlineData("\nLine 2\n", 2)]
     public void Preserved_Newlines_Produce_The_Browser_Line_Count(string text, int expected)
     {
         Assert.Equal(expected, LineCount(text));
     }
 
-    // A block whose entire content is one preserved newline still occupies
-    // height: the break has no line to be "at the end of", so the line carrying
-    // it survives and takes its inline's line-height.
+    // A block whose entire content is one preserved newline is one line tall:
+    // the break has nothing else on the line it ends, so it holds that line
+    // itself and gives it its inline's line-height.
     // quirks/line-height-preserved-segment-break makes a span holding nothing
-    // but a newline fill a 100px box, which is only possible if it does.
-    // Asserted as "has height" rather than as an exact line count or height:
-    // the engine opens an empty line before the break as well, so a newline-only
-    // block is two line boxes tall here where a browser makes it one. That is a
-    // separate pre-existing difference, not this rule — what this pins is that
-    // the trailing-break removal does not reach a block with nothing in front of
-    // the break and collapse it to nothing.
+    // but a newline fill a 100px box, which is only possible if it does. The
+    // block was two lines tall: the one before the break, and one after it.
     [Fact(Timeout = 600000)]
     public void A_Block_Holding_Only_A_Newline_Keeps_Its_Height()
     {
-        Assert.True(Height("\n") > 0);
+        Assert.Equal(Height("Line 1"), Height("\n"), 1);
+    }
+
+    /// <summary>
+    /// So it is wherever the newline has nothing else on its line, in a line of 20px or one that a taller inline box gives it, with
+    /// the heights Chromium 159 gives the same markup.
+    /// </summary>
+    [Theory]
+    [InlineData("\n", 20)]
+    [InlineData("<b>\n</b>", 20)]
+    [InlineData("<b style='line-height:50px'>\n</b>", 50)]
+    [InlineData("<b></b>\n", 20)]
+    [InlineData("\naa\n", 40)]
+    [InlineData("aa<br>\n", 40)]
+    [InlineData("<div>aa</div>\n", 40)]
+    [InlineData("<a style='padding-left:6px'></a>\n", 20)]
+    public void The_Newline_Is_On_The_Line_It_Ends(string content, double height)
+    {
+        foreach (string display in new[] { "block", "inline-block" })
+            Assert.Equal(height, LayOut($"display:{display}", content).Size.Height, 1);
+    }
+
+    /// <summary>
+    /// An empty inline element after the newline makes the line below with its padding, and that line stays. Without any, there is
+    /// no line below.
+    /// </summary>
+    [Theory]
+    [InlineData("aa\n<a style='padding-left:6px'></a>", 40)]
+    [InlineData("\n<a style='padding-left:6px'></a>", 40)]
+    [InlineData("aa\n\n<a style='padding-left:6px'></a>", 60)]
+    [InlineData("aa\n<a></a>", 20)]
+    [InlineData("\n<a></a>", 20)]
+    public void An_Empty_Element_With_Padding_Keeps_The_Line_After_The_Newline(string content, double height)
+    {
+        foreach (string display in new[] { "block", "inline-block" })
+            Assert.Equal(height, LayOut($"display:{display}", content).Size.Height, 1);
+    }
+
+    /// <summary>It takes no room there, nor any part in the alignment of the text before it.</summary>
+    [Theory]
+    [InlineData("right", 184)]
+    [InlineData("center", 92)]
+    public void The_Text_Before_The_Newline_Is_Aligned_As_Without_It(string align, double left)
+    {
+        foreach (string text in new[] { "aa", "aa\n" })
+            Assert.Equal(left, MarkupBoxes.WordsIn(LayOut($"text-align:{align}", text)).First().Left, 1);
+    }
+
+    /// <summary>
+    /// A float or a positioned box after the newline has its place on the line below, though that is no line of the block. A float
+    /// went to the top of the block instead, up beside the text before the newline.
+    /// </summary>
+    [Theory]
+    [InlineData("\n", "float:left", 20, 30)]
+    [InlineData("aa\n", "float:left", 20, 30)]
+    [InlineData("aa\n\n", "float:left", 40, 50)]
+    [InlineData("\n", "position:absolute", 20, 20)]
+    [InlineData("aa\n", "position:absolute", 20, 20)]
+    public void What_Is_Out_Of_The_Flow_Is_Below_That_Line(string text, string style, double top, double height)
+    {
+        var box = LayOut("display:inline-block", $"{text}<i style='{style};width:8px;height:10px'></i>");
+
+        Assert.Equal(top, MarkupBoxes.Find(box, "i").Location.Y - box.Location.Y, 1);
+        Assert.Equal(height, box.Size.Height, 1);
+    }
+
+    /// <summary>A box 200px wide with 20px lines and <c>white-space: pre</c>, on a page of its own.</summary>
+    private static CssBox LayOut(string style, string content)
+    {
+        var page = new LayoutTestPage("800px");
+        var box = MarkupBoxes.Add(page.Block, $"<div style='width:200px;line-height:20px;white-space:pre;{style}'>{content}</div>");
+        page.Layout();
+        return box;
     }
 
     /// <summary>Line boxes produced for <paramref name="text"/> under <c>white-space: pre</c>.</summary>

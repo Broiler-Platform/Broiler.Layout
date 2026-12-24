@@ -64,15 +64,15 @@ internal static class FlexGridItemBlockification
         // Driven from here too, and it has to run exactly here: after blockification, which is what
         // makes an image that is a column flex item or a grid item block-level, and before the next
         // fix-up, `DomParser.CorrectImgBoxes`, rewrites every block-level image's display to inline
-        // (see CssLayoutEngine.BlockLevelImageOf for why that is). Idempotent: it only ever sets
-        // the flag, so a later run over a tree whose images now read inline leaves them marked.
+        // (see CssLayoutEngine.BlockLevelImageOf for why that is), and the width of some. Idempotent: it
+        // only ever sets the two, so a later run over a tree whose images now read inline leaves them marked.
         MarkBlockLevelImages(root);
     }
 
     private static void MarkBlockLevelImages(CssBox box)
     {
         if (box is CssBoxImage image && image.Display == CssConstants.Block)
-            image.IsBlockLevel = true;
+            (image.IsBlockLevel, image.DeclaredWidth) = (true, image.SpecifiedWidth);
 
         foreach (var child in box.Boxes)
             MarkBlockLevelImages(child);
@@ -98,6 +98,12 @@ internal static class FlexGridItemBlockification
                 child.Float = CssConstants.None;
                 child.Clear = CssConstants.None;
                 child.Display = BlockifiedDisplay(child.Display);
+            }
+            else if (IsPartOfATable(child.Display) && (child.Float != CssConstants.None || CssBoxHelper.IsOutOfFlowPositioned(child)))
+            {
+                // Nor is a box that floats or is positioned part of a table (CSS 2.1 §9.7). Without one, a cell has no width: text
+                // in it broke after every word, and an image with a percentage for its width was gone.
+                child.Display = CssConstants.Block;
             }
 
             Blockify(child);
@@ -167,22 +173,11 @@ internal static class FlexGridItemBlockification
     /// two readings of "what is the item" cannot drift apart.
     /// </para>
     /// <para>
-    /// <b>Two further conditions are what make <c>width: 100%</c> an exact stand-in for the
-    /// stretch rather than an approximation of it, and both were found by measuring.</b> A
-    /// percentage width sizes the <em>content</em> box while a stretch sizes the <em>border</em>
-    /// box, so the two agree only when the replaced element has no inline-axis padding or border —
-    /// with <c>img { padding: 20px }</c> in a 240px container the shortcut overflows by exactly the
-    /// padding (<c>flex-aspect-ratio-intrinsic-padding-001</c>, whose assertion names the content
-    /// box outright). And the container's cross size has to come from outside rather than from its
-    /// own contents: an <c>inline-flex</c> column container shrink-wraps to its items, so an item
-    /// declared <c>100%</c> of it contributes nothing to the size it is a percentage of, and the
-    /// container collapses (<c>inline-flex-column-image-load</c>). Both of those pass today and
-    /// must keep passing.
-    /// </para>
-    /// <para>
-    /// Outside those conditions the stretch still belongs on the replaced element and is still not
-    /// applied — that is the general form of this gap, and it wants the cross size pushed onto the
-    /// box during flex layout rather than a declaration rewritten before it.
+    /// <c>width: 100%</c> is a stand-in for the stretch, and not that itself: a percentage sizes the content box, and it is one
+    /// of a container that can be as wide as its content. So layout knows such an image (<see cref="CssBoxImage.FillsItsBlock"/>).
+    /// It fills the wrapper with its padding, its borders and its margins, and a container that is measured by its content is as
+    /// wide as the image is without the percentage. Before that, images with padding or borders, and those in an
+    /// <c>inline-flex</c> container, were not stretched.
     /// </para>
     /// </remarks>
     internal static bool IsStretchedColumnFlexItem(CssBox box)
@@ -190,10 +185,7 @@ internal static class FlexGridItemBlockification
         if (box?.ParentBox is not { } parent)
             return false;
 
-        // `inline-flex` is deliberately excluded: its cross size is shrink-to-fit, so a
-        // percentage against it is circular. Only a block-level `flex` container's cross size is
-        // settled without consulting the item.
-        if (parent.Display != "flex" || !parent.IsColumnFlexContainer() || !IsInFlowItem(box))
+        if (parent.Display is not ("flex" or "inline-flex") || !parent.IsColumnFlexContainer() || !IsInFlowItem(box))
             return false;
 
         // `align-self: auto` defers to the container's `align-items`; `normal` behaves as
@@ -207,36 +199,7 @@ internal static class FlexGridItemBlockification
         if (!string.IsNullOrEmpty(box.Width) && box.Width != CssConstants.Auto)
             return false;
 
-        if (box.MarginLeft == CssConstants.Auto || box.MarginRight == CssConstants.Auto)
-            return false;
-
-        return !HasInlineAxisSpacing(box);
-    }
-
-    /// <summary>
-    /// Whether the box has any inline-axis padding or border, which is what separates a
-    /// content-box percentage width from a border-box stretch.
-    /// </summary>
-    private static bool HasInlineAxisSpacing(CssBox box) =>
-        !IsZeroLength(box.PaddingLeft)
-        || !IsZeroLength(box.PaddingRight)
-        || DrawsBorder(box.BorderLeftStyle, box.BorderLeftWidth)
-        || DrawsBorder(box.BorderRightStyle, box.BorderRightWidth);
-
-    private static bool IsZeroLength(string? value)
-    {
-        var v = value?.Trim();
-        return string.IsNullOrEmpty(v) || v is "0" or "0px" or "0%" or "0em" or "0rem";
-    }
-
-    /// <summary>A border occupies space only when its style is neither <c>none</c> nor
-    /// <c>hidden</c>; the <c>medium</c> default width means nothing on its own.</summary>
-    private static bool DrawsBorder(string? style, string? width)
-    {
-        var s = style?.Trim();
-        if (string.IsNullOrEmpty(s) || s is CssConstants.None or "hidden")
-            return false;
-        return !IsZeroLength(width);
+        return box.MarginLeft != CssConstants.Auto && box.MarginRight != CssConstants.Auto;
     }
 
     /// <summary>
@@ -263,20 +226,15 @@ internal static class FlexGridItemBlockification
     /// later), and leaving it in place keeps this pass from changing anything about a tree that has
     /// no real text run in a flex or grid container.
     /// </para>
+    /// <para>
+    /// A <c>&lt;br&gt;</c> breaks a line of the text it is in, and is part of the run, as in browsers. It ended the
+    /// run, and was an item itself: <c>Hello&lt;br&gt;World</c> in a row was "Hello World", side by side. Between two
+    /// elements, a <c>&lt;br&gt;</c> is a run of its own, one line tall.
+    /// </para>
     /// </remarks>
     private static void WrapTextRunsInAnonymousItems(CssBox box)
     {
-        bool anyRenderedRun = false;
-        foreach (var child in box.Boxes)
-        {
-            if (IsTextRun(child) && !IsWhiteSpaceOnly(child))
-            {
-                anyRenderedRun = true;
-                break;
-            }
-        }
-
-        if (!anyRenderedRun)
+        if (!box.Boxes.Exists(IsRendered))
             return;
 
         // Rebuilt rather than spliced in place, for the reason AnonymousTableBoxes.WrapRuns is:
@@ -291,11 +249,7 @@ internal static class FlexGridItemBlockification
             if (pending.Count == 0)
                 return;
 
-            bool rendered = false;
-            foreach (var run in pending)
-                rendered |= !IsWhiteSpaceOnly(run);
-
-            if (rendered)
+            if (pending.Exists(IsRendered))
             {
                 var wrapper = CssBoxHelper.CreateBox(box, box.BaseUrl);
                 wrapper.Display = CssConstants.Block;
@@ -314,7 +268,8 @@ internal static class FlexGridItemBlockification
 
         foreach (var child in children)
         {
-            if (IsTextRun(child))
+            // A `display: none` child generates no box, and the run goes on after it.
+            if (IsTextRun(child) || IsLineBreak(child) || child.Display == CssConstants.None)
             {
                 pending.Add(child);
                 continue;
@@ -336,6 +291,16 @@ internal static class FlexGridItemBlockification
         && box.Boxes.Count == 0
         && !box.Text.IsEmpty
         && box.Display != CssConstants.None;
+
+    /// <summary>
+    /// Whether the box is a <c>&lt;br&gt;</c>, or a <c>&lt;wbr&gt;</c>, which lets a line break. Neither is a box of its own.
+    /// </summary>
+    private static bool IsLineBreak(CssBox box) =>
+        (box.IsBrElement || SoftWrapOpportunities.IsWordBreak(box)) && box.Display != CssConstants.None;
+
+    /// <summary>Whether the box makes the run it is in an item: text to show, or a <c>&lt;br&gt;</c>.</summary>
+    private static bool IsRendered(CssBox box) =>
+        IsTextRun(box) ? !IsWhiteSpaceOnly(box) : box.IsBrElement && box.Display != CssConstants.None;
 
     private static bool IsWhiteSpaceOnly(CssBox box) =>
         box.Text.Span.IsWhiteSpace()
@@ -362,9 +327,8 @@ internal static class FlexGridItemBlockification
 
     /// <summary>
     /// The blockified equivalent of a computed <c>display</c>: the inline-level displays map to
-    /// their block-level counterparts and everything else — including a display that is already
-    /// block-level, and the layout-internal table displays, which blockify to themselves — is
-    /// returned unchanged.
+    /// their block-level counterparts, the parts of a table to <c>block</c>, and everything else,
+    /// a display that is block-level already, is returned unchanged.
     /// </summary>
     /// <remarks>
     /// An anonymous text run carries no display of its own. It is inline-level content, and the
@@ -378,8 +342,13 @@ internal static class FlexGridItemBlockification
         "inline-flex" => "flex",
         "inline-grid" => "grid",
         CssConstants.InlineTable => CssConstants.Table,
+        _ when IsPartOfATable(display) => CssConstants.Block,
         // A list item stays a list item; blockification only changes the outer display type, and
         // `list-item` is already block-level on the outside.
         _ => display,
     };
+
+    /// <summary>Whether a box with this <paramref name="display"/> is only there in a table: a cell, a row, a caption or a column.</summary>
+    private static bool IsPartOfATable(string display) =>
+        display == CssConstants.TableCell || AnonymousTableBoxes.IsProperTableChild(display);
 }

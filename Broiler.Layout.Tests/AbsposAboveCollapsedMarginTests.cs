@@ -31,6 +31,7 @@ namespace Broiler.Layout.Tests;
 /// margin around one word, 8×16px. The viewport is 1024×768.
 /// </para>
 /// </remarks>
+[StandardsMode]
 public sealed class AbsposAboveCollapsedMarginTests
 {
     private static readonly Uri BaseUrl = new("file:///abspos-above-collapsed-margin.html");

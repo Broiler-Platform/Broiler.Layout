@@ -20,7 +20,7 @@ namespace Broiler.Layout.Engine;
 /// <para>
 /// This pass makes the anonymous blocks the parser left out, the way it makes them: a run is the
 /// inline-level children between two others, and a float or a <c>display: none</c> child neither
-/// counts toward it nor makes the box need one. It runs once the parser is done, at the start of
+/// counts toward it nor makes the box need one, nor ends it. It runs once the parser is done, at the start of
 /// the document's layout, because the parser's own passes, which split an inline box around a
 /// block inside it, are what leave some of these boxes holding both. A box whose inline-level
 /// content is broken only by <c>&lt;br&gt;</c>s keeps it: the inline-block path lays that out as
@@ -28,8 +28,21 @@ namespace Broiler.Layout.Engine;
 /// to a tree it has run over already.
 /// </para>
 /// <para>
+/// A float stands beside the line it comes to (§9.5), so one with text before it on that line is in the
+/// anonymous block with that text, and the text after it goes on there. It ended the run, and the text after
+/// it began a new line, which the float went down to: <c>aa &lt;i style="float: left"&gt;x&lt;/i&gt;
+/// bb&lt;div&gt;cc&lt;/div&gt;</c> in an inline-block was three lines, where browsers make it two. One at the
+/// start of a line stays before the block of that line.
+/// </para>
+/// <para>
 /// On its way it gives each table the rows and cells it lacks. A cell made for what is loose in a
-/// table may need such blocks itself, so they are there when the pass gets to them.
+/// table may need such blocks itself, so they are there when the pass gets to them. And it resolves
+/// the borders of a table in the collapsing border model, which the table's layout did when it came to
+/// it: whatever had been measured or placed by then went by the borders whole, and by the halves the
+/// table and its cells take in the next layout.
+/// </para>
+/// <para>
+/// And it returns the links to the tree that the parser took out of it (see <see cref="BrokenInlineBoxes"/>).
 /// </para>
 /// </remarks>
 internal static class AnonymousBlockBoxes
@@ -37,7 +50,8 @@ internal static class AnonymousBlockBoxes
     /// <summary>
     /// Wraps each run of inline-level children of every block container under
     /// <paramref name="root"/> that also holds a block-level child in an anonymous block, and completes
-    /// every table (see <see cref="AnonymousTableBoxes.GenerateMissingChildren"/>).
+    /// every table (see <see cref="AnonymousTableBoxes.GenerateMissingChildren"/> and
+    /// <see cref="CssLayoutEngineTable.EnsureCollapsedBorders"/>).
     /// </summary>
     internal static void Generate(CssBox root)
     {
@@ -45,10 +59,15 @@ internal static class AnonymousBlockBoxes
             return;
 
         if (root.Display is CssConstants.Table or CssConstants.InlineTable)
+        {
             AnonymousTableBoxes.GenerateMissingChildren(root);
+            CssLayoutEngineTable.EnsureCollapsedBorders(root);
+        }
 
         if (HoldsBlockAndInlineLevelBoxes(root))
             WrapInlineRuns(root);
+
+        BrokenInlineBoxes.ReturnToTree(root);
 
         foreach (var child in root.Boxes)
             Generate(child);
@@ -62,8 +81,11 @@ internal static class AnonymousBlockBoxes
     {
         // A flex or grid container's children are its items, and a table's are its rows and
         // captions: neither lays out a run of inline-level content as a block container does.
+        // A positioned link or span does: it is a block (CSS 2.1 §9.7) that keeps `display: inline`
+        // here. Text beside a block in one was not painted.
         if (box.Display is not (CssConstants.Block or CssConstants.InlineBlock or CssConstants.ListItem
-            or CssConstants.TableCell or CssConstants.TableCaption or "flow-root"))
+            or CssConstants.TableCell or CssConstants.TableCaption or "flow-root")
+            && !(box.Display == CssConstants.Inline && CssBoxHelper.IsOutOfFlowPositioned(box)))
         {
             return false;
         }
@@ -76,7 +98,7 @@ internal static class AnonymousBlockBoxes
 
         foreach (var child in box.Boxes)
         {
-            if (child.Display == CssConstants.None || child.Float != CssConstants.None)
+            if (IsOutOfTheLines(child))
                 continue;
 
             if (child.IsInline)
@@ -89,6 +111,12 @@ internal static class AnonymousBlockBoxes
     }
 
     /// <summary>
+    /// Whether <paramref name="box"/> is neither on a line nor between two: a float, which stands beside the lines
+    /// of the text it is in (CSS 2.1 §9.5), or a <c>display: none</c> box, which is not generated (§9.2.4).
+    /// </summary>
+    private static bool IsOutOfTheLines(CssBox box) => box.Display == CssConstants.None || box.Float != CssConstants.None;
+
+    /// <summary>
     /// Moves each run of <paramref name="box"/>'s inline-level children into an anonymous block
     /// box put where the run began.
     /// </summary>
@@ -96,15 +124,55 @@ internal static class AnonymousBlockBoxes
     {
         for (int i = 0; i < box.Boxes.Count; i++)
         {
-            if (!box.Boxes[i].IsInline)
+            if (!box.Boxes[i].IsInline || IsOutOfTheLines(box.Boxes[i]))
                 continue;
 
             // The block goes in before the run's first box, which it then takes, and the rest of
             // the run follows it in: each moves out of box.Boxes, so the next is at i again.
+            bool isAfterText = EndsInLine(box.Boxes[i]) == true;
             var anonymousBlock = CssBoxHelper.CreateBlock(box, box.BaseUrl, null, box.Boxes[i++]);
 
-            while (i < box.Boxes.Count && box.Boxes[i].IsInline)
+            while (i < box.Boxes.Count && IsInRun(box.Boxes[i], isAfterText))
+            {
+                isAfterText = EndsInLine(box.Boxes[i]) ?? isAfterText;
                 box.Boxes[i].ParentBox = anonymousBlock;
+            }
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="box"/> belongs to the run of inline-level content before it, which has something on
+    /// its last line where <paramref name="isAfterText"/> says so.
+    /// </summary>
+    private static bool IsInRun(CssBox box, bool isAfterText) =>
+        box.Display == CssConstants.None || (box.Float != CssConstants.None ? isAfterText : box.IsInline);
+
+    /// <summary>
+    /// Whether <paramref name="box"/>, which is in a run, ends with something on a line, and what comes after it goes
+    /// on there. After a line break that <c>white-space</c> keeps, it does not. Null if nothing in the box is on a
+    /// line, and it depends on what is before the box.
+    /// </summary>
+    /// <remarks>
+    /// A <c>&lt;br&gt;</c> or a block in an inline box counts as well. The parser has not taken the box apart there, and
+    /// an empty line that a <c>&lt;br&gt;</c> makes in it has no height where nothing comes after it in the same block.
+    /// </remarks>
+    private static bool? EndsInLine(CssBox box)
+    {
+        if (IsOutOfTheLines(box) || CssBoxHelper.IsOutOfFlowPositioned(box))
+            return null;
+
+        if (box.Words.Count > 0)
+            return !box.Words[^1].IsLineBreak;
+
+        if (!box.IsInline || CssBoxHelper.IsAtomicInlineLevel(box.Display))
+            return true;
+
+        for (int i = box.Boxes.Count - 1; i >= 0; i--)
+        {
+            if (EndsInLine(box.Boxes[i]) is { } endsInLine)
+                return endsInLine;
+        }
+
+        return null;
     }
 }

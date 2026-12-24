@@ -35,8 +35,9 @@ partial class CssBox
 
         // A definite (explicit length/percentage) height was already centred pre-sizing; only a content /
         // intrinsic-keyword block size needs this post-pass. A `height:auto` box with both insets fills
-        // its containing block (§10.6.4 — no leftover space), so the offset below resolves to 0.
-        if (Height != CssConstants.Auto && !string.IsNullOrEmpty(Height) && !IsIntrinsicSizingHeightKeyword(Height))
+        // its containing block (§10.6.4 — no leftover space), so the offset below resolves to 0. A table was centred
+        // as tall as its rows, in its own layout (PositionAbsoluteBox).
+        if (Height != CssConstants.Auto && !string.IsNullOrEmpty(Height) && !IsIntrinsicSizingHeightKeyword(Height) || IsTable)
             return;
 
         bool hasTop = Top != null && Top != CssConstants.Auto;

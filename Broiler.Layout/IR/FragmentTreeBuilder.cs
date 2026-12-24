@@ -393,6 +393,8 @@ internal static class FragmentTreeBuilder
             CreatesStackingContext = IsStackingContext(box),
             StackLevel = GetStackLevel(box),
             TopLayerOrder = GetTopLayerOrder(box),
+            Sticky = box.StickyPosition,
+            Anchored = box.Anchored,
             HasTransformAncestor = hasTransformAncestor,
             BackgroundImageHandle = bgImage,
             ImageHandle = imgHandle,
@@ -558,8 +560,9 @@ internal static class FragmentTreeBuilder
     private static bool IsStackingContext(CssBox box)
     {
         // A box creates a stacking context if it is positioned with a z-index,
-        // or has opacity < 1, or is a fixed/absolute-positioned element.
-        if (box.Position == CssConstants.Absolute || box.Position == CssConstants.Fixed)
+        // or has opacity < 1, or is a fixed/absolute-positioned element. A sticky one does
+        // whatever its z-index, as a fixed one (CSS Positioned Layout 3 §2.1).
+        if (box.Position is CssConstants.Absolute or CssConstants.Fixed or "sticky")
             return true;
 
         // CSS2.1 §9.9.1: A positioned element with a computed z-index

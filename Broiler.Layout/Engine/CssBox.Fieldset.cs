@@ -98,7 +98,7 @@ internal partial class CssBox
         // below `contentTop` (the content begins at the legend's margin-box bottom whenever the
         // legend is the taller). So the measured bottom shifts with the children, floored at an
         // empty content box.
-        if (Height == CssConstants.Auto || string.IsNullOrEmpty(Height))
+        if (IsHeightOfContent(Height))
         {
             ActualBottom = Math.Max(
                 contentTop + ActualPaddingBottom + ActualBorderBottomWidth,
@@ -122,6 +122,12 @@ internal partial class CssBox
             || name.Equals("textarea", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
+    /// Whether this box is a <c>&lt;button&gt;</c>, the one form control that holds content of the page: its text wraps,
+    /// and gives it its height.
+    /// </summary>
+    private bool IsButton => string.Equals(HtmlTag?.Name, "button", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Whether this box is the rendered legend of the fieldset it is a child of.
     /// </summary>
     /// <remarks>
@@ -135,6 +141,21 @@ internal partial class CssBox
         && ParentBox is { } parent
         && parent.IsFieldset
         && ReferenceEquals(parent.RenderedLegend(), this);
+
+    /// <summary>
+    /// Whether browsers have this box beside a box of their own that holds the rest of its parent's content: the
+    /// rendered legend of a fieldset, or the summary of a <c>&lt;details&gt;</c>, which is its first
+    /// <c>&lt;summary&gt;</c> child.
+    /// </summary>
+    internal bool IsOutsideContentOfParent => IsRenderedLegend || IsSummaryOfDetails;
+
+    private bool IsSummaryOfDetails =>
+        IsSummary(this)
+        && string.Equals(ParentBox?.HtmlTag?.Name, "details", StringComparison.OrdinalIgnoreCase)
+        && ParentBox!.Boxes.Find(IsSummary) == this;
+
+    private static bool IsSummary(CssBox box) =>
+        string.Equals(box.HtmlTag?.Name, "summary", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// The fieldset's rendered legend: its first in-flow <c>&lt;legend&gt;</c> child. A second one

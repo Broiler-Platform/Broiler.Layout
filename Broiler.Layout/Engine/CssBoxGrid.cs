@@ -19,18 +19,20 @@ namespace Broiler.Layout.Engine;
 /// <c>&lt;percentage&gt;</c>, <c>&lt;flex&gt;</c> (<c>fr</c>), <c>auto</c>,
 /// <c>min-content</c>, <c>max-content</c>, <c>minmax()</c>, <c>fit-content()</c>,
 /// <c>repeat(&lt;int&gt;, …)</c>, and <c>repeat(auto-fill, &lt;fixed-track-list&gt;)</c>
-/// (§7.2.3.1 repeat-to-fill).
+/// or <c>auto-fit</c> in its place (§7.2.3 repeat-to-fill). The explicit grid, with its
+/// named areas and lines, is in CssBox.GridTemplate.cs.
 ///
 /// Intrinsic column sizing draws its content contributions from
 /// <see cref="GetMinMaxWidth"/> (a layout-independent measure); intrinsic row
-/// sizing uses each item's already-measured height and declines (falls back to the
-/// approximation) when a narrowed column would have reflowed that height, so it
-/// never sizes a row from a stale measurement. Negative grid lines
+/// sizing lays each item out in its column first and uses the height it has there
+/// (see <see cref="IsLaidOutInItsGridArea"/>). Of an item that is measured on the grid's
+/// lines instead, as an image is, it uses the height it had there, and declines
+/// (falls back to the approximation) when a narrowed column would have reflowed that,
+/// so it never sizes a row from a stale measurement. Negative grid lines
 /// (e.g. <c>grid-column: -2</c>) resolve against the explicit track count.
-/// Anything still out of scope (<c>subgrid</c>,
-/// <c>repeat(auto-fit, …)</c> — whose empty-track collapsing is unmodelled — and
-/// named lines carrying sizes) makes the pass decline, confining the new
-/// behaviour to grids it can size correctly.
+/// Anything still out of scope (functions such as <c>calc()</c> in a track list, or
+/// <c>masonry</c>) makes the pass decline, confining the new behaviour to grids it
+/// can size correctly.
 /// </summary>
 internal partial class CssBox
 {
@@ -75,43 +77,37 @@ internal partial class CssBox
         public readonly GridSize Max = max;
     }
 
-    /// <summary>One grid item's span and content contributions along one axis.</summary>
-    private readonly struct AxisItem(int start, int span, double minContent, double maxContent, double? minimum = null)
+    /// <summary>
+    /// One grid item's span and content contributions along one axis. <c>Minimum</c> is what it asks of a
+    /// track with an <c>auto</c> minimum (CSS Grid §6.6), which an item that scrolls its content, or has a
+    /// <c>min-width</c> or <c>min-height</c>, lets become smaller than its content; and
+    /// <c>MinimumAcrossFlexible</c> what it asks of several, one of which is flexible.
+    /// </summary>
+    private readonly struct AxisItem(
+        int start, int span, double minimum, double minimumAcrossFlexible, double minContent, double maxContent)
     {
         public readonly int Start = start;
         public readonly int Span = span;
+        public readonly double Minimum = minimum;
+        public readonly double MinimumAcrossFlexible = minimumAcrossFlexible;
         public readonly double MinContent = minContent;
         public readonly double MaxContent = maxContent;
-
-        /// <summary>Its minimum contribution to a column (see <see cref="GridItemMinimumContribution"/>), and null in a row.</summary>
-        public readonly double? Minimum = minimum;
     }
 
     /// <summary>
     /// Runs the real track-sizing grid pass. Returns <c>true</c> when it laid the
     /// container out (caller must not run the approximation), <c>false</c> to
-    /// decline (unsupported track syntax, no in-flow items, degenerate size, or a
+    /// decline (unsupported track syntax, no in-flow items, or a
     /// row measurement that a narrowed column would have invalidated).
     /// </summary>
     private bool TryApplyGridTrackLayout()
     {
-        double contentWidth = Size.Width - ActualPaddingLeft - ActualPaddingRight
-            - ActualBorderLeftWidth - ActualBorderRightWidth;
-        double em = GetEmHeight();
-        // A subgrid grid can be handed a zero-width area — a nested subgrid whose
-        // parent's auto columns collapsed to 0 because its empty content
-        // contributes no width — yet it must still size its rows: the block size is
-        // width-independent (grid-auto-rows) and the visible grey area is the box's
-        // own background over its border box. Only decline a zero-width area for an
-        // ordinary grid, whose column-driven layout would be degenerate there.
-        bool subgridInvolved = StartsWithSubgrid(GridTemplateColumns)
-            || StartsWithSubgrid(GridTemplateRows);
+        _gridTrackLayoutApplied = false;
 
-        if (contentWidth <= 0 && !subgridInvolved)
-            return false;
-
-        if (contentWidth < 0)
-            contentWidth = 0;
+        // A grid can have no width, as a flex item in which everything is empty, or a subgrid whose
+        // parent's auto columns collapsed to 0. It still sizes its rows and places its items in them.
+        double contentWidth = Math.Max(0, Size.Width - ActualPaddingLeft - ActualPaddingRight
+            - ActualBorderLeftWidth - ActualBorderRightWidth);
 
         // CSS Grid Level 2 §7.3 (subgrid): an axis whose template is `subgrid`
         // takes its tracks from the parent grid over the item's spanned area. The
@@ -148,21 +144,23 @@ internal partial class CssBox
         // already-clamped used content width; the block size is a definite height
         // (or a definite min-height when the height is indefinite), else 0 → one
         // repetition. Gaps enter the repeat-to-fill count, so resolve them here.
-        double autoRepeatColGap = ResolveGridGap(ColumnGap, contentWidth, em);
+        double autoRepeatColGap = ResolveGridGap(ColumnGap, contentWidth);
         double autoRepeatBlock = ComputeAutoRepeatBlockSize(out bool autoRepeatBlockFromMin);
-        double autoRepeatRowGap = ResolveGridGap(RowGap, autoRepeatBlock, em);
+        double autoRepeatRowGap = ResolveGridGap(RowGap, autoRepeatBlock);
 
         // Parse both axes' explicit track lists into sizing functions. A null list
         // (none/empty or an out-of-scope token) declines the whole pass; an orphan
         // subgrid axis contributes no explicit tracks (its `subgrid` computed to none).
-        // A repeat(auto-fill, …) template is expanded to a concrete track list here.
+        // A repeat(auto-fill, …) or repeat(auto-fit, …) template is expanded to a concrete track list here.
+        AutoRepeat colRepeat = default, rowRepeat = default;
+
         List<GridTrackSpec>? colSpecs = colSubgrid ? FixedTrackSpecs(SubgridColumnSizes)
             : colOrphanSubgrid ? []
-            : ParseTrackListMaybeAutoRepeat(GridTemplateColumns, em, contentWidth, autoRepeatColGap);
+            : ParseTrackListMaybeAutoRepeat(GridTemplateColumns, contentWidth, autoRepeatColGap, out colRepeat);
 
         List<GridTrackSpec>? rowSpecs = rowSubgrid ? FixedTrackSpecs(SubgridRowSizes)
             : rowOrphanSubgrid ? []
-            : ParseTrackListMaybeAutoRepeat(GridTemplateRows, em, autoRepeatBlock, autoRepeatRowGap, autoRepeatBlockFromMin);
+            : ParseTrackListMaybeAutoRepeat(GridTemplateRows, autoRepeatBlock, autoRepeatRowGap, out rowRepeat, autoRepeatBlockFromMin);
 
         // When one axis is a resolved subgrid (or an orphan subgrid resolved to
         // none), the other axis may legitimately be implicit-only (e.g. a column
@@ -196,11 +194,9 @@ internal partial class CssBox
         // shape (the css-grid alignment suite, whose grids omit templates), which
         // the approximation renders collapsed. An *unsupported* token (subgrid,
         // fit-content, …) still parses to null and declines below.
-        bool colImplicitOnly = colSpecs == null && IsNoneOrEmptyTemplate(GridTemplateColumns);
-        bool rowImplicitOnly = rowSpecs == null && IsNoneOrEmptyTemplate(GridTemplateRows);
-
-        if (colImplicitOnly) colSpecs = [];
-        if (rowImplicitOnly) rowSpecs = [];
+        // A bare `auto` template names one track like those, and its grid is taken on the same terms.
+        bool colImplicitOnly = colSpecs == null && (colSpecs = ImplicitAxisSpecs(GridTemplateColumns)) != null;
+        bool rowImplicitOnly = rowSpecs == null && (rowSpecs = ImplicitAxisSpecs(GridTemplateRows)) != null;
 
         if (colSpecs == null || rowSpecs == null)
             return false;
@@ -212,15 +208,22 @@ internal partial class CssBox
         //     baseline`, …) synthesizes a shared baseline across a column/row
         //     (CSS Align §9) this pass does not compute — it would fall to start;
         //   • an item whose used block size the pass cannot trust from a single
-        //     measurement — a nested flex/grid/table container, a replaced or
-        //     form-control item, or a scroll container — where sizing an auto row
-        //     from the measured height collapses or mis-stretches the item.
+        //     measurement — a replaced or form-control item — where sizing
+        //     an auto row from the measured height collapses or mis-stretches the
+        //     item. One laid out in its area (IsLaidOutInItsGridArea) has the height
+        //     it has there: a flex or grid container was among those declined, and a
+        //     table, and a `1fr 1fr` grid holding one was laid out as a single column.
         // Grids with an explicit template on the affected axis keep going through
         // this pass exactly as before; only the implicit-only takeover is gated.
 
         // Implicit tracks (grid-auto-columns/rows); default 'auto'.
-        GridTrackSpec implicitCol = ParseSingleImplicitSpec(GridAutoColumns, em);
-        GridTrackSpec implicitRow = ParseSingleImplicitSpec(GridAutoRows, em);
+        GridTrackSpec implicitCol = ParseSingleImplicitSpec(GridAutoColumns);
+        GridTrackSpec implicitRow = ParseSingleImplicitSpec(GridAutoRows);
+
+        var colNames = ParseLineNames(GridTemplateColumns, colRepeat.Repetitions);
+        var rowNames = ParseLineNames(GridTemplateRows, rowRepeat.Repetitions);
+
+        bool hasAreas = AddNamedAreas(colSpecs, implicitCol, colNames, rowSpecs, implicitRow, rowNames);
 
         // The item-shape half of that gate exists to protect a track whose size
         // comes from an item's measurement. When every track on both axes is a
@@ -233,12 +236,10 @@ internal partial class CssBox
         // (WPT css-grid/subgrid/repeat-auto-fill-002/-003/-004). The baseline half
         // stays unconditional: a shared baseline shifts items *within* a row, which
         // fixed tracks do not make safe.
-        bool allTracksFixed = AllTrackSizesAreFixed(colSpecs, implicitCol)
-            && AllTrackSizesAreFixed(rowSpecs, implicitRow);
-
-        if ((colImplicitOnly || rowImplicitOnly)
-            && (GridUsesBaselineSelfAlignment()
-                || !(allTracksFixed || GridImplicitPathItemsAreSimple())))
+        // Neither half holds for a grid with named areas, or with as many tracks as fit: one
+        // column would lose all that it is for, and is worse whatever its items are.
+        if ((colImplicitOnly || rowImplicitOnly) && !hasAreas && colRepeat.Tracks == 0 && rowRepeat.Tracks == 0
+            && !ImplicitAxesAreInScope(colSpecs, implicitCol, rowSpecs, implicitRow))
             return false;
 
         // Implicit tracks are allowed to carry the whole axis for a subgrid, an
@@ -261,35 +262,37 @@ internal partial class CssBox
         // auto-placement, but when the grid container is their containing block
         // (i.e. it is positioned) their grid area forms their containing block
         // (CSS Grid §9), which the abspos pass below resolves once tracks exist.
-        bool gridIsAbsposContainingBlock = Position is CssConstants.Relative or CssConstants.Absolute or CssConstants.Fixed;
+        bool gridIsAbsposContainingBlock = IsPositioned;
 
-        var colNames = ParseLineNames(GridTemplateColumns);
-        var rowNames = ParseLineNames(GridTemplateRows);
+        int explicitCols = colSpecs.Count, explicitRows = rowSpecs.Count;
 
-        if (!TryCollectGridPlacements(colSpecs.Count, rowSpecs.Count, colNames, rowNames,
+        if (!TryCollectGridPlacements(explicitCols, explicitRows, colNames, rowNames,
                 gridIsAbsposContainingBlock, out var placements, out List<CssBox>? absposItems))
             return false;
 
-        // A grid with no in-flow items has no tracks to size *from*, so the pass
-        // normally declines to the approximation. It must not when the grid carries
-        // absolutely-positioned children, though: their grid areas are their
-        // containing blocks (CSS Grid §9), and those areas come from the explicit
-        // template, which sizes perfectly well with nothing placed in it. Declining
-        // here left every abspos child of an item-less grid resolving against the
-        // container's padding box instead — the whole of
+        // A grid with no in-flow items has the tracks of its explicit grid, and is as
+        // tall as those; with no rows there, the pass declines to the approximation. It
+        // must not when the grid carries absolutely-positioned children, though: their
+        // grid areas are their containing blocks (CSS Grid §9), and those areas come
+        // from the explicit template, which sizes perfectly well with nothing placed in
+        // it. Declining here left every abspos child of an item-less grid resolving
+        // against the container's padding box instead — the whole of
         // css-grid/abspos/grid-sizing-positioned-items-001, whose eight grids hold
         // nothing but abspos children.
-        if (placements.Count == 0 && absposItems == null)
+        if (placements.Count == 0 && absposItems == null && explicitRows == 0)
             return false;
 
-        if (!TryPlaceGridItems(placements, colSpecs.Count, rowSpecs.Count,
+        if (!TryPlaceGridItems(placements, explicitCols, explicitRows,
                 out int explicitColStart, out int explicitRowStart, out int colCount, out int rowCount))
             return false;
+
+        int[]? colLinesLeft = CollapseEmptyTracks(colRepeat, placements, areColumns: true, explicitColStart, colSpecs, ref colCount);
+        int[]? rowLinesLeft = CollapseEmptyTracks(rowRepeat, placements, areColumns: false, explicitRowStart, rowSpecs, ref rowCount);
 
         // A subgridded axis adopts the parent grid's gutter (CSS Grid L2 §7.3).
         double colGap = colSubgrid && SubgridColumnGap.HasValue
             ? SubgridColumnGap.Value
-            : ResolveGridGap(ColumnGap, contentWidth, em);
+            : ResolveGridGap(ColumnGap, contentWidth);
 
         // ── Column axis (inline) ── content contributions are layout-independent.
         var colItems = new List<AxisItem>(placements.Count);
@@ -299,10 +302,11 @@ internal partial class CssBox
             // but its containing block is its grid area (CSS Grid §6.2): see PlaceItemInArea.
             p.Item.SetSolvedSideMargins(null, null);
 
-            GridItemInlineContribution(p.Item, out double minW, out double maxW);
-            double marginX = p.Item.ActualMarginLeft + p.Item.ActualMarginRight;
-            colItems.Add(new AxisItem(p.PlacedCol, p.ColSpan, minW + marginX, maxW + marginX,
-                GridItemMinimumContribution(p.Item, p.ColSpan, minW) + marginX));
+            // A percentage margin refers to the area these size, and counts for nothing in it.
+            if (p.Item.IsLaidOutInItsGridArea || p.Item.IsCanvasItem(out _))
+                p.Item.GridAreaWidth = 0;
+
+            colItems.Add(ColumnContribution(p));
         }
 
         // CSS Grid §11.7: the default (normal) / explicit stretch content
@@ -316,46 +320,106 @@ internal partial class CssBox
         if (colSizes == null)
             return false;
 
+        // CSS Writing Modes §3: an `rtl` inline (column) axis runs right→left, so a
+        // cell's physical x mirrors within the content box. Mirroring the resolved
+        // (LTR) column edges also flips justify-content start↔end correctly, but for
+        // `left` and `right`, which are where they are.
+        bool rtl = string.Equals(Direction, "rtl", StringComparison.OrdinalIgnoreCase);
+        string justifyContent = !rtl ? JustifyContent : JustifyContent?.Trim().ToLowerInvariant() switch
+        {
+            "left" => "end",
+            "right" => "start",
+            _ => JustifyContent!,
+        };
+        double[] colStartEdge = BuildTrackEdgesAligned(colSizes, colGap, contentWidth, justifyContent, out double[] colEndEdge);
+        double contentLeft = Location.X + ActualBorderLeftWidth + ActualPaddingLeft;
+        double contentTop = Location.Y + ActualBorderTopWidth + ActualPaddingTop;
+
+        double AreaLeft(GridPlacement p) => rtl
+            ? contentLeft + contentWidth - colEndEdge[p.PlacedCol + p.ColSpan - 1]
+            : contentLeft + colStartEdge[p.PlacedCol];
+
         // ── Row axis (block) ── heights are width-dependent, so only trust a
         // measured height when the item's final column width did not shrink it
         // below its max-content (which would have reflowed the content taller).
-        // The row axis is definite only when 'height' is an explicit length (a
-        // percentage needs a definite containing block, out of scope here). Derive
-        // the definite content-box height straight from the declaration — Size.Height
-        // at this point may be a measurement, not the specified height — so it can
-        // drive fr/percentage rows. An indefinite height must not.
-        bool rowDefinite = TryGetDefiniteContentHeight(out double definiteHeight) || rowSubgrid;
+        // The row axis is definite when 'height' is a length, or a percentage of a
+        // definite height, or 'top' and 'bottom' make it one. Derive the definite
+        // content-box height straight from those declarations — Size.Height at this
+        // point may be a measurement, not the specified height — so it can drive
+        // fr/percentage rows. An indefinite height must not.
+        bool rowDefinite = TryGetDefiniteBlockContentHeight(out double definiteHeight) || rowSubgrid;
         double rowBasis = rowDefinite ? definiteHeight : 0;
         double rowGap = rowSubgrid && SubgridRowGap.HasValue
             ? SubgridRowGap.Value
-            : ResolveGridGap(RowGap, rowBasis, em);
-
-        var rowItems = new List<AxisItem>(placements.Count);
+            : ResolveGridGap(RowGap, rowBasis);
 
         foreach (var p in placements)
         {
+            if (p.Item.IsLaidOutInItsGridArea)
+                continue;
+
             double colWidth = TrackSpan(colSizes, p.PlacedCol, p.ColSpan, colGap);
 
             // The item's grid area is its containing block from here on, and its percentage
             // margins and padding refer to the area's width, the padding counted into what follows.
             UseGridAreaAsPercentageBasis(p.Item, colWidth);
 
-            GridItemInlineContribution(p.Item, out double minW, out double maxW);
+            if (p.Item.TrySizeCanvasItem(colWidth) || p.Item.TrySizeByContentInArea(colWidth))
+                continue;
+
+            GridItemInlineContribution(p.Item, out _, out double maxW);
 
             double marginX = p.Item.ActualMarginLeft + p.Item.ActualMarginRight;
             // The item was measured at the container width; if its resolved column
             // area is narrower than that max-content width, its measured height is
-            // stale — decline any content-based row sizing rather than guess. One that
-            // can be no narrower than that runs out of its area as it is: a block with
-            // `min-width: 120px` in a 100px column took the grid's columns away.
-            if (RowNeedsMeasuredHeight(rowSpecs, implicitRow, p.PlacedRow, p.RowSpan, rowDefinite)
-                && colWidth + 0.5 < maxW + marginX
-                && minW + 0.5 < maxW)
+            // stale — decline any content-based row sizing rather than guess, and
+            // before any other item is laid out in its area, which the approximation
+            // would only do again. An empty box has nothing that could reflow, and a
+            // table with limits is laid out again at the width that it has there.
+            if (GridItemHeightFollowsItsWidth(p.Item) && !(p.Item.IsHorizontalTable && p.Item.HasWidthLimits)
+                && RowNeedsMeasuredHeight(rowSpecs, implicitRow, p.PlacedRow - explicitRowStart, p.RowSpan, rowDefinite)
+                && colWidth + 0.5 < maxW + marginX)
                 return false;
+        }
 
-            // Its content was laid out at the width it was measured at; an item that takes its
-            // area's width is laid out again at it before its height sizes the rows.
-            RelayoutItemAtAreaWidth(p.Item, colWidth - marginX);
+        var rowItems = new List<AxisItem>(placements.Count);
+
+        // How tall each row is by the items found so far, which has the next item where it will be unless
+        // the rows are stretched, or items span them.
+        var rowHeights = new double[rowCount];
+
+        for (int t = 0; t < rowCount; t++)
+        {
+            int e = t - explicitRowStart;
+            var least = e >= 0 && e < rowSpecs.Count ? rowSpecs[e].Min : implicitRow.Min;
+            rowHeights[t] = least.Kind == GridSizeKind.Fixed ? least.Value : 0;
+        }
+
+        foreach (var p in placements)
+        {
+            double colWidth = TrackSpan(colSizes, p.PlacedCol, p.ColSpan, colGap);
+
+            if (p.Item.IsLaidOutInItsGridArea)
+            {
+                p.Item.GridAreaWidth = colWidth;
+
+                // Rows with sizes of their own take nothing from the item. It is laid out once, then, as
+                // tall as they make it: see PlaceItemInArea.
+                if (!RowNeedsMeasuredHeight(rowSpecs, implicitRow, p.PlacedRow - explicitRowStart, p.RowSpan, rowDefinite))
+                    continue;
+
+                double rowTop = contentTop + p.PlacedRow * rowGap;
+                for (int t = 0; t < p.PlacedRow; t++)
+                    rowTop += rowHeights[t];
+
+                FindItemContentHeight(p.Item, AreaLeft(p), rowTop, colWidth);
+            }
+            else
+            {
+                // Its content was laid out at the width it was measured at; an item that takes its
+                // area's width is laid out again at it before its height sizes the rows.
+                RelayoutItemAtAreaWidth(p.Item, colWidth);
+            }
 
             double marginY = p.Item.ActualMarginTop + p.Item.ActualMarginBottom;
 
@@ -377,7 +441,7 @@ internal partial class CssBox
                 {
                     double th = perRow[t] + perRowMargin;
                     if (th < 0) th = 0;
-                    rowItems.Add(new AxisItem(p.PlacedRow + t, 1, th, th));
+                    rowItems.Add(new AxisItem(p.PlacedRow + t, 1, th, th, th, th));
                 }
 
                 continue;
@@ -391,8 +455,12 @@ internal partial class CssBox
             double h = (replacedH > 0 ? replacedH : p.Item.ActualBottom - p.Item.Location.Y) + marginY;
 
             if (h < 0) h = 0;
-            rowItems.Add(new AxisItem(p.PlacedRow, p.RowSpan, h, h));
+            if (p.RowSpan == 1) rowHeights[p.PlacedRow] = Math.Max(rowHeights[p.PlacedRow], h);
+            rowItems.Add(new AxisItem(p.PlacedRow, p.RowSpan,
+                GridItemMinimumHeight(p.Item, h, marginY, acrossFlexible: false),
+                GridItemMinimumHeight(p.Item, h, marginY, acrossFlexible: true), h, h));
         }
+
         bool stretchRows = IsStretchContentDistribution(AlignContent);
         double[]? rowSizes = ResolveTrackSizes(rowSpecs, implicitRow, rowCount,
             rowBasis, rowDefinite, rowGap, rowBasis, rowItems, stretchRows,
@@ -410,6 +478,39 @@ internal partial class CssBox
         // grid with no percentage rows this is a no-op and intrinsicRowHeight
         // equals the plain track sum, so non-percentage grids are unaffected.
         double intrinsicRowHeight = SumTrackSizes(rowSizes, rowGap);
+
+        // An aspect ratio gives a grid a height to size its rows in, but the grid is as tall as they are where that is
+        // more, and what depends on its height is sized again then.
+        if (GrowsWithItsRows(intrinsicRowHeight, ref definiteHeight))
+        {
+            double grownGap = ResolveGridGap(RowGap, definiteHeight);
+
+            if (ResolveTrackSizes(rowSpecs, implicitRow, rowCount, definiteHeight, definite: true, grownGap, definiteHeight,
+                    rowItems, stretchRows, explicitStart: explicitRowStart) is { } grownSizes)
+            {
+                (rowSizes, rowGap) = (grownSizes, grownGap);
+            }
+        }
+
+        // CSS Grid §11.7, §11.8: the height that `min-height` gives a grid whose rows make up less is there for
+        // them to share, as one that is specified is. A `max-height` holds flexible rows back, and no others.
+        // Where the text is vertical, the rows are side by side, and `min-width` and `max-width` do.
+        if (!rowDefinite)
+        {
+            double edges = ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
+            double held = ToContentBoxBounds(ResolveBlockSizeBounds(), edges).Clamp(intrinsicRowHeight);
+
+            if (Math.Abs(held - intrinsicRowHeight) > 0.01
+                && (held > intrinsicRowHeight || implicitRow.Max.Kind == GridSizeKind.Fr
+                    || rowSpecs.Exists(spec => spec.Max.Kind == GridSizeKind.Fr))
+                && ResolveTrackSizes(rowSpecs, implicitRow, rowCount, held, definite: true, rowGap, held, rowItems,
+                    stretchRows, explicitStart: explicitRowStart) is { } heldSizes)
+            {
+                (rowSizes, rowDefinite, definiteHeight) = (heldSizes, true, held);
+                HeightBeforeItsRowsFlexed = intrinsicRowHeight + edges;
+            }
+        }
+
         if (!rowDefinite)
             ResolvePercentRowTracksAgainstIntrinsic(rowSpecs, implicitRow, rowSizes, intrinsicRowHeight);
 
@@ -420,27 +521,15 @@ internal partial class CssBox
         // for an indefinite height, when a percentage row shrank below the locked
         // intrinsic height above.
         double rowContainerSize = rowDefinite ? definiteHeight : intrinsicRowHeight;
-        double[] colStartEdge = BuildTrackEdgesAligned(colSizes, colGap, contentWidth, JustifyContent, out double[] colEndEdge);
         double[] rowStartEdge = BuildTrackEdgesAligned(rowSizes, rowGap, rowContainerSize, AlignContent, out double[] rowEndEdge);
-
-        double contentLeft = Location.X + ActualBorderLeftWidth + ActualPaddingLeft;
-        double contentTop = Location.Y + ActualBorderTopWidth + ActualPaddingTop;
-
-        // CSS Writing Modes §3: an `rtl` inline (column) axis runs right→left, so a
-        // cell's physical x mirrors within the content box. Mirroring the resolved
-        // (LTR) column edges also flips justify-content start↔end correctly.
-        bool rtl = string.Equals(Direction, "rtl", StringComparison.OrdinalIgnoreCase);
 
         foreach (var p in placements)
         {
-            double ltrLeft = colStartEdge[p.PlacedCol];
-            double ltrRight = colEndEdge[p.PlacedCol + p.ColSpan - 1];
-            double areaLeft = rtl ? contentLeft + contentWidth - ltrRight : contentLeft + ltrLeft;
-            double areaRight = rtl ? contentLeft + contentWidth - ltrLeft : contentLeft + ltrRight;
+            double areaWidth = colEndEdge[p.PlacedCol + p.ColSpan - 1] - colStartEdge[p.PlacedCol];
             double areaTop = contentTop + rowStartEdge[p.PlacedRow];
             double areaBottom = contentTop + rowEndEdge[p.PlacedRow + p.RowSpan - 1];
 
-            PlaceItemInArea(p.Item, areaLeft, areaTop, areaRight - areaLeft, areaBottom - areaTop);
+            PlaceItemInArea(p.Item, AreaLeft(p), areaTop, areaWidth, areaBottom - areaTop);
 
             // CSS Grid L2 §7.3: a subgrid item, now sized to its grid area, takes
             // its tracks in the subgridded axis from this grid's tracks over the
@@ -453,15 +542,18 @@ internal partial class CssBox
         // axis so its first baseline sits on the group's shared (max) baseline.
         AlignGridRowBaselines(placements);
 
-        // The grid's block size is the block-end edge of its last row track. Every
-        // grid-template-rows track contributes even when unoccupied, so a 4-track
-        // template with items in only the first 3 rows still sizes to all four.
-        double gridHeight = rowSizes.Length > 0 ? rowEndEdge[rowSizes.Length - 1] : 0;
+        // The grid's block size is that of its row tracks, with the space that align-content puts
+        // between them, but not before or after. Every grid-template-rows track contributes even when
+        // unoccupied, so a 4-track template with items in only the first 3 rows still sizes to all four.
+        double gridHeight = rowSizes.Length > 0 ? rowEndEdge[^1] - rowStartEdge[0] : 0;
 
         // §7.2.1: an indefinite-height grid keeps its intrinsic block size even
-        // after percentage rows resolved (shrank) against it, leaving trailing space.
-        if (!rowDefinite && intrinsicRowHeight > gridHeight)
+        // after percentage rows resolved against it, whether they leave trailing
+        // space then or reach out of the grid.
+        if (!rowDefinite)
             gridHeight = intrinsicRowHeight;
+        else if (TryGetContentHeightOfItsRatio(out _))
+            gridHeight = definiteHeight;
 
         double borderBoxHeight = ActualPaddingTop + ActualPaddingBottom
             + ActualBorderTopWidth + ActualBorderBottomWidth + gridHeight;
@@ -470,25 +562,23 @@ internal partial class CssBox
         ActualRight = CalculateActualRight();
         Size = new SizeF(Size.Width, (float)borderBoxHeight);
 
-        // Now that the grid has its final size and track edges, position any
-        // absolutely-positioned grid items within their resolved grid areas.
+        // The absolutely positioned children are laid out in their areas once the grid has its height
+        // (LayOutAbsposAgainstResolvedHeight), which can be another than its rows make up.
         if (absposItems != null)
-            PlaceAbsposGridItems(absposItems, colStartEdge, colEndEdge, rowStartEdge, rowEndEdge,
-                colSizes.Length, rowSizes.Length, contentLeft, contentTop,
-                colSpecs.Count, rowSpecs.Count, explicitColStart, explicitRowStart,
-                colNames, rowNames, rtl,
-                // The block extent of the padding box an `auto` grid line resolves to.
-                // `gridHeight` above is the track sum, which is what this box is sized
-                // to only while its height is indefinite; a definite height is the
-                // container's used content height whether the tracks fill it or not,
-                // and is re-applied to the box after this pass returns. Reading
-                // ActualBottom here would take the stale, track-derived value.
-                contentTop + AbsposContainingBlockContentHeight(rowDefinite, definiteHeight, gridHeight)
-                    + ActualPaddingBottom);
+            FindAbsposGridLines(absposItems,
+                new GridAxisPositions(colStartEdge, colEndEdge, colSizes.Length, colGap, colLinesLeft),
+                new GridAxisPositions(rowStartEdge, rowEndEdge, rowSizes.Length, rowGap, rowLinesLeft),
+                explicitCols, explicitRows, explicitColStart, explicitRowStart, colNames, rowNames, rtl);
 
         _gridTrackLayoutApplied = true;
         return true;
     }
+
+    /// <summary>
+    /// How tall this grid's border box was in its last layout before its rows shared what its <c>min-height</c> or
+    /// <c>max-height</c> holds it to, or null where they share nothing like that.
+    /// </summary>
+    internal double? HeightBeforeItsRowsFlexed { get; set; }
 
     /// <summary>Set once the definite-track pass has positioned this grid's items,
     /// so the flex/grid cross-axis approximation does not re-align them.</summary>
@@ -538,42 +628,112 @@ internal partial class CssBox
     /// An item's inline-axis content contribution (min-content, max-content) for
     /// track sizing. A percentage width resolves against the track being sized, so
     /// it contributes its content size (as if <c>auto</c>) rather than the resolved
-    /// percentage; a fixed/auto width uses the standard measure.
+    /// percentage; a width of its own is the item's border box by its
+    /// <c>box-sizing</c>, and any other uses the standard measure. All are held to
+    /// the item's limits (<see cref="HoldContributions"/>).
     /// </summary>
     private static void GridItemInlineContribution(CssBox item, out double min, out double max)
     {
+        if (item.TryMeasureCanvasItem(out min, out max))
+            return;
+
         string w = item.Width;
         if (!string.IsNullOrEmpty(w) && w.EndsWith('%'))
             item.GetContentMinMaxWidth(out min, out max);
+        else if (item.IsSizedByItsGridArea && !item.IsTable && IsLength(w))
+        {
+            max = item.ResolveSpecifiedWidthToBorderBox(item.ParseLengthWithLineHeight(w, 0));
+            min = item.LeastBorderBoxWidth(max);
+        }
         else
             item.GetMinMaxWidth(out min, out max);
+
+        if (item.IsLaidOutOnItsSide || item.IsHorizontalTable || item.TellsItsSizeByAttributes)
+        {
+            item.HoldContributions(ref min, ref max);
+            return;
+        }
+
+        if (!item.IsSizedByItsGridArea)
+            return;
+
+        if (w == "min-content" && !item.HasNaturalWidth)
+            max = min;
+
+        item.HoldContributions(ref min, ref max);
+
+        // Browsers let an image with `max-content` for its width be no narrower than that, whatever its `max-width` is.
+        if (w == "max-content" || CssLayoutEngine.BlockLevelImageOf(item)?.Width == "max-content")
+            min = max;
+
+        static bool IsLength(string size) => IsSizeConstraintLength(size) && !IsPercentageWidth(size);
+    }
+
+    /// <summary>What <paramref name="placement"/>'s item asks of the columns it is in, its margins included.</summary>
+    private static AxisItem ColumnContribution(GridPlacement placement)
+    {
+        var item = placement.Item;
+        GridItemInlineContribution(item, out double min, out double max);
+        double margins = item.ActualMarginLeft + item.ActualMarginRight;
+
+        return new AxisItem(placement.PlacedCol, placement.ColSpan,
+            GridItemMinimumWidth(item, min, acrossFlexible: false) + margins,
+            GridItemMinimumWidth(item, min, acrossFlexible: true) + margins,
+            min + margins, max + margins);
     }
 
     /// <summary>
-    /// What an item adds to a column whose minimum is <c>auto</c>, as that of <c>1fr</c> is: its minimum contribution
-    /// (CSS Grid §11.5). That is <paramref name="minContent"/>, its min-content contribution, if it has a width of
-    /// its own. Otherwise it is its <c>min-width</c>, and where that is <c>auto</c>, its min-content contribution
-    /// again, but nothing for an item that scrolls or spans an <c>fr</c> column and others (§6.6).
+    /// The least width <paramref name="item"/> asks of tracks with an <c>auto</c> minimum (CSS Grid §6.6): of
+    /// an item with an <c>auto</c> or a percentage width its <c>min-width</c>, or nothing beyond its padding
+    /// and border where it scrolls its content or spans several tracks and one of them is flexible, and of
+    /// any other <paramref name="minContent"/>.
     /// </summary>
-    /// <remarks>
-    /// <c>min-width: 0</c> on the item is how a page keeps something wide in it from widening the column. The
-    /// minimums that form controls have by default are too wide, and never widen it (see
-    /// <see cref="CssBoxHelper.IsFormControlWithDefaultMinWidth"/>).
-    /// </remarks>
-    private static double GridItemMinimumContribution(CssBox item, int span, double minContent)
+    private static double GridItemMinimumWidth(CssBox item, double minContent, bool acrossFlexible)
     {
-        if (!FillsArea(item.SpecifiedWidth))
+        string minWidth = item.FrameMinWidth;
+
+        if (!item.IsSizedByItsGridArea && !item.IsCanvasItem(out _)
+            || !string.IsNullOrEmpty(item.Width) && item.Width != CssConstants.Auto && !IsPercentageWidth(item.Width)
+            || IsSizeByContent(minWidth))
             return minContent;
 
-        if (!item.IsMinWidthSpecified || item.MinWidth.Equals(CssConstants.Auto, StringComparison.OrdinalIgnoreCase))
-            return span == 1 && IsVisibleOverflow(item.Overflow) ? minContent : 0;
+        if (item.IsMinWidthOnThePageSpecified && !string.IsNullOrEmpty(minWidth) && minWidth != CssConstants.Auto)
+            return item.ResolveSpecifiedWidthToBorderBox(item.ResolveMinWidthLength(0));
 
-        if (!IsSizeConstraintLength(item.MinWidth))
-            return minContent;
-
-        double minWidth = item.ResolveSpecifiedWidthToBorderBox(item.ResolveMinWidthLength(0));
-        return CssBoxHelper.IsFormControlWithDefaultMinWidth(item) ? Math.Min(minContent, minWidth) : minWidth;
+        return acrossFlexible || IsScrolled(item.OverflowX)
+            ? item.ActualPaddingLeft + item.ActualPaddingRight + item.ActualBorderLeftWidth + item.ActualBorderRightWidth
+            : minContent;
     }
+
+    /// <summary>
+    /// The least height <paramref name="item"/> asks of tracks with an <c>auto</c> minimum, its margins
+    /// <paramref name="margins"/> included, as <see cref="GridItemMinimumWidth"/> has it for the width.
+    /// </summary>
+    private static double GridItemMinimumHeight(CssBox item, double content, double margins, bool acrossFlexible)
+    {
+        if (!item.IsSizedByItsGridArea && !item.TellsItsSizeByAttributes
+            || !string.IsNullOrEmpty(item.Height) && item.Height != CssConstants.Auto && !item.Height.Contains('%')
+            || IsIntrinsicSizingHeightKeyword(item.MinHeightOnThePage))
+            return content;
+
+        bool hasMinimum = item.IsMinHeightOnThePageSpecified && !IsAutoSize(item.MinHeightOnThePage);
+
+        if (!hasMinimum && !acrossFlexible && !IsScrolled(item.OverflowY))
+            return content;
+
+        double edges = item.ActualPaddingTop + item.ActualPaddingBottom + item.ActualBorderTopWidth + item.ActualBorderBottomWidth;
+        double minimum = hasMinimum ? item.ToContentBoxBounds(item.ResolveBlockSizeBounds(percentBasis: 0), edges).Min : 0;
+
+        return Math.Min(content, Math.Max(0, minimum + edges + margins));
+    }
+
+    /// <summary>
+    /// Whether <paramref name="item"/> can be of another height at another width: whether it holds anything,
+    /// or has an aspect ratio. Vertical text is as high as its lines are long, at any width.
+    /// </summary>
+    private static bool GridItemHeightFollowsItsWidth(CssBox item) =>
+        !item.IsLaidOutOnItsSide
+        && (item.Boxes.Count > 0 || item.Words.Count > 0 || item.IsReplaced || TryParseAspectRatio(item.AspectRatio, out _));
 
     /// <summary>Total pixel span of tracks <c>[start, start+span)</c>, gaps included.</summary>
     private static double TrackSpan(double[] sizes, int start, int span, double gap)
@@ -636,8 +796,9 @@ internal partial class CssBox
                 continue;
             }
 
-            var (rowStart, rowSpan) = ParseGridLine(child.GridRow, explicitRows, rowNames);
-            var (colStart, colSpan) = ParseGridLine(child.GridColumn, explicitCols, colNames);
+            var placed = child.PlacedInGrid;
+            var (rowStart, rowSpan) = ParseGridLine(placed.GridRow, explicitRows, rowNames);
+            var (colStart, colSpan) = ParseGridLine(placed.GridColumn, explicitCols, colNames);
 
             // Decline rather than lay out an implausibly large grid. A negative
             // start references a leading implicit track (normalised by
@@ -677,8 +838,8 @@ internal partial class CssBox
         // by shifting every placement right/down so the leftmost/topmost referenced
         // line is index 0; the explicit grid then begins at explicitColStart /
         // explicitRowStart. leading == 0 for every grid without a before-grid line,
-        // so those are byte-identical to before. Auto-placement into leading tracks
-        // is out of scope, so decline when an auto-placed item coexists with them.
+        // so those are byte-identical to before. Auto-placement starts at the first
+        // line of the implicit grid (§8.5), and so in the leading tracks.
         int minCol = 0, minRow = 0;
 
         foreach (var p in placements)
@@ -692,10 +853,6 @@ internal partial class CssBox
 
         if (explicitColStart > 0 || explicitRowStart > 0)
         {
-            foreach (var p in placements)
-                if (!p.ColStart.HasValue || !p.RowStart.HasValue)
-                    return false;
-
             for (int i = 0; i < placements.Count; i++)
             {
                 var p = placements[i];
@@ -722,9 +879,10 @@ internal partial class CssBox
             return false;
 
         // The explicit tracks occupy [explicitColStart, explicitColStart+count); any
-        // leading implicit tracks precede them, so the axis is at least that wide.
-        colCount = Math.Max(maxColEnd, explicitColStart + explicitCols);
-        rowCount = Math.Max(maxRowEnd, explicitRowStart + explicitRows);
+        // leading implicit tracks precede them, so the axis is at least that wide. One
+        // without explicit tracks has those that the items are in, and no others.
+        colCount = explicitCols > 0 ? Math.Max(maxColEnd, explicitColStart + explicitCols) : maxColEnd;
+        rowCount = explicitRows > 0 ? Math.Max(maxRowEnd, explicitRowStart + explicitRows) : maxRowEnd;
 
         return true;
     }
@@ -843,6 +1001,9 @@ internal partial class CssBox
             Commit(i, major, minor);
 
             if (!dense) p2CursorMinor = minor + MinorSpan(p);
+
+            // Past the last track, it adds those it is in for all that follow (§8.5 step 3).
+            minorCount = Math.Max(minorCount, minor + MinorSpan(p));
         }
 
         // Phase 4 — remaining items (auto major), in document order, sharing one
@@ -904,67 +1065,39 @@ internal partial class CssBox
 
     /// <summary>
     /// Sizes and positions one grid item within its resolved grid area. A
-    /// stretched or percentage-sized item fills the area (minus its margins); a
-    /// fixed-size item keeps its size and is aligned to the area start. Empty
-    /// items — the common check-layout case — carry no content to reflow, so the
-    /// border box is set directly (mirroring <see cref="ApplyGridAutoPlacement"/>).
+    /// stretched item fills the area (minus its margins); any other keeps its own
+    /// size and is aligned in the area. Empty items — the common check-layout
+    /// case — carry no content to reflow, so the border box is set directly
+    /// (mirroring <see cref="ApplyGridAutoPlacement"/>). One with content is laid
+    /// out at that size first (<see cref="FinishItemLayout"/>), if it has not been.
     /// </summary>
     private void PlaceItemInArea(CssBox item, double areaLeft, double areaTop, double areaWidth, double areaHeight)
     {
-        // An item laid out again at its area's width has margins solved for the whole grid again.
-        item.SetSolvedSideMargins(null, null);
-
-        double marginL = item.ActualMarginLeft, marginR = item.ActualMarginRight;
-        double marginT = item.ActualMarginTop, marginB = item.ActualMarginBottom;
-
         // CSS Box Alignment §4.3 / CSS Grid §6.1: an auto-sized grid item fills its
         // area only under the (default) stretch self-alignment. A positional or
         // baseline align-self/justify-self (self-start, center, baseline, …) keeps
         // the item at its content size and positions it in the area instead — a
-        // percentage or `stretch` size always fills, resolving against the area regardless.
-        bool heightIsPercent = item.StretchesHeight || !string.IsNullOrEmpty(item.Height) && item.Height.EndsWith('%');
+        // `stretch` size always fills it, and a percentage is one of it, regardless.
+        bool heightFills = ItemFillsAreaHeight(item);
+        bool isLaidOutHere = item.IsLaidOutInItsGridArea;
+        item.TrySizeCanvasItem(areaWidth, areaHeight);
 
-        // CSS Box Alignment §6.1: `normal` — the default — behaves as `start`, not `stretch`, for a
-        // *replaced* box with a natural size, so a <canvas> grid item keeps its own size instead of
-        // being pulled out to the track. Only the default is overridden; an explicit
-        // `justify-self: stretch` still stretches.
-        bool replacedKeepsSize = item.IntrinsicReplacedSize is { Width: > 0, Height: > 0 };
+        // Rows with sizes of their own did not ask for its height.
+        if (isLaidOutHere && item._gridItemLayout!.ContentHeight == null && (!heightFills || item.HasCaptionsBesideItsLimits))
+            FindItemContentHeight(item, areaLeft, areaTop, areaWidth);
 
-        bool widthFills = ItemFillsAreaWidth(item);
-        bool heightFills = FillsArea(item.SpecifiedHeight)
-            && (heightIsPercent || (SelfAlignmentStretches(item.AlignSelf, AlignItems)
-                                    && !(replacedKeepsSize && IsNormalAlignment(item.AlignSelf, AlignItems))));
-
-        double targetLeft = areaLeft + marginL;
-        double targetTop = areaTop + marginT;
-
-        double newWidth = item.Size.Width;
-
-        if (widthFills)
-        {
-            double w = areaWidth - marginL - marginR;
-            if (w > 0) newWidth = w;
-        }
-        else
-        {
-            newWidth = HoldToStretch(newWidth, areaWidth - marginL - marginR, item.SpecifiedMinWidth, item.SpecifiedMaxWidth);
-        }
-
-        double newHeight = item.Size.Height;
+        double newWidth = ItemWidthInArea(item, areaWidth);
         // A replaced item with a definite block-size measured its height onto its
         // image word, so item.Size.Height is a stale 0 here; use the definite
         // block-size (column-independent) rather than filling or keeping the zero.
         double replacedDefiniteH = GridReplacedItemDefiniteBorderBoxHeight(item);
-        if (replacedDefiniteH > 0)
-            newHeight = replacedDefiniteH;
-        else if (heightFills)
+        double newHeight = replacedDefiniteH > 0 ? replacedDefiniteH : ItemHeightInArea(item, areaHeight);
+
+        // The lines of vertical text are as long as the item is high, and break again where its area makes it lower.
+        if (item.IsLaidOutOnItsSide && item.HasTurnedLimits() && item.Boxes.Count > 0 && newHeight < item.Size.Height - 0.5)
         {
-            double h = areaHeight - marginT - marginB;
-            if (h > 0) newHeight = h;
-        }
-        else
-        {
-            newHeight = HoldToStretch(newHeight, areaHeight - marginT - marginB, item.SpecifiedMinHeight, item.SpecifiedMaxHeight);
+            RelayoutItem(item, ItemFillsAreaWidth(item) ? newWidth : null, newHeight);
+            newWidth = ItemWidthInArea(item, areaWidth);
         }
 
         // CSS Sizing 4 §4: an item whose inline axis is not stretched has an *auto* inline
@@ -975,53 +1108,38 @@ internal partial class CssBox
         // the item kept the width it had filled its containing block with and the ratio never
         // applied at all — WPT css-grid/alignment/grid-item-aspect-ratio-justify-self-001 asks
         // for 16×32 in a 24×32 area and got 24×32.
-        // Only an *auto* inline size is the ratio's to fill in. `widthFills` is already false
-        // for a stated `width: 20px` — that item does not fill its area either — so testing it
-        // alone would have let the ratio overwrite an author's width.
-        bool widthIsAuto = string.IsNullOrEmpty(item.Width) || item.Width == CssConstants.Auto;
-
-        if (!widthFills && widthIsAuto && replacedDefiniteH <= 0
-            && item.TryResolveAspectRatioInlineWidth(newHeight, out double ratioWidth))
+        if (replacedDefiniteH <= 0 && ItemWidthFollowsItsHeight(item, newHeight, areaHeight)
+            && item.TryResolveAspectRatioInlineWidth(newHeight, out double ratioWidth, onThePage: true))
         {
             newWidth = ratioWidth;
         }
 
-        // Alignment of a non-filling item within its area (start by default).
-        if (!widthFills)
-        {
-            double free = (areaWidth - marginL - marginR) - newWidth;
-            bool autoLeft = item.IsSpecifiedMarginLeftAuto, autoRight = item.IsSpecifiedMarginRightAuto;
+        double targetLeft = areaLeft + item.ActualMarginLeft + OffsetInAreaWidth(item, areaWidth, newWidth);
+        double targetTop = areaTop + item.ActualMarginTop + OffsetInAreaHeight(item, areaHeight, newHeight);
 
-            // Auto margins take the free space before justify-self aligns anything (CSS Grid §10.2). An item
-            // wider than its area is aligned in it too, or starts where its area does if it has auto margins,
-            // and in right-to-left text it runs out of the area to the left.
-            if (free > 0.5 && (autoLeft || autoRight))
-                targetLeft += autoLeft && autoRight ? free / 2 : autoLeft ? free : 0;
-            else if (Math.Abs(free) > 0.5)
-                targetLeft += GridAxisAlignmentOffset(autoLeft || autoRight ? "start" : item.JustifySelf,
-                    JustifyItems, free, item.Direction == "rtl");
+        if (isLaidOutHere)
+        {
+            FinishItemLayout(item, targetLeft, targetTop, newWidth, newHeight,
+                isDefinite: heightFills || item.Height.Contains('%')
+                    || item.HasAreaSizeByRatio && !item.TryGetContentHeightOfItsRatio(out _));
+
+            // The cells of a table can need more than the area has.
+            if (item.IsTable && item._gridItemLayout!.IsLaidOut)
+            {
+                (newWidth, newHeight) = (Math.Max(newWidth, item.Size.Width), Math.Max(newHeight, item.Size.Height));
+                targetLeft = areaLeft + item.ActualMarginLeft + OffsetInAreaWidth(item, areaWidth, newWidth);
+                targetTop = areaTop + item.ActualMarginTop + OffsetInAreaHeight(item, areaHeight, newHeight);
+            }
+        }
+        else
+        {
+            // That leaves it where it would be as a block of the grid.
+            RelayoutItemThatSizesItsOwnChildren(item, newWidth, newHeight);
         }
 
-        if (!heightFills)
-        {
-            double free = (areaHeight - marginT - marginB) - newHeight;
-            if (free > 0.5)
-                targetTop += GridAxisAlignmentOffset(item.AlignSelf, AlignItems, free, false);
-        }
+        MoveItemTo(item, targetLeft, targetTop);
 
-        // CSS2.1 §9.4.3: a relatively positioned item takes up its area and is then shifted by its
-        // offset, as its own layout shifted it. Moved into its area from where that layout left
-        // it, it lost the offset.
-        var (relativeX, relativeY) = item.RelativePositionOffset();
-        double dx = targetLeft + relativeX - item.Location.X;
-        double dy = targetTop + relativeY - item.Location.Y;
-
-        if (Math.Abs(dx) > 0.01)
-            item.OffsetLeft(dx);
-
-        if (Math.Abs(dy) > 0.01)
-            item.OffsetTop(dy);
-
+        double heightBefore = item.Size.Height;
         item.Size = new SizeF((float)newWidth, (float)newHeight);
         item.ActualRight = item.Location.X + newWidth;
         item.ActualBottom = item.Location.Y + newHeight;
@@ -1038,7 +1156,9 @@ internal partial class CssBox
         // back to Location+Size.
         item.RectanglesReset();
 
-        RelayoutItemThatSizesItsOwnChildren(item, newWidth, newHeight);
+        // What its bottom edge places went by the height its content gave it.
+        if (isLaidOutHere && item._gridItemLayout!.IsLaidOut && Math.Abs(newHeight - heightBefore) > 0.5)
+            item.LayOutAbsposAgainstResolvedHeight(LayoutEnvironment);
     }
 
     /// <summary>
@@ -1059,8 +1179,7 @@ internal partial class CssBox
     /// margin ring as a grid of flex strips, and 26 of its 36 references rendered blank because of
     /// it. The item is laid out against the size it now has by stating that size as its
     /// <c>width</c>/<c>height</c> for the pass — the same device the flex row path uses to lay an
-    /// item out at its resolved width — and its grid-resolved geometry is put back afterwards,
-    /// since the point is to re-flow the contents, not to re-place the item.
+    /// item out at its resolved width.
     /// </para>
     /// </remarks>
     private void RelayoutItemThatSizesItsOwnChildren(CssBox item, double borderBoxWidth, double borderBoxHeight)
@@ -1090,41 +1209,37 @@ internal partial class CssBox
     /// the word; a child with <c>padding-top: 56.25%</c>, the intrinsic-ratio pattern of responsive
     /// embeds, had no height, and the row was sized without it. Laid out again at its area's width,
     /// the item's content takes the width it will have, and its height, which the rows are sized
-    /// from, is the one that width gives.
+    /// from, is the one that width gives. An item with vertical text has its height already, which is how long
+    /// its lines are, and as a block of the grid they would be as long as that is wide.
     /// </remarks>
-    private void RelayoutItemAtAreaWidth(CssBox item, double borderBoxWidth)
+    private void RelayoutItemAtAreaWidth(CssBox item, double areaWidth)
     {
-        if (!ItemFillsAreaWidth(item))
-            borderBoxWidth = HoldToStretch(item.Size.Width, borderBoxWidth, item.SpecifiedMinWidth, item.SpecifiedMaxWidth);
+        double borderBoxWidth = areaWidth - item.ActualMarginLeft - item.ActualMarginRight;
+
+        if (item.IsHorizontalTable)
+            borderBoxWidth = TableWidthInArea(item, areaWidth);
+        else if (!ItemFillsAreaWidth(item))
+            borderBoxWidth = HoldToStretch(item, item.Size.Width, borderBoxWidth, isWidth: true);
 
         if (borderBoxWidth <= 0 || item.Boxes.Count == 0
             || Math.Abs(borderBoxWidth - item.Size.Width) < 0.5
             || StartsWithSubgrid(item.GridTemplateColumns) || StartsWithSubgrid(item.GridTemplateRows))
             return;
 
-        RelayoutItem(item, borderBoxWidth, borderBoxHeight: null);
+        RelayoutItem(item, borderBoxWidth, item.IsLaidOutOnItsSide ? item.Size.Height : null);
     }
 
     /// <summary>
-    /// Whether <paramref name="item"/> takes the width of its grid area (see
-    /// <see cref="PlaceItemInArea"/>).
+    /// <paramref name="size"/>, the width or the height of an item's border box, held to
+    /// <paramref name="filled"/>, the one that fills its area with its margins, where the item's minimum or
+    /// maximum is <c>stretch</c>.
     /// </summary>
-    private bool ItemFillsAreaWidth(CssBox item)
+    private static double HoldToStretch(CssBox item, double size, double filled, bool isWidth)
     {
-        bool widthIsPercent = item.StretchesWidth || !string.IsNullOrEmpty(item.Width) && item.Width.EndsWith('%');
-        bool replacedKeepsSize = item.IntrinsicReplacedSize is { Width: > 0, Height: > 0 };
+        // In a grid with vertical text, its height is laid out as a width.
+        var (minimum, maximum) = isWidth != item.HasLimitsTurnedWithItsContainer
+            ? (item.SpecifiedMinWidth, item.SpecifiedMaxWidth) : (item.SpecifiedMinHeight, item.SpecifiedMaxHeight);
 
-        return FillsArea(item.SpecifiedWidth)
-            && (widthIsPercent || (SelfAlignmentStretches(item.JustifySelf, JustifyItems)
-                                   && !(replacedKeepsSize && IsNormalAlignment(item.JustifySelf, JustifyItems))));
-    }
-
-    /// <summary>
-    /// <paramref name="size"/>, that of an item's border box, held to <paramref name="filled"/>, the one that
-    /// fills its area with its margins, where the item's minimum or maximum is <c>stretch</c>.
-    /// </summary>
-    private static double HoldToStretch(double size, double filled, string minimum, string maximum)
-    {
         if (IsStretch(maximum) && size > filled || IsStretch(minimum) && size < filled)
             return Math.Max(0, filled);
 
@@ -1132,36 +1247,57 @@ internal partial class CssBox
     }
 
     /// <summary>
-    /// Lays <paramref name="item"/> out again at the given border-box width and, when one is given,
-    /// height, by stating them as its <c>width</c> and <c>height</c> for the pass, and puts it back
-    /// where it was. Without a height, it keeps the height its content gives it.
+    /// Lays <paramref name="item"/> out at the given border-box width and height, where they are
+    /// given, by stating them as its <c>width</c> and <c>height</c> for the pass. Without one, it
+    /// has the one it declares or its content gives it. An item that <see cref="LayOutItem"/> gives no place is left
+    /// where block layout puts it, for the caller to move into its area.
     /// </summary>
-    private void RelayoutItem(CssBox item, double borderBoxWidth, double? borderBoxHeight)
+    private void RelayoutItem(CssBox item, double? borderBoxWidth, double? borderBoxHeight)
     {
         if (LayoutEnvironment is not { } environment)
             return;
 
-        string savedWidth = item.SpecifiedWidth;
-        string savedHeight = item.SpecifiedHeight;
-        var savedLocation = item.Location;
+        var stated = item.StatedSizes;
+        string minWidth = item.SpecifiedMinWidth, maxWidth = item.SpecifiedMaxWidth;
+        string minHeight = item.SpecifiedMinHeight, maxHeight = item.SpecifiedMaxHeight;
+        bool hasPercentageLimits = item.IsLaidOutInItsGridArea
+            && (minWidth.Contains('%') || maxWidth.Contains('%') || minHeight.Contains('%') || maxHeight.Contains('%'));
 
-        item.Width = FormatGridPx(item.StatedWidth(item.UsesBorderBoxSizing
-            ? borderBoxWidth
-            : borderBoxWidth - item.ActualPaddingLeft - item.ActualPaddingRight
-              - item.ActualBorderLeftWidth - item.ActualBorderRightWidth));
+        // The width it is laid out with is stated within both of its limits, so where one of them goes, the other goes with
+        // it: a minimum of 30px would not win over a maximum of 20px. In a grid with vertical text, that width is its height.
+        bool turned = item.HasTurnedLimits();
+        bool hasPercentageOfTheWidth = turned
+            ? minHeight.Contains('%') || maxHeight.Contains('%')
+            : minWidth.Contains('%') || maxWidth.Contains('%');
+
+        if (borderBoxWidth is { } width)
+            item.StateBorderBoxWidth(width);
 
         if (borderBoxHeight is { } height)
         {
-            item.Height = FormatGridPx(item.StatedHeight(item.UsesBorderBoxSizing
-                ? height
-                : height - item.ActualPaddingTop - item.ActualPaddingBottom
-                  - item.ActualBorderTopWidth - item.ActualBorderBottomWidth));
+            item.StateBorderBoxHeight(height);
+        }
+        else if (item.IsLaidOutInItsGridArea && item.HeightOnThePage.Contains('%'))
+        {
+            // It refers to the area's height, which is not known yet, and not to the grid's.
+            item.StateHeight(CssConstants.Auto);
         }
 
-        // The pass re-places the item before this puts it back, and everything it touches on the
-        // way is recorded in the document's running extent — so the extent is snapshotted across
-        // it. The item's real geometry is the grid's to report, and the grid reports it from its
-        // own tracks once every item is placed.
+        // Nor do its limits refer to the grid's size. The width, and a height that is given, are held to them.
+        if (hasPercentageLimits)
+        {
+            bool IsOff(string limit, bool isOfTheWidth) => limit.Contains('%') || isOfTheWidth && hasPercentageOfTheWidth;
+
+            if (IsOff(minWidth, !turned)) item.MinWidth = "0";
+            if (IsOff(maxWidth, !turned)) item.MaxWidth = "none";
+            if (IsOff(minHeight, turned)) item.MinHeight = "0";
+            if (IsOff(maxHeight, turned)) item.MaxHeight = "none";
+        }
+
+        // The pass can have the item where it does not stay, and everything it touches there is
+        // recorded in the document's running extent — so the extent is snapshotted across it. The
+        // item's real geometry is the grid's to report, once every item is placed: see
+        // RecordGridItemExtents.
         var documentExtent = environment.ActualSize;
 
         try
@@ -1170,244 +1306,101 @@ internal partial class CssBox
         }
         finally
         {
-            item.Width = savedWidth;
-            item.Height = savedHeight;
+            item.StatedSizes = stated;
+
+            if (hasPercentageLimits)
+            {
+                (item.MinWidth, item.MaxWidth) = (minWidth, maxWidth);
+                (item.MinHeight, item.MaxHeight) = (minHeight, maxHeight);
+            }
+
             environment.ActualSize = documentExtent;
         }
 
-        double dx = savedLocation.X - item.Location.X;
-        double dy = savedLocation.Y - item.Location.Y;
-        if (Math.Abs(dx) > 0.01 || Math.Abs(dy) > 0.01)
-        {
-            item.OffsetLeft(dx);
-            item.OffsetTop(dy);
-        }
+        // Its side margins were solved for the whole grid, and its containing block is its area.
+        item.SetSolvedSideMargins(null, null);
+        var (usedWidth, usedHeight) = (borderBoxWidth ?? item.Size.Width, borderBoxHeight ?? item.Size.Height);
 
-        item.Size = new SizeF((float)borderBoxWidth, (float)(borderBoxHeight ?? item.Size.Height));
+        // A table is as large as its cells need at the least, whatever it is given.
+        if (item.IsTable)
+            (usedWidth, usedHeight) = (Math.Max(usedWidth, item.Size.Width), Math.Max(usedHeight, item.Size.Height));
+
+        item.Size = new SizeF((float)usedWidth, (float)usedHeight);
         item.RectanglesReset();
     }
+
+    /// <summary>States the <c>width</c> that makes this item's border box <paramref name="borderBoxWidth"/> wide.</summary>
+    private void StateBorderBoxWidth(double borderBoxWidth) =>
+        StateWidth(FormatGridPx(StatedWidthOfBorderBox(borderBoxWidth)));
+
+    /// <summary>States the <c>height</c> that makes this item's border box <paramref name="borderBoxHeight"/> tall.</summary>
+    private void StateBorderBoxHeight(double borderBoxHeight) =>
+        StateHeight(FormatGridPx(StatedHeight(UsesBorderBoxSizing
+            ? borderBoxHeight
+            : borderBoxHeight - ActualPaddingTop - ActualPaddingBottom - ActualBorderTopWidth - ActualBorderBottomWidth)));
 
     private static string FormatGridPx(double value) =>
         Math.Max(0, value).ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + "px";
 
+    /// <summary>Where the tracks of one axis of a grid are, counted from its content edge.</summary>
+    /// <param name="LinesLeft">Where tracks have collapsed, how many of those before each line are left
+    /// (<see cref="CollapseEmptyTracks"/>).</param>
+    private readonly record struct GridAxisPositions(double[] StartEdges, double[] EndEdges, int Tracks, double Gap, int[]? LinesLeft)
+    {
+        /// <summary>
+        /// Where an area between two lines starts and ends: after the gutter at its first line, and before the one at
+        /// its last. A line the grid does not have is as good as none; the first one it has without any tracks, too.
+        /// </summary>
+        public (double? Start, double? End) Between(int? startLine, int? endLine)
+        {
+            int lines = LinesLeft?.Length ?? Tracks + 1;
+            double? start = null, end = null;
+
+            if (startLine is { } s && s >= 0 && s < lines)
+            {
+                int before = LinesLeft?[s] ?? s;
+
+                // Of the tracks that have collapsed at the end, each is after the gutter that is left of theirs.
+                start = before < Tracks ? StartEdges[before]
+                    : EndEdges[Math.Max(Tracks, 1) - 1] + (s < lines - 1 && Tracks > 0 ? Gap : 0);
+            }
+
+            if (endLine is { } e && e >= 0 && e < lines)
+            {
+                int before = LinesLeft?[e] ?? e;
+                end = before > 0 ? EndEdges[before - 1] : StartEdges[0];
+            }
+
+            return (start, end);
+        }
+    }
+
     /// <summary>
-    /// CSS Grid §9 (Absolute Positioning): resolve each absolutely-positioned
-    /// grid item's grid area from the sized tracks and position the item within
-    /// it. The area — not the grid container's padding box — is the item's
-    /// containing block, so an <c>auto</c> grid line resolves to the container's
-    /// padding edge and specified lines resolve to grid line positions.
+    /// CSS Grid §9: finds where the lines are that <paramref name="items"/>, the absolutely positioned
+    /// children of this grid, name with <c>grid-column</c> and <c>grid-row</c>.
     /// </summary>
-    private void PlaceAbsposGridItems(List<CssBox> items,
-        double[] colStartEdge, double[] colEndEdge,
-        double[] rowStartEdge, double[] rowEndEdge,
-        int colCount, int rowCount, double contentLeft, double contentTop,
+    private void FindAbsposGridLines(List<CssBox> items, GridAxisPositions columns, GridAxisPositions rows,
         int explicitCols, int explicitRows, int explicitColStart, int explicitRowStart,
         IReadOnlyDictionary<string, List<int>> colNames, IReadOnlyDictionary<string, List<int>> rowNames,
-        bool rtl, double paddingBoxBottom)
+        bool rtl)
     {
-        double padLeft = Location.X + ActualBorderLeftWidth;
-        double padRight = Location.X + Size.Width - ActualBorderRightWidth;
-        double padTop = Location.Y + ActualBorderTopWidth;
-        double padBottom = paddingBoxBottom;
+        double contentLeft = ActualBorderLeftWidth + ActualPaddingLeft;
+        double contentRight = Size.Width - ActualBorderRightWidth - ActualPaddingRight;
+        double contentTop = ActualBorderTopWidth + ActualPaddingTop;
 
         foreach (var item in items)
         {
-            var (colStartLine, colEndLine) = ParseAbsposGridLines(item.GridColumn, explicitCols, explicitColStart, colNames);
-            var (rowStartLine, rowEndLine) = ParseAbsposGridLines(item.GridRow, explicitRows, explicitRowStart, rowNames);
-            var (left, right) = ResolveAbsposAxis(colStartLine, colEndLine, colStartEdge, colEndEdge,
-                colCount, contentLeft, padLeft, padRight);
+            var (startLine, endLine) = ParseAbsposGridLines(item.GridColumn, explicitCols, explicitColStart, colNames);
+            var (topLine, bottomLine) = ParseAbsposGridLines(item.GridRow, explicitRows, explicitRowStart, rowNames);
+            var (start, end) = columns.Between(startLine, endLine);
+            var (top, bottom) = rows.Between(topLine, bottomLine);
 
-            // rtl: the inline (column) axis runs right→left, so mirror the resolved
-            // area around the containing block's padding box (CSS Grid §9.2).
-            if (rtl)
-            {
-                double m = padLeft + padRight;
-                (left, right) = (m - right, m - left);
-            }
-
-            var (top, bottom) = ResolveAbsposAxis(rowStartLine, rowEndLine, rowStartEdge, rowEndEdge, rowCount, contentTop, padTop, padBottom);
-            PlaceAbsposItemInArea(item, left, top, right - left, bottom - top, rtl);
+            // The columns of a right-to-left grid run from its right side to its left.
+            var lines = rtl
+                ? new GridAreaLines(contentRight - end, contentTop + top, contentRight - start, contentTop + bottom)
+                : new GridAreaLines(contentLeft + start, contentTop + top, contentLeft + end, contentTop + bottom);
+            item.AbsposGridLines = lines == default ? null : lines;
         }
-    }
-
-    /// <summary>
-    /// CSS Grid §9.2: resolve an abspos grid item's <c>grid-column</c>/<c>grid-row</c>
-    /// to its two edge lines, each as a 0-based track *boundary* index in the
-    /// (leading-shifted) grid coordinate, or <c>null</c> for an <c>auto</c> line —
-    /// which resolves to the grid container's padding edge, NOT a track line.
-    /// Unlike the in-flow <see cref="ParseGridLine"/>, an <c>auto</c> here stays
-    /// auto rather than collapsing into a span. Negative lines count back from the
-    /// last explicit line; every resolved line is shifted by
-    /// <paramref name="explicitStart"/> (the leading implicit track count) so it
-    /// indexes the same coordinate as the sized tracks.
-    /// </summary>
-    private static (int? startLine, int? endLine) ParseAbsposGridLines(
-        string? value, int explicitTracks, int explicitStart,
-        IReadOnlyDictionary<string, List<int>>? names = null)
-    {
-        string v = (value ?? "").Trim();
-        int slash = v.IndexOf('/');
-
-        string startTok = slash < 0 ? v : v[..slash].Trim();
-        string endTok = slash < 0 ? "" : v[(slash + 1)..].Trim();
-
-        int? Line(string tok)
-        {
-            if (string.IsNullOrEmpty(tok) || tok.Equals("auto", StringComparison.OrdinalIgnoreCase)
-                || tok.StartsWith("span", StringComparison.OrdinalIgnoreCase))
-                return null;                    // auto / span -> padding edge (§9.2)
-
-            if (int.TryParse(tok, NumberStyles.Integer, CultureInfo.InvariantCulture, out int line))
-            {
-                int b = line >= 1
-                    ? line - 1                   // 1-based line -> 0-based boundary
-                    : explicitTracks + 1 + line; // negative -> back from the last line
-                return b + explicitStart;        // into the leading-shifted coordinate
-            }
-
-            // Named line: resolve against the template's line-name map, else auto.
-            if (names != null)
-            {
-                int space = tok.IndexOf(' ');
-                int nth = 1;
-                string name = tok;
-
-                if (space > 0 && int.TryParse(tok[..space].Trim(),
-                        NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedNth) && parsedNth >= 1)
-                {
-                    nth = parsedNth;
-                    name = tok[(space + 1)..].Trim();
-                }
-
-                if (names.TryGetValue(name, out var lines) && lines.Count > 0)
-                    return lines[Math.Min(nth, lines.Count) - 1] + explicitStart;
-            }
-
-            return null;                         // unresolved named line -> auto
-        }
-
-        return (Line(startTok), Line(endTok));
-    }
-
-    /// <summary>
-    /// Resolve the [start, end] extent (absolute px) of an abspos grid item's grid
-    /// area along one axis from its two boundary lines. A <c>null</c> line resolves
-    /// to the container's padding edge (CSS Grid §9.2); a line index is clamped into
-    /// the grid's boundary range and mapped through the track edges.
-    /// </summary>
-    private static (double start, double end) ResolveAbsposAxis(int? startLine, int? endLine,
-        double[] startEdge, double[] endEdge, int trackCount, double contentOrigin,
-        double padStart, double padEnd)
-    {
-        double Boundary(int line)
-        {
-            int l = Math.Clamp(line, 0, trackCount);
-            return contentOrigin + (l < trackCount ? startEdge[l] : endEdge[trackCount - 1]);
-        }
-        double s = startLine == null || trackCount == 0 ? padStart : Boundary(startLine.Value);
-        double e = endLine == null || trackCount == 0 ? padEnd : Boundary(endLine.Value);
-        return e < s ? (s, s) : (s, e);
-    }
-
-    /// <summary>
-    /// CSS Grid §9: position an absolutely-positioned grid item within its
-    /// resolved grid area, which forms the item's containing block. Insets
-    /// (top/left/right/bottom) offset from the area edges; a percentage or fixed
-    /// width/height resolves against the area, while an <c>auto</c> size keeps
-    /// the item's shrink-to-fit measurement (grid abspos items align to
-    /// <c>start</c>, not <c>stretch</c>, by default) unless both insets pin it.
-    /// The area is recorded on the item so any later abspos re-resolution
-    /// (<see cref="GetAbsoluteContainingBlockPaddingBox"/>) uses it too.
-    /// <para>
-    /// With both inline insets <c>auto</c> the used value is the static position
-    /// (CSS2.1 §10.3.7), which for a grid item is its area's <em>inline-start</em>
-    /// corner — the area's right edge when <paramref name="rtl"/>, not its left.
-    /// </para>
-    /// </summary>
-    private static void PlaceAbsposItemInArea(CssBox item,
-        double areaLeft, double areaTop, double areaWidth, double areaHeight, bool rtl)
-    {
-        item.GridAreaContainingBlock =
-            new RectangleF((float)areaLeft, (float)areaTop, (float)areaWidth, (float)areaHeight);
-
-        double marginL = item.ActualMarginLeft, marginR = item.ActualMarginRight;
-        double? left = ParseAbsposInset(item, item.Left, areaWidth);
-        double? right = ParseAbsposInset(item, item.Right, areaWidth);
-        double width = ResolveAbsposSize(item, item.Width, areaWidth, item.Size.Width,
-            left, right, marginL, marginR, out bool widthAuto);
-
-        if (!widthAuto) width = item.ResolveSpecifiedWidthToBorderBox(width);
-
-        double x;
-
-        if (left.HasValue) x = areaLeft + left.Value + marginL;
-        else if (right.HasValue) x = areaLeft + areaWidth - right.Value - marginR - width;
-        else if (rtl) x = areaLeft + areaWidth - marginR - width;
-        else x = areaLeft + marginL;
-
-        double marginT = item.ActualMarginTop, marginB = item.ActualMarginBottom;
-        double? top = ParseAbsposInset(item, item.Top, areaHeight);
-        double? bottom = ParseAbsposInset(item, item.Bottom, areaHeight);
-        double height = ResolveAbsposSize(item, item.Height, areaHeight, item.Size.Height,
-            top, bottom, marginT, marginB, out bool heightAuto);
-
-        if (!heightAuto) height = item.ResolveSpecifiedHeightToBorderBox(height);
-
-        double y;
-
-        if (top.HasValue) y = areaTop + top.Value + marginT;
-        else if (bottom.HasValue) y = areaTop + areaHeight - bottom.Value - marginB - height;
-        else y = areaTop + marginT;
-
-        double dx = x - item.Location.X;
-        double dy = y - item.Location.Y;
-
-        if (Math.Abs(dx) > 0.01) item.OffsetLeft(dx);
-        if (Math.Abs(dy) > 0.01) item.OffsetTop(dy);
-
-        item.Size = new SizeF((float)Math.Max(0, width), (float)Math.Max(0, height));
-        item.ActualRight = item.Location.X + item.Size.Width;
-        item.ActualBottom = item.Location.Y + item.Size.Height;
-        item.AbsposLocationFinalized = true;
-        item.RectanglesReset();
-    }
-
-    /// <summary>An inset (top/left/right/bottom): null for <c>auto</c>, else px
-    /// resolved against the grid area extent <paramref name="basis"/>, and zoomed.</summary>
-    private static double? ParseAbsposInset(CssBox item, string value, double basis)
-    {
-        if (string.IsNullOrEmpty(value) || value == CssConstants.Auto)
-            return null;
-
-        return item.ParseUsedLength(value, basis, percentAgainstContainingBlock: false);
-    }
-
-    /// <summary>
-    /// Used inline/block size of an abspos grid item along one axis. A fixed or
-    /// percentage size resolves against the area, a fixed one zoomed; <c>auto</c> (or an intrinsic
-    /// keyword) keeps the shrink-to-fit measurement, except when both insets are
-    /// specified (CSS2.1 §10.3.7/§10.6.4), where the size fills the remaining gap.
-    /// </summary>
-    private static double ResolveAbsposSize(CssBox item, string size, double areaSize,
-        double measured, double? startInset, double? endInset,
-        double marginStart, double marginEnd, out bool wasAuto)
-    {
-        if (!string.IsNullOrEmpty(size) && size != CssConstants.Auto
-            && !IsIntrinsicWidthKeyword(size))
-        {
-            wasAuto = false;
-            return item.ParseUsedLength(size, areaSize, percentAgainstContainingBlock: false);
-        }
-
-        wasAuto = true;
-
-        if (startInset.HasValue && endInset.HasValue)
-        {
-            double gap = areaSize - startInset.Value - endInset.Value - marginStart - marginEnd;
-            return gap > 0 ? gap : 0;
-        }
-
-        return measured;
     }
 
     // ─────────────────────────────── Subgrid ────────────────────────────────
@@ -1472,7 +1465,7 @@ internal partial class CssBox
             if (child.Position is CssConstants.Absolute or CssConstants.Fixed)
                 continue;
 
-            var (rowStart, rowSpan) = ParseGridLine(child.GridRow, parentSpan);
+            var (rowStart, rowSpan) = ParseGridLine(child.PlacedInGrid.GridRow, parentSpan);
             if (!rowStart.HasValue || rowSpan != 1)
                 return null;
 
@@ -1541,6 +1534,15 @@ internal partial class CssBox
     private static bool IsBareAutoTemplate(string template)
         => template != null && template.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// The explicit tracks of an axis that is implicit but for them: none with a <c>none</c> template, and
+    /// one like those auto-placement adds with a bare <c>auto</c>. Null with any other template.
+    /// </summary>
+    private static List<GridTrackSpec>? ImplicitAxisSpecs(string template) =>
+        IsNoneOrEmptyTemplate(template) ? []
+        : IsBareAutoTemplate(template) ? [AutoTrackSpec]
+        : null;
+
     /// <summary>A single <c>auto</c> min/max track sizing function.</summary>
     private static GridTrackSpec AutoTrackSpec
         => new(new GridSize(GridSizeKind.Auto), new GridSize(GridSizeKind.Auto));
@@ -1559,19 +1561,6 @@ internal partial class CssBox
         }
 
         return specs;
-    }
-
-    /// <summary>
-    /// True when a grid item should stretch to fill its area along an axis: an
-    /// <c>auto</c> or percentage used size under the default stretch alignment, or a
-    /// <c>stretch</c> one. (The check-layout tests use <c>width:100%;height:100%</c>.)
-    /// </summary>
-    private static bool FillsArea(string size)
-    {
-        if (string.IsNullOrEmpty(size) || size == CssConstants.Auto)
-            return true;
-
-        return size.EndsWith('%') || IsStretch(size);
     }
 
     /// <summary>
@@ -1628,24 +1617,45 @@ internal partial class CssBox
     }
 
     /// <summary>
-    /// True when every in-flow item of this grid is a plain box whose used block
-    /// size the bounded track pass can trust from a single measurement — used to
-    /// gate the implicit-only takeover away from item shapes the pass sizes worse
-    /// than the approximation it replaces (see the caller). An item is *not* simple
-    /// when it establishes a nested flex/grid/table formatting context (whose
-    /// intrinsic block size the single measurement can under-size — collapsing an
-    /// auto row), is a replaced element or form control (whose stretch/aspect-ratio
-    /// sizing differs from a plain box), or is a scroll container. A plain block
-    /// item with <c>height:100%</c> is simple: that just stretches it to the row.
+    /// Whether the track pass sizes a grid with an implicit axis at least as well as the approximation
+    /// does: see where <see cref="TryApplyGridTrackLayout"/> asks.
+    /// </summary>
+    private bool ImplicitAxesAreInScope(List<GridTrackSpec> colSpecs, GridTrackSpec implicitCol,
+        List<GridTrackSpec> rowSpecs, GridTrackSpec implicitRow) =>
+        !GridUsesBaselineSelfAlignment()
+        && (AllTrackSizesAreFixed(colSpecs, implicitCol) && AllTrackSizesAreFixed(rowSpecs, implicitRow)
+            || GridImplicitPathItemsAreSimple());
+
+    /// <summary>
+    /// True when every in-flow item of this grid is a box whose used block size the
+    /// bounded track pass can trust — used to gate the implicit-only takeover away
+    /// from item shapes the pass sizes worse than the approximation it replaces (see
+    /// the caller). One laid out in its area (<see cref="IsLaidOutInItsGridArea"/>)
+    /// has the height it has there, and an empty box one that no width changes. Of
+    /// the rest, which are measured once on the grid's lines, an item is *not*
+    /// simple when it is a table or a nested flex or grid container (whose intrinsic
+    /// block size the single measurement can under-size — collapsing an auto row),
+    /// is a replaced element or form control (whose stretch/aspect-ratio sizing
+    /// differs from a plain box), or is a scroll container.
     /// </summary>
     private bool GridImplicitPathItemsAreSimple()
     {
+        // The approximation has no rows that the height of an <svg> could be a percentage of.
+        bool needsItsRows = Boxes.Exists(static child => child.TellsItsSizeByAttributes && IsPercentage(child.SpecifiedHeight));
+
         foreach (var child in Boxes)
         {
             if (child.Display == CssConstants.None)
                 continue;
 
             if (child.Position == CssConstants.Absolute || child.Position == CssConstants.Fixed)
+                continue;
+
+            if (child.IsLaidOutInItsGridArea || child.IsSizedByItsGridArea && !GridItemHeightFollowsItsWidth(child))
+                continue;
+
+            // The host makes a scroll container of every <svg>, but there is nothing in it here that would scroll.
+            if (needsItsRows && child.TellsItsSizeByAttributes)
                 continue;
 
             if (child.Display is "flex" or "inline-flex" or "grid" or "inline-grid"
@@ -1682,7 +1692,7 @@ internal partial class CssBox
                     return false;
             }
 
-            if (!string.IsNullOrEmpty(child.Overflow) && child.Overflow != CssConstants.Visible)
+            if (child.IsScrollContainer)
                 return false;
         }
 
@@ -1702,8 +1712,8 @@ internal partial class CssBox
         CssLayoutEngine.TryResolveDefiniteImageLength(item, item.Height, out _);
 
     /// <summary>
-    /// CSS Grid §5.1 / Sizing 3: the grid container's intrinsic (min-content when
-    /// <paramref name="useMax"/> is false, else max-content) **content-box** width —
+    /// CSS Grid §5.1 / Sizing 3: the grid container's intrinsic (min-content and
+    /// max-content) **content-box** widths —
     /// the sum of its column track sizes plus gaps, for a horizontal writing mode
     /// (a vertical grid's physical-width axis is the rows, applied through the
     /// rotation — declined below). The column axis is the one the real pass would
@@ -1714,32 +1724,35 @@ internal partial class CssBox
     /// — <c>repeat(&lt;int&gt;,…)</c> already expanded by
     /// <see cref="ParseTrackList"/>): declines for <c>fr</c>/<c>auto</c>/
     /// content/percentage/<c>auto-fill</c> tracks, whose size needs the real track
-    /// pass (and the items). Since <c>grid-auto-columns</c> defaults to <c>auto</c>,
-    /// that bound confines the implicit half of this to grids declaring a definite
-    /// <c>grid-auto-columns</c>: every other grid keeps its previous answer — the
-    /// explicit template alone, or a decline to the content-based fallback when it
-    /// has no template. Lets a shrink-to-fit grid (float, <c>inline-grid</c>,
+    /// pass (and the items). <c>grid-auto-columns</c> defaults to <c>auto</c>, and a
+    /// grid with implicit columns like that beside its template is as wide as
+    /// <see cref="TryGetGridIntrinsicContentWidths"/> finds it, or, where that
+    /// declines, as the template alone, which was the answer for all of them; one
+    /// with no template is declined. Lets a shrink-to-fit grid (float, <c>inline-grid</c>,
     /// <c>fit-content</c>/<c>min-content</c>/<c>max-content</c>) size to its tracks
     /// instead of collapsing to its (often empty) inline content (WPT css-grid
     /// grid-gutters-and-tracks-001, …-margin-border-padding-vertical-rl, and the
     /// <c>grid-auto-columns</c> grids of
     /// css-grid/…/track-sizing/column-subgrid-auto-fill-008).
     /// </summary>
-    private bool TryComputeGridIntrinsicContentWidth(bool useMax, out double contentWidth)
+    private bool TryComputeGridIntrinsicContentWidth(out double minContent, out double maxContent)
     {
-        contentWidth = 0;
+        minContent = maxContent = 0;
 
         if (Display is not ("grid" or "inline-grid"))
             return false;
 
         // Vertical writing modes lay the grid out in a logical frame and rotate it,
         // so the physical-width axis (rows) must be applied through the rotation —
-        // out of scope here; a vertical grid keeps its existing sizing.
+        // out of scope here; its columns are measured by TryGetGridIntrinsicContentWidths.
         if (IsVerticalWritingMode(WritingMode))
             return false;
 
-        double em = GetEmHeight();
-        var specs = ParseTrackList(GridTemplateColumns, em);
+        // The areas can make more columns than the template has, which their items size.
+        if (!IsNoneOrEmptyTemplate(GridTemplateAreas) && TryGetGridIntrinsicContentWidths(out minContent, out maxContent))
+            return true;
+
+        var specs = ParseTrackList(GridTemplateColumns);
 
         // A `none`/empty template is not "no grid": the axis is implicit-only and
         // takes all of its tracks from auto-placement, sized by grid-auto-columns.
@@ -1751,46 +1764,156 @@ internal partial class CssBox
         if (specs == null || specs.Count > MaxGridLine)
             return false;
 
-        double explicitSum = 0;
+        double least = 0, most = 0;
         foreach (var spec in specs)
         {
-            GridSize side = useMax ? spec.Max : spec.Min;
-            if (side.Kind != GridSizeKind.Fixed)
+            if (!IsFixed(spec))
                 return false;                 // needs the real track pass
 
-            explicitSum += Math.Max(0, side.Value);
+            least += Math.Max(0, spec.Min.Value);
+            most += Math.Max(0, spec.Max.Value);
         }
 
-        double gap = ResolveGridGap(ColumnGap, 0, em);
-        GridTrackSpec implicitCol = ParseSingleImplicitSpec(GridAutoColumns, em);
-        GridSize implicitSide = useMax ? implicitCol.Max : implicitCol.Min;
+        GridTrackSpec implicitCol = ParseSingleImplicitSpec(GridAutoColumns);
 
-        // `grid-auto-columns` defaults to `auto`, and an intrinsic implicit track
-        // is sized by its items — the real track pass' job. Answer such a grid from
-        // the explicit template alone, and decline outright when it has none: this
-        // is the pre-existing behaviour, so only a grid declaring a definite
-        // `grid-auto-columns` reaches the placement replay below.
-        if (implicitSide.Kind != GridSizeKind.Fixed)
-        {
-            if (specs.Count == 0)
-                return false;
-
-            contentWidth = explicitSum + gap * (specs.Count - 1);
-            return true;
-        }
-
-        if (!TryCountGridIntrinsicColumns(specs.Count, em, out int colCount))
+        if (specs.Count == 0 && !IsFixed(implicitCol))
             return false;
 
-        // Every column the placement produced beyond the template — the leading
-        // implicit tracks a before-grid line references as well as the trailing
-        // ones — is an implicit track, and gaps are charged between all of the
-        // columns rather than just the template's (§7.2).
-        contentWidth = explicitSum
-            + (colCount - specs.Count) * Math.Max(0, implicitSide.Value)
-            + gap * (colCount - 1);
+        bool isCounted = TryCountGridIntrinsicColumns(specs.Count, out int colCount);
 
+        if (IsFixed(implicitCol))
+        {
+            if (!isCounted)
+                return false;
+
+            // Every column the placement produced beyond the template — the leading
+            // implicit tracks a before-grid line references as well as the trailing
+            // ones — is an implicit track, and gaps are charged between all of the
+            // columns rather than just the template's (§7.2).
+            least += (colCount - specs.Count) * Math.Max(0, implicitCol.Min.Value);
+            most += (colCount - specs.Count) * Math.Max(0, implicitCol.Max.Value);
+        }
+        else if (isCounted && colCount > specs.Count && TryGetGridIntrinsicContentWidths(out minContent, out maxContent))
+        {
+            return true;
+        }
+        else
+        {
+            colCount = specs.Count;
+        }
+
+        double gaps = ResolveGridGap(ColumnGap, 0) * (colCount - 1);
+        minContent = least + gaps;
+        maxContent = most + gaps;
         return true;
+
+        static bool IsFixed(GridTrackSpec spec) =>
+            spec.Min.Kind == GridSizeKind.Fixed && spec.Max.Kind == GridSizeKind.Fixed;
+    }
+
+    /// <summary>
+    /// CSS Grid §5.2: the min- and max-content widths of this grid's content box, which are what its columns
+    /// and the gaps between them add up to when they are sized with no more room than their items need, and
+    /// with all they ask for. With vertical text, those are the widths it is laid out with, on its side.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Every intrinsic measurement took a grid for a block container, unless its columns all have a length
+    /// (<see cref="TryComputeGridIntrinsicContentWidth"/>): each item started a line of its own, and the grid
+    /// measured as its widest item. A flex item with two <c>auto</c> columns of 40 and 30px was 40px wide, and
+    /// what followed it was drawn over its second column.
+    /// </para>
+    /// <para>
+    /// The columns are found as the track pass finds them. A grid it declines has its items stacked in one
+    /// column, by the approximation, and does measure as the widest of them.
+    /// </para>
+    /// </remarks>
+    /// <returns><see langword="false"/> for anything but a grid that the track pass lays out.</returns>
+    internal bool TryGetGridIntrinsicContentWidths(out double minContent, out double maxContent)
+    {
+        minContent = maxContent = 0;
+
+        if (Display is not ("grid" or "inline-grid"))
+            return false;
+
+        double gap = ResolveGridGap(ColumnGap, 0);
+        double columnsSize = AutoRepeatInlineLimit(out bool isMinimumWidth);
+        double rowsSize = ComputeAutoRepeatBlockSize(out bool isMinimum);
+        var colSpecs = ParseTrackListMaybeAutoRepeat(GridTemplateColumns, columnsSize, gap, out var colRepeat, isMinimumWidth);
+        var rowSpecs = ParseTrackListMaybeAutoRepeat(
+            GridTemplateRows, rowsSize, ResolveGridGap(RowGap, rowsSize), out var rowRepeat, isMinimum);
+        bool isImplicit = colSpecs == null || rowSpecs == null;
+
+        colSpecs ??= ImplicitAxisSpecs(GridTemplateColumns);
+        rowSpecs ??= ImplicitAxisSpecs(GridTemplateRows);
+
+        if (colSpecs is null or { Count: > MaxGridLine } || rowSpecs is null or { Count: > MaxGridLine })
+            return false;
+
+        var implicitCol = ParseSingleImplicitSpec(GridAutoColumns);
+        var implicitRow = ParseSingleImplicitSpec(GridAutoRows);
+        var colNames = ParseLineNames(GridTemplateColumns, colRepeat.Repetitions);
+        var rowNames = ParseLineNames(GridTemplateRows, rowRepeat.Repetitions);
+
+        bool hasAreas = AddNamedAreas(colSpecs, implicitCol, colNames, rowSpecs, implicitRow, rowNames);
+
+        if (isImplicit && !hasAreas && colRepeat.Tracks == 0 && rowRepeat.Tracks == 0
+            && !ImplicitAxesAreInScope(colSpecs, implicitCol, rowSpecs, implicitRow))
+            return false;
+
+        if (!TryCollectGridPlacements(colSpecs.Count, rowSpecs.Count, colNames, rowNames,
+                collectAbspos: false, out var placements, out _)
+            || placements.Count == 0 && colSpecs.Count == 0
+            || !TryPlaceGridItems(placements, colSpecs.Count, rowSpecs.Count,
+                out int explicitColStart, out _, out int colCount, out _))
+            return false;
+
+        CollapseEmptyTracks(colRepeat, placements, areColumns: true, explicitColStart, colSpecs, ref colCount);
+
+        using var measuring = MeasureContent();
+        var items = new List<AxisItem>(placements.Count);
+
+        // Under inline-size containment, the columns are as wide as they are with nothing in them.
+        if (!AppliesInlineSizeContainment)
+        {
+            foreach (var placement in placements)
+                items.Add(ColumnContribution(placement));
+        }
+
+        double[]? Sizes(bool atLeast) => ResolveTrackSizes(colSpecs, implicitCol, colCount,
+            containerSize: 0, definite: false, gap, percentBasis: 0, items,
+            explicitStart: explicitColStart, atLeast: atLeast);
+
+        if (Sizes(atLeast: true) is not { } least || Sizes(atLeast: false) is not { } most)
+            return false;
+
+        minContent = SumTrackSizes(least, gap);
+        maxContent = Math.Max(minContent, SumTrackSizes(most, gap));
+        return true;
+    }
+
+    /// <summary>
+    /// The width that an <c>auto-fill</c> or <c>auto-fit</c> of this grid's columns fills while the grid is as wide as its
+    /// content (CSS Grid §7.2.3.2): that of its <c>max-width</c> (<see cref="CssBoxProperties.FrameMaxWidth"/>) if it has a
+    /// length for one, or else that of its <c>min-width</c> (<see cref="CssBoxProperties.FrameMinWidth"/>), which they reach
+    /// (<paramref name="isMinimum"/>), or 0 for one repetition.
+    /// </summary>
+    /// <remarks>
+    /// The minimum did not count: a float with <c>min-width: 250px</c> and <c>repeat(auto-fill, 100px)</c> was 250px wide with
+    /// two columns, where browsers give it three, and 300px.
+    /// </remarks>
+    private double AutoRepeatInlineLimit(out bool isMinimum)
+    {
+        isMinimum = false;
+
+        if (IsSizeConstraintLength(FrameMaxWidth) && !FrameMaxWidth.Contains('%'))
+            return ResolveSpecifiedWidthToContentBox(ResolveMaxWidthLength(0));
+
+        if (!IsSizeConstraintLength(FrameMinWidth) || FrameMinWidth.Contains('%'))
+            return 0;
+
+        isMinimum = true;
+        return ResolveSpecifiedWidthToContentBox(ResolveMinWidthLength(0));
     }
 
     /// <summary>
@@ -1803,13 +1926,11 @@ internal partial class CssBox
     /// <c>repeat(auto-fill, …)</c> row count needs a block size that is not
     /// available while an inline size is still being computed.
     /// </summary>
-    private bool TryCountGridIntrinsicColumns(int explicitCols, double em, out int colCount)
+    private bool TryCountGridIntrinsicColumns(int explicitCols, out int colCount)
     {
         colCount = explicitCols;
 
-        var rowSpecs = ParseTrackList(GridTemplateRows, em);
-        if (rowSpecs == null && IsNoneOrEmptyTemplate(GridTemplateRows))
-            rowSpecs = [];
+        var rowSpecs = ParseTrackList(GridTemplateRows) ?? ImplicitAxisSpecs(GridTemplateRows);
 
         if (rowSpecs == null || rowSpecs.Count > MaxGridLine)
             return false;
@@ -1947,19 +2068,21 @@ internal partial class CssBox
         return v == "baseline" || v == "first baseline" || v == "first-baseline";
     }
 
-    private static bool SelfAlignmentStretches(string self, string items)
+    /// <summary>
+    /// A grid item's alignment along one axis: its own, or that of the grid's items where it has none, and
+    /// <c>normal</c> where they have none either, which is what <c>justify-items: legacy</c> says.
+    /// </summary>
+    private static (string Keyword, bool Safe) UsedSelfAlignment(string self, string items)
     {
-        string v = self;
-        if (string.IsNullOrEmpty(v) || v == "auto" || v == "normal")
-            v = items;
+        if (string.IsNullOrEmpty(self) || self == "auto" || self == "normal")
+            self = items;
 
-        v = (v ?? "").Trim().ToLowerInvariant();
-
-        if (v.StartsWith("safe ")) v = v[5..].Trim();
-        else if (v.StartsWith("unsafe ")) v = v[7..].Trim();
-
-        return string.IsNullOrEmpty(v) || v == "normal" || v == "stretch";
+        var (keyword, safe) = ParseBoxAlignment(self);
+        return (keyword is "" or "auto" or "legacy" ? "normal" : keyword, safe);
     }
+
+    private static bool SelfAlignmentStretches(string self, string items) =>
+        UsedSelfAlignment(self, items).Keyword is "normal" or "stretch";
 
     /// <summary>
     /// True when a grid item's used self-alignment on an axis is the initial <c>normal</c> — the
@@ -1967,35 +2090,38 @@ internal partial class CssBox
     /// for everything else (as <c>stretch</c>). An explicit <c>stretch</c> is not <c>normal</c> and
     /// stretches whatever the box is.
     /// </summary>
-    private static bool IsNormalAlignment(string self, string items)
+    private static bool IsNormalAlignment(string self, string items) =>
+        UsedSelfAlignment(self, items).Keyword == "normal";
+
+    /// <summary>
+    /// How far from the near edge of its area, its left or its top, an item's self-alignment puts it, with
+    /// <paramref name="free"/> of the area left over beside it.
+    /// </summary>
+    /// <remarks>
+    /// That is negative where the item is larger than its area, which it then overflows on the side its
+    /// alignment leaves, or on both when it is centred, unless the alignment is <c>safe</c> (CSS Box
+    /// Alignment §4.4). Such an item was put at the area's near edge, whatever its alignment.
+    /// </remarks>
+    /// <param name="startIsFar">Whether the grid's text starts at the far edge.</param>
+    /// <param name="selfStartIsFar">Whether the item's own does, which <c>self-start</c> and
+    /// <c>self-end</c> go by.</param>
+    private static double GridAxisAlignmentOffset(string self, string items, double free, bool startIsFar, bool selfStartIsFar)
     {
-        string v = self;
-        if (string.IsNullOrEmpty(v) || v == "auto" || v == "normal")
-            v = items;
+        var (alignment, safe) = UsedSelfAlignment(self, items);
 
-        v = (v ?? "").Trim().ToLowerInvariant();
+        if (safe && free < 0)
+            alignment = "start";
 
-        return string.IsNullOrEmpty(v) || v == "auto" || v == "normal";
-    }
-
-    private static double GridAxisAlignmentOffset(string self, string items, double free, bool rtl)
-    {
-        string v = self;
-        if (string.IsNullOrEmpty(v) || v == "auto" || v == "normal")
-            v = items;
-
-        v = (v ?? "").Trim().ToLowerInvariant();
-
-        // `safe` aligns what does not fit to the start (CSS Box Alignment §4.4).
-        if (v.StartsWith("safe ")) v = free < 0 ? "start" : v[5..].Trim();
-        else if (v.StartsWith("unsafe ")) v = v[7..].Trim();
-
-        return v switch
+        return alignment switch
         {
             "center" => free / 2,
-            "end" or "flex-end" or "self-end" => rtl ? 0 : free,
+            "end" or "flex-end" => startIsFar ? 0 : free,
+            "self-end" => selfStartIsFar ? 0 : free,
             "right" => free,
-            _ => rtl ? free : 0,// start / normal / stretch already handled
+            "left" => 0,
+            "self-start" => selfStartIsFar ? free : 0,
+            // An item that its maximum keeps from filling its area is at the start of it, too.
+            _ => startIsFar ? free : 0,
         };
     }
 
@@ -2008,7 +2134,7 @@ internal partial class CssBox
     /// <c>fit-content()</c>, <c>repeat(auto-fill/auto-fit, …)</c>) — the signal to
     /// decline the pass and use the existing approximation.
     /// </summary>
-    private static List<GridTrackSpec>? ParseTrackList(string? value, double em)
+    private List<GridTrackSpec>? ParseTrackList(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
             return null;
@@ -2021,41 +2147,46 @@ internal partial class CssBox
             return null;
 
         var specs = new List<GridTrackSpec>();
-        return ParseTrackTokens(v, specs, depth: 0, em) ? specs : null;
+        return ParseTrackTokens(v, specs, depth: 0) ? specs : null;
     }
 
     /// <summary>
-    /// Parses a track list, expanding a top-level <c>repeat(auto-fill, …)</c> to a
-    /// concrete list of tracks from the axis's available size. Templates without an
-    /// auto-repeat fall through to <see cref="ParseTrackList(string,double)"/>
-    /// unchanged; an auto-repeat that cannot be resolved (non-fixed repeated tracks,
-    /// <c>auto-fit</c>, or combined with subgrid) returns <c>null</c> to decline.
+    /// Parses a track list, expanding a top-level <c>repeat(auto-fill, …)</c> or
+    /// <c>repeat(auto-fit, …)</c> to a concrete list of tracks from the axis's
+    /// available size, and says in <paramref name="repeat"/> which of them that made.
+    /// Templates without an auto-repeat fall through to
+    /// <see cref="ParseTrackList(string)"/> unchanged; an auto-repeat that
+    /// cannot be resolved (non-fixed repeated tracks, or combined with subgrid)
+    /// returns <c>null</c> to decline.
     /// </summary>
-    private static List<GridTrackSpec>? ParseTrackListMaybeAutoRepeat(string? value, double em,
-        double availableSize, double gap, bool fillMinimum = false)
+    private List<GridTrackSpec>? ParseTrackListMaybeAutoRepeat(string? value,
+        double availableSize, double gap, out AutoRepeat repeat, bool fillMinimum = false)
     {
-        var expanded = ExpandAutoRepeatTrackList(value, em, availableSize, gap, fillMinimum, out bool hasAutoRepeat);
+        var expanded = ExpandAutoRepeatTrackList(value, availableSize, gap, fillMinimum, out bool hasAutoRepeat, out repeat);
         if (hasAutoRepeat)
             return expanded;               // resolved list, or null to decline
 
-        return ParseTrackList(value, em);  // no auto-repeat — ordinary parse
+        return ParseTrackList(value);  // no auto-repeat — ordinary parse
     }
 
     /// <summary>
     /// CSS Grid §7.2.3.1 (repeat-to-fill): when <paramref name="value"/> contains a
-    /// top-level <c>repeat(auto-fill, &lt;fixed-track-list&gt;)</c>, computes the
+    /// top-level <c>repeat(auto-fill, &lt;fixed-track-list&gt;)</c>, or an
+    /// <c>auto-fit</c> in its place, computes the
     /// number of repetitions that fit in <paramref name="availableSize"/> (gaps
     /// included) and returns the fully expanded track list. Sets
     /// <paramref name="hasAutoRepeat"/> only when a genuine auto-repeat is present
     /// (a <c>repeat()</c> counted by auto-fill/auto-fit — not the keyword inside a
     /// line name); returns <c>null</c> (declining the pass) for an auto-repeat this
-    /// bounded pass cannot resolve — <c>auto-fit</c> (empty-track collapsing is
-    /// unmodelled), non-fixed repeated tracks, or a repeated block that would exceed
-    /// <see cref="MaxGridLine"/> tracks.
+    /// bounded pass cannot resolve — non-fixed repeated tracks, or a repeated block
+    /// that would exceed <see cref="MaxGridLine"/> tracks. The empty tracks of an
+    /// <c>auto-fit</c> are the caller's to collapse once the items are placed
+    /// (<see cref="CollapseEmptyTracks"/>).
     /// </summary>
-    private static List<GridTrackSpec>? ExpandAutoRepeatTrackList(string? value, double em,
-        double availableSize, double gap, bool fillMinimum, out bool hasAutoRepeat)
+    private List<GridTrackSpec>? ExpandAutoRepeatTrackList(string? value,
+        double availableSize, double gap, bool fillMinimum, out bool hasAutoRepeat, out AutoRepeat repeat)
     {
+        repeat = default;
         hasAutoRepeat = false;
         if (string.IsNullOrWhiteSpace(value))
             return null;
@@ -2072,7 +2203,7 @@ internal partial class CssBox
         var before = new List<GridTrackSpec>();
         var auto = new List<GridTrackSpec>();
         var after = new List<GridTrackSpec>();
-        bool seenAuto = false;
+        bool seenAuto = false, isFit = false;
 
         int i = 0, n = v.Length;
         while (i < n)
@@ -2102,27 +2233,22 @@ internal partial class CssBox
             // auto-repeat; the keyword appearing inside a line name (e.g.
             // [auto-fill-start]) is not, and must fall through to the ordinary parse.
             string? autoKind = AutoRepeatCountKind(token);
-            if (autoKind == "auto-fit")
-            {
-                hasAutoRepeat = true;       // empty-track collapsing unmodelled → decline
-                return null;
-            }
-
-            if (autoKind == "auto-fill")
+            if (autoKind != null)
             {
                 if (seenAuto)
                     return null;            // at most one auto-repeat per track list
                 seenAuto = true;
+                isFit = autoKind == "auto-fit";
                 string inner = token[7..^1];
                 int comma = inner.IndexOf(',');
                 if (comma < 0) return null;
-                if (!ParseTrackTokens(inner[(comma + 1)..], auto, depth: 1, em))
+                if (!ParseTrackTokens(inner[(comma + 1)..], auto, depth: 1))
                     return null;
             }
             else
             {
                 var bucket = seenAuto ? after : before;
-                if (!ParseTrackTokens(token, bucket, depth: 1, em))
+                if (!ParseTrackTokens(token, bucket, depth: 1))
                     return null;            // bad fixed token / integer repeat
             }
         }
@@ -2133,18 +2259,19 @@ internal partial class CssBox
         hasAutoRepeat = true;
 
         // Every track in the repeated block must have a definite (fixed) size — the
-        // repeat count is undefined otherwise (§7.2.3.1).
+        // repeat count is undefined otherwise (§7.2.3.1) — and counts for a pixel at
+        // the least, or there would be no end of them.
         double sumAuto = 0;
         foreach (var s in auto)
         {
-            if (!TryFixedTrackSize(s, out double px)) return null;
-            sumAuto += px;
+            if (!TryFixedTrackSize(s, availableSize, out double px)) return null;
+            sumAuto += Math.Max(1, px);
         }
 
         double sumFixed = 0;
 
-        foreach (var s in before) sumFixed += TryFixedTrackSize(s, out double px) ? px : 0;
-        foreach (var s in after) sumFixed += TryFixedTrackSize(s, out double px) ? px : 0;
+        foreach (var s in before) sumFixed += TryFixedTrackSize(s, availableSize, out double px) ? px : 0;
+        foreach (var s in after) sumFixed += TryFixedTrackSize(s, availableSize, out double px) ? px : 0;
 
         int nFixed = before.Count + after.Count;
         int nAuto = auto.Count;
@@ -2180,6 +2307,7 @@ internal partial class CssBox
             result.AddRange(auto);
 
         result.AddRange(after);
+        repeat = new AutoRepeat(before.Count, k * nAuto, k, isFit);
         return result;
     }
 
@@ -2208,19 +2336,22 @@ internal partial class CssBox
     }
 
     /// <summary>
-    /// The definite pixel size of a single-side fixed track (used for repeat-to-fill
-    /// counting): a fixed min/max, or a <c>minmax()</c> whose max — else min — is a
-    /// fixed length. Returns <c>false</c> for intrinsic/flex tracks, whose size is
-    /// not definite until layout.
+    /// The definite pixel size of a fixed track (used for repeat-to-fill counting): its
+    /// maximum if that is one, and no less than a minimum that is one, or else its
+    /// minimum. A percentage is one of the size available, and nothing without one.
+    /// Returns <c>false</c> for intrinsic/flex tracks, whose size is not definite until
+    /// layout.
     /// </summary>
-    private static bool TryFixedTrackSize(GridTrackSpec spec, out double px)
+    private static bool TryFixedTrackSize(GridTrackSpec spec, double availableSize, out double px)
     {
-        if (spec.Max.Kind == GridSizeKind.Fixed) { px = Math.Max(0, spec.Max.Value); return true; }
-        if (spec.Min.Kind == GridSizeKind.Fixed) { px = Math.Max(0, spec.Min.Value); return true; }
-        
-        px = 0;
-        
-        return false;
+        double? min = Definite(spec.Min), max = Definite(spec.Max);
+        px = Math.Max(0, Math.Max(max ?? 0, min ?? 0));
+        return max != null || min != null;
+
+        double? Definite(GridSize size) =>
+            size.Kind == GridSizeKind.Fixed ? size.Value
+            : size.Kind == GridSizeKind.Percent ? Math.Max(0, availableSize) * size.Value / 100
+            : null;
     }
 
     /// <summary>
@@ -2238,13 +2369,14 @@ internal partial class CssBox
         // minimum (ceil). Report which case produced the returned size so the caller
         // rounds the repeat count the correct way.
         fromMinConstraint = false;
-        bool hasDefinite = TryGetDefiniteContentHeight(out double dh);
+        bool hasDefinite = TryGetDefiniteBlockContentHeight(out double dh);
         double h = hasDefinite ? dh : 0;
-        if (!string.IsNullOrEmpty(MinHeight) && MinHeight != "0"
-            && !MinHeight.Equals(CssConstants.Auto, StringComparison.OrdinalIgnoreCase)
-            && !MinHeight.EndsWith('%'))
+        string minHeight = FrameMinHeight;
+        if (!string.IsNullOrEmpty(minHeight) && minHeight != "0"
+            && !minHeight.Equals(CssConstants.Auto, StringComparison.OrdinalIgnoreCase)
+            && !minHeight.EndsWith('%'))
         {
-            double mh = ParseUsedHeight(MinHeight, 0);
+            double mh = ParseUsedHeight(minHeight, 0);
             if (!double.IsNaN(mh) && !double.IsInfinity(mh) && mh > 0)
             {
                 if (UsesBorderBoxSizing)
@@ -2263,7 +2395,7 @@ internal partial class CssBox
         return h > 0 ? h : 0;
     }
 
-    private static bool ParseTrackTokens(string v, List<GridTrackSpec> specs, int depth, double em)
+    private bool ParseTrackTokens(string v, List<GridTrackSpec> specs, int depth)
     {
         if (depth > 4)
             return false; // guard against pathological nesting
@@ -2311,7 +2443,7 @@ internal partial class CssBox
                 
                 var repeated = new List<GridTrackSpec>();
                 
-                if (!ParseTrackTokens(inner[(comma + 1)..], repeated, depth + 1, em))
+                if (!ParseTrackTokens(inner[(comma + 1)..], repeated, depth + 1))
                     return false;
                 
                 for (int r = 0; r < count; r++)
@@ -2320,7 +2452,7 @@ internal partial class CssBox
                 continue;
             }
 
-            if (!TryParseTrackSpec(token, em, out GridTrackSpec spec))
+            if (!TryParseTrackSpec(token, out GridTrackSpec spec))
                 return false;
             
             specs.Add(spec);
@@ -2330,7 +2462,7 @@ internal partial class CssBox
     }
 
     /// <summary>Parses one <c>&lt;track-size&gt;</c> token into a sizing function.</summary>
-    private static bool TryParseTrackSpec(string token, double em, out GridTrackSpec spec)
+    private bool TryParseTrackSpec(string token, out GridTrackSpec spec)
     {
         spec = default;
         string t = token.Trim();
@@ -2345,10 +2477,10 @@ internal partial class CssBox
 
             if (comma < 0) return false;
 
-            if (!TryParseGridSize(inner[..comma].Trim(), allowFr: false, em, out GridSize min))
+            if (!TryParseGridSize(inner[..comma].Trim(), allowFr: false, out GridSize min))
                 return false;
 
-            if (!TryParseGridSize(inner[(comma + 1)..].Trim(), allowFr: true, em, out GridSize max))
+            if (!TryParseGridSize(inner[(comma + 1)..].Trim(), allowFr: true, out GridSize max))
                 return false;
 
             spec = new GridTrackSpec(min, max);
@@ -2373,7 +2505,7 @@ internal partial class CssBox
                 return true;
             }
 
-            double limit = CssLengthParser.ParseLength(inner, 0, em);
+            double limit = ParseUsedLength(inner, 0, percentAgainstContainingBlock: false);
 
             if (double.IsNaN(limit) || double.IsInfinity(limit) || limit < 0)
                 return false;
@@ -2388,7 +2520,7 @@ internal partial class CssBox
         if (t.Contains('('))
             return false;
 
-        if (!TryParseGridSize(t, allowFr: true, em, out GridSize size))
+        if (!TryParseGridSize(t, allowFr: true, out GridSize size))
             return false;
 
         // A standalone <flex> implies an automatic minimum: minmax(auto, <flex>).
@@ -2400,7 +2532,7 @@ internal partial class CssBox
         return true;
     }
 
-    private static bool TryParseGridSize(string token, bool allowFr, double em, out GridSize size)
+    private bool TryParseGridSize(string token, bool allowFr, out GridSize size)
     {
         size = default;
         string t = token.Trim().ToLowerInvariant();
@@ -2443,9 +2575,9 @@ internal partial class CssBox
         if (t.Contains('('))
             return false;
 
-        // A <length>. Resolve em-relative and absolute units to pixels now (the
-        // percent basis is irrelevant for a non-percentage length).
-        double px = CssLengthParser.ParseLength(t, 0, em);
+        // A <length>. Resolve em-relative and absolute units to pixels now, with this
+        // grid's zoom (the percent basis is irrelevant for a non-percentage length).
+        double px = ParseUsedLength(t, 0, percentAgainstContainingBlock: false);
 
         if (double.IsNaN(px) || double.IsInfinity(px) || px < 0)
             return false;
@@ -2467,22 +2599,25 @@ internal partial class CssBox
         return -1;
     }
 
-    /// <summary>Grid gap: <c>normal</c>/empty computes to 0 (unlike multicol).</summary>
-    private static double ResolveGridGap(string gap, double percentBasis, double em)
+    /// <summary>
+    /// Grid gap: <c>normal</c>/empty computes to 0 (unlike multicol). A length has this grid's zoom, and a
+    /// percentage none of its own, as <paramref name="percentBasis"/>, the size of this grid, has it.
+    /// </summary>
+    private double ResolveGridGap(string gap, double percentBasis)
     {
         if (string.IsNullOrEmpty(gap) || gap == "normal")
             return 0;
 
-        double v = CssLengthParser.ParseLength(gap, percentBasis, em);
+        double v = ParseUsedLength(gap, percentBasis, percentAgainstContainingBlock: false);
         return v > 0 ? v : 0;
     }
 
-    private static GridTrackSpec ParseSingleImplicitSpec(string autoTracks, double em)
+    private GridTrackSpec ParseSingleImplicitSpec(string autoTracks)
     {
         if (!string.IsNullOrWhiteSpace(autoTracks))
         {
             string first = FirstToken(autoTracks.Trim());
-            if (TryParseTrackSpec(first, em, out GridTrackSpec spec))
+            if (TryParseTrackSpec(first, out GridTrackSpec spec))
                 return spec;
         }
 
@@ -2515,84 +2650,19 @@ internal partial class CssBox
         for (int i = 0; i < span; i++)
         {
             int t = start + i;
-            GridTrackSpec s = t < rowSpecs.Count ? rowSpecs[t] : implicitRow;
+            GridTrackSpec s = t >= 0 && t < rowSpecs.Count ? rowSpecs[t] : implicitRow;
 
             if (s.Max.IsIntrinsic || s.Min.IsIntrinsic)
                 return true;
 
             // A percentage row against an indefinite height resolves to 'auto',
-            // so it too is content-sized from the measured height.
-            if (!rowDefinite && (s.Max.Kind == GridSizeKind.Percent || s.Min.Kind == GridSizeKind.Percent))
+            // so it too is content-sized from the measured height, and a flexible
+            // one is as tall as what is in it (§11.7), if its minimum is a length, too.
+            if (!rowDefinite && (s.Max.Kind is GridSizeKind.Percent or GridSizeKind.Fr || s.Min.Kind == GridSizeKind.Percent))
                 return true;
         }
 
         return false;
-    }
-
-    /// <summary>
-    /// The used content-box height an absolutely-positioned grid child's containing
-    /// block is measured from (CSS Grid §9: the padding box, for an <c>auto</c> line).
-    /// <para>
-    /// A definite height is the container's used content height whether or not the
-    /// tracks fill it, so the track sum is the answer only for an indefinite one.
-    /// <see cref="TryGetDefiniteContentHeight()"/> deliberately declines a percentage
-    /// height — resolving one there would change which grids size their rows against a
-    /// definite basis, and with it <c>align-content</c> and every percentage track.
-    /// This reads no further than the abspos containing block, where the percentage is
-    /// simply the used height and nothing about track sizing depends on it.
-    /// </para>
-    /// </summary>
-    private double AbsposContainingBlockContentHeight(
-        bool rowDefinite, double definiteHeight, double trackSum)
-    {
-        if (rowDefinite)
-            return definiteHeight;
-
-        if (string.IsNullOrEmpty(Height) || !Height.Contains('%'))
-            return trackSum;
-
-        double basis = PercentageHeightContainingBlockHeight();
-        if (basis <= 0)
-            return trackSum;
-
-        double h = ParseUsedHeight(Height, basis);
-        if (double.IsNaN(h) || double.IsInfinity(h) || h <= 0)
-            return trackSum;
-
-        if (UsesBorderBoxSizing)
-            h -= ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
-
-        return h > 0 ? h : trackSum;
-    }
-
-    /// <summary>
-    /// True with the definite content-box height when 'height' is an explicit
-    /// length (not auto/empty and not a percentage — a percentage would need a
-    /// definite containing block, out of scope for this bounded pass). For
-    /// <c>box-sizing:border-box</c> the specified height includes padding+border,
-    /// so those are subtracted to yield the content box.
-    /// </summary>
-    private bool TryGetDefiniteContentHeight(out double contentHeight)
-    {
-        contentHeight = 0;
-
-        if (string.IsNullOrEmpty(Height) || Height == CssConstants.Auto
-            || Height.Contains('%'))
-            return false;
-
-        double h = ParseUsedHeight(Height, 0);
-
-        if (double.IsNaN(h) || double.IsInfinity(h) || h <= 0)
-            return false;
-
-        if (UsesBorderBoxSizing)
-            h -= ActualPaddingTop + ActualPaddingBottom + ActualBorderTopWidth + ActualBorderBottomWidth;
-
-        if (h <= 0)
-            return false;
-
-        contentHeight = h;
-        return true;
     }
 
     /// <summary>Total pixel extent of all <paramref name="sizes"/> plus the gaps
@@ -2638,16 +2708,18 @@ internal partial class CssBox
     /// <summary>
     /// Bounded CSS Grid §11 track sizing: resolves each of <paramref name="count"/>
     /// tracks to a pixel size. Fixed/percentage tracks resolve directly; intrinsic
-    /// tracks (auto/min-content/max-content) grow to their items' content
-    /// contributions; <c>fr</c> tracks split the leftover space. Returns
-    /// <c>null</c> to decline (a percentage against an indefinite basis, or a
-    /// negative/degenerate result).
+    /// tracks (auto/min-content/max-content) start at the least their items need and
+    /// grow to what their content asks for as far as there is room; <c>fr</c> tracks
+    /// split the leftover space. Returns <c>null</c> to decline (a percentage against
+    /// an indefinite basis, or a negative/degenerate result). With
+    /// <paramref name="atLeast"/>, no track gets more than its items need, as for the
+    /// grid's min-content size.
     /// </summary>
     private static double[]? ResolveTrackSizes(List<GridTrackSpec> explicitSpecs, GridTrackSpec implicitSpec,
         int count, double containerSize, bool definite, double gap, double percentBasis,
-        List<AxisItem> items, bool stretchAutoTracks = false, int explicitStart = 0)
+        List<AxisItem> items, bool stretchAutoTracks = false, int explicitStart = 0, bool atLeast = false)
     {
-        if (count < 1) return null;
+        if (count < 1) return [];
 
         var baseSize = new double[count];
         var growth = new double[count];       // growth limit; double.PositiveInfinity when unbounded
@@ -2692,111 +2764,146 @@ internal partial class CssBox
             }
         }
 
-        // Resolve intrinsic track sizes from single-span item contributions.
-        double[] contentBase = new double[count]; // desired base (min-content)
-        double[] contentGrow = new double[count]; // desired growth (max-content)
-
+        // An item in one track sizes it by itself (§11.5 step 2).
         foreach (var it in items)
         {
-            if (it.Span != 1) continue;
             int t = it.Start;
 
-            if (t < 0 || t >= count) continue;
+            if (it.Span != 1 || t < 0 || t >= count) continue;
 
-            if (minKind[t] is GridSizeKind.Auto or GridSizeKind.MinContent or GridSizeKind.MaxContent)
+            if (IsContentSized(minKind[t]))
             {
-                // §11.5: an `auto` minimum is the item's minimum contribution. A track with a fixed maximum
-                // holds what is in it instead, as nothing here grows it to that maximum (§11.6).
-                double c = minKind[t] == GridSizeKind.MaxContent ? it.MaxContent
-                    : minKind[t] == GridSizeKind.Auto && maxKind[t] != GridSizeKind.Fixed ? it.Minimum ?? it.MinContent
-                    : it.MinContent;
-                contentBase[t] = Math.Max(contentBase[t], c);
+                baseSize[t] = Math.Max(baseSize[t], minKind[t] switch
+                {
+                    GridSizeKind.MaxContent => it.MaxContent,
+                    GridSizeKind.MinContent => it.MinContent,
+                    _ => it.Minimum,
+                });
             }
 
-            if (maxKind[t] is GridSizeKind.Auto or GridSizeKind.MinContent
-                or GridSizeKind.MaxContent or GridSizeKind.FitContent)
+            if (IsContentSized(maxKind[t]))
             {
-                double c = maxKind[t] == GridSizeKind.MinContent ? it.MinContent : it.MaxContent;
-                contentGrow[t] = Math.Max(contentGrow[t], c);
+                double asked = maxKind[t] == GridSizeKind.MinContent ? it.MinContent : it.MaxContent;
+                growth[t] = double.IsPositiveInfinity(growth[t]) ? asked : Math.Max(growth[t], asked);
             }
         }
 
-        // Spanning items: distribute any content deficit across the intrinsic
-        // tracks they cover (equal share — a bounded approximation of §11.5.1).
+        HoldGrowthLimits();
+
+        // Those in several grow the content-sized ones of them for what is missing, the ones over the fewest
+        // tracks first (step 3).
+        var spans = new SortedSet<int>();
+        foreach (var it in items)
+            if (it.Span > 1) spans.Add(it.Span);
+
+        foreach (int span in spans)
+        {
+            var spanning = items.FindAll(it => it.Span == span && !SpansFlexible(it));
+
+            GrowTracksForItems(spanning, it => it.Minimum, baseSize, growth, gap,
+                t => IsContentSized(minKind[t]), t => IsContentSized(maxKind[t]));
+            GrowTracksForItems(spanning, it => it.MinContent, baseSize, growth, gap,
+                t => minKind[t] is GridSizeKind.MinContent or GridSizeKind.MaxContent, t => IsContentSized(maxKind[t]));
+            GrowTracksForItems(spanning, it => it.MaxContent, baseSize, growth, gap,
+                t => minKind[t] is GridSizeKind.MaxContent, t => maxKind[t] is GridSizeKind.Auto or GridSizeKind.MaxContent);
+            HoldGrowthLimits();
+
+            // Of the growth limits, those that no item has set yet grow before the others.
+            var limits = (double[])growth.Clone();
+
+            foreach (var it in spanning)
+                for (int t = Math.Max(0, it.Start); t < Math.Min(count, it.Start + span); t++)
+                    if (double.IsPositiveInfinity(growth[t])) growth[t] = baseSize[t];
+
+            GrowTracksForItems(spanning, it => it.MinContent, growth, limits, gap,
+                t => IsContentSized(maxKind[t]), t => true);
+            GrowTracksForItems(spanning, it => it.MaxContent, growth, limits, gap,
+                t => IsContentSized(maxKind[t]) && maxKind[t] != GridSizeKind.MinContent, t => true);
+            HoldGrowthLimits();
+        }
+
+        // Those over a flexible track grow the flexible ones alone, by their factors (step 4).
         foreach (var it in items)
         {
-            if (it.Span <= 1) continue;
+            if (it.Span <= 1 || !SpansFlexible(it)) continue;
 
-            // §11.5: one across an fr column adds its minimum contribution, and nothing to the growth of the
-            // others. A title across `auto 1fr` made the first column as wide as itself.
-            if (it.Minimum is { } minimum && SpansFlexibleTrack(it, isFr))
+            int start = Math.Max(0, it.Start), end = Math.Min(count, it.Start + it.Span), growing = 0;
+            double space = it.MinimumAcrossFlexible - (it.Span - 1) * gap, factors = 0;
+
+            for (int t = start; t < end; t++)
             {
-                DistributeSpanContribution(it, minKind, contentBase, count, gap, minimum);
-                continue;
+                space -= baseSize[t];
+                if (isFr[t] && IsContentSized(minKind[t])) (growing, factors) = (growing + 1, factors + frFactor[t]);
             }
 
-            DistributeSpanContribution(it, minKind, contentBase, count, gap, it.MinContent);
-            DistributeSpanContribution(it, maxKind, contentGrow, count, gap, it.MaxContent);
+            for (int t = start; t < end && space > 0; t++)
+                if (isFr[t] && IsContentSized(minKind[t])) baseSize[t] += space * (factors > 0 ? frFactor[t] / factors : 1.0 / growing);
         }
 
+        // Nothing asks a track that is still unbounded for more, and a flexible one takes what the others
+        // leave of the space, below.
         for (int t = 0; t < count; t++)
         {
-            if (minKind[t] is GridSizeKind.Auto or GridSizeKind.MinContent or GridSizeKind.MaxContent)
-                baseSize[t] = Math.Max(baseSize[t], contentBase[t]);
+            if (isFr[t] || double.IsPositiveInfinity(growth[t]))
+                growth[t] = baseSize[t];
+        }
 
-            if (maxKind[t] == GridSizeKind.FitContent)
+        // fit-content(L) = max(min-content, min(L, max-content)) (§7.2.3): the track stops growing at L, if
+        // anything asks it to grow; and no track stops before the size it has.
+        void HoldGrowthLimits()
+        {
+            for (int t = 0; t < count; t++)
             {
-                // fit-content(L) = max(min-content, min(L, max-content)) (§7.2.3).
-                // baseSize[t] is the min-content floor (the fit-content minimum, auto);
-                // contentGrow[t] is the max-content contribution. The result is a fixed
-                // final size — it neither flexes (fr) nor stretches.
-                double maxContent = Math.Max(baseSize[t], contentGrow[t]);
-                double size = Math.Max(baseSize[t], Math.Min(fitLimit[t], maxContent));
-
-                baseSize[t] = size;
-                growth[t] = size;
+                if (maxKind[t] == GridSizeKind.FitContent && !double.IsPositiveInfinity(growth[t]))
+                    growth[t] = Math.Min(growth[t], fitLimit[t]);
+                growth[t] = Math.Max(growth[t], baseSize[t]);
             }
-            else if (maxKind[t] is GridSizeKind.Auto or GridSizeKind.MinContent or GridSizeKind.MaxContent)
-            {
-                double g = Math.Max(baseSize[t], contentGrow[t]);
-                growth[t] = double.IsPositiveInfinity(growth[t]) ? g : Math.Max(growth[t], g);
-                // An intrinsic-max track grows to its max-content contribution.
-                baseSize[t] = Math.Max(baseSize[t], g);
-            }
+        }
 
-            if (growth[t] < baseSize[t]) growth[t] = baseSize[t];
+        bool SpansFlexible(AxisItem it)
+        {
+            int start = Math.Max(0, it.Start), end = Math.Min(count, it.Start + it.Span);
+            return start < end && Array.IndexOf(isFr, true, start, end - start) >= 0;
         }
 
         var sizes = new double[count];
         Array.Copy(baseSize, sizes, count);
+
+        if (atLeast)
+            return sizes;
+
+        double totalGap = (count - 1) * gap;
+
+        double available = double.PositiveInfinity;
+
+        if (definite)
+        {
+            available = containerSize - totalGap;
+            foreach (double size in sizes) available -= size;
+        }
+
+        GrowTracks(sizes, growth, available);
 
         // Distribute leftover space to flexible (fr) tracks.
         double sumFr = 0;
 
         for (int t = 0; t < count; t++) if (isFr[t]) sumFr += frFactor[t];
 
-        if (sumFr > 0 && definite && containerSize > 0)
+        if (sumFr > 0)
         {
-            double nonFr = 0;
-
-            for (int t = 0; t < count; t++) if (!isFr[t]) nonFr += sizes[t];
-
-            double totalGap = (count - 1) * gap;
-            double free = containerSize - nonFr - totalGap;
-
-            if (free < 0) free = 0;
-
-            double frUnit = free / sumFr;
+            double unit = definite
+                ? FindFlexFraction(sizes, isFr, frFactor, 0, count, containerSize - totalGap)
+                : FindFlexFractionOfContent(sizes, isFr, frFactor, items, gap);
 
             for (int t = 0; t < count; t++)
-                if (isFr[t]) sizes[t] = Math.Max(sizes[t], frFactor[t] * frUnit);
+                if (isFr[t]) sizes[t] = Math.Max(sizes[t], frFactor[t] * unit);
         }
 
         // CSS Grid §11.7 "Stretch auto Tracks": under the default (normal) content
         // distribution, leftover space in a definite container is shared equally
         // among the tracks with an 'auto' max sizing function. fr tracks already
         // absorbed free space, so skip when any is present.
-        if (stretchAutoTracks && definite && containerSize > 0 && sumFr == 0)
+        if (stretchAutoTracks && definite && sumFr == 0)
         {
             double used = 0;
             for (int t = 0; t < count; t++) used += sizes[t];
@@ -2824,42 +2931,155 @@ internal partial class CssBox
         return sizes;
     }
 
-    private static bool SpansFlexibleTrack(AxisItem it, bool[] isFr)
+    /// <summary>
+    /// CSS Grid §11.6: grows the tracks from their base sizes, <paramref name="sizes"/>, by equal shares of the
+    /// space there is for that, <paramref name="free"/>, each as far as its limit. Returns what is left of it.
+    /// </summary>
+    /// <remarks>
+    /// A track as wide as its content was that however little room there was: in a 200px grid with no
+    /// template, an item of 272px of text made the column 272px wide, where browsers make it 200px and wrap
+    /// the text.
+    /// </remarks>
+    private static double GrowTracks(double[] sizes, double[] limits, double free)
     {
-        for (int t = Math.Max(0, it.Start); t < Math.Min(isFr.Length, it.Start + it.Span); t++)
-            if (isFr[t])
-                return true;
+        int growing = 0;
 
-        return false;
-    }
+        for (int t = 0; t < sizes.Length; t++)
+            if (sizes[t] < limits[t]) growing++;
 
-    private static void DistributeSpanContribution(AxisItem it, GridSizeKind[] kinds, double[] target,
-        int count, double gap, double contribution)
-    {
-        var intrinsic = new List<int>();
-        double covered = 0;
-
-        for (int i = 0; i < it.Span; i++)
+        // Each round ends with a track at its limit, or with no space left.
+        while (growing > 0 && free > 0.001)
         {
-            int t = it.Start + i;
-            if (t < 0 || t >= count) continue;
-            covered += target[t];
-            if (kinds[t] is GridSizeKind.Auto or GridSizeKind.MinContent
-                or GridSizeKind.MaxContent or GridSizeKind.FitContent)
-                intrinsic.Add(t);
+            double share = free / growing;
+            growing = 0;
+
+            for (int t = 0; t < sizes.Length; t++)
+            {
+                if (sizes[t] >= limits[t])
+                    continue;
+
+                double grown = Math.Min(limits[t], sizes[t] + share);
+                free -= grown - sizes[t];
+                sizes[t] = grown;
+
+                if (grown < limits[t]) growing++;
+            }
         }
 
-        if (intrinsic.Count == 0) return;
+        return free;
+    }
 
-        double gapsInSpan = (it.Span - 1) * gap;
-        double need = contribution - covered - gapsInSpan;
+    /// <summary>
+    /// CSS Grid §11.5.1: grows <paramref name="sizes"/>, the base sizes or the growth limits of the tracks, for
+    /// each of <paramref name="items"/>, over as many of them each, to have the room it asks for.
+    /// </summary>
+    /// <remarks>
+    /// The tracks that grow do so as far as <paramref name="limits"/> first, and share what is then missing.
+    /// They shared all of it: beside a card 20px tall in the first of two rows, an item 60px tall over both made
+    /// them 40 and 20px tall, where browsers leave the first as it is and give the second, which holds nothing
+    /// else, the 40px.
+    /// </remarks>
+    /// <param name="grows">Whether a track grows for the items.</param>
+    /// <param name="growsOn">Whether it does past its limit, if any of those an item is over does.</param>
+    private static void GrowTracksForItems(List<AxisItem> items, Func<AxisItem, double> asked, double[] sizes,
+        double[] limits, double gap, Func<int, bool> grows, Func<int, bool> growsOn)
+    {
+        var grown = (double[])sizes.Clone();
 
-        if (need <= 0) return;
+        foreach (var item in items)
+        {
+            int start = Math.Max(0, item.Start), end = Math.Min(sizes.Length, item.Start + item.Span);
+            if (start >= end) continue;
 
-        double share = need / intrinsic.Count;
+            var own = sizes[start..end];
+            var upTo = new double[own.Length];
+            double missing = asked(item) - (item.Span - 1) * gap;
+            bool anyGrowsOn = false;
 
-        foreach (int t in intrinsic)
-            target[t] += share;
+            for (int i = 0; i < own.Length; i++)
+            {
+                bool isGrowing = grows(start + i);
+                missing -= own[i];
+                upTo[i] = isGrowing ? limits[start + i] : own[i];
+                anyGrowsOn |= isGrowing && growsOn(start + i);
+            }
+
+            missing = GrowTracks(own, upTo, missing);
+
+            for (int i = 0; i < own.Length; i++)
+                upTo[i] = grows(start + i) && (!anyGrowsOn || growsOn(start + i)) ? double.PositiveInfinity : own[i];
+
+            GrowTracks(own, upTo, missing);
+
+            for (int i = 0; i < own.Length; i++)
+                grown[start + i] = Math.Max(grown[start + i], own[i]);
+        }
+
+        grown.CopyTo(sizes, 0);
+    }
+
+    private static bool IsContentSized(GridSizeKind kind) =>
+        kind is GridSizeKind.Auto or GridSizeKind.MinContent or GridSizeKind.MaxContent or GridSizeKind.FitContent;
+
+    /// <summary>
+    /// CSS Grid §11.7.1: how much <c>1fr</c> is where the tracks from <paramref name="start"/> up to
+    /// <paramref name="end"/> fill <paramref name="space"/>. A track whose content is wider than its share
+    /// keeps that width, and the rest share what it leaves; factors that add up to less than 1 take only
+    /// that part of the space.
+    /// </summary>
+    private static double FindFlexFraction(
+        double[] sizes, bool[] isFlexible, double[] factors, int start, int end, double space)
+    {
+        var flexes = (bool[])isFlexible.Clone();
+
+        while (true)
+        {
+            double left = space, sum = 0;
+
+            for (int t = start; t < end; t++)
+            {
+                if (flexes[t]) sum += factors[t];
+                else left -= sizes[t];
+            }
+
+            double unit = Math.Max(0, left) / Math.Max(1, sum);
+            bool again = false;
+
+            for (int t = start; t < end; t++)
+            {
+                if (flexes[t] && factors[t] * unit < sizes[t])
+                    (flexes[t], again) = (false, true);
+            }
+
+            if (!again)
+                return unit;
+        }
+    }
+
+    /// <summary>
+    /// CSS Grid §11.7: how much <c>1fr</c> is where the grid has no size of its own along the axis, as its
+    /// height mostly: enough for every item in a flexible track to have what its content asks for.
+    /// </summary>
+    private static double FindFlexFractionOfContent(
+        double[] sizes, bool[] isFlexible, double[] factors, List<AxisItem> items, double gap)
+    {
+        double unit = 0;
+
+        for (int t = 0; t < sizes.Length; t++)
+            if (isFlexible[t]) unit = Math.Max(unit, sizes[t] / Math.Max(1, factors[t]));
+
+        foreach (var item in items)
+        {
+            int start = Math.Max(0, item.Start), end = Math.Min(sizes.Length, item.Start + item.Span);
+
+            if (start < end && Array.IndexOf(isFlexible, true, start, end - start) >= 0)
+            {
+                unit = Math.Max(unit, FindFlexFraction(
+                    sizes, isFlexible, factors, start, end, item.MaxContent - (end - start - 1) * gap));
+            }
+        }
+
+        return unit;
     }
 
     /// <summary>
@@ -2928,8 +3148,10 @@ internal partial class CssBox
     /// <paramref name="containerSize"/> according to the axis's content-distribution
     /// value (<c>justify-content</c> for columns, <c>align-content</c> for rows) when
     /// the tracks leave free space. Positional values (start/center/end) offset the
-    /// set; distribution values (space-between/around/evenly) also widen the spacing
-    /// between tracks. With no free space this matches <see cref="BuildTrackEdges"/>.
+    /// set, and let one that is larger than the grid reach out of it at both ends or
+    /// the start; distribution values (space-between/around/evenly) also widen the
+    /// spacing between tracks, where there is space to share. With no free space this
+    /// matches <see cref="BuildTrackEdges"/>.
     /// </summary>
     private static double[] BuildTrackEdgesAligned(double[] sizes, double gap,
         double containerSize, string contentAlign, out double[] endEdge)
@@ -2943,7 +3165,8 @@ internal partial class CssBox
         double free = containerSize - sum - (count - 1) * gap;
 
         double leading = 0, between = gap;
-        if (free > 0.5)
+        if (free > 0.5 || free < -0.5 && contentAlign?.Trim().ToLowerInvariant() is "center" or "end" or "flex-end" or "right"
+                or "unsafe center" or "unsafe end" or "unsafe flex-end" or "unsafe right")
             ResolveContentDistribution(contentAlign, free, count, gap, out leading, out between);
 
         double cursor = leading;
@@ -3029,189 +3252,6 @@ internal partial class CssBox
             default:
                 // start / flex-start / left / normal / stretch / baseline → pack start.
                 break;
-        }
-    }
-
-    // ─────────────────────────── Grid line parsing ───────────────────────────
-
-    /// <summary>
-    /// Parses a <c>grid-row</c>/<c>grid-column</c> value into a 0-indexed start
-    /// line (null when auto) and a span. Supports <c>auto</c>, an integer line,
-    /// <c>span &lt;int&gt;</c>, and the <c>start / end</c> two-value forms. A
-    /// negative line counts back from the end of the explicit grid
-    /// (<paramref name="explicitTracks"/>): <c>-1</c> is the final line,
-    /// <c>-2</c> the one before it, and so on; a negative line pointing before the
-    /// grid's start, or a named line, falls back to <c>auto</c>.
-    /// </summary>
-    private static (int? start, int span) ParseGridLine(string? value, int explicitTracks,
-        IReadOnlyDictionary<string, List<int>>? names = null)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return (null, 1);
-
-        string v = value.Trim();
-        if (v.Equals("auto", StringComparison.OrdinalIgnoreCase))
-            return (null, 1);
-
-        int slash = v.IndexOf('/');
-        if (slash < 0)
-            return ParseSingleGridLine(v, explicitTracks, names);
-
-        var (startLine, startSpan) = ParseSingleGridLine(v[..slash].Trim(), explicitTracks, names);
-        var (endLine, endSpan) = ParseSingleGridLine(v[(slash + 1)..].Trim(), explicitTracks, names);
-
-        if (startLine.HasValue && endLine.HasValue)
-        {
-            int a = startLine.Value, b = endLine.Value;
-            int span = b - a;
-            return span >= 1 ? (a, span) : (a, 1);
-        }
-
-        if (startLine.HasValue)
-            return (startLine, Math.Max(1, endSpan)); // start / span n
-
-        if (endLine.HasValue)
-        {
-            int span = Math.Max(1, startSpan);        // span n / end
-            int start = endLine.Value - span;
-            return start >= 0 ? (start, span) : (null, span);
-        }
-
-        return (null, 1);
-    }
-
-    private static (int? start, int span) ParseSingleGridLine(string token, int explicitTracks,
-        IReadOnlyDictionary<string, List<int>>? names = null)
-    {
-        if (string.IsNullOrEmpty(token) || token.Equals("auto", StringComparison.OrdinalIgnoreCase))
-            return (null, 1);
-
-        if (token.StartsWith("span", StringComparison.OrdinalIgnoreCase))
-        {
-            string rest = token[4..].Trim();
-            if (int.TryParse(rest, NumberStyles.Integer, CultureInfo.InvariantCulture, out int s) && s >= 1)
-                return (null, s);
-            return (null, 1);
-        }
-
-        if (int.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out int line))
-        {
-            if (line >= 1)
-                return (line - 1, 1);         // 1-based line -> 0-based track boundary
-
-            if (line <= -1 && explicitTracks >= 0)
-            {
-                // Negative line -N counts back from the last explicit line: the grid
-                // has explicitTracks+1 lines, so line -1 is boundary `explicitTracks`.
-                // A boundary that lands before the explicit grid (negative) references
-                // a *leading* implicit track (CSS Grid §8.3); the caller normalises
-                // these to non-negative indices by shifting the whole grid right/down.
-                int boundary = explicitTracks + 1 + line;
-                return (boundary, 1);
-            }
-
-            return (null, 1);                 // line 0 -> auto
-        }
-
-        // Named line: `<name>` (the first line with that name) or `<int> <name>`
-        // (the Nth). CSS Grid §8.3 — resolve against the template's line-name map.
-        if (names != null)
-        {
-            int space = token.IndexOf(' ');
-            int nth = 1;
-            string name = token;
-
-            if (space > 0 && int.TryParse(token[..space].Trim(),
-                    NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedNth) && parsedNth >= 1)
-            {
-                nth = parsedNth;
-                name = token[(space + 1)..].Trim();
-            }
-
-            if (names.TryGetValue(name, out var lines) && lines.Count > 0)
-                return (lines[Math.Min(nth, lines.Count) - 1], 1);
-        }
-
-        return (null, 1);                     // unresolved named line -> auto
-    }
-
-    /// <summary>
-    /// CSS Grid §7.1: the template's line-name map — each custom line name (from a
-    /// <c>[name …]</c> bracket) to the 0-based line (track boundary) indices it
-    /// labels. <c>repeat(&lt;int&gt;, …)</c> is expanded so names inside repeat
-    /// exist at every repetition; <c>auto-fill</c>/<c>auto-fit</c> repeats stop the
-    /// walk (their count is layout-dependent). Returns an empty map for an unnamed
-    /// template.
-    /// </summary>
-    private static Dictionary<string, List<int>> ParseLineNames(string template)
-    {
-        var result = new Dictionary<string, List<int>>(StringComparer.Ordinal);
-
-        if (!string.IsNullOrWhiteSpace(template))
-        {
-            int line = 0;
-            CollectLineNames(template, result, ref line, depth: 0);
-        }
-
-        return result;
-    }
-
-    private static void CollectLineNames(string v, Dictionary<string, List<int>> result, ref int line, int depth)
-    {
-        if (depth > 4) return;
-        int i = 0, n = v.Length;
-
-        while (i < n)
-        {
-            while (i < n && char.IsWhiteSpace(v[i])) i++;
-            if (i >= n) break;
-
-            if (v[i] == '[')
-            {
-                int close = v.IndexOf(']', i);
-                if (close < 0) return;
-
-                foreach (var name in v.Substring(i + 1, close - i - 1)
-                             .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
-                {
-                    if (!result.TryGetValue(name, out var list))
-                        result[name] = list = [];
-                    if (!list.Contains(line)) list.Add(line);
-                }
-
-                i = close + 1;
-                continue;
-            }
-
-            int start = i, paren = 0;
-            while (i < n && (paren > 0 || !char.IsWhiteSpace(v[i])))
-            {
-                if (v[i] == '(') paren++;
-                else if (v[i] == ')') paren--;
-                i++;
-            }
-
-            string token = v[start..i];
-            if (token.Length == 0) continue;
-
-            if (token.StartsWith("repeat(", StringComparison.OrdinalIgnoreCase) && token.EndsWith(')'))
-            {
-                string inner = token[7..^1];
-                int comma = inner.IndexOf(',');
-
-                if (comma < 0) return;
-                if (int.TryParse(inner[..comma].Trim(),
-                        NumberStyles.Integer, CultureInfo.InvariantCulture, out int count)
-                    && count >= 1 && count <= 1000)
-                    for (int r = 0; r < count; r++)
-                        CollectLineNames(inner[(comma + 1)..], result, ref line, depth + 1);
-                else
-                    return;              // auto-fill/auto-fit — line count unknown
-
-                continue;
-            }
-
-            line++;                      // one track (length / minmax / keyword)
         }
     }
 }

@@ -30,8 +30,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (child.Display == CssConstants.None)
                 continue;
 
-            var cr = child.GridRow;
-            var cc = child.GridColumn;
+            var cr = child.PlacedInGrid.GridRow;
+            var cc = child.PlacedInGrid.GridColumn;
 
             // Items without explicit grid placement use auto.
             if (string.IsNullOrEmpty(cr) || cr == "auto" || string.IsNullOrEmpty(cc) || cc == "auto")
@@ -74,21 +74,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // multi-row auto-placement path applies. Same-cell items are still
             // stretched to the container's content width so they paint as the
             // full-width blue bars the check-layout grid reftests expect.
-            StretchGridItemToColumnWidth(child, columnWidth);
-
-            double dx = cellLeft + child.ActualMarginLeft - child.Location.X;
-            double dy = cellTop + child.ActualMarginTop - child.Location.Y;
-
-            if (Math.Abs(dx) > 0.1)
-                child.OffsetLeft(dx);
-
-            if (Math.Abs(dy) > 0.1)
-                child.OffsetTop(dy);
-
-            double childBottom = child.ActualBottom + child.ActualMarginBottom;
-
-            if (childBottom > maxBottom)
-                maxBottom = childBottom;
+            StretchGridItemToColumnWidth(child, cellLeft, cellTop, columnWidth);
         }
 
         // If the grid declares explicit rows, size those tracks and place the
@@ -100,6 +86,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // none/auto or out-of-scope rows template.
         if (TryApplyStackingRowTracks(cellLeft, cellTop, columnWidth))
             return true;
+
+        foreach (var child in Boxes)
+        {
+            if (child.Position is not (CssConstants.Absolute or CssConstants.Fixed) && child.Display != CssConstants.None)
+                maxBottom = Math.Max(maxBottom, PlaceItemInColumn(child, cellLeft, cellTop, columnWidth));
+        }
 
         ActualBottom = maxBottom + ActualPaddingBottom + ActualBorderBottomWidth;
         return true;
@@ -117,8 +109,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private bool TryApplyStackingRowTracks(double cellLeft, double cellTop, double columnWidth)
     {
-        double em = GetEmHeight();
-        List<GridTrackSpec>? rowSpecs = ParseTrackList(GridTemplateRows, em);
+        List<GridTrackSpec>? rowSpecs = ParseTrackList(GridTemplateRows);
 
         if (rowSpecs == null || rowSpecs.Count == 0 || rowSpecs.Count > MaxGridLine)
             return false;
@@ -145,12 +136,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
 
         int rowCount = Math.Max(rowSpecs.Count, rowStart + rowSpan);
-        GridTrackSpec implicitRow = ParseSingleImplicitSpec(GridAutoRows, em);
-        bool rowDefinite = TryGetDefiniteContentHeight(out double definiteHeight);
+        GridTrackSpec implicitRow = ParseSingleImplicitSpec(GridAutoRows);
+        bool rowDefinite = TryGetDefiniteBlockContentHeight(out double definiteHeight);
         double rowBasis = rowDefinite ? definiteHeight : 0;
-        double rowGap = ResolveGridGap(RowGap, rowBasis, em);
+        double rowGap = ResolveGridGap(RowGap, rowBasis);
 
-        var rowItems = new List<AxisItem> { new(rowStart, rowSpan, contentH, contentH) };
+        var rowItems = new List<AxisItem> { new(rowStart, rowSpan, contentH, contentH, contentH, contentH) };
         double[]? rowSizes = ResolveTrackSizes(rowSpecs, implicitRow, rowCount,
             rowBasis, rowDefinite, rowGap, rowBasis, rowItems);
 
@@ -197,7 +188,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (child.Position is CssConstants.Absolute or CssConstants.Fixed || child.Display == CssConstants.None)
                 continue;
 
-            return child.GridRow;
+            return child.PlacedInGrid.GridRow;
         }
 
         return null;
@@ -208,32 +199,22 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// its column's content width when it has an <c>auto</c> used width under the
     /// default (<c>normal</c>/<c>stretch</c>) justify-self. Shared by the
     /// same-cell stacking path and the multi-row auto-placement path so both
-    /// fill the column the same way. Returns whether the item's justify-self
-    /// resolved to stretch (so the caller can skip a redundant justify offset).
+    /// fill the column the same way. An item that is laid out in its grid area
+    /// has the column for one, and is laid out as wide as that makes it.
     /// </summary>
-    private bool StretchGridItemToColumnWidth(CssBox child, double columnWidth) => StretchGridItemToColumnWidth(child, columnWidth, out _);
-
-    private bool StretchGridItemToColumnWidth(CssBox child, double columnWidth, out string resolvedJustify)
+    private void StretchGridItemToColumnWidth(CssBox child, double columnLeft, double rowTop, double columnWidth)
     {
         bool isAutoWidth = child.Width == CssConstants.Auto || string.IsNullOrEmpty(child.Width);
-        string? js = child.JustifySelf?.Trim().ToLowerInvariant();
 
-        // CSS Box Alignment §6.2: 'justify-self: auto' resolves to the grid
-        // container's 'justify-items' (the intermediate display: contents
-        // ancestor, having no box, does not contribute).
-        if (string.IsNullOrEmpty(js) || js == "auto")
+        if (child.IsLaidOutInItsGridArea)
         {
-            string? ji = JustifyItems?.Trim().ToLowerInvariant();
-            js = string.IsNullOrEmpty(ji) || ji == "auto" || ji == "legacy"
-                ? "normal"
-                : ji;
+            child.GridAreaWidth = columnWidth;
+            FindItemContentHeight(child, columnLeft, rowTop, columnWidth);
         }
-
-        bool isStretch = js == "normal" || js == "stretch";
-
-        if (isStretch && isAutoWidth)
+        else if (isAutoWidth && SelfAlignmentStretches(child.JustifySelf, JustifyItems))
         {
-            double targetWidth = columnWidth - child.ActualMarginLeft - child.ActualMarginRight;
+            double targetWidth = child.IsHorizontalTable ? TableWidthInArea(child, columnWidth)
+                : columnWidth - child.ActualMarginLeft - child.ActualMarginRight;
 
             if (targetWidth > 0 && Math.Abs(child.Size.Width - targetWidth) > 0.5)
             {
@@ -256,16 +237,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // instead of hugging the content (WPT table-grid-item-dynamic-002).
                 if ((child.Display == CssConstants.Table || child.Display == CssConstants.InlineTable) && child.LayoutEnvironment != null)
                 {
-                    string savedWidth = child.SpecifiedWidth;
+                    var stated = child.StatedSizes;
                     float savedX = child.Location.X, savedY = child.Location.Y;
                     
                     // Make the filled width definite and re-run the box's own
                     // layout (not just the table algorithm) so the §10.7 min-height
                     // clamp still applies — a bare table-engine call would drop the
                     // table's min-height and collapse it to content height.
-                    child.Width = child.StatedWidth(targetWidth).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "px";
+                    child.StateWidth(child.StatedWidthOfBorderBox(targetWidth).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "px");
                     child.PerformLayout(child.LayoutEnvironment);
-                    child.Width = savedWidth;
+                    child.StatedSizes = stated;
 
                     // PerformLayout may reposition the box; the caller offsets it
                     // into its cell next, so restore the pre-relayout origin.
@@ -276,9 +257,28 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 }
             }
         }
+    }
 
-        resolvedJustify = js;
-        return isStretch;
+    /// <summary>
+    /// Places an item in the grid's one column, by its <c>auto</c> margins or its justify-self, with its margin
+    /// box at <paramref name="rowTop"/>. Shared by the same two paths. Returns where the margin box ends.
+    /// </summary>
+    private double PlaceItemInColumn(CssBox child, double columnLeft, double rowTop, double columnWidth)
+    {
+        double left = columnLeft + child.ActualMarginLeft + OffsetInAreaWidth(child, columnWidth, child.Size.Width);
+        double top = rowTop + child.ActualMarginTop;
+
+        if (child.IsLaidOutInItsGridArea)
+            FinishItemLayout(child, left, top, child.Size.Width, child.Size.Height, isDefinite: false);
+
+        MoveItemTo(child, left, top);
+
+        // What the line it was measured on has recorded of where it is painted is another place where that was
+        // mirrored, for right-to-left text. An inline box is nowhere else than there: see PlaceItemInArea.
+        if (child.Display != CssConstants.Inline)
+            child.RectanglesReset();
+
+        return top + child.Size.Height + child.ActualMarginBottom;
     }
 
     /// <summary>
@@ -288,45 +288,54 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     internal void ApplyGridLayoutAfterInline()
     {
-        // Prefer the real definite-track pass; it declines (returns false) unless
-        // the container declares fixed explicit templates, in which case the
-        // single-column approximation below runs unchanged.
+        StartGridItemLayout();
 
-        if (TryApplyGridTrackLayout())
-            return;
+        // Prefer the real track-sizing pass; it declines (returns false) a grid it
+        // cannot size, and the single-column approximation below lays that out.
+        if (!TryApplyGridTrackLayout())
+        {
+            if (DescribeApproximatedTemplates(GridTemplateColumns, GridTemplateRows, GridTemplateAreas) is { } templates)
+                Diagnostics.LayoutDiagnostics.ReportFallback("grid", templates);
 
-        if (DescribeApproximatedTemplates(GridTemplateColumns, GridTemplateRows) is { } templates)
-            Diagnostics.LayoutDiagnostics.ReportFallback("grid", templates);
+            _gridItemsShareACell = ApplyGridStacking();
 
-        if (!ApplyGridStacking())
-            ApplyGridAutoPlacement();
+            if (!_gridItemsShareACell)
+                ApplyGridAutoPlacement();
+        }
+
+        RecordGridItemExtents();
     }
+
+    /// <summary>Whether <see cref="ApplyGridStacking"/> last placed this grid's items in one cell.</summary>
+    private bool _gridItemsShareACell;
 
     /// <summary>
     /// How a grid the track-sizing pass declined is described to a host, or <see langword="null"/> when
     /// there is nothing to report: a grid that declares no template is an implicit grid, and for it the
     /// auto-placement below is the layout, not a stand-in for one.
     /// </summary>
-    internal static string? DescribeApproximatedTemplates(string? columns, string? rows)
+    internal static string? DescribeApproximatedTemplates(string? columns, string? rows, string? areas = null)
     {
         static bool Declared(string? template) =>
             !string.IsNullOrWhiteSpace(template)
             && !template.Trim().Equals("none", StringComparison.OrdinalIgnoreCase);
 
-        if (!Declared(columns) && !Declared(rows))
+        if (!Declared(columns) && !Declared(rows) && !Declared(areas))
             return null;
 
         return $"grid-template-columns: {(Declared(columns) ? columns!.Trim() : "none")}; " +
                $"grid-template-rows: {(Declared(rows) ? rows!.Trim() : "none")} " +
+               (Declared(areas) ? $"with grid-template-areas: {areas!.Trim()} " : "") +
                "laid out by the stacking/auto-placement approximation, not by track sizing";
     }
 
     /// <summary>
     /// CSS Grid Level 1: Auto-placement for grid items that are not all
     /// in the same cell.  The inline layout path (CreateLineBoxes) places
-    /// grid items as inline-blocks on a single line.  This method
-    /// repositions them into proper grid rows (one item per row for a
-    /// single-column grid) and applies justify-self within the column.
+    /// grid items as inline-blocks on a single line, if it does not leave
+    /// them to be laid out here.  This method puts them into proper grid
+    /// rows (one item per row for a single-column grid) and applies
+    /// justify-self within the column.
     /// </summary>
     private void ApplyGridAutoPlacement()
     {
@@ -334,9 +343,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double cellTop = Location.Y + ActualPaddingTop + ActualBorderTopWidth;
         double columnWidth = Size.Width - ActualPaddingLeft - ActualPaddingRight
             - ActualBorderLeftWidth - ActualBorderRightWidth;
-
-        if (columnWidth <= 0) 
-            return;
 
         double currentY = cellTop;
         
@@ -350,68 +356,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             // CSS Grid Level 1 §6.1: Grid items with auto/normal/stretch
             // justify-self and auto width should stretch to fill the column.
-            bool isStretch = StretchGridItemToColumnWidth(child, columnWidth, out string js);
-
-            // Move child to the start of the current row.
-            double dx = cellLeft + child.ActualMarginLeft - child.Location.X;
-            double dy = currentY + child.ActualMarginTop - child.Location.Y;
-
-            if (Math.Abs(dx) > 0.1)
-                child.OffsetLeft(dx);
-
-            if (Math.Abs(dy) > 0.1)
-                child.OffsetTop(dy);
-
-            // CSS Grid Level 1 §6.1: Apply justify-self to position the
-            // item within its grid cell (column width).
-            double boxWidth = child.ActualRight - child.Location.X;
-            double freeSpace = columnWidth - boxWidth;
-
-            if (freeSpace > 0.5 && !isStretch)
-            {
-                bool isElementRtl = child.Direction == "rtl";
-                bool isContainerRtl = Direction == "rtl";
-
-                double justifyDx = 0;
-
-                switch (js)
-                {
-                    case "center":
-                        justifyDx = freeSpace / 2;
-                        break;
-
-                    case "end":
-                    case "flex-end":
-                        justifyDx = isContainerRtl ? 0 : freeSpace;
-                        break;
-
-                    case "self-end":
-                        justifyDx = isElementRtl ? 0 : freeSpace;
-                        break;
-
-                    case "right":
-                        justifyDx = freeSpace;
-                        break;
-
-                    case "start":
-                    case "flex-start":
-                        justifyDx = isContainerRtl ? freeSpace : 0;
-                        break;
-
-                    case "self-start":
-                        justifyDx = isElementRtl ? freeSpace : 0;
-                        break;
-
-                    case "left":
-                        justifyDx = 0;
-                        break;
-                }
-
-                if (Math.Abs(justifyDx) > 0.5)
-                    child.OffsetLeft(justifyDx);
-            }
-
-            currentY = child.ActualBottom + child.ActualMarginBottom;
+            StretchGridItemToColumnWidth(child, cellLeft, currentY, columnWidth);
+            currentY = PlaceItemInColumn(child, cellLeft, currentY, columnWidth);
         }
 
         ActualBottom = currentY + ActualPaddingBottom + ActualBorderBottomWidth;

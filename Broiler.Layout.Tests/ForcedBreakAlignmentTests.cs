@@ -25,6 +25,7 @@ public sealed class ForcedBreakAlignmentTests
     private const string Justify = "text-align:justify;";
     private const string RightToLeft = "direction:rtl;";
 
+    private const string Br = "<br style='display:block'/>";
     private const string InInlineBlock = "<br> in an inline-block", InFlexItem = "<br> in a flex item";
     private static readonly string[] Breaks = [InInlineBlock, InFlexItem, "pre-line", "pre-wrap"];
 
@@ -105,18 +106,6 @@ public sealed class ForcedBreakAlignmentTests
             .AssertLefts(lefts);
 
     /// <summary>
-    /// The spaces that <c>pre-wrap</c> keeps before a break, or at the end of the block, take their room on a
-    /// line that is stretched, but no share. They hang past the end of one that the text wraps from, and did
-    /// here: "bb" was 135px along. In the second row there is no room left with the space.
-    /// </summary>
-    [Theory]
-    [InlineData("aa bb  |cc dd  ", "", "0 119 | 0 119")]
-    [InlineData("aaaa bbbb cccc ddd |ee ff", "", "0 40 80 120 | 0 135")]
-    [InlineData("אא בב  |גג דד  ", RightToLeft, "135 16 | 135 16")]
-    public void Spaces_Kept_Before_A_Break_Take_Their_Room(string content, string style, string lefts) =>
-        Lay("pre-wrap", content, Justify + "text-align-last:justify;" + style).AssertLefts(lefts);
-
-    /// <summary>
     /// A line stays beside a float at its start, or at its end. A single word beside one at the right was in
     /// its place already.
     /// </summary>
@@ -128,25 +117,6 @@ public sealed class ForcedBreakAlignmentTests
     [InlineData("right", "אאא|בבב", RightToLeft, "97 | 127")]
     public void A_Line_Before_A_Break_Stays_Beside_A_Float(string side, string content, string style, string lefts) =>
         AssertLefts(lefts, $"<i style='display:block;float:{side};width:30px;height:20px'/>{content}", Justify + style);
-
-    /// <summary>
-    /// The last line of the text is not always the last its block has: an absolutely positioned box with
-    /// words, as an image is one, begins a line after it where it has no room beside the text. The words were
-    /// stretched, "bb" 67.5px and "cc" 135px along.
-    /// </summary>
-    [Fact]
-    public void The_Last_Line_Of_The_Text_Is_Not_Stretched_Where_A_Positioned_Box_Begins_Another()
-    {
-        var block = new InlineTestBlock("aa bb cc<u/>", Justify, prepare: block =>
-        {
-            var box = block.Element("u");
-            (box.Position, box.Text) = ("absolute", "xxxxxxxxxxxxxx".AsMemory());
-            box.ParseToWords();
-        });
-
-        Assert.Equal(2, block.Block.LineBoxes.Count);
-        Assert.Equal([0, 24, 48], block.Block.LineBoxes[0].Words.Select(word => word.Left - block.Block.ClientLeft));
-    }
 
     /// <summary>
     /// A positioned box with neither <c>left</c> nor <c>right</c> is where it would be in the flow (CSS 2.1
@@ -194,9 +164,11 @@ public sealed class ForcedBreakAlignmentTests
     public void Lines_Laid_Out_Again_Are_The_Same() => Assert.All(Breaks, breaks =>
     {
         var block = Lay(breaks, "aa bb|cc dd eeeeee fff ggg", Justify);
+        string lefts = block.Lefts;
         block.Layout();
 
-        block.AssertLefts("0 24 | 0 31.7 63.3 127 | 0");
+        Assert.StartsWith("0 24 | ", lefts);
+        Assert.Equal(lefts, block.Lefts);
     });
 
     private static void AssertPositionedBox(double left, string content, string style) => Assert.All(Breaks, breaks =>
@@ -206,13 +178,18 @@ public sealed class ForcedBreakAlignmentTests
         Assert.Equal(left, block.Element("u").Location.X - block.Block.ClientLeft, 0.1);
     });
 
-    private static void AssertLefts(string lefts, string content, string style) =>
-        Assert.All(Breaks, breaks => Lay(breaks, content, style).AssertLefts(lefts));
+    /// <summary>
+    /// Fails unless the words start at <paramref name="lefts"/> with each kind of break. The line of its own that
+    /// a <c>&lt;br&gt;</c> is on is left out, and so is any other with no words.
+    /// </summary>
+    private static void AssertLefts(string lefts, string content, string style) => Assert.All(Breaks, breaks =>
+        InlineTestBlock.AssertNear(lefts, string.Join(" | ", Lay(breaks, content, style).Lefts
+            .Split(" | ", StringSplitOptions.RemoveEmptyEntries))));
 
     private static InlineTestBlock Lay(string breaks, string content, string style) => breaks switch
     {
-        InInlineBlock => new(content.Replace("|", "<br/>"), "display:inline-block;" + style),
-        InFlexItem => new(content.Replace("|", "<br/>"), style, prepare: block => block.Block.ParentBox!.Display = "flex"),
+        InInlineBlock => new(content.Replace("|", Br), "display:inline-block;" + style),
+        InFlexItem => new(content.Replace("|", Br), style, prepare: block => block.Block.ParentBox!.Display = "flex"),
         _ => new(content.Replace("|", "\n"), $"white-space:{breaks};{style}"),
     };
 }

@@ -93,13 +93,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // Determine column height: balanced columns for auto/max-height,
         // or explicit height.
-        bool hasMaxHeight = MaxHeight != "none" && !string.IsNullOrEmpty(MaxHeight);
+        string maxHeight = FrameMaxHeight;
+        bool hasMaxHeight = maxHeight != "none" && !string.IsNullOrEmpty(maxHeight);
         bool hasExplicitHeight = Height != CssConstants.Auto && !string.IsNullOrEmpty(Height);
         double maxAllowedHeight = double.MaxValue;
 
         if (hasMaxHeight)
         {
-            double maxH = ParseUsedLength(MaxHeight, ContainingBlock?.Size.Height ?? Size.Height);
+            double maxH = ParseUsedLength(maxHeight, ContainingBlock?.Size.Height ?? Size.Height);
             maxAllowedHeight = maxH - ActualPaddingTop - ActualPaddingBottom - ActualBorderTopWidth - ActualBorderBottomWidth;
         }
 
@@ -480,8 +481,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // CSS Fragmentation 3 §4.1: a scroll container and anything that says so outright is
         // monolithic — it moves to the next column whole rather than being cut.
-        return (string.IsNullOrEmpty(box.Overflow)
-                || box.Overflow.Equals(CssConstants.Visible, StringComparison.OrdinalIgnoreCase))
+        return !box.IsScrollContainer
             && !BreakInsideAvoids(box.BreakInside)
             && !BreakInsideAvoids(box.PageBreakInside);
     }

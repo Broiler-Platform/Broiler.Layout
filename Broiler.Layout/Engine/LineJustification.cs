@@ -135,9 +135,18 @@ internal sealed class LineJustification
     }
 
     /// <summary>
+    /// Moves where the flow put things on the line by <paramref name="dx"/>: the line begins beside a float
+    /// that came on it after they did (<see cref="CssLineBox.FloatShift"/>).
+    /// </summary>
+    internal void Shift(double dx)
+    {
+        for (int i = 0; i < _items.Count; i++)
+            _items[i] = _items[i] with { X = _items[i].X + dx };
+    }
+
+    /// <summary>
     /// Whether <paramref name="word"/> is white space that <c>white-space</c> preserves. At the end of a
-    /// line that the text wraps from it hangs (CSS Text 3 §4.1.3): the line is stretched as if it ended
-    /// before it. Before a forced break it keeps its room, but takes no share.
+    /// line it hangs (CSS Text 3 §4.1.3): the line is stretched as if it ended before it.
     /// </summary>
     internal static bool IsPreservedSpace(CssRect? word) =>
         word is { Text: [' ' or '\t', ..], OwnerBox.WhiteSpace: CssConstants.Pre or CssConstants.PreWrap };
