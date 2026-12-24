@@ -2021,7 +2021,7 @@ internal abstract partial class CssBoxProperties
     /// </remarks>
     public string FontSize
     {
-        get { return _fontSizeBasis is null && _fontSizeScale == 1 ? _fontSize : FormatPoints(ComputedFontSizePoints); }
+        get { return _fontSizeScale == 1 && !IsRelativeFontSize(_fontSize) ? _fontSize : FormatPoints(ComputedFontSizePoints); }
         set
         {
             FontSizeSpecified = true;
@@ -2061,6 +2061,11 @@ internal abstract partial class CssBoxProperties
             InheritFontSize(parent);
             return;
         }
+
+        // The root element of a document in a frame has no parent. What is relative there goes by the initial size, and
+        // not by that of the frame.
+        if (parent is CssBox { IsNestedBrowsingContextRoot: true })
+            parent = null;
 
         _fontSizeScale = 1;
         _fontSizeBasis = null;

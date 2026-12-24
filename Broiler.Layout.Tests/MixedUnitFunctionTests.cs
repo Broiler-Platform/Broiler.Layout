@@ -532,11 +532,18 @@ public sealed class MixedUnitFunctionTests
     }
 
     /// <summary>
-    /// A document in a frame has a root of its own. What that inherits from the frame goes by the root of the page.
+    /// A document in a frame has a root of its own. That has no parent, so what is relative goes by the initial size there,
+    /// and not by the 14px of the frame. What it inherits from the frame goes by the root of the page.
     /// </summary>
     [Theory]
     [InlineData("calc(1rem + 4px)", 20)]
     [InlineData("calc(1rem + 0.5vw)", 20)]
+    [InlineData("calc(1em + 4px)", 20)]
+    [InlineData("calc(100% + 0.5vw)", 20)]
+    [InlineData("62.5%", 10)]
+    [InlineData("1.5em", 24)]
+    [InlineData("larger", 19.2)]
+    [InlineData("smaller", 13.333)]
     [InlineData("inherit", 14)]
     public void The_Root_Of_A_Document_In_A_Frame(string fontSize, double expected)
     {
@@ -550,6 +557,9 @@ public sealed class MixedUnitFunctionTests
         AssertFontSize(expected, body);
         AssertFontSize(expected + 4, Child(body, "calc(1rem + 4px)"));
         AssertFontSize(14, Child(frame, "calc(1rem + 4px)"));
+
+        // Paint has neither the parent nor the root at hand.
+        Assert.Equal(expected, CssLengthParser.ParseLength(ComputedStyleBuilder.FromBox(html).FontSize, 0, emFactor: 0), 1);
     }
 
     /// <summary>
