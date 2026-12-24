@@ -777,7 +777,7 @@ internal partial class CssBox
 
     /// <summary>
     /// CSS Grid §4 + §8.3: collects this container's in-flow children as grid
-    /// placements in document order, resolving each one's <c>grid-row</c>/
+    /// placements in order-modified document order, resolving each one's <c>grid-row</c>/
     /// <c>grid-column</c> against the two explicit track counts. Absolutely-
     /// positioned children take no part in track sizing or auto-placement and come
     /// back separately in <paramref name="absposItems"/> — only when
@@ -793,7 +793,9 @@ internal partial class CssBox
         placements = [];
         absposItems = null;
 
-        foreach (var child in Boxes)
+        // A grid that is as wide as its content is measured before its first layout sorts its items by `order`, and was as wide
+        // then as the columns that they would make without it.
+        foreach (var child in Boxes.OrderBy(static child => ParseOrder(child.Order)))
         {
             if (child.Display == CssConstants.None)
                 continue;

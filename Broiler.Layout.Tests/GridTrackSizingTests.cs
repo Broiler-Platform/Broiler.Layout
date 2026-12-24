@@ -217,6 +217,31 @@ public sealed class GridTrackSizingTests
         AssertItems("width:400px;grid-template-columns:" + columns, expected, item, "height:5px|");
 
     /// <summary>
+    /// The <c>order</c> of the items counts when a grid that is as wide as its content is measured, too. It did not in the first
+    /// layout of a page, and the grid was as wide as the columns that the items make in the order of the document.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("grid-template-columns:auto auto", 60, "order:1|50x10", "|20x10", "|10x10")]
+    [InlineData("grid-template-columns:auto auto", 70, "|50x10", "|20x10", "order:-1|10x10")]
+    [InlineData("grid-template-columns:auto auto", 40, "order:1|30x10", "grid-column:2|20x10", "|10x10")]
+    [InlineData("grid-auto-flow:column;grid-template-rows:auto auto", 70, "order:1|50x10", "|20x10", "|10x10")]
+    [InlineData("grid-auto-flow:column;grid-template-columns:60px", 100, "order:1;padding:0 20px|0x10", "|0x10")]
+    public void A_Width_By_The_Content_Goes_By_The_Order(string grid, int width, params string[] items)
+    {
+        foreach (string display in (string[])["float:left", "display:inline-grid", "width:max-content"])
+        {
+            var page = new LayoutTestPage("800px");
+            var box = Grid(page, $"{display};{grid}", items);
+
+            for (int layout = 0; layout < 2; layout++)
+            {
+                page.Layout();
+                Assert.Equal((display, layout, width), (display, layout, Math.Round(box.Size.Width)));
+            }
+        }
+    }
+
+    /// <summary>
     /// A page of no given width is as wide as what is in it, and so are the grids there: as their columns ask for. It is laid out
     /// in 99999px first to find that, and its grids had no width then, so that each text in them broke after every word: here,
     /// the page was 40px wide, as "table" is.
