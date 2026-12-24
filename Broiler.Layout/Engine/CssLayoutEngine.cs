@@ -305,16 +305,18 @@ internal static class CssLayoutEngine
         // The two axes are coupled through the ratio, so this cannot be four independent clamps —
         // see ReplacedBoxSizing for the table §10.4 resolves a double violation with.
         // They are the border box's under `box-sizing: border-box`, and the size is the content box's.
-        double naturalWidth = image is not { } bitmap ? width
-            : imageWord.ImageRectangle == RectangleF.Empty ? bitmap.Width : imageWord.ImageRectangle.Width / density;
+        var (naturalWidth, naturalHeight) = sizeContained ? (box.ContainedIntrinsicContentWidth, box.ContainedIntrinsicContentHeight)
+            : image is not { } bitmap ? (width, height)
+            : imageWord.ImageRectangle == RectangleF.Empty ? (bitmap.Width, bitmap.Height)
+            : (imageWord.ImageRectangle.Width / density, imageWord.ImageRectangle.Height / density);
         var edgesInRatio = hasCssAspectRatio ? box.EdgesInDeclaredRatio() : default;
+        var widthBounds = box.ResolveReplacedWidthBounds(
+            widthIsAuto: !hasStatedWidth, naturalWidth, usedRatio, edgesInRatio, limitBasis);
 
         ReplacedBoxSizing.Resolve(
             ref width, ref height,
             widthIsAuto: !hasStatedWidth, heightIsAuto: !hasStatedHeight, usedRatio, edgesInRatio,
-            box.ResolveReplacedWidthBounds(widthIsAuto: !hasStatedWidth, naturalWidth, usedRatio, edgesInRatio, limitBasis),
-            box.ToContentBoxBounds(box.ResolveBlockSizeBounds(),
-                box.ActualPaddingTop + box.ActualPaddingBottom + box.ActualBorderTopWidth + box.ActualBorderBottomWidth));
+            widthBounds, box.ResolveReplacedHeightBounds(width, naturalHeight, usedRatio, edgesInRatio, widthBounds));
 
         return (width, height);
     }
@@ -1012,13 +1014,14 @@ internal static class CssLayoutEngine
     private static void LayoutOutOfFlowInlineDescendants(ILayoutEnvironment g, CssBox ifcRoot)
     {
         foreach (var child in ifcRoot.Boxes)
-            LayoutOutOfFlowInlineDescendantsCore(g, child, inPositionedInline: false);
+            LayoutOutOfFlowInlineDescendantsCore(g, ifcRoot, child, inPositionedInline: false);
     }
 
     /// <param name="inPositionedInline">
     /// Whether the nearest positioned box around <paramref name="box"/> on the lines is an inline one.
     /// </param>
-    private static void LayoutOutOfFlowInlineDescendantsCore(ILayoutEnvironment g, CssBox box, bool inPositionedInline)
+    private static void LayoutOutOfFlowInlineDescendantsCore(
+        ILayoutEnvironment g, CssBox ifcRoot, CssBox box, bool inPositionedInline)
     {
         if (box.Display == CssConstants.None)
             return;
@@ -1027,7 +1030,7 @@ internal static class CssLayoutEngine
         {
             // PerformLayout resolves the box's own size + inset position and
             // recurses into its subtree, so do not descend past it here.
-            box.PerformLayout(g);
+            box.LayOutIn(g, block: ifcRoot);
             return;
         }
 
@@ -1050,7 +1053,7 @@ internal static class CssLayoutEngine
         if (inPositionedInline || box.Display == CssConstants.Inline || box.Kind == BoxKind.Anonymous)
         {
             foreach (var child in box.Boxes)
-                LayoutOutOfFlowInlineDescendantsCore(g, child, inPositionedInline);
+                LayoutOutOfFlowInlineDescendantsCore(g, ifcRoot, child, inPositionedInline);
         }
     }
 

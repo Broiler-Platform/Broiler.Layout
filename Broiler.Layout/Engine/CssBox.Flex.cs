@@ -1123,13 +1123,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         double? crossContentHeight = null;
 
-        if (!IsAutoSize(child.HeightOnThePage))
+        if (!IsHeightOfContent(child.HeightOnThePage))
         {
             double specified = ParseFlexLengthOrZero(
                 child, child.HeightOnThePage, containerDefiniteContentHeight ?? 0);
             crossContentHeight = child.ResolveSpecifiedHeightToBorderBox(specified) - blockEdges;
         }
-        else if (containerDefiniteContentHeight is { } lineCross
+        else if (IsAutoSize(child.HeightOnThePage)
+                 && containerDefiniteContentHeight is { } lineCross
                  && FlexWrap is not ("wrap" or "wrap-reverse")
                  && ResolveFlexItemAlignment(child) == "stretch"
                  && !child.IsSpecifiedMarginTopAuto
@@ -1150,7 +1151,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (crossContentHeight is not { } cross)
             return null;
 
-        cross = child.ToContentBoxBounds(child.HeightBoundsOnThePage(), blockEdges).Clamp(cross);
+        cross = child.HasHeightLimitsByContent && child.TryGetNaturalReplacedSize(out SizeF size)
+            ? child.HoldReplacedContentHeight(cross, size)
+            : child.ToContentBoxBounds(child.HeightBoundsOnThePage(), blockEdges).Clamp(cross);
 
         // None at all is a height, too, but not as a percentage of one that is not known.
         return cross > 0 ? cross
@@ -1247,7 +1250,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         string childMinWidth = child.MinWidthOnThePage, childMaxWidth = child.MaxWidthOnThePage;
 
         if (TryGetLimitByContent(
-            child, childMaxWidth, containerContentWidth ?? double.PositiveInfinity, content, out double maxByContent))
+            child, childMaxWidth, containerContentWidth ?? double.PositiveInfinity, definiteCrossContentHeight, content,
+            out double maxByContent))
         {
             borderBoxWidth = Math.Min(borderBoxWidth, maxByContent);
         }
@@ -1303,7 +1307,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     borderBoxWidth = minBorderBoxWidth;
             }
         }
-        else if (TryGetLimitByContent(child, childMinWidth, containerContentWidth ?? 0, content, out double minByContent))
+        else if (TryGetLimitByContent(
+            child, childMinWidth, containerContentWidth ?? 0, definiteCrossContentHeight, content, out double minByContent))
         {
             borderBoxWidth = Math.Max(borderBoxWidth, minByContent);
         }
@@ -1407,14 +1412,28 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// of a row, comes to where it goes by the content, as <c>max-content</c> does; <see langword="false"/> for any other.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// <c>min-width: fit-content</c> with <c>overflow: hidden</c> is how a chip or a pill that must not clip its own label is
     /// written.
+    /// </para>
+    /// <para>
+    /// An image is as wide by its content as its ratio makes it of the height it has across the row. It was as wide as it is by
+    /// itself: in a row with <c>height: 120px</c>, one of 40px by 20px with <c>max-width: max-content</c> was 40px by 120px, where
+    /// browsers make it 240px by 120px.
+    /// </para>
     /// </remarks>
     /// <param name="room">The row's width, which <c>fit-content</c> keeps the item in.</param>
     /// <param name="content">The item's <see cref="ContentWidths"/>, where they are known already.</param>
     private static bool TryGetLimitByContent(
-        CssBox child, string limit, double room, (double Min, double Max)? content, out double borderBoxWidth)
+        CssBox child, string limit, double room, double? definiteCrossContentHeight, (double Min, double Max)? content,
+        out double borderBoxWidth)
     {
+        if (IsSizeByContent(limit)
+            && TryGetTransferredSizeSuggestion(child, definiteCrossContentHeight, authorRatioCounts: false, out borderBoxWidth))
+        {
+            return true;
+        }
+
         if (content is not { } known)
             return child.TryGetWidthByContent(limit, room, out borderBoxWidth);
 
@@ -3781,11 +3800,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// that is sized by what it holds.
     /// </summary>
     /// <remarks>
+    /// It is held to the lengths among <c>min-height</c> and <c>max-height</c>: in a row with <c>height: 40px;
+    /// max-height: 20px</c>, an image of 40px by 20px was as wide as 40px of height make it, 80px by 20px.
+    /// <para>
     /// Read from the <c>height</c> declaration rather than from <see cref="CssBoxProperties.Size"/>,
     /// which is content-derived at this point: the specified height is only pre-resolved into
     /// <c>Size</c> for percentage values. For the same reason a percentage is not one of the parent's
     /// <c>Size</c>, which it was: a row with <c>height: 100%</c> in a block of 80px had its items at the
     /// top, whatever its <c>align-items</c>.
+    /// </para>
     /// </remarks>
     private double? TryGetDefiniteContentHeight()
     {
@@ -3802,7 +3825,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             - ActualPaddingTop - ActualPaddingBottom
             - ActualBorderTopWidth - ActualBorderBottomWidth;
 
-        return contentHeight > 0 ? contentHeight : null;
+        return contentHeight > 0 ? ClampToContentHeightBounds(contentHeight) : null;
     }
 
     /// <summary>
@@ -4368,7 +4391,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// in the layout of the item that it was left out of.
     /// </remarks>
     /// <param name="haveTheirHeights">See <see cref="LeavesItemsToALaterLayout"/>.</param>
-    private CssBox? FindItemLaidOutAgain(bool haveTheirHeights = false)
+    /// <param name="orACell">Whether to look for a table cell, too.</param>
+    private CssBox? FindItemLaidOutAgain(bool haveTheirHeights = false, bool orACell = true)
     {
         bool isOnALine = false;
 
@@ -4385,7 +4409,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                         || (haveTheirHeights || !isOnALine)
                             && (container.WillFitColumnItemToItsRatio(item) || item.WillResolvePercentages()
                                 || container.WillStretchItemForPercentages(item) || container.IsFindingItsLines
-                                || item._awaitsItsRow))))
+                                || orACell && item._awaitsItsRow))))
             {
                 return item;
             }

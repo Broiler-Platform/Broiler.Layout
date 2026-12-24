@@ -65,16 +65,23 @@ internal partial class CssBox
         public bool IsInProgress;
         public bool IsForItsHeightAlone;
         public PointF Place;
+
+        /// <summary>
+        /// For an item with a limit of its height that goes by its content, what its limits come to but for that
+        /// (<see cref="HeightLimitsInArea"/>), once the grid knows how tall the item's area is.
+        /// </summary>
+        public (double Least, double Most)? HeightLimits;
     }
 
     /// <summary>
     /// How tall an item is by its content in an area <paramref name="AreaWidth"/> wide, <paramref name="Width"/> wide itself and
     /// with its top at <paramref name="Top"/>.
     /// </summary>
+    /// <param name="HeightOfContent">What <see cref="CssBox.HeightOfContent"/> was.</param>
     /// <param name="LeastHeight">What <see cref="CssBox.LeastHeight"/> was, for a table.</param>
     /// <param name="CaptionsHeight">What <see cref="CssBox.CaptionsHeight"/> was, for a table.</param>
     private readonly record struct ItemContentHeight(
-        double AreaWidth, double Width, double Top, double Height, double LeastHeight, double CaptionsHeight);
+        double AreaWidth, double Width, double Top, double Height, double HeightOfContent, double LeastHeight, double CaptionsHeight);
 
     /// <summary>What the layout in progress of a grid is part of.</summary>
     /// <param name="PageLayout">The layout of the page, null outside one.</param>
@@ -376,12 +383,14 @@ internal partial class CssBox
         {
             LayOutItem(item, left, top, width, height: null, forItsHeightAlone: true);
             known = layout.ContentHeights.Count;
-            layout.ContentHeights.Add(new(areaWidth, width, top, item.Size.Height, item.LeastHeight, item.CaptionsHeight));
+            layout.ContentHeights.Add(new(
+                areaWidth, width, top, item.Size.Height, item.HeightOfContent, item.LeastHeight, item.CaptionsHeight));
         }
 
         var content = layout.ContentHeights[known];
         layout.ContentHeight = content.Height;
-        (item.LeastHeight, item.CaptionsHeight) = (content.LeastHeight, content.CaptionsHeight);
+        (item.HeightOfContent, item.LeastHeight, item.CaptionsHeight) =
+            (content.HeightOfContent, content.LeastHeight, content.CaptionsHeight);
         item.Size = new SizeF((float)width, (float)content.Height);
     }
 
@@ -448,6 +457,8 @@ internal partial class CssBox
         layout.Place = new PointF((float)left, (float)top);
         (layout.IsInProgress, layout.IsForItsHeightAlone) = (true, forItsHeightAlone);
         item._flexedHeightIsDefinite = isDefinite ? null : false;
+        layout.HeightLimits = !forItsHeightAlone && item.HasHeightLimitsByContent && item.GridAreaHeight is { } areaHeight
+            ? HeightLimitsInArea(item, areaHeight) : null;
 
         try
         {
@@ -815,13 +826,16 @@ internal partial class CssBox
 
     /// <summary>
     /// The height of <paramref name="item"/>'s border box in an area <paramref name="areaHeight"/> tall, as
-    /// <see cref="ItemWidthInArea"/> has its width. The item has the height its content gave it. A table can turn out larger
-    /// than both have it, where it was not laid out in its area before.
+    /// <see cref="ItemWidthInArea"/> has its width. The item has the height its content gave it. Where its area gives it
+    /// another, a limit that goes by the content is still to hold that, once the item is laid out in it
+    /// (<see cref="HoldItemToItsLimits"/>). A table can turn out larger than both have it, where it was not laid out in its area
+    /// before.
     /// </summary>
     private double ItemHeightInArea(CssBox item, double areaHeight)
     {
         double filled = areaHeight - item.ActualMarginTop - item.ActualMarginBottom;
         double used = item.Size.Height;
+        bool byContent = false;
 
         if (ItemFillsAreaHeight(item))
         {
@@ -833,19 +847,68 @@ internal partial class CssBox
         {
             used = item.CaptionsHeight + item.ResolveSpecifiedHeightToBorderBox(item.ParseUsedLength(item.Height, areaHeight));
         }
-
-        if (item.IsSizedByItsGridArea || item.TellsItsSizeByAttributes || IsVerticalTextHeldInItsArea(item))
+        else
         {
-            var (least, most) = item.WithLimitsByReplacedContent(BorderBoxHeightLimits(item, areaHeight));
-            used = Math.Max(least, Math.Min(used, most));
+            // Its own layout has held it to its limits, but for a percentage of the area. What is in it is still to be laid out in
+            // the height that such a maximum leaves.
+            byContent = !IsPercentage(item.MaxHeightOnThePage);
         }
 
-        used = HoldToStretch(item, used, filled, isWidth: false);
+        used = item.IsSizedByItsGridArea || item.TellsItsSizeByAttributes || IsVerticalTextHeldInItsArea(item)
+            ? HoldItemToItsLimits(item, used, areaHeight, byContent)
+            : HoldToStretch(item, used, filled, isWidth: false);
 
         // CSS 2.1 §17.5.3: a table is as tall as its rows need at the least, and runs out of an area that is lower. One that
         // has not been laid out in its area yet tells how tall that is once it is (PlaceItemInArea).
         bool isKnown = !item.IsLaidOutInItsGridArea || item._gridItemLayout?.ContentHeight is not null;
         return item.IsTable && !item.IsLaidOutOnItsSide && isKnown ? Math.Max(used, item.LeastHeight) : used;
+    }
+
+    /// <summary>
+    /// <paramref name="height"/>, that of the border box of <paramref name="item"/>, held to its <c>min-height</c> and
+    /// <c>max-height</c>.
+    /// </summary>
+    /// <remarks>
+    /// One that goes by the content holds the item last, as in a flex row (<see cref="HoldStretchedItemToItsContent"/>): a
+    /// percentage in the item refers to the height that it has without, and the rows of a grid stretch to that. An item with
+    /// nothing in it is as tall as its padding and borders, unless it is a grid with rows of its own.
+    /// </remarks>
+    /// <param name="byContent">Whether those that go by the content count, too: the item has been laid out at that height.</param>
+    private double HoldItemToItsLimits(CssBox item, double height, double areaHeight, bool byContent)
+    {
+        var (least, most) = HeightLimitsInArea(item, areaHeight);
+
+        // Where a ratio gives the item its width from its height, it is as tall by that width as it is.
+        if (byContent && item.HasHeightLimitsByContent && item.IsSizedByItsGridArea
+            && !(item.HasAreaSizeByRatio && ItemWidthFollowsItsHeight(item, height, areaHeight)))
+        {
+            if (item.IsLaidOutInItsGridArea)
+            {
+                (least, most) = item.WithLimitsByContent(least, most, item.HeightOfContent);
+            }
+            else if (item.Boxes.Count == 0 && IsNoneOrEmptyTemplate(item.GridTemplateRows))
+            {
+                (least, most) = item.WithLimitsByContent(least, most,
+                    item.ToBorderBoxHeight(item.AppliesSizeContainment ? item.ContainedIntrinsicContentHeight : 0));
+            }
+        }
+
+        return Math.Max(least, Math.Min(height, most));
+    }
+
+    /// <summary>
+    /// The least and the greatest height of the border box of <paramref name="item"/> in an area <paramref name="areaHeight"/>
+    /// tall, as far as they do not go by what is in it.
+    /// </summary>
+    private static (double Least, double Most) HeightLimitsInArea(CssBox item, double areaHeight)
+    {
+        var (least, most) = item.WithLimitsByReplacedContent(BorderBoxHeightLimits(item, areaHeight));
+
+        // As a maximum, `stretch` is a percentage of the area already, but such a minimum is left to the grid (StretchSize).
+        if (IsStretch(item.HasLimitsTurnedWithItsContainer ? item.SpecifiedMinWidth : item.SpecifiedMinHeight))
+            least = Math.Max(least, areaHeight - item.ActualMarginTop - item.ActualMarginBottom);
+
+        return (least, most);
     }
 
     /// <summary>

@@ -1287,6 +1287,14 @@ internal partial class CssBox
             RelayoutItemThatSizesItsOwnChildren(item, newWidth, newHeight);
         }
 
+        // What is in it has been laid out in the height it has without such a limit (HoldItemToItsLimits). Where nothing in it goes
+        // by that, the item was not laid out again, and is still to be held.
+        if (item.HasHeightLimitsByContent && item.IsSizedByItsGridArea)
+        {
+            newHeight = HoldItemToItsLimits(item, newHeight, areaHeight, byContent: true);
+            targetTop = areaTop + item.ActualMarginTop + OffsetInAreaHeight(item, areaHeight, newHeight);
+        }
+
         MoveItemTo(item, targetLeft, targetTop);
 
         double heightBefore = item.Size.Height;

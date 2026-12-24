@@ -363,10 +363,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// origin is the root's content origin, which is the frame's, so the fixed box lands at
     /// <c>frameContentOrigin + inset</c>.
     /// </summary>
-    private RectangleF FixedPositioningViewport()
+    private RectangleF FixedPositioningViewport() => FixedPositioningViewport(out _);
+
+    /// <inheritdoc cref="FixedPositioningViewport()"/>
+    /// <param name="holder">The box whose viewport that is: the root of the page or of the frame, or an ancestor that holds
+    /// fixed boxes itself.</param>
+    private RectangleF FixedPositioningViewport(out CssBox holder)
     {
+        holder = this;
+
         for (var box = ParentBox; box != null; box = box.ParentBox)
         {
+            holder = box;
+
             // CSS Transforms 1 §4 / CSS Containment §2: a transform, a layout/paint containment,
             // or will-change:transform makes an ancestor the containing block for *all* its
             // descendants — fixed-position ones included, not just absolutely-positioned ones.
@@ -426,7 +435,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// What this box is laid out in, and is moved and clipped with. Null for the root, and for a box that is fixed in the
-    /// window (<see cref="FixedPositioningViewport"/>).
+    /// window (<see cref="FixedPositioningViewport()"/>).
     /// </summary>
     private CssBox? FindContainer()
     {
@@ -1049,11 +1058,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return;
 
         foreach (var box in stale)
-        {
-            box._laidOutIn = this;
-            box.PerformLayout(g);
-            box._laidOutIn = null;
-        }
+            box.LayOutIn(g, block: this);
+    }
+
+    /// <summary>
+    /// Lays this positioned box out as a part of the layout of <paramref name="block"/>, which it is in and which has laid out the
+    /// boxes between the two by now.
+    /// </summary>
+    internal void LayOutIn(ILayoutEnvironment g, CssBox block)
+    {
+        _laidOutIn = block;
+        PerformLayout(g);
+        _laidOutIn = null;
     }
 
     /// <summary>
@@ -1068,9 +1084,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// While this absolutely positioned box is laid out again for the height of its containing block, that
-    /// block, or while it is after the inline element it is placed by, the block around that
-    /// (<see cref="LayOutAfterItsInline"/>). The boxes between the two have been laid out by then, and are not
-    /// again after it.
+    /// block, or while it is after the lines it is on or the inline element it is placed by, the block around
+    /// those (<see cref="LayOutIn"/>, <see cref="LayOutAfterItsInline"/>). The boxes between the two have been
+    /// laid out by then, and are not again after it.
     /// </summary>
     private CssBox? _laidOutIn;
 
