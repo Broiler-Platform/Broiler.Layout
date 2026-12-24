@@ -2516,7 +2516,7 @@ internal static class CssLayoutEngine
             // css-grid/table-grid-item-dynamic-002.)
             CssLayoutEngineTable.PerformLayout(g, b, b.BaseUrl);
         }
-        else if (LayoutBoxUtils.LaysOutOnLines(b) || InlineContentWithBrsOnly(b))
+        else if (LayoutBoxUtils.LaysOutOnLines(b) || b.HoldsInlineContentBrokenByBrs())
         {
             LayOutOnLines(g, b);
         }

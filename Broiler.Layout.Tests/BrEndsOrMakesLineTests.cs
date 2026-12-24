@@ -29,6 +29,7 @@ public sealed class BrEndsOrMakesLineTests
     // What is on no line. The x is left out of the lines that are compared.
     private const string Hidden = "<i style='display:none'>x</i>";
     private const string Positioned = "<i style='position:absolute'>x</i>";
+    private const string PositionedBlock = "<i style='position:absolute;display:block'>x</i>";
     private const string Float = "<i style='float:right'>x</i>";
 
     private static readonly Uri BaseUrl = new("file:///br-ends-or-makes-line.html");
@@ -69,6 +70,13 @@ public sealed class BrEndsOrMakesLineTests
         ("<b><br></b><br>aa", 60, "//aa"),
         ("<div>aa</div><br>bb", 60, "aa//bb"),
         ("<div><s style='display:inline-block'>aa</s></div><br>bb", 60, "aa//bb"),
+
+        // On its own. An inline-block was 0px tall then, and with an inline box positioned after it, so were four of the others.
+        ("<br>", 20, ""),
+        ("<br><br>", 40, "/"),
+        ("<br>" + Positioned, 20, ""),
+        ("<br>" + PositionedBlock, 20, ""),
+        (PositionedBlock + "<br>", 20, ""),
 
         // What is on no line makes no difference.
         ("<b>aa<br></b><i></i><br>bb", 60, "aa//bb"),

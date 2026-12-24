@@ -23,8 +23,8 @@ namespace Broiler.Layout.Engine;
 /// counts toward it nor makes the box need one, nor ends it. It runs once the parser is done, at the start of
 /// the document's layout, because the parser's own passes, which split an inline box around a
 /// block inside it, are what leave some of these boxes holding both. A box whose inline-level
-/// content is broken only by <c>&lt;br&gt;</c>s keeps it: the inline-block path lays that out as
-/// lines of its own (see <see cref="CssLayoutEngine.InlineContentWithBrsOnly"/>). It does nothing
+/// content is broken only by <c>&lt;br&gt;</c>s keeps it: that is laid out as
+/// lines of its own (see <see cref="CssBox.HoldsInlineContentBrokenByBrs"/>). It does nothing
 /// to a tree it has run over already.
 /// </para>
 /// <para>
@@ -90,24 +90,8 @@ internal static class AnonymousBlockBoxes
             return false;
         }
 
-        if (CssLayoutEngine.InlineContentWithBrsOnly(box))
-            return false;
-
-        bool inlineLevel = false;
-        bool blockLevel = false;
-
-        foreach (var child in box.Boxes)
-        {
-            if (IsOutOfTheLines(child))
-                continue;
-
-            if (child.IsInline)
-                inlineLevel = true;
-            else
-                blockLevel = true;
-        }
-
-        return inlineLevel && blockLevel;
+        return !box.HoldsInlineContentBrokenByBrs() && !LayoutBoxUtils.LaysOutOnLines(box)
+            && box.Boxes.Exists(static child => child.IsInline && !IsOutOfTheLines(child));
     }
 
     /// <summary>

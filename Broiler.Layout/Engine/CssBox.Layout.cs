@@ -2106,8 +2106,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// A box holding <c>&lt;br&gt;</c>s and nothing else has no text to lay out on lines, so it
     /// keeps the block path, where each <c>&lt;br&gt;</c> stands as the block the parser made it.
     /// </remarks>
-    private bool HoldsInlineContentBrokenByBrs() =>
-        CssLayoutEngine.InlineContentWithBrsOnly(this) && Boxes.Exists(child => child.IsInline);
+    internal bool HoldsInlineContentBrokenByBrs() =>
+        CssLayoutEngine.InlineContentWithBrsOnly(this)
+        && Boxes.Exists(static child => child.IsInline && !CssBoxHelper.IsOutOfFlowPositioned(child));
 
     /// <summary>
     /// CSS Multi-column §3: post-layout redistribution of in-flow children into
