@@ -274,7 +274,7 @@ internal partial class CssBox
         // auto-placement, but when the grid container is their containing block
         // (i.e. it is positioned) their grid area forms their containing block
         // (CSS Grid §9), which the abspos pass below resolves once tracks exist.
-        bool gridIsAbsposContainingBlock = Position is CssConstants.Relative or CssConstants.Absolute or CssConstants.Fixed;
+        bool gridIsAbsposContainingBlock = IsPositioned;
 
         int explicitCols = colSpecs.Count, explicitRows = rowSpecs.Count;
 
@@ -386,8 +386,9 @@ internal partial class CssBox
             // area is narrower than that max-content width, its measured height is
             // stale — decline any content-based row sizing rather than guess, and
             // before any other item is laid out in its area, which the approximation
-            // would only do again. An empty box has nothing that could reflow.
-            if (GridItemHeightFollowsItsWidth(p.Item)
+            // would only do again. An empty box has nothing that could reflow, and a
+            // table with limits is laid out again at the width that it has there.
+            if (GridItemHeightFollowsItsWidth(p.Item) && !(p.Item.IsHorizontalTable && p.Item.HasWidthLimits)
                 && RowNeedsMeasuredHeight(rowSpecs, implicitRow, p.PlacedRow - explicitRowStart, p.RowSpan, rowDefinite)
                 && colWidth + 0.5 < maxW + marginX)
                 return false;
@@ -429,7 +430,7 @@ internal partial class CssBox
             {
                 // Its content was laid out at the width it was measured at; an item that takes its
                 // area's width is laid out again at it before its height sizes the rows.
-                RelayoutItemAtAreaWidth(p.Item, colWidth - p.Item.ActualMarginLeft - p.Item.ActualMarginRight);
+                RelayoutItemAtAreaWidth(p.Item, colWidth);
             }
 
             double marginY = p.Item.ActualMarginTop + p.Item.ActualMarginBottom;
@@ -641,7 +642,7 @@ internal partial class CssBox
     /// it contributes its content size (as if <c>auto</c>) rather than the resolved
     /// percentage; a width of its own is the item's border box by its
     /// <c>box-sizing</c>, and any other uses the standard measure. All are held to
-    /// the item's limits, but for a percentage, which counts for nothing.
+    /// the item's limits (<see cref="HoldContributions"/>).
     /// </summary>
     private static void GridItemInlineContribution(CssBox item, out double min, out double max)
     {
@@ -652,31 +653,30 @@ internal partial class CssBox
         if (!string.IsNullOrEmpty(w) && w.EndsWith('%'))
             item.GetContentMinMaxWidth(out min, out max);
         else if (item.IsSizedByItsGridArea && IsLength(w))
-            min = max = item.ResolveSpecifiedWidthToBorderBox(item.ParseLengthWithLineHeight(w, 0));
-        else
-            MeasureItem(item, out min, out max);
-
-        if (item.IsLaidOutOnItsSide)
         {
-            (min, max) = (item.HoldContribution(min), item.HoldContribution(max));
+            max = item.ResolveSpecifiedWidthToBorderBox(item.ParseLengthWithLineHeight(w, 0));
+            min = item.LeastBorderBoxWidth(max);
+        }
+        else
+            item.GetMinMaxWidth(out min, out max);
+
+        if (item.IsLaidOutOnItsSide || item.IsHorizontalTable)
+        {
+            item.HoldContributions(ref min, ref max);
             return;
         }
 
         if (!item.IsSizedByItsGridArea)
             return;
 
-        if (w == "min-content")
+        if (w == "min-content" && !item.HasNaturalWidth)
             max = min;
-        else if (w == "max-content")
+
+        item.HoldContributions(ref min, ref max);
+
+        // Browsers let an image with `max-content` for its width be no narrower than that, whatever its `max-width` is.
+        if (w == "max-content" || CssLayoutEngine.BlockLevelImageOf(item)?.Width == "max-content")
             min = max;
-
-        double most = IsLength(item.FrameMaxWidth)
-            ? item.ResolveSpecifiedWidthToBorderBox(item.ResolveMaxWidthLength(0)) : double.PositiveInfinity;
-        double least = IsLength(item.FrameMinWidth)
-            ? item.ResolveSpecifiedWidthToBorderBox(item.ResolveMinWidthLength(0)) : 0;
-
-        min = Math.Max(least, Math.Min(min, most));
-        max = Math.Max(least, Math.Min(max, most));
 
         static bool IsLength(string size) => IsSizeConstraintLength(size) && !IsPercentageWidth(size);
     }
@@ -706,7 +706,7 @@ internal partial class CssBox
 
         if (!item.IsSizedByItsGridArea && !item.IsCanvasItem(out _)
             || !string.IsNullOrEmpty(item.Width) && item.Width != CssConstants.Auto && !IsPercentageWidth(item.Width)
-            || IsIntrinsicSizingWidthKeyword(minWidth))
+            || IsSizeByContent(minWidth))
             return minContent;
 
         if (item.IsMinWidthOnThePageSpecified && !string.IsNullOrEmpty(minWidth) && minWidth != CssConstants.Auto)
@@ -1219,9 +1219,13 @@ internal partial class CssBox
     /// from, is the one that width gives. An item with vertical text has its height already, which is how long
     /// its lines are, and as a block of the grid they would be as long as that is wide.
     /// </remarks>
-    private void RelayoutItemAtAreaWidth(CssBox item, double borderBoxWidth)
+    private void RelayoutItemAtAreaWidth(CssBox item, double areaWidth)
     {
-        if (!ItemFillsAreaWidth(item))
+        double borderBoxWidth = areaWidth - item.ActualMarginLeft - item.ActualMarginRight;
+
+        if (item.IsHorizontalTable)
+            borderBoxWidth = TableWidthInArea(item, areaWidth);
+        else if (!ItemFillsAreaWidth(item))
             borderBoxWidth = HoldToStretch(item, item.Size.Width, borderBoxWidth, isWidth: true);
 
         if (borderBoxWidth <= 0 || item.Boxes.Count == 0
@@ -1260,12 +1264,18 @@ internal partial class CssBox
         if (LayoutEnvironment is not { } environment)
             return;
 
-        string savedWidth = item.SpecifiedWidthOnThePage;
-        string savedHeight = item.SpecifiedHeightOnThePage;
+        var stated = item.StatedSizes;
         string minWidth = item.SpecifiedMinWidth, maxWidth = item.SpecifiedMaxWidth;
         string minHeight = item.SpecifiedMinHeight, maxHeight = item.SpecifiedMaxHeight;
         bool hasPercentageLimits = item.IsLaidOutInItsGridArea
             && (minWidth.Contains('%') || maxWidth.Contains('%') || minHeight.Contains('%') || maxHeight.Contains('%'));
+
+        // The width it is laid out with is stated within both of its limits, so where one of them goes, the other goes with
+        // it: a minimum of 30px would not win over a maximum of 20px. In a grid with vertical text, that width is its height.
+        bool turned = item.HasTurnedLimits();
+        bool hasPercentageOfTheWidth = turned
+            ? minHeight.Contains('%') || maxHeight.Contains('%')
+            : minWidth.Contains('%') || maxWidth.Contains('%');
 
         if (borderBoxWidth is { } width)
             item.StateBorderBoxWidth(width);
@@ -1277,16 +1287,18 @@ internal partial class CssBox
         else if (item.IsLaidOutInItsGridArea && item.HeightOnThePage.Contains('%'))
         {
             // It refers to the area's height, which is not known yet, and not to the grid's.
-            item.HeightOnThePage = CssConstants.Auto;
+            item.StateHeight(CssConstants.Auto);
         }
 
         // Nor do its limits refer to the grid's size. The width, and a height that is given, are held to them.
         if (hasPercentageLimits)
         {
-            if (minWidth.Contains('%')) item.MinWidth = "0";
-            if (maxWidth.Contains('%')) item.MaxWidth = "none";
-            if (minHeight.Contains('%')) item.MinHeight = "0";
-            if (maxHeight.Contains('%')) item.MaxHeight = "none";
+            bool IsOff(string limit, bool isOfTheWidth) => limit.Contains('%') || isOfTheWidth && hasPercentageOfTheWidth;
+
+            if (IsOff(minWidth, !turned)) item.MinWidth = "0";
+            if (IsOff(maxWidth, !turned)) item.MaxWidth = "none";
+            if (IsOff(minHeight, turned)) item.MinHeight = "0";
+            if (IsOff(maxHeight, turned)) item.MaxHeight = "none";
         }
 
         // The pass can have the item where it does not stay, and everything it touches there is
@@ -1301,8 +1313,7 @@ internal partial class CssBox
         }
         finally
         {
-            item.WidthOnThePage = savedWidth;
-            item.HeightOnThePage = savedHeight;
+            item.StatedSizes = stated;
 
             if (hasPercentageLimits)
             {
@@ -1321,13 +1332,13 @@ internal partial class CssBox
 
     /// <summary>States the <c>width</c> that makes this item's border box <paramref name="borderBoxWidth"/> wide.</summary>
     private void StateBorderBoxWidth(double borderBoxWidth) =>
-        WidthOnThePage = FormatGridPx(StatedWidthOfBorderBox(borderBoxWidth));
+        StateWidth(FormatGridPx(StatedWidthOfBorderBox(borderBoxWidth)));
 
     /// <summary>States the <c>height</c> that makes this item's border box <paramref name="borderBoxHeight"/> tall.</summary>
     private void StateBorderBoxHeight(double borderBoxHeight) =>
-        HeightOnThePage = FormatGridPx(StatedHeight(UsesBorderBoxSizing
+        StateHeight(FormatGridPx(StatedHeight(UsesBorderBoxSizing
             ? borderBoxHeight
-            : borderBoxHeight - ActualPaddingTop - ActualPaddingBottom - ActualBorderTopWidth - ActualBorderBottomWidth));
+            : borderBoxHeight - ActualPaddingTop - ActualPaddingBottom - ActualBorderTopWidth - ActualBorderBottomWidth)));
 
     private static string FormatGridPx(double value) =>
         Math.Max(0, value).ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + "px";
@@ -1856,8 +1867,12 @@ internal partial class CssBox
         using var measuring = MeasureContent();
         var items = new List<AxisItem>(placements.Count);
 
-        foreach (var placement in placements)
-            items.Add(ColumnContribution(placement));
+        // Under inline-size containment, the columns are as wide as they are with nothing in them.
+        if (!AppliesInlineSizeContainment)
+        {
+            foreach (var placement in placements)
+                items.Add(ColumnContribution(placement));
+        }
 
         double[]? Sizes(bool atLeast) => ResolveTrackSizes(colSpecs, implicitCol, colCount,
             containerSize: 0, definite: false, gap, percentBasis: 0, items,

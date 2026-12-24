@@ -90,6 +90,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     internal List<CssBox>? SplitFragments { get; private set; }
 
     /// <summary>
+    /// The box of the positioned inline element that this one is a fragment of (<see cref="SplitFragments"/>),
+    /// or null for the only box of an element.
+    /// </summary>
+    internal CssBox? SplitFrom { get; private set; }
+
+    /// <summary>
     /// Register a box as a fragment of this positioned inline that was
     /// created during the block-inside-inline split.
     /// </summary>
@@ -97,6 +103,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         SplitFragments ??= [];
         SplitFragments.Add(fragment);
+        fragment.SplitFrom = this;
     }
 
     protected bool _wordsSizeMeasured;
@@ -191,6 +198,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         HtmlTag = tag;
         BaseUrl = baseUrl;
+
+        // Browsers' default style has `table { box-sizing: border-box }`, which the host's lacks: the sizes
+        // of a <table> count its border and padding unless its own style says otherwise, and those of
+        // another box with `display: table` do not.
+        if (string.Equals(tag?.Name, "table", StringComparison.OrdinalIgnoreCase))
+            BoxSizing = "border-box";
     }
 
     /// <summary>
@@ -614,7 +627,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // (and everything downstream) sees the scrolled content.
                 RunScrollSimulation(this);
                 // position:sticky pinning (P5.8d.2b sticky expansion): after scroll so it reads
-                // the scrolled geometry; independent of the anchor pass that follows.
+                // the scrolled geometry; before the anchors, one of which may stick.
                 RunStickyPositioning(this);
                 RunNativeAnchorPlacement(this);
             }
@@ -627,7 +640,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // gated on it, a renderer that bakes anchor positions itself never centred them, and a
             // modal dialog or a popover stood at the top of the viewport.
             if (ParentBox == null)
+            {
                 CenterOutOfFlowBlockAxis(this);
+                RecordScrolledPositions(this, placed: NativeAnchorPlacement.Enabled);
+            }
 
             // Multithreading item #13: count how much of the finished tree sits under a subtree
             // the item proposes to claim. One walk at the root, only while the layout-composition

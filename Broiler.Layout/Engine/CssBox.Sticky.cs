@@ -1,212 +1,190 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using Broiler.CSS;
+using Broiler.Layout.IR;
 
 namespace Broiler.Layout.Engine;
 
 /// <summary>
-/// Native <c>position: sticky</c> placement (HtmlBridge complexity-reduction roadmap
-/// Phase 5, P5.8d.2b sticky expansion). A root post-pass — run after
-/// <see cref="CssBox.RunScrollSimulation"/> so it sees the scrolled content, before
-/// <see cref="CssBox.RunNativeAnchorPlacement"/> — that pins each <c>position: sticky</c>
-/// box to its nearest scroll container's scrollport edges (physical <c>top</c>/
-/// <c>bottom</c>/<c>left</c>/<c>right</c> insets), clamped so the box stays within its
-/// containing block's content box (CSS Positioned Layout 3 §6.3). This is the engine
-/// equivalent of the bridge's <c>ResolveStickyPositioning</c> pre-bake (which rewrites
-/// <c>sticky</c> to <c>relative</c> + a computed offset for the static renderer).
+/// <c>position: sticky</c> (CSS Positioned Layout 3 §3.4): a box that is laid out in the flow, and moved from there to stay
+/// at the edges of what scrolls it, as far as its containing block goes.
 /// </summary>
 /// <remarks>
-/// <para>Gated by <see cref="NativeAnchorPlacement.Enabled"/> (default off), so this is
-/// inert until the cutover. It only fires for a box the bridge left <c>position: sticky</c>
-/// on: the bridge hands off any sticky box on a <em>no-anchor</em> page
-/// (<c>DomBridge.IsMvpNativeStickyBox</c>), the same scope as the native scroll handoff, so
-/// the engine's scroll post-pass has the offset (via <c>data-broiler-scroll-*</c>) and never
-/// crosses the anchor-scroll / position-visibility machinery. Both a box in a non-document
-/// clipping scroll container and one pinned to the <em>document scrolling element</em> (page
-/// scroll) are handled — the latter since the twentieth expansion made <c>&lt;html&gt;</c>
-/// scroll native, so the sticky box's geometry already reflects the page scroll and it pins
-/// against the fixed viewport rect.</para>
-///
-/// <para>First increment: the physical-inset "pin to an edge" case, reposition-only (the
-/// box keeps its laid-out size). A sticky box is laid out in flow (the renderer treats the
-/// unrecognised <c>sticky</c> value as <c>static</c>); this pass then offsets it.</para>
+/// <para>
+/// <b>In a box or a frame that scrolls</b> the layout puts it where it sticks. The markup says how far these are scrolled,
+/// and <see cref="RunScrollSimulation"/> has moved what is in them by then. This is a pass over the whole page, before the
+/// one for anchors (<see cref="RunNativeAnchorPlacement"/>), and like the two it runs only for a host that asks for it
+/// (<see cref="NativeAnchorPlacement.Enabled"/>).
+/// </para>
+/// <para>
+/// <b>In the window</b> that pass puts the box where it sticks while the page is not scrolled. A host scrolls the page
+/// without another layout, so each box that sticks to the window also says how it does (<see cref="StickyPosition"/>), and
+/// the painter has it where that takes it.
+/// </para>
 /// </remarks>
 partial class CssBox
 {
+    // How far the pass has moved the box from where the flow has it.
+    private SizeF _stuckBy;
+
+    /// <summary>How the box sticks to the window, or null if it does not: it is not sticky, or something else scrolls it.</summary>
+    internal StickyPosition? StickyPosition { get; private set; }
+
+    private bool IsSticky => string.Equals(Position, "sticky", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
-    /// Entry point for the sticky post-pass, invoked from <c>PerformLayout</c> at the
-    /// document root when the flag is on.
+    /// Moves every sticky box in a box, and that itself, to where it sticks. One in another goes along with that first, and
+    /// sticks from there.
     /// </summary>
-    internal static void RunStickyPositioning(CssBox root) => ApplyStickyPositioning(root);
-
-    private static void ApplyStickyPositioning(CssBox box)
+    internal static void RunStickyPositioning(CssBox box)
     {
-        if (string.Equals(box.Position, "sticky", StringComparison.OrdinalIgnoreCase))
-            box.ApplyStickyOffset();
+        if (box.IsSticky)
+            box.Stick();
 
-        // The offset only moved box + subtree; the child list is unchanged, so a simple
-        // recursion is safe. Nested sticky boxes compose (each pins within its own scroll
-        // container / containing block, on top of any shift an ancestor already applied).
         foreach (var child in box.Boxes)
-            ApplyStickyPositioning(child);
+            RunStickyPositioning(child);
     }
 
-    private void ApplyStickyOffset()
+    private void Stick()
     {
-        if (!TryGetStickyScrollport(out double portLeft, out double portTop, out double portRight, out double portBottom))
+        // The parts of an element that a block in it has broken stick as one.
+        if (SplitFrom?.SplitFragments is [var first, ..] && !ReferenceEquals(first, this))
             return;
 
-        // The rows of a table and the groups of them have no box of their own (see RowBounds). They counted as
-        // empty ones at the top left corner of the page, and their cells went along from where they are.
-        RectangleF bounds = RowBounds ?? Bounds;
+        var by = SizeF.Empty;
+        if (LayoutEnvironment is not null && ViewOf(FindScroller()) is var view && HowItSticks(view.Size) is { } position)
+            by = position.ShiftIn(view);
 
-        // The box's containing block (its nearest block-container ancestor) bounds how far a
-        // sticky box may travel (CSS Positioned Layout 3 §6.3).
-        var cb = StickyContainingBlock();
-
-        // Both axes read the box's current (post-scroll) geometry before either offset is
-        // applied — they are independent (OffsetTop touches only Y, OffsetLeft only X), so
-        // computing both up front is order-independent.
-        double dy = ComputeStickyShift(portTop, portBottom, cb, bounds, vertical: true);
-        double dx = ComputeStickyShift(portLeft, portRight, cb, bounds, vertical: false);
-
-        if (dy != 0)
-            OffsetTop(dy);
-        if (dx != 0)
-            OffsetLeft(dx);
-    }
-
-    /// <summary>
-    /// The box that this one does not leave by sticking: its containing block, which for the parts of a
-    /// table is the table with its captions, and not their row group. An anonymous table, which layout puts
-    /// around rows or cells without one, does not count: in Chromium they stick in the element around it.
-    /// </summary>
-    private CssBox StickyContainingBlock()
-    {
-        var cb = ContainingBlock;
-        if (cb is { HtmlTag: null, Display: CssConstants.Table or CssConstants.InlineTable })
+        foreach (var part in Parts)
         {
-            while (cb is { HtmlTag: null, ParentBox: not null })
-                cb = cb.ContainingBlock;
+            part._stuckBy = by;
+            if (by.Height != 0)
+                part.OffsetTop(by.Height);
+            if (by.Width != 0)
+                part.OffsetLeft(by.Width);
         }
-
-        return cb;
     }
 
     /// <summary>
-    /// The scrollport rectangle (document coords) the sticky box pins within: the content box
-    /// of its nearest scroll-clip ancestor, or — when it has none — the viewport (the document
-    /// scrolling element). A row of a table or a row group is no such ancestor, whatever its
-    /// <c>overflow</c>. Page scroll of the document scrolling element has already been
-    /// applied to this box's geometry by <see cref="RunScrollSimulation"/> (the twentieth
-    /// expansion made <c>&lt;html&gt;</c> scroll native), so a viewport-anchored sticky box
-    /// pins correctly against the fixed viewport rect. Returns <c>false</c> only when there is
-    /// no layout environment to supply the viewport.
+    /// Has every box say what a host that scrolls the page has to know of it: how it sticks to the window
+    /// (<see cref="StickyPosition"/>), and whether it goes with an anchor (<see cref="Anchored"/>). That is the last thing a
+    /// layout does, when all is in its place.
     /// </summary>
-    private bool TryGetStickyScrollport(out double left, out double top, out double right, out double bottom)
+    /// <param name="placed">Whether this layout put boxes where they stick and at their anchors.</param>
+    internal static void RecordScrolledPositions(CssBox box, bool placed)
     {
-        for (var p = ParentBox; p != null; p = p.ParentBox)
+        box.StickyPosition = box.IsSticky && box.LayoutEnvironment is not null
+            ? box.HowItSticksToWindow(placed ? box._stuckBy : SizeF.Empty)
+            : null;
+        if (!placed)
+            (box.Anchored, box.DefaultAnchor) = (null, null);
+
+        foreach (var child in box.Boxes)
+            RecordScrolledPositions(child, placed);
+    }
+
+    /// <param name="by">How far the box has been moved from where the flow has it.</param>
+    private StickyPosition? HowItSticksToWindow(SizeF by)
+    {
+        if (FindScroller() is { ParentBox: not null } || HowItSticks(LayoutEnvironment.ViewportSize) is not { } position)
+            return null;
+
+        return position with { InFlow = new RectangleF(position.InFlow.Location - by, position.InFlow.Size), LaidOutBy = by };
+    }
+
+    /// <summary>
+    /// What a box that is scrolled by <paramref name="scroller"/> sticks to the edges of: what that shows, without its
+    /// padding, or else the window.
+    /// </summary>
+    private RectangleF ViewOf(CssBox? scroller) => scroller switch
+    {
+        null or { ParentBox: null } => new RectangleF(PointF.Empty, LayoutEnvironment.ViewportSize),
+        { IsNestedViewportRoot: true } => new RectangleF(scroller.ClientRectangle.Location, scroller.NestedViewportSize),
+        _ => scroller.ClientRectangle,
+    };
+
+    /// <summary>How the box sticks from where it is now, or null if none of its insets asks for that.</summary>
+    /// <param name="view">The size of what it sticks to the edges of, which a percentage is one of.</param>
+    private StickyPosition? HowItSticks(SizeF view)
+    {
+        float? top = StickyInset(Top, view.Height), bottom = StickyInset(Bottom, view.Height);
+        float? left = StickyInset(Left, view.Width), right = StickyInset(Right, view.Width);
+        if (top is null && right is null && bottom is null && left is null)
+            return null;
+
+        var block = StickyBlock;
+        return new StickyPosition
         {
-            if (p.IsScrollClipContainer() && p.RowBounds == null)
+            InFlow = BorderBox,
+            Within = RectangleF.FromLTRB(
+                (float)(block.ClientLeft + StretchMarginLeft), (float)(block.ClientTop + StretchMarginTop),
+                (float)(block.ClientRight - StretchMarginRight), (float)(block.ClientBottom - StretchMarginBottom)),
+            Top = top,
+            Right = right,
+            Bottom = bottom,
+            Left = left,
+        };
+    }
+
+    /// <summary>
+    /// The block that the box does not leave: for the parts of a table that is the table with its captions, and not their row
+    /// group. One that is only there for what stands next to others, for rows or cells without a table, or for a block in an
+    /// inline element, is none as far as CSS is concerned: a header in an <c>&lt;app-root&gt;</c>, which is inline, sticks in
+    /// what that is in.
+    /// </summary>
+    private CssBox StickyBlock
+    {
+        get
+        {
+            var block = ContainingBlock;
+            while (block.ParentBox is not null && (block.IsBlockifiedInlineSplit
+                || block is { HtmlTag: null, Display: CssConstants.Block or CssConstants.Table or CssConstants.InlineTable }))
             {
-                left = p.ClientLeft;
-                top = p.ClientTop;
-                right = p.ClientRight;
-                bottom = p.ClientBottom;
-                return true;
+                block = block.ContainingBlock;
             }
-        }
 
-        var env = LayoutEnvironment;
-        if (env != null)
-        {
-            var vp = env.ViewportSize;
-            left = 0;
-            top = 0;
-            right = vp.Width;
-            bottom = vp.Height;
-            return true;
+            return block;
         }
+    }
 
-        left = top = right = bottom = 0;
-        return false;
+    /// <summary>The boxes of the element: more than this one if a block in it has broken it.</summary>
+    private IReadOnlyList<CssBox> Parts => SplitFrom?.SplitFragments ?? [this];
+
+    private float? StickyInset(string? value, double size)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Trim().Equals(CssConstants.Auto, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        double inset = ParseUsedLength(value, size);
+        return double.IsNaN(inset) ? null : (float)inset;
     }
 
     /// <summary>
-    /// The shift (px) needed to keep the box, which is at <paramref name="bounds"/>, pinned within its
-    /// scrollport (<paramref name="portStart"/> … <paramref name="portEnd"/>, document coords) along one
-    /// axis. Positive = toward the end (down/right), negative = toward the start (up/left). Mirrors the
-    /// bridge's <c>ComputeStickyShift</c>: a start (<c>top</c>/<c>left</c>) inset pins the box down/right
-    /// when it would scroll above the inset line; an end (<c>bottom</c>/<c>right</c>) inset pins
-    /// it up/left when it would scroll past the far edge, but not beyond the start one, as in Chromium: the
-    /// rows of a table that is wider than the scrollport do not fit between a <c>left</c> and a
-    /// <c>right</c> inset. The result is clamped so the box never leaves its containing block.
+    /// The border box of the element. Layout gives none to an inline box, which has its parts on the lines instead, nor to a
+    /// row of a table or a group of rows, which has <see cref="RowBounds"/>.
     /// </summary>
-    private double ComputeStickyShift(double portStart, double portEnd, CssBox cb, RectangleF bounds, bool vertical)
+    internal RectangleF BorderBox
     {
-        string startInset = vertical ? Top : Left;
-        string endInset = vertical ? Bottom : Right;
-        bool hasStart = HasStickyInset(startInset);
-        bool hasEnd = HasStickyInset(endInset);
-        if (!hasStart && !hasEnd)
-            return 0;
-
-        double portSize = portEnd - portStart;
-
-        // The box's current (post-scroll) border-box position within the scrollport, and its
-        // border-box size along the axis.
-        double boxStart = vertical ? bounds.Y : bounds.X;
-        double size = vertical ? bounds.Height : bounds.Width;
-        double posInScrollport = boxStart - portStart;
-
-        // How far the start inset is from the box: it pushes that toward the end (down/right).
-        double needed = hasStart ? ParseStickyInset(startInset, portSize) - posInScrollport : double.NegativeInfinity;
-        double shift = Math.Max(needed, 0);
-        if (shift == 0 && hasEnd)
+        get
         {
-            double inset = ParseStickyInset(endInset, portSize);
-            double overflow = (posInScrollport + size) - (portSize - inset);
-            if (overflow > 0)
-                shift = Math.Max(-overflow, needed); // push toward the start (up/left)
+            RectangleF? around = null;
+            foreach (var part in Parts)
+            {
+                if (part.Display == CssConstants.Inline)
+                {
+                    foreach (var onLine in part.Rectangles.Values)
+                        Add(onLine);
+                }
+                else
+                {
+                    Add(part.RowBounds ?? part.Bounds);
+                }
+            }
+
+            return around ?? Bounds;
+
+            void Add(RectangleF one) => around = around is { } others ? RectangleF.Union(others, one) : one;
         }
-        if (shift == 0)
-            return 0;
-
-        // Clamp so the box's border box stays within the containing block's content box
-        // (a sticky box never leaves its containing block).
-        double cbStart = vertical ? cb.ClientTop : cb.ClientLeft;
-        double cbEnd = vertical ? cb.ClientBottom : cb.ClientRight;
-        double cbExtent = cbEnd - cbStart;
-        double naturalInCb = boxStart - cbStart;
-        double minShift = -naturalInCb;
-        double maxShift = cbExtent - size - naturalInCb;
-        if (maxShift < minShift)
-            maxShift = minShift;
-
-        return Math.Clamp(shift, minShift, maxShift);
-    }
-
-    /// <summary>Whether a physical inset participates in sticky pinning (present and not
-    /// <c>auto</c>).</summary>
-    private static bool HasStickyInset(string? value) =>
-        !string.IsNullOrWhiteSpace(value) &&
-        !string.Equals(value.Trim(), CssConstants.Auto, StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// Resolves a sticky inset to px. A percentage resolves against the scrollport size
-    /// along the axis (<see cref="CssLength"/> stores a percentage as a fraction, so
-    /// <c>basis * Number</c>). Non-px/percent units are not resolved here (font-free, first
-    /// increment — matching the anchor primitives' px/percent scope) and yield 0.
-    /// </summary>
-    internal static double ParseStickyInset(string? value, double percentBasis)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return 0;
-        var len = new CssLength(value);
-        if (len.HasError)
-            return 0;
-        if (len.IsPercentage)
-            return percentBasis * len.Number;
-        return len.Unit == CssUnit.Px ? len.Number : 0;
     }
 }

@@ -122,20 +122,43 @@ public sealed class FlexRowWrapTests
     }
 
     /// <summary>
-    /// A percentage gap between the lines is one of the row's height, and nothing where that comes from the lines (CSS Box
-    /// Alignment 3 §8.3). It was nothing with a height, either.
+    /// The height of a row that wraps is not that of its lines, and gives the items none before those are known: a 16px
+    /// image is stretched to 40px, but is no wider for it, and there is room for it beside one of 30px in 50px. It was
+    /// taken to be 40px wide, and went on a second line. On a row that does not wrap, it is.
     /// </summary>
-    [Theory(Timeout = 600000)]
-    [InlineData("height:200px", "0 30")]
-    [InlineData("", "0 10")]
-    [InlineData("min-height:200px", "0 10")]
-    public void A_Percentage_Gap_Between_The_Lines_Is_One_Of_The_Height(string height, string tops)
+    [Theory]
+    [InlineData("wrap", "0,0,30,40 30,0,16,40")]
+    [InlineData("wrap-reverse", "0,0,30,40 30,0,16,40")]
+    [InlineData("nowrap", "0,0,30,40 30,0,40,40")]
+    public void An_Image_Is_Not_Widened_By_The_Height_Of_A_Row_That_Wraps(string wrap, string expected)
     {
-        var page = new LayoutTestPage("800px");
-        var row = LayoutTestPage.Styled(page.Block,
-            "display:flex;flex-wrap:wrap;align-content:flex-start;row-gap:10%;width:200px;" + height);
-        Item(row, 150, 10);
-        Item(row, 150, 10);
+        var page = new LayoutTestPage("200px");
+        var row = MarkupBoxes.Add(page.Block, $"<div style='display:flex;flex-wrap:{wrap};width:{(wrap == "nowrap" ? 80 : 50)}px;height:40px'>"
+            + "<img src='30x40' style='display:block'></img><img src='16x16' style='display:block'></img></div>");
+
+        page.Layout();
+
+        Assert.Equal(expected, LayoutTestPage.Boxes([.. row.Boxes]));
+    }
+
+    /// <summary>
+    /// A <c>row-gap</c> in percent is one of the row's height, where that is definite: 10px of 100px. A length for the
+    /// height gave it none.
+    /// </summary>
+    [Theory]
+    [InlineData("", "height:100px", "0 30")]
+    [InlineData("", "height:100px;padding-top:20px;box-sizing:border-box", "0 28")]
+    [InlineData("", "min-height:100px", "0 20")]
+    [InlineData("", "", "0 20")]
+    [InlineData("display:flex;flex-direction:column;height:100px", "flex-grow:1", "0 30")]
+    [InlineData("display:flex;flex-direction:column;min-height:100px", "flex-grow:1", "0 20")]
+    public void A_Gap_In_Percent_Is_One_Of_The_Height(string container, string height, string tops)
+    {
+        var page = new LayoutTestPage("200px");
+        var row = LayoutTestPage.Styled(LayoutTestPage.Styled(page.Block, container),
+            "display:flex;flex-wrap:wrap;width:20px;row-gap:10%;align-content:flex-start;" + height);
+        Item(row, 20, 20);
+        Item(row, 20, 20);
 
         page.Layout();
 

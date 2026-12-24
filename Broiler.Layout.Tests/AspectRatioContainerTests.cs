@@ -209,6 +209,9 @@ public sealed class AspectRatioContainerTests
     [InlineData("", "width:20px;aspect-ratio:1/4 > 10x5", "90x30 | 0,0 20x30 | 0,0 10x5", "90x80 | 0,0 20x80 | 0,0 10x5")]
     [InlineData("", "width:20px;display:flex;flex-direction:column > width:10px;flex:1", "90x30 | 0,0 20x30 | 0,0 10x30", "90x30 | 0,0 20x30 | 0,0 10x30")]
     [InlineData("", "width:20px;display:flex;flex-direction:column;justify-content:flex-end > 10x5 | 10x40", "90x40 | 0,0 20x40 | 0,35 10x5 | 20,0 10x40", "90x40 | 0,0 20x40 | 0,35 10x5 | 20,0 10x40")]
+    // Percentages in the item refer to the height it is stretched to, also where another item has made that taller.
+    [InlineData("", "width:20px > width:9px;height:50%", "90x30 | 0,0 20x30 | 0,0 9x15", "90x30 | 0,0 20x30 | 0,0 9x15")]
+    [InlineData("", "width:20px > width:9px;height:50% | 10x40", "90x40 | 0,0 20x40 | 0,0 9x20 | 20,0 10x40", "90x40 | 0,0 20x40 | 0,0 9x20 | 20,0 10x40")]
     [InlineData("align-items:flex-start", "width:20px > 10x50", "90x50 | 0,0 20x50 | 0,0 10x50", "90x50 | 0,0 20x50 | 0,0 10x50")]
     [InlineData("flex-wrap:wrap", "width:20px > 10x50", "90x50 | 0,0 20x50 | 0,0 10x50", "90x50 | 0,0 20x50 | 0,0 10x50")]
     public void What_Is_In_A_Stretched_Item_Does_Not_Make_A_Row_Taller(string style, string items, string boxes, string inAColumn) =>
@@ -273,6 +276,18 @@ public sealed class AspectRatioContainerTests
     public void A_Column_Measures_Its_Items_Without_Their_Ratios(
         string display, string style, string items, string boxes, string inAColumn) =>
         AssertEverywhere(boxes, display, "width:90px;aspect-ratio:3;" + style, items, inAColumn);
+
+    /// <summary>
+    /// So it does a grid, though percentages in the items of one refer to their areas. Half of 30px in one, and 20px in the
+    /// other, would make this 35px tall.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void A_Column_Measures_A_Grid_Without_Its_Ratio()
+    {
+        var (_, grid) = LayOut(InAColumn, "grid", "width:90px;aspect-ratio:3", "width:9px;min-height:50% | 9x20");
+
+        Assert.Equal("90x30", Size(grid));
+    }
 
     /// <summary>
     /// A positioned container with a ratio of 1/2, in a box 200px by 120px. Between <c>top</c> and <c>bottom</c> it has its
