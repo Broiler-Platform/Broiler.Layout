@@ -1,3 +1,5 @@
+using Broiler.Layout.Engine;
+using static Broiler.Layout.Tests.LayoutTestPage;
 using static Broiler.Layout.Tests.TableTestPage;
 
 namespace Broiler.Layout.Tests;
@@ -101,5 +103,27 @@ public sealed class TableCellAlignmentTests
 
             Assert.Equal((content, "42", place), (content, page.TextTop(page.Cells[0]), page.Place(positioned)));
         }
+    }
+
+    /// <summary>
+    /// All of it at once, after a second layout, too: the content of a row that got a part of the height of the table moves
+    /// with the row, 100px down here, it is centred once, 45px down, and what runs out of it takes no part in that.
+    /// </summary>
+    [Fact]
+    public void Content_Is_Where_Its_Row_Is_And_Centred_Once()
+    {
+        Action<CssBox> ten = Item("height:10px"), fifty = Item("height:50px");
+
+        AssertPlaces("0,0 80x200(0,0 80x100(0,0 80x10) 0,100 80x100(0,100 80x10))",
+            Table("height:200px", Row("top", ten), Row("top", ten)));
+        AssertPlaces("0,0 80x100(0,0 40x100(0,45 40x10) 40,0 40x100(40,0 40x50))",
+            Table("height:100px", Item("display:table-row", Cell("middle", ten), Cell("top", fifty))));
+        AssertPlaces("0,0 80x100(0,0 80x100(0,45 80x10(0,45 80x50)))",
+            Table("height:100px", Row("middle", Item("height:10px", fifty))));
+
+        static Action<CssBox> Table(string style, params Action<CssBox>[] rows) => Item("display:table;width:80px;" + style, rows);
+        static Action<CssBox> Row(string alignment, Action<CssBox> content) => Item("display:table-row", Cell(alignment, content));
+        static Action<CssBox> Cell(string alignment, Action<CssBox> content) =>
+            Item("display:table-cell;vertical-align:" + alignment, content);
     }
 }

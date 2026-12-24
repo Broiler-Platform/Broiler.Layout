@@ -199,6 +199,21 @@ public sealed class LineClampTests
         Assert.NotNull(box.ResolveLineClamp());
     }
 
+    // The value that a form control shows is no content of the page, and stays as it is
+    // (line-clamp-form-input-001, line-clamp-form-textarea-001). A button has content, and is clamped
+    // (line-clamp-form-button-001).
+    [Theory]
+    [InlineData("input", false)]
+    [InlineData("textarea", false)]
+    [InlineData("select", false)]
+    [InlineData("BUTTON", true)]
+    public void A_Clamp_Leaves_The_Value_Of_A_Form_Control_Alone(string tag, bool isClamped)
+    {
+        var box = new CssBox(null, new HtmlTag(tag, false, null), BaseUrl) { Display = CssConstants.InlineBlock, LineClamp = "2" };
+
+        Assert.Equal(isClamped, box.ResolveLineClamp() is not null);
+    }
+
     // -------- the legacy display mapping --------
 
     // The keyword cannot simply be dropped the way `grid-lanes` is: an unmapped

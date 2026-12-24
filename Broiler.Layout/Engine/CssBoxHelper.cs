@@ -280,7 +280,7 @@ internal static class CssBoxHelper
     /// widths are held to its <c>min-width</c> and <c>max-width</c> (CSS Sizing 3 §5.2, see
     /// <see cref="CssBox.HoldContributions"/>).
     /// </summary>
-    private static (double Min, double Max) MeasureContribution(CssBox box)
+    internal static (double Min, double Max) MeasureContribution(CssBox box)
     {
         var (min, max) = MeasureOnOwnLines(box, box.MinWidthOnThePage);
         box.HoldContributions(ref min, ref max);
@@ -378,11 +378,12 @@ internal static class CssBoxHelper
                 lines.AddWord(word, width, width);
             }
         }
-        else if (box.TryGetFlexRowIntrinsicContentWidths(out double flexMin, out double flexMax))
+        else if (box.TryGetFlexIntrinsicContentWidths(out double flexMin, out double flexMax))
         {
             // CSS Flexbox §9.9.1: a row flex container's items sit side by side on this box's line,
-            // so their widths add up. Walked as children below, each blockified item would start a
-            // line of its own and the row would measure as its widest item.
+            // so their widths add up, and so do the lines of a column that wraps. Walked as children
+            // below, each blockified item would start a line of its own and the container would
+            // measure as its widest item.
             lines.AddBox(flexMin, flexMax, box);
         }
         else if (box.TryGetGridIntrinsicContentWidths(out double gridMin, out double gridMax))
@@ -560,14 +561,16 @@ internal static class CssBoxHelper
 
     /// <summary>
     /// Whether <paramref name="box"/> is an anonymous block around a run of the inline-level content between two
-    /// blocks (CSS 2.1 §9.2.1.1). A block-level <c>::before</c> or <c>::after</c> has no tag either, and is a block of
-    /// its own.
+    /// blocks (CSS 2.1 §9.2.1.1), and not around a block-level image.
     /// </summary>
-    private static bool IsAnonymousTextBlock(CssBox box) =>
-        box.HtmlTag == null
-        && box.Display == CssConstants.Block
-        && box.Content == CssConstants.Normal
-        && !IsBlockLevelImage(box);
+    internal static bool IsAnonymousTextBlock(CssBox box) => IsAnonymousBlock(box) && !IsBlockLevelImage(box);
+
+    /// <summary>
+    /// Whether <paramref name="box"/> is an anonymous block. A block-level <c>::before</c> or <c>::after</c> has no tag
+    /// either, and is a block of its own.
+    /// </summary>
+    internal static bool IsAnonymousBlock(CssBox box) =>
+        box.HtmlTag == null && box.Display == CssConstants.Block && box.Content == CssConstants.Normal;
 
     /// <summary>
     /// Whether <paramref name="box"/> is the anonymous block that Broiler.HTML puts around a block-level image, which
@@ -689,23 +692,9 @@ internal static class CssBoxHelper
             if (!matchesDirection)
                 return;
 
-            // Compute the float's margin-box bottom ("bottom outer edge"
-            // per CSS2.1 §9.5.2) so that clearance positions the cleared
-            // element below the float's full margin box.
-            // CSS2.1 §10.5: Percentage heights resolve to auto when the
-            // containing block's height is not explicitly specified —
-            // use OuterBottom (layout-computed) in that case, and for a
-            // table, whose rows may need more than its height.
-            double bottom;
-            bool hasExplicitHeight = box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height) && !box.IsTable;
-
-            if (hasExplicitHeight && !box.HeightPercentageResolvesToAuto())
-                bottom = box.PlacedAt.Y + box.ActualHeight
-                    + box.ActualPaddingTop + box.ActualPaddingBottom
-                    + box.ActualBorderTopWidth + box.ActualBorderBottomWidth
-                    + box.ActualMarginBottom;
-            else
-                bottom = box.OuterBottom;
+            // The float's margin-box bottom ("bottom outer edge" per CSS2.1 §9.5.2), where its layout put it, so that
+            // clearance positions the cleared element below all of the float.
+            double bottom = box.OuterBottom;
 
             // One without a place is not there to clear, though the page's origin, where it stands,
             // is below a box above the page's top.
@@ -742,8 +731,7 @@ internal static class CssBoxHelper
     /// that reason — the black body border ended up flush with the bottom edge of the image
     /// with none of the blue canvas below it.
     /// </remarks>
-    internal static bool IsRootElement(CssBox box) =>
-        box.HtmlTag is { } tag && tag.Name.Equals("html", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsRootElement(CssBox box) => box.IsRootElement;
 
     /// <summary>
     /// Whether <paramref name="box"/> has top padding or a top border, which separates its top
@@ -1018,7 +1006,11 @@ internal static class CssBoxHelper
             || box.Display is "flex" or "inline-flex" or "grid" or "inline-grid"
             || box.Position == CssConstants.Absolute
             || box.Position == CssConstants.Fixed
-            || (box.Overflow != null && box.Overflow != CssConstants.Visible)
+            || box.IsScrollContainer
+            // CSS Display 3 §2.8: the root element does in any case. Its overflow is the viewport's,
+            // so a page is laid out in the same way with one and without. It held its floats only
+            // with one.
+            || IsRootElement(box)
             || (box.AlignContent != null && box.AlignContent != "normal")
             // The document in a frame is laid out on its own: no margin and no float gets out
             // of it into the page, nor any float of the page into it.

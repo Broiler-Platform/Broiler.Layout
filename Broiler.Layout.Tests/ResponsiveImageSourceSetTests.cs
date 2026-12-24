@@ -285,6 +285,7 @@ public sealed class ResponsiveImageSourceSetTests
     [InlineData("calc(1px)", 1)]
     [InlineData("min(1px, 100px)", 1)]
     [InlineData("max(-100px, 1px)", 1)]
+    [InlineData("clamp(1px, -50px, 100px)", 1)]
     // An unclosed block runs to the end of the input rather than being discarded.
     [InlineData("calc(1px", 1)]
     // Exponents, signs and unitless zero.
@@ -312,10 +313,9 @@ public sealed class ResponsiveImageSourceSetTests
     // A division by zero has no <length> value.
     [InlineData("calc(1px / 0)")]
     [InlineData("calc(0px / 0)")]
-    // clamp() is a <source-size-value> per spec, but the CSS length parser does not evaluate it, so
-    // the entry is a parse error here rather than the 1px it should be. Pinned as the known
-    // deviation it is: teaching the parser clamp() would move this case to the theory above.
-    [InlineData("clamp(1px, -50px, 100px)")]
+    // round() is a <source-size-value> per spec, but the CSS length parser does not evaluate it, so
+    // the entry is a parse error here rather than 1px. It is one in Chromium 159, too.
+    [InlineData("round(up, 0.5px, 1px)")]
     // The last component value is not the length.
     [InlineData("1px !important")]
     [InlineData("1/* */px")]

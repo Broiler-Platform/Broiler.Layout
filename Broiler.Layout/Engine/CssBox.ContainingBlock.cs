@@ -445,29 +445,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <c>visible</c> and <c>clip</c>, on either axis. The one of the root element is that of the window, and so is the one
     /// of the body, unless the root element has one, too (§3.3).
     /// </summary>
-    private bool IsScrollContainer =>
-        HasOverflow("hidden", "scroll", "auto")
-        && !IsNonAtomicInline && Display != CssConstants.TableRow && !AnonymousTableBoxes.IsRowGroup(Display)
-        && !IsElement(this, "html")
-        && !(IsElement(this, "body") && ParentBox is { } root && IsElement(root, "html") && !root.HasOverflow("hidden", "scroll", "auto", "clip"));
-
-    private bool HasOverflow(params ReadOnlySpan<string> values)
-    {
-        foreach (string value in values)
-        {
-            if (Overflow.Contains(value, StringComparison.OrdinalIgnoreCase)
-                || OverflowX.Contains(value, StringComparison.OrdinalIgnoreCase)
-                || OverflowY.Contains(value, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool IsElement(CssBox box, string name) =>
-        string.Equals(box.HtmlTag?.Name, name, StringComparison.OrdinalIgnoreCase);
+    internal bool IsScrollContainer =>
+        HasOverflowThatScrolls
+        && Display is not (CssConstants.Inline or CssConstants.TableRow) && !AnonymousTableBoxes.IsRowGroup(Display)
+        && (Display is not (CssConstants.Table or CssConstants.InlineTable) || OverflowX != CssConstants.Visible)
+        && !IsRootElement && !(IsBody && HandsItsOverflowToTheViewport());
 
     /// <summary>
     /// How wide this table is, from border edge to border edge, while its cells are laid out, and otherwise null. It has its size
@@ -551,6 +533,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             cbPadTop = opened.Location.Y + opened.ActualBorderTopWidth;
             cbPadWidth = cb.ActualPaddingLeft + cb.ActualPaddingRight;
             cbPadHeight = 0;
+
+            // Of an element around another inline one, which the block was in, an older host leaves no piece. It is where the
+            // block is.
+            if (cb.SplitFragments == null && BlockTakenOutOf(cb) is { } block)
+                (cbPadLeft, cbPadTop) = (block.ContainingBlock.ClientLeft, block.Location.Y);
 
             // Its text is still to come on that line where the block is only around something positioned.
             if (opened.LastHostingLineBox is { } hosting && CssLayoutEngine.IsBrokenAroundNothing(opened, hosting.OwnerBox))
@@ -656,7 +643,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // which otherwise collapse to zero height (WPT css-view-transitions nested tests).
         if (cbPadHeight <= 0
             && (cb.Position == CssConstants.Absolute || cb.Position == CssConstants.Fixed)
-            && (string.IsNullOrEmpty(cb.Height) || cb.Height == CssConstants.Auto)
+            && (string.IsNullOrEmpty(cb.Height) || cb.Height == CssConstants.Auto) && !cb.IsTable
             && cb.Top is not (null or CssConstants.Auto)
             && cb.Bottom is not (null or CssConstants.Auto))
         {
@@ -677,6 +664,23 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// The block that this box is in, and that the host took out of <paramref name="inline"/>
+    /// (<see cref="SplitPositionedAncestor"/>). Null where it did not break that.
+    /// </summary>
+    private CssBox? BlockTakenOutOf(CssBox inline)
+    {
+        CssBox? block = null;
+
+        for (var box = ParentBox; box != null; box = box.ParentBox)
+        {
+            if (box.SplitPositionedAncestor == inline)
+                block = box;
+        }
+
+        return block;
     }
 
     /// <summary>
@@ -834,11 +838,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (!Height.Contains('%'))
             return false;
 
+        var containingBlock = PercentageHeightContainingBlock;
+
         // CSS 2.1 §10.5: "A percentage height on the root element is
         // relative to the initial containing block."  The initial
         // containing block always has a definite height (the viewport),
         // so percentage heights on the root element never resolve to auto.
-        if (ContainingBlock?.ParentBox == null)
+        if (containingBlock?.ParentBox == null)
             return false;
 
         // CSS 2.1 §10.5: the "resolves to auto when the containing block's
@@ -850,22 +856,61 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (Position == CssConstants.Absolute || Position == CssConstants.Fixed)
             return false;
 
+        // A containing block whose own percentage resolves has that height, and none from an aspect ratio. Whether it
+        // does goes up the page, and is asked once for all that follows. Asked again for each of that, it took twice as
+        // long with every box: 38ms for 13 blocks with `height: 100%` and an aspect ratio in each other.
+        bool? containingPercentageIsAuto = containingBlock.Height.Contains('%') && !containingBlock.HasAutoHeight
+            ? containingBlock.HeightPercentageResolvesToAuto()
+            : null;
+
+        if (containingPercentageIsAuto is false)
+            return false;
+
         // CSS Sizing 4 §4: a containing block whose height is auto but that has a
         // preferred aspect-ratio and a definite used width has a definite used
         // block size (its transferred aspect-ratio height), so a percentage height
         // resolves against it rather than to auto — matching the reference browser,
         // which sizes a filling child to the aspect-ratio square.
-        if (ContainingBlock.HasDefiniteAspectRatioBlockHeight())
+        if (containingBlock.HasDefiniteAspectRatioBlockHeight())
             return false;
 
         // CSS2.1 §10.6.4: a containing block that is out of flow with an `auto` height but both
         // `top` and `bottom` specified takes its used block size from the constraint equation, so
         // that size is definite even though nothing declared it. The `Height == auto` test below
         // cannot see that and would send every percentage inside such a box to `auto`.
-        if (ContainingBlock.TryGetInsetDerivedContentHeight(out _))
+        if (containingBlock.TryGetInsetDerivedContentHeight(out _))
             return false;
 
-        return ContainingBlock.HasIndefiniteHeight && !TryGetOwnHeightOfCell(ContainingBlock, out _);
+        // CSS Flexbox §9.8: so does an item that a row with a height stretches.
+        if (containingBlock.TryGetHeightInItsRow(out _))
+            return false;
+
+        return (containingPercentageIsAuto ?? containingBlock.HasIndefiniteHeight) && !TryGetOwnHeightOfCell(containingBlock, out _);
+    }
+
+    /// <summary>
+    /// The containing block that a percentage height of this box in the flow, or of a float, refers to.
+    /// </summary>
+    /// <remarks>
+    /// CSS 2.1 §9.2.1.1: anonymous blocks are ignored when a percentage is resolved that would refer to one. A
+    /// float in text is in the anonymous block of that text where there is a <c>&lt;br&gt;</c> or a block beside
+    /// it (see <see cref="AnonymousBlockBoxes"/>), and half as tall as the element around both with
+    /// <c>height: 50%</c>, as it is without them.
+    /// </remarks>
+    private CssBox PercentageHeightContainingBlock
+    {
+        get
+        {
+            var containingBlock = ContainingBlock;
+
+            while (Float != CssConstants.None
+                && containingBlock is { HtmlTag: null, ParentBox: not null, Display: CssConstants.Block, IsNestedViewportRoot: false })
+            {
+                containingBlock = containingBlock.ContainingBlock;
+            }
+
+            return containingBlock;
+        }
     }
 
     /// <summary>
@@ -927,13 +972,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         contentHeight = 0;
 
-        if (Position is not (CssConstants.Absolute or CssConstants.Fixed))
-            return false;
-
-        if (!string.IsNullOrEmpty(Height) && Height != CssConstants.Auto)
-            return false;
-
-        if (Top is null or CssConstants.Auto || Bottom is null or CssConstants.Auto)
+        // A table is as tall as its rows between the two.
+        if (!GetsItsHeightBetweenInsets || IsTable)
             return false;
 
         double cbHeight;
@@ -972,6 +1012,45 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         contentHeight = resolved;
         return contentHeight > 0;
     }
+
+    /// <summary>
+    /// Whether this is an out-of-flow box that has its height from its <c>top</c> and <c>bottom</c> (CSS2.1 §10.6.4).
+    /// </summary>
+    /// <remarks>
+    /// Aligned in the space between the two, it is as tall as its content. And an aspect ratio gives it another height where
+    /// it has a width without that, one of its own or the one between its <c>left</c> and <c>right</c>, but not where
+    /// <c>align-self: stretch</c> has it fill that space.
+    /// </remarks>
+    private bool GetsItsHeightBetweenInsets
+    {
+        get
+        {
+            if (Position is not (CssConstants.Absolute or CssConstants.Fixed)
+                || !string.IsNullOrEmpty(Height) && Height != CssConstants.Auto
+                || Top is null or CssConstants.Auto || Bottom is null or CssConstants.Auto || AlignsBetweenBlockInsets())
+            {
+                return false;
+            }
+
+            if (!TryParseAspectRatio(AspectRatio, out double ratio) || !(ratio > 0) || HasStretchKeyword(AlignSelf)
+                || HasItsHeightBeforeItsWidth)
+            {
+                return true;
+            }
+
+            bool hasWidth = string.IsNullOrEmpty(Width) || Width == CssConstants.Auto
+                ? IsBetweenInlineInsets && !AlignsBetweenInlineInsets()
+                : !IsIntrinsicSizingWidthKeyword(Width);
+
+            return !hasWidth;
+        }
+    }
+
+    private bool IsBetweenInlineInsets =>
+        Left is not (null or CssConstants.Auto) && Right is not (null or CssConstants.Auto);
+
+    private static bool HasStretchKeyword(string? alignment) =>
+        string.Equals(alignment?.Trim(), "stretch", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Lays out again, once this box's height is known, the absolutely positioned boxes it is the
@@ -1100,7 +1179,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         double? ToContentHeight(string declaration)
         {
-            if (string.IsNullOrEmpty(declaration) || declaration == CssConstants.Auto
+            // One by the content is not known before that is laid out (HoldToHeightLimits).
+            if (string.IsNullOrEmpty(declaration) || declaration == CssConstants.Auto || IsSizeByContent(declaration)
                 || declaration.Equals("none", StringComparison.OrdinalIgnoreCase))
                 return null;
 
@@ -1124,8 +1204,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <c>aspect-ratio</c>, so its used height is definite for percentage-height
     /// descendants. Scoped by <see cref="CanTransferAspectRatioToBlockHeight"/>,
     /// matching <see cref="TryResolveAspectRatioBlockHeight"/>'s applicability.</summary>
-    internal bool HasDefiniteAspectRatioBlockHeight() =>
-        TryGetAspectRatioBlockHeight(out _);
+    /// <remarks>
+    /// Not where a column flexes the box from that height, and percentages in it refer to the one it is flexed to
+    /// (<see cref="HoldsUnresolvedPercentages"/>). It measures the box without that first
+    /// (<see cref="IsMeasuredWithoutItsRatio"/>).
+    /// </remarks>
+    internal bool HasDefiniteAspectRatioBlockHeight() => TryGetDefiniteAspectRatioBlockHeight(out _);
+
+    /// <inheritdoc cref="HasDefiniteAspectRatioBlockHeight"/>
+    private bool TryGetDefiniteAspectRatioBlockHeight(out double borderBoxHeight)
+    {
+        borderBoxHeight = 0;
+        return !HoldsUnresolvedPercentages && !IsMeasuredWithoutItsRatio && TryGetAspectRatioBlockHeight(out borderBoxHeight);
+    }
 
     /// <summary>CSS Sizing 4 §4: the used border-box height this box's auto block
     /// axis takes from its used width and preferred aspect ratio, for the layout
@@ -1140,7 +1231,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // Whether there is a ratio comes first. A percentage height is asked what it comes to after that,
         // which goes up the chain of its containing blocks, and asked here, too, in a box without one, it
         // went up it twice from each: 3 seconds for nine rows and columns with `height: 100%` in each other.
+        //
+        // Nor is there a height while the width is still looked for, in the content of the box or of one around it.
+        // An image with `height: 100%` in a float with a ratio of 2 was half as wide as the space there is for the
+        // float, the width that has until then, and made the float as wide. In browsers it has its own width. Only an
+        // item of a column that is finding its lines has its width already, and they break by the height that gives it.
         return TryGetPreferredRatioForBlockTransfer(out _)
+            && _contentMeasurementDepth == 0 && (ParentBox is { IsFindingItsLines: true } || !IsInsideContentMeasurement())
             && CanTransferAspectRatioToBlockHeight
             && TryResolveAspectRatioBlockHeight(out borderBoxHeight);
     }
@@ -1170,11 +1267,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return cbHeight;
         }
 
-        if (ContainingBlock?.ParentBox == null && LayoutEnvironment != null)
+        var flowCb = PercentageHeightContainingBlock;
+
+        if (flowCb?.ParentBox == null && LayoutEnvironment != null)
             return LayoutEnvironment.ViewportSize.Height;
 
         // An image in a cell refers to the height that the cell declares, and not to the one it gets from its row.
-        if (ContainingBlock is { } cell && TryGetOwnHeightOfCell(cell, out double cellHeight))
+        if (flowCb is not null && TryGetOwnHeightOfCell(flowCb, out double cellHeight))
             return cellHeight;
 
         // A flow containing block with a definite (non-auto, non-percentage)
@@ -1187,7 +1286,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // Size.Height here would then yield 0 and collapse every percentage-height
         // child. Derive the basis straight from the specification instead, the
         // same way the abspos IMCB fallback does for a definite containing block.
-        var flowCb = ContainingBlock;
         if (flowCb != null && flowCb.Height != CssConstants.Auto && !string.IsNullOrEmpty(flowCb.Height)
             && !flowCb.Height.Contains('%'))
         {
@@ -1216,6 +1314,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // bottom-up reason the definite-declaration branch above exists.
         if (flowCb != null && flowCb.TryGetInsetDerivedContentHeight(out double insetHeight))
             return insetHeight;
+
+        // And §9.8 of CSS Flexbox: it is an item that its row gives a height.
+        if (flowCb != null && flowCb.TryGetHeightInItsRow(out double heightInItsRow))
+            return heightInItsRow;
+
+        // CSS Sizing 4 §4: or its aspect ratio gives it one, which its min-height and max-height hold.
+        if (flowCb?.HeightForPercentages(null) is { } heightOfItsRatio)
+            return heightOfItsRatio;
 
         return flowCb?.ContentHeightForPercentages() ?? 0;
     }
@@ -1306,22 +1412,24 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // CSS Sizing 4 §4: an auto block axis that the box's aspect ratio makes definite is a
             // definite basis, the same exception HeightPercentageResolvesToAuto makes. Within the
             // box's own min-height and max-height, as above.
-            if (heightIsAuto && cb.TryGetAspectRatioBlockHeight(out basis))
+            if (heightIsAuto && cb.TryGetDefiniteAspectRatioBlockHeight(out basis))
             {
-                basis = cb.ClampToContentHeightBounds(Math.Max(0, basis
-                    - cb.ActualPaddingTop - cb.ActualPaddingBottom
-                    - cb.ActualBorderTopWidth - cb.ActualBorderBottomWidth));
+                basis = Math.Max(0, basis - cb.ToBorderBoxHeight(0));
+                basis = cb.HoldToContentHeightLimits(basis, basis);
                 return true;
             }
 
             // CSS2.1 §10.6.4: so is an auto block axis an out-of-flow box's own top/bottom pair
-            // solves for — the same exception, and made in the same two places.
-            if (heightIsAuto && cb.TryGetInsetDerivedContentHeight(out basis))
+            // solves for — the same exception, and made in the same two places. And so is that of an
+            // item that a row with a height stretches (CSS Flexbox §9.8).
+            if (heightIsAuto && (cb.TryGetInsetDerivedContentHeight(out basis) || cb.TryGetHeightInItsRow(out basis)))
                 return true;
 
             // A real element with an auto (or already-resolved percentage) height: its used block
-            // size, when layout has settled it, and otherwise indefinite.
-            if (cb.HtmlTag != null && !cb.IsBlockifiedInlineSplit)
+            // size, when layout has settled it, and otherwise indefinite. A table cell is one here in
+            // any case. In a table that its row or its grid makes 300px tall, `min-height: 50%` was
+            // 150px in a cell that no element made, where browsers have it as in any other cell.
+            if (cb.HtmlTag != null && !cb.IsBlockifiedInlineSplit || cb.Display == CssConstants.TableCell)
             {
                 basis = heightIsAuto ? 0 : cb.ContentHeightForPercentages();
                 return basis > 0;

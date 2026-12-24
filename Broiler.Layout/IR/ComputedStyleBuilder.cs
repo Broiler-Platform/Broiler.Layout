@@ -1,4 +1,5 @@
 using System;
+using Broiler.CSS;
 using Broiler.Layout.Engine;
 
 namespace Broiler.Layout.IR;
@@ -10,25 +11,46 @@ namespace Broiler.Layout.IR;
 internal static class ComputedStyleBuilder
 {
     /// <summary>
+    /// The <c>overflow</c> that a box is painted with, which is one keyword for both axes: a box that scrolls along one cuts
+    /// off along the other as well, as that is <c>auto</c> there at the least (CSS Overflow 3 §3.1).
+    /// </summary>
+    /// <remarks>
+    /// <para>
     /// CSS Overflow 3 §3.3 / CSS 2.1 §11.1.1: the root element's overflow is
     /// applied to the viewport, and the root element's own used overflow
-    /// becomes <c>visible</c>.  A clipping value (<c>hidden</c>/<c>scroll</c>/
-    /// <c>auto</c>) on <c>&lt;html&gt;</c> must therefore not clip the element's
+    /// becomes <c>visible</c>.  A clipping value on <c>&lt;html&gt;</c> must therefore not clip the element's
     /// own box — which, for a short document (e.g. an empty body with only
     /// absolutely positioned children), is much smaller than the viewport and
     /// would wrongly clip content that belongs on the canvas.  The viewport
     /// (== the render surface) provides the clip instead.
-    /// </summary>
-    private static string RootOverflowUsedValue(string overflow, string? tagName)
+    /// </para>
+    /// <para>
+    /// Nor does a body cut the page off that has an overflow of its own beside that
+    /// (<see cref="CssBox.ScrollsInPlaceOfTheViewport"/>).
+    /// </para>
+    /// <para>
+    /// <c>clip</c> along one axis lets out what goes over the other edges of the box. One keyword cannot say that, so
+    /// nothing is cut off there.
+    /// </para>
+    /// </remarks>
+    private static string UsedOverflow(CssBoxProperties box, string? tagName)
     {
-        if (tagName != null
-            && tagName.Equals("html", StringComparison.OrdinalIgnoreCase)
-            && overflow is "hidden" or "scroll" or "auto")
+        if (string.Equals(tagName, "html", StringComparison.OrdinalIgnoreCase)
+            || box is CssBox { ScrollsInPlaceOfTheViewport: true })
         {
-            return "visible";
+            return CssConstants.Visible;
         }
 
-        return overflow;
+        string x = box.OverflowX, y = box.OverflowY;
+
+        if (x == y)
+            return x;
+
+        // Of two that scroll, `auto` says less, as it can be there for the other axis alone.
+        if (CssBoxProperties.IsScrolled(x) && !(CssBoxProperties.IsScrolled(y) && x == CssConstants.Auto))
+            return x;
+
+        return CssBoxProperties.IsScrolled(y) ? y : CssConstants.Visible;
     }
 
     /// <summary>
@@ -60,7 +82,7 @@ internal static class ComputedStyleBuilder
             Position = box.Position,
             Float = box.Float,
             Clear = box.Clear,
-            Overflow = RootOverflowUsedValue(box.Overflow, tagName),
+            Overflow = UsedOverflow(box, tagName),
             Visibility = box.Visibility,
             Direction = box.Direction,
 

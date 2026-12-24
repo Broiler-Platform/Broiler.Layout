@@ -124,5 +124,32 @@ public sealed class TableHeightTests
         Assert.Equal(heights, $"{LayoutTestPage.Rounded(page.Table.Size.Height)}: {LayoutTestPage.Rounded(page.Cells[0].Size.Height)}");
     }
 
+    /// <summary>
+    /// An <c>aspect-ratio</c> gives a table without a height one, by the width that it has, and the rows share that out. The
+    /// table was as tall as that, and its rows were not. The ratio is that of the width inside of its borders and its padding
+    /// to the height with them, whatever its <c>box-sizing</c>.
+    /// </summary>
+    [Theory]
+    [InlineData("width:90px;aspect-ratio:1", "90: 90")]
+    [InlineData("width:90px;aspect-ratio:3", "60: 60")]
+    [InlineData("width:20%;aspect-ratio:1 / 2", "200: 200")]
+    [InlineData("width:90px;aspect-ratio:1;max-height:70px", "70: 70")]
+    [InlineData("width:90px;aspect-ratio:3;min-height:80px", "80: 80")]
+    [InlineData("width:90px;height:70px;aspect-ratio:1", "70: 70")]
+    [InlineData("width:90px;height:50%;aspect-ratio:1", "90: 90")]
+    [InlineData("width:100px;padding:10px;box-sizing:border-box;aspect-ratio:1 / 2", "160: 140")]
+    [InlineData("position:absolute;width:90px;aspect-ratio:1", "90: 90")]
+    [InlineData("float:left;width:90px;aspect-ratio:1", "90: 90")]
+    public void A_Ratio_Gives_It_A_Height(string style, string heights)
+    {
+        foreach (int layouts in (int[])[1, 2])
+        {
+            var page = new TableTestPage(TableOf(style, Row(Cell("", Block(60)))), layouts);
+
+            Assert.Equal((layouts, heights),
+                (layouts, $"{LayoutTestPage.Rounded(page.Table.Size.Height)}: {LayoutTestPage.Rounded(page.Cells[0].Size.Height)}"));
+        }
+    }
+
     private static string Heights(string table) => new TableTestPage(table).Heights();
 }

@@ -124,6 +124,46 @@ public sealed class GridHeightTests
         Assert.Equal("0,0,200,12 0,0,200,12", Boxes(grid, item));
     }
 
+    /// <summary>
+    /// A percentage height of an item is one of its row, and says nothing of how tall that is to be: an empty item with
+    /// <c>height: 100%</c> makes its row no taller. In an inline grid, it was as tall as all of the grid.
+    /// </summary>
+    [Theory]
+    [InlineData("align-content:center", "0,30,30,0 0,30,30,0")]
+    [InlineData("", "0,0,30,30 0,30,30,15")]
+    [InlineData("grid-template-rows:1fr 2fr", "0,0,30,20 0,20,30,20")]
+    public void An_Empty_Item_With_A_Percentage_Height_Does_Not_Size_Its_Row(string style, string expected)
+    {
+        foreach (string display in (string[])["grid", "inline-grid;vertical-align:top"])
+        {
+            var page = new LayoutTestPage("800px");
+            var grid = Styled(page.Block, $"display:{display};width:64px;height:60px;{style}");
+            CssBox all = Styled(grid, "width:30px;height:100%"), half = Styled(grid, "width:30px;height:50%");
+            page.Layout();
+
+            Assert.Equal($"{display} {expected}", $"{display} {Boxes(all, half)}");
+        }
+    }
+
+    /// <summary>
+    /// Control: that is not so of a positioned box in the grid. It has no row, and is half as tall as what it is positioned
+    /// in, also where a column measures the grid as an item.
+    /// </summary>
+    [Theory]
+    [InlineData("", "grid")]
+    [InlineData("", "inline-grid;vertical-align:top")]
+    [InlineData("display:flex;flex-direction:column", "grid;width:max-content")]
+    public void Control_A_Positioned_Box_Has_Its_Percentage_Height(string around, string display)
+    {
+        var page = new LayoutTestPage("800px");
+        var grid = Styled(Styled(page.Block, "position:relative;height:200px;" + around), $"display:{display}");
+        Styled(grid, "width:20px;height:20px");
+        var positioned = Styled(grid, "position:absolute;top:0;left:0;width:30px;height:50%");
+        page.Layout();
+
+        Assert.Equal("0,0,30,100", Boxes(positioned));
+    }
+
     private static CssBox Item(CssBox grid)
     {
         var item = Styled(grid, "display:flex;justify-content:flex-end");

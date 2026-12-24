@@ -199,6 +199,9 @@ internal sealed class LineFloatBands
         return next;
     }
 
+    /// <summary>Whether a float begins further down than <paramref name="top"/>.</summary>
+    internal bool AnyBeginsBelow(double top) => _floats.Exists(floatBox => floatBox.OuterTop > top + LeastOverlap);
+
     /// <summary>
     /// Whether a float's margin box shares any of the vertical slice <c>[top, top + height)</c>, and
     /// does not only touch it (<see cref="LeastOverlap"/>). A zero-height line still occupies its own

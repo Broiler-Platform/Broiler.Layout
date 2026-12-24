@@ -15,25 +15,35 @@ namespace Broiler.Layout.Tests;
 /// They are what Broiler.HTML makes of it (its LayoutTreeBuilder), as far as these tests need: a <c>div</c> is a block and
 /// any other element an inline box, but for its <c>style</c>, in longhands; an <c>img</c> is an image if it has a
 /// <c>src</c>, which is not loaded unless it names a size, as <c>40x80</c>; a <c>canvas</c> has the size its <c>width</c> and
-/// <c>height</c> name; a <c>br</c> is a block, too; white space beside a block or a float is dropped; and a run of
-/// inline-level boxes beside a block is in an anonymous block, though not in an inline-block. It does not take apart an
-/// inline box that holds a block or a <c>br</c>. The markup is XML, but a <c>&lt;br&gt;</c> and a <c>&lt;wbr&gt;</c> need no
-/// end.
+/// <c>height</c> name; a <c>br</c> is a block, too; white space beside a block is dropped; and a run of inline-level boxes
+/// beside a block is in an anonymous block, with the floats and hidden boxes after its first one, though not in an
+/// inline-block. It does not take apart an inline box that holds a block or a <c>br</c>. The markup is XML, but a
+/// <c>&lt;br&gt;</c> and a <c>&lt;wbr&gt;</c> need no end.
 /// </remarks>
 internal static class MarkupBoxes
 {
     private static readonly Uri BaseUrl = new("file:///markup-boxes.html");
 
     /// <summary>Puts the boxes of <paramref name="markup"/> in <paramref name="parent"/>, and returns the first element's.</summary>
-    internal static CssBox Add(CssBox parent, string markup)
+    /// <param name="parent">The box to put them in.</param>
+    /// <param name="markup">The markup.</param>
+    /// <param name="splitAtFloats">
+    /// Whether a float ends a run, as it did in Broiler.HTML up to 0.1.0-preview.36, and white space beside it is dropped. An
+    /// application can have an older Broiler.HTML than this layout.
+    /// </param>
+    internal static CssBox Add(CssBox parent, string markup, bool splitAtFloats = false)
     {
         int first = parent.Boxes.Count;
-        AddNodes(parent, XElement.Parse($"<markup>{Regex.Replace(markup, "<(w?br)>", "<$1/>")}</markup>", LoadOptions.PreserveWhitespace));
+        var element = XElement.Parse($"<markup>{Regex.Replace(markup, "<(w?br)>", "<$1/>")}</markup>", LoadOptions.PreserveWhitespace);
+        AddNodes(parent, element, splitAtFloats);
         return parent.Boxes.Skip(first).First(box => box.HtmlTag != null);
     }
 
     /// <summary>The first box in <paramref name="box"/> that <paramref name="tag"/> made, in document order.</summary>
     internal static CssBox Find(CssBox box, string tag) => InDocumentOrder(box).First(b => b.HtmlTag?.Name == tag);
+
+    /// <summary>The boxes in <paramref name="box"/> that <paramref name="tag"/> made, in document order.</summary>
+    internal static IEnumerable<CssBox> FindAll(CssBox box, string tag) => InDocumentOrder(box).Where(b => b.HtmlTag?.Name == tag);
 
     /// <summary>The words in <paramref name="box"/>, in document order.</summary>
     internal static IEnumerable<CssRect> WordsIn(CssBox box) => InDocumentOrder(box).SelectMany(b => b.Words);
@@ -41,7 +51,7 @@ internal static class MarkupBoxes
     /// <summary><paramref name="box"/> and the boxes in it, in document order.</summary>
     internal static IEnumerable<CssBox> InDocumentOrder(CssBox box) => box.Boxes.SelectMany(InDocumentOrder).Prepend(box);
 
-    private static void AddNodes(CssBox parent, XElement element)
+    private static void AddNodes(CssBox parent, XElement element, bool splitAtFloats)
     {
         foreach (var node in element.Nodes())
         {
@@ -74,17 +84,17 @@ internal static class MarkupBoxes
                 if (box.Float != CssConstants.None && box.Display is CssConstants.Inline or CssConstants.InlineBlock)
                     box.Display = CssConstants.Block;
 
-                AddNodes(box, child);
+                AddNodes(box, child, splitAtFloats);
             }
         }
 
-        DropWhiteSpaceBesideBlocks(parent);
+        DropWhiteSpaceBesideBlocks(parent, splitAtFloats);
 
         if (parent.Display != CssConstants.InlineBlock)
-            WrapInlineRuns(parent);
+            WrapInlineRuns(parent, splitAtFloats);
     }
 
-    private static void DropWhiteSpaceBesideBlocks(CssBox parent)
+    private static void DropWhiteSpaceBesideBlocks(CssBox parent, bool splitAtFloats)
     {
         for (int i = parent.Boxes.Count - 1; i >= 0 && parent.Boxes.Count > 1; i--)
         {
@@ -93,18 +103,26 @@ internal static class MarkupBoxes
             if (box.HtmlTag != null || box.Words.Count > 0)
                 continue;
 
-            bool Keeps(int neighbour) => neighbour < 0 || neighbour == parent.Boxes.Count
-                ? parent.IsInline
-                : parent.Boxes[neighbour].IsInline;
+            bool Keeps(int step)
+            {
+                int neighbour = i + step;
 
-            if (!Keeps(i - 1) || !Keeps(i + 1))
+                while (!splitAtFloats && neighbour >= 0 && neighbour < parent.Boxes.Count && IsOutOfTheLines(parent.Boxes[neighbour]))
+                    neighbour += step;
+
+                return neighbour < 0 || neighbour == parent.Boxes.Count ? parent.IsInline : parent.Boxes[neighbour].IsInline;
+            }
+
+            if (!Keeps(-1) || !Keeps(1))
                 parent.Boxes.RemoveAt(i);
         }
     }
 
-    private static void WrapInlineRuns(CssBox parent)
+    private static bool IsOutOfTheLines(CssBox box) => box.Float != CssConstants.None || box.Display == CssConstants.None;
+
+    private static void WrapInlineRuns(CssBox parent, bool splitAtFloats)
     {
-        bool holdsBlock = parent.Boxes.Any(box => !box.IsInline && box.Float == CssConstants.None && box.Display != CssConstants.None);
+        bool holdsBlock = parent.Boxes.Any(box => !box.IsInline && !IsOutOfTheLines(box));
 
         if (parent.IsInline || !holdsBlock || !parent.Boxes.Any(box => box.IsInline))
             return;
@@ -116,7 +134,7 @@ internal static class MarkupBoxes
 
             var block = CssBoxHelper.CreateBlock(parent, BaseUrl, before: parent.Boxes[i++]);
 
-            while (i < parent.Boxes.Count && parent.Boxes[i].IsInline)
+            while (i < parent.Boxes.Count && (parent.Boxes[i].IsInline || !splitAtFloats && IsOutOfTheLines(parent.Boxes[i])))
                 parent.Boxes[i].ParentBox = block;
         }
     }

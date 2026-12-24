@@ -917,6 +917,14 @@ internal sealed class CssLayoutEngineTable
                 Math.Max(leastWidth, _captionMinWidth));
         double topCaptionHeight = LayoutTopCaptions(g, captionWidth);
 
+        // The height that its container gives the table has the captions in it, and the rows get what those leave. So the ones
+        // below the rows are laid out before them then, and moved down to their place after.
+        bool hasHeightFromItsContainer = _tableBox.HasHeightFromItsContainer;
+        double tableTop = _tableBox.Location.Y;
+        double bottomCaptionHeight = hasHeightFromItsContainer
+            ? Math.Max(0, LayoutBottomCaptions(g, captionWidth, tableTop) - tableTop)
+            : 0;
+
         // CSS2.1 §17.6.1: border spacing lies between the cells, and between them and the
         // table's border, so a table with no cells has none. It was put on both sides of the
         // cells whether there were any or not: an empty table was 4x4px with the default
@@ -1050,7 +1058,9 @@ internal sealed class CssLayoutEngineTable
             currentrow++;
         }
 
-        maxBottom = GiveRowsTheirHeights(rows, maxBottom, starty, verticalSpacing);
+        double leastHeight = _tableBox.LeastTableHeight(captionWidth, hasHeightFromItsContainer ? topCaptionHeight + bottomCaptionHeight : 0);
+
+        maxBottom = GiveRowsTheirHeights(rows, maxBottom, starty, leastHeight, verticalSpacing, out double neededBottom);
 
         // Now that every cell is as tall as its row, or as the rows it spans, what depends on that follows.
         foreach (CssBox row in _allRows)
@@ -1085,9 +1095,14 @@ internal sealed class CssLayoutEngineTable
 
         // CSS2.1 §17.4.1: lay out bottom-side captions below the table box and
         // extend the table's bottom to enclose them.
-        double bottomCaptionBottom = LayoutBottomCaptions(g, captionWidth, _tableBox.ActualBottom);
-        if (bottomCaptionBottom > _tableBox.ActualBottom)
-            _tableBox.ActualBottom = bottomCaptionBottom;
+        double rowAreaBottom = _tableBox.ActualBottom;
+        if (hasHeightFromItsContainer)
+            MoveBottomCaptions(rowAreaBottom - tableTop);
+        else
+            bottomCaptionHeight = Math.Max(0, LayoutBottomCaptions(g, captionWidth, rowAreaBottom) - rowAreaBottom);
+
+        _tableBox.ActualBottom = rowAreaBottom + bottomCaptionHeight;
+        _tableBox.CaptionsHeight = topCaptionHeight + bottomCaptionHeight;
 
         // CSS2.1 §17.5.2: Update the table box's Size to match the
         // computed layout dimensions so background painting, overflow
@@ -1096,6 +1111,10 @@ internal sealed class CssLayoutEngineTable
         _tableBox.Size = new SizeF(
             (float)(_tableBox.ActualRight - _tableBox.Location.X),
             (float)(_tableBox.ActualBottom - _tableBox.Location.Y));
+
+        // In a column it flexes from what its rows and captions need, and is held to its `min-height` after that.
+        _tableBox.LeastHeight = _tableBox.Size.Height - (maxBottom - neededBottom);
+        _tableBox.HeightBeforeItsRowsFlexed = _tableBox.LeastHeight;
 
         PlaceRows(rows, startx, _tableBox.ClientRight - horizontalSpacing);
     }
@@ -1240,6 +1259,16 @@ internal sealed class CssLayoutEngineTable
         return y;
     }
 
+    /// <summary>Moves the bottom-side captions down, which were laid out before the rows.</summary>
+    private void MoveBottomCaptions(double distance)
+    {
+        foreach (var caption in _captions)
+        {
+            if (IsBottomCaption(caption))
+                caption.OffsetTopInFlow(distance);
+        }
+    }
+
     /// <summary>
     /// CSS2.1 §17.5.3: gives each row its height. The rows that a cell spans are together as tall as the cell needs, and
     /// all of them as the table is at the least (<see cref="CssBox.LeastTableHeight"/>): see <see cref="TableRowHeights"/>.
@@ -1251,7 +1280,10 @@ internal sealed class CssLayoutEngineTable
     /// it was without that height, 14px above its cell.
     /// </remarks>
     /// <param name="bottom">The bottom of the last row as it is laid out.</param>
-    private double GiveRowsTheirHeights(List<TableRow> rows, double bottom, double rowAreaTop, double verticalSpacing)
+    /// <param name="leastHeight">How tall the table is at the least, without its captions.</param>
+    /// <param name="neededBottom">Where the last row would end if that were nothing.</param>
+    private double GiveRowsTheirHeights(
+        List<TableRow> rows, double bottom, double rowAreaTop, double leastHeight, double verticalSpacing, out double neededBottom)
     {
         // What the height of the table has in it besides the rows. Its captions are not in it (§17.4), so it is measured
         // from the top of the rows, below them. That centres a `vertical-align: middle` cell whose table has a tall
@@ -1259,7 +1291,8 @@ internal sealed class CssLayoutEngineTable
         double around = 2 * verticalSpacing
             + _tableBox.ActualBorderTopWidth + _tableBox.ActualPaddingTop
             + _tableBox.ActualPaddingBottom + _tableBox.ActualBorderBottomWidth;
-        double leastBottom = rowAreaTop + _tableBox.LeastTableHeight() - around;
+        double leastBottom = rowAreaTop + leastHeight - around;
+        neededBottom = bottom;
 
         if (rows.Count == 0)
             return Math.Max(bottom, leastBottom);
@@ -1275,10 +1308,14 @@ internal sealed class CssLayoutEngineTable
         }
 
         bottom += rows.Sum(static row => row.Height - (row.Bottom - row.Top));
+        neededBottom = bottom;
 
         if (leastBottom > bottom + 0.01)
         {
-            TableRowHeights.GrowForTable(rows, leastBottom - bottom, verticalSpacing);
+            var emptyBodies = GetEmptyBodyGroups(rows, out int emptyGroups);
+
+            // In Chromium, a group without rows has spacing beside it as well.
+            TableRowHeights.GrowForTable(rows, Math.Max(0, leastBottom - bottom - emptyGroups * verticalSpacing), verticalSpacing, emptyBodies);
             bottom = leastBottom;
         }
 
@@ -1287,6 +1324,7 @@ internal sealed class CssLayoutEngineTable
         foreach (TableRow row in rows)
         {
             double laidOutBottom = row.Bottom;
+            shift += row.RoomBefore;
             row.Top += shift;
             row.Bottom = row.Top + row.Height;
 
@@ -1309,6 +1347,37 @@ internal sealed class CssLayoutEngineTable
             SetBottomInRow(cell, spanned[^1].Bottom);
 
         return bottom;
+    }
+
+    /// <summary>
+    /// The groups of the table's body that have none of <paramref name="rows"/>, each by how many of those are before it.
+    /// </summary>
+    /// <param name="all">How many groups have none, with the header and the footer.</param>
+    private List<int> GetEmptyBodyGroups(List<TableRow> rows, out int all)
+    {
+        var laidOut = rows.Select(static row => row.Box).ToHashSet();
+        var bodies = new List<int>();
+        int before = _headerBox is null ? 0 : CountRows(_headerBox);
+        all = (_headerBox is not null && before == 0 ? 1 : 0) + (_footerBox is not null && CountRows(_footerBox) == 0 ? 1 : 0);
+
+        foreach (CssBox box in _tableBox.Boxes)
+        {
+            if (box == _headerBox || box == _footerBox)
+                continue;
+
+            bool isGroup = AnonymousTableBoxes.IsRowGroup(box.Display);
+            int count = isGroup ? CountRows(box) : laidOut.Contains(box) ? 1 : 0;
+
+            if (isGroup && count == 0)
+                bodies.Add(before);
+
+            before += count;
+        }
+
+        all += bodies.Count;
+        return bodies;
+
+        int CountRows(CssBox group) => group.Boxes.Count(laidOut.Contains);
     }
 
     /// <summary>
@@ -1753,7 +1822,7 @@ internal sealed class CssLayoutEngineTable
 
     /// <summary>
     /// The table's <c>width</c>, or the one that its container states for it while it lays it out, from border edge to
-    /// border edge, where that is a length or a percentage above 0, or a function that comes to one.
+    /// border edge, where that is a length, a percentage or a function.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -1767,30 +1836,31 @@ internal sealed class CssLayoutEngineTable
     /// padding, a <c>&lt;div&gt;</c> with <c>width: 200px</c> was 200px wide, where browsers make it 210px.
     /// </para>
     /// <para>
-    /// A <c>width</c> of 0 counts as none, as it does in the attribute of a <c>&lt;table&gt;</c>. But for a table that
-    /// declares a fixed layout, which takes another width, it is one that its container states: a full flex row
-    /// leaves such a table nothing.
+    /// Zero is a width like any other. The columns get no narrower than they need, so <c>width: 0</c> makes a table as
+    /// narrow as it can be. It counted as none: around two 20px inline-blocks with a space between them, the table was
+    /// 48px wide, where browsers make it 20px wide, with one below the other. HTML passes over the zero of
+    /// <c>&lt;table width="0"&gt;</c>, though, so a host must not hand that on.
     /// </para>
     /// </remarks>
     private bool TryGetWidth(out double width)
     {
         string size = _tableBox.Width;
-        bool isStatedZero = _tableBox.HasFixedTableLayout && CssBox.IsSizeConstraintLength(size) && !size.Contains('(');
 
         width = 0;
-        if (!IsTableWidth(size) && !isStatedZero)
+        if (!IsTableWidth(size))
             return false;
 
         width = _tableBox.ParseUsedWidth(size, GetContainingBlockWidth());
-        if (size.Contains('(') && !(width > 0))
+        if (CssBox.IsFunctionNotRead(size, width))
             return false;
 
         width = _tableBox.ResolveSpecifiedWidthToBorderBox(width);
         return true;
     }
 
-    /// <summary>Whether <paramref name="size"/> is a length or a percentage above 0, or a function, which may come to one.</summary>
-    internal static bool IsTableWidth(string size) => new CssLength(size).Number > 0 || size?.Contains('(') == true;
+    /// <summary>Whether <paramref name="size"/> is a length or a percentage, and no less than 0, or a function, which may come to one.</summary>
+    internal static bool IsTableWidth(string size) => !string.IsNullOrEmpty(size)
+        && (new CssLength(size) is { Number: > 0 } or { Number: 0, HasError: false } || size.Contains('('));
 
     private double GetAvailableTableWidth()
     {
