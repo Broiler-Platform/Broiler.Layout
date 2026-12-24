@@ -4312,7 +4312,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// in the layout of the item that it was left out of.
     /// </remarks>
     /// <param name="haveTheirHeights">See <see cref="LeavesItemsToALaterLayout"/>.</param>
-    private CssBox? FindItemLaidOutAgain(bool haveTheirHeights = false)
+    /// <param name="orACell">Whether to look for a table cell, too.</param>
+    private CssBox? FindItemLaidOutAgain(bool haveTheirHeights = false, bool orACell = true)
     {
         bool isOnALine = false;
 
@@ -4329,7 +4330,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                         || (haveTheirHeights || !isOnALine)
                             && (container.WillFitColumnItemToItsRatio(item) || item.WillResolvePercentages()
                                 || container.WillStretchItemForPercentages(item) || container.IsFindingItsLines
-                                || item._awaitsItsRow))))
+                                || orACell && item._awaitsItsRow))))
             {
                 return item;
             }

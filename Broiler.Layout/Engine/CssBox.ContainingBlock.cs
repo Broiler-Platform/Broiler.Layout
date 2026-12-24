@@ -1049,11 +1049,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return;
 
         foreach (var box in stale)
-        {
-            box._laidOutIn = this;
-            box.PerformLayout(g);
-            box._laidOutIn = null;
-        }
+            box.LayOutIn(g, block: this);
+    }
+
+    /// <summary>
+    /// Lays this positioned box out as a part of the layout of <paramref name="block"/>, which it is in and which has laid out the
+    /// boxes between the two by now.
+    /// </summary>
+    internal void LayOutIn(ILayoutEnvironment g, CssBox block)
+    {
+        _laidOutIn = block;
+        PerformLayout(g);
+        _laidOutIn = null;
     }
 
     /// <summary>
@@ -1068,9 +1075,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// While this absolutely positioned box is laid out again for the height of its containing block, that
-    /// block, or while it is after the inline element it is placed by, the block around that
-    /// (<see cref="LayOutAfterItsInline"/>). The boxes between the two have been laid out by then, and are not
-    /// again after it.
+    /// block, or while it is after the lines it is on or the inline element it is placed by, the block around
+    /// those (<see cref="LayOutIn"/>, <see cref="LayOutAfterItsInline"/>). The boxes between the two have been
+    /// laid out by then, and are not again after it.
     /// </summary>
     private CssBox? _laidOutIn;
 
