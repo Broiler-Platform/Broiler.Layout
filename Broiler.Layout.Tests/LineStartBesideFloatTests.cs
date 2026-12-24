@@ -75,6 +75,9 @@ public sealed class LineStartBesideFloatTests
     [InlineData("direction:rtl", "{left 40x20}{img 80x16}", 36, "0,0", "30,20 image")]
     [InlineData("direction:rtl", "{right 40x20}<a>{img 80x16}</a> אב", 36, "70,0", "30,20 image אב")]
     [InlineData("direction:rtl", "<nowrap>{right 40x20}{img 80x16}</nowrap>", 36, "70,0", "30,20 image")]
+    [InlineData("direction:rtl", "{right 40x20}{img 130x16}", 36, "70,0", "-20,20 image")]
+    [InlineData("direction:rtl", "{right 40x20}<span style='padding-right:5px'>{img 66x16}</span>", 36, "70,0", "39,20 image")]
+    [InlineData("direction:rtl;text-indent:10px", "{right 40x20}{img 66x16}", 36, "70,0", "34,20 image")]
     public void An_Image_Goes_Below_The_Float_Too(string style, string content, int height, string floats, string lines) =>
         AssertPlaces(110, style, content, height, floats, lines);
 

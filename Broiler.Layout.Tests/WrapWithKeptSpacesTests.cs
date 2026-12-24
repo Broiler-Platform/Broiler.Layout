@@ -10,13 +10,13 @@ namespace Broiler.Layout.Tests;
 /// <remarks>
 /// <para>
 /// The flow took an image for spaces, which stay on their line and hang at its end (§4.1.3). In a message, as chats show them with
-/// <c>pre-wrap</c>, an emoji that is an image ran out at the right. And it took a line feed for something on the line it starts, so
-/// that a long link after one was a line lower, below an empty one.
+/// <c>pre-wrap</c>, an emoji that is an image ran out of the message. And it took a line feed for something on the line it starts,
+/// so that a long link after one was a line lower, below an empty one.
 /// </para>
 /// <para>
-/// The blocks are 80px wide. Each number is how far a word or an image starts from their left, lines apart by a bar, as in Chromium
-/// 159 on the same markup in a font of the same metrics: a character is 8px wide, and a line 16px tall. <c>{48}</c> is an image
-/// 48px wide that fills its line. Each page is laid out twice, to the same places.
+/// The blocks are 80px wide. Each number is how far the left of a word or an image is from theirs, lines apart by a bar, as in
+/// Chromium 159 on the same markup in a font of the same metrics: a character is 8px wide, and a line 16px tall. <c>{48}</c> is an
+/// image 48px wide that fills its line. Each page is laid out twice, to the same places.
 /// </para>
 /// </remarks>
 public sealed class WrapWithKeptSpacesTests
@@ -34,6 +34,7 @@ public sealed class WrapWithKeptSpacesTests
     [InlineData("אאאאאא {48}", "32 | 32", "direction:rtl")]
     [InlineData("אאאאאא {48} בב", "32 | 32 8", "direction:rtl")]
     [InlineData("אאא בבבבב {20} גג {20}{20} דדדד", "56 8 | 60 36 8 | 60 20", "direction:rtl")]
+    [InlineData("אא {100} בב", "64 | -20 | 64", "direction:rtl")]
     [InlineData("aaa {48}", "0 32")] // Has room.
     [InlineData("aaaaaa\n{48}", "0 | 0")] // Is on the second line already.
     [InlineData("aaaaaa <b style='white-space:nowrap'>{48} bb</b>", "0 | 0 56")] // Went there with its text.
@@ -42,7 +43,7 @@ public sealed class WrapWithKeptSpacesTests
 
     /// <summary>
     /// What is wider than the block stays on the line that the line feed starts, and overflows it. It was a line lower, below an
-    /// empty one, but for the last three, which are controls. An empty line that two line feeds make stays, and no other comes
+    /// empty one, but for the last four, which are controls. An empty line that two line feeds make stays, and no other comes
     /// with it.
     /// </summary>
     [Theory]
@@ -52,11 +53,13 @@ public sealed class WrapWithKeptSpacesTests
     [InlineData("ccccc\n<b style='white-space:normal'>{90}</b>", "0 | 0")]
     [InlineData("ccccc\n\naaaaaaaaaaa", "0 |  | 0")]
     [InlineData("\naaaaaaaaaaa", " | 0")]
+    [InlineData("גגגגג\nאאאאאאאאאאא", "40 | -8", "direction:rtl")]
     [InlineData("ccccc\n{90}", "0 | 0")]
     [InlineData("ccccc\n<b style='white-space:nowrap'>aaaaaa aaaaa</b>", "0 | 0 56")]
     [InlineData("ccccc\n<b style='white-space:pre'>aaaaaa aaaaa</b>", "0 | 0 56")]
-    public void What_Comes_First_After_A_Line_Feed_Stays_On_Its_Line(string content, string lefts) =>
-        AssertLeftsWithBoth(lefts, content);
+    [InlineData("גגגגג\n<b style='white-space:nowrap'>אאאאאא אאאאא</b>", "40 | 32 -16", "direction:rtl")]
+    public void What_Comes_First_After_A_Line_Feed_Stays_On_Its_Line(string content, string lefts, string style = "") =>
+        AssertLeftsWithBoth(lefts, content, style);
 
     /// <summary>
     /// A box as wide as its content needs at the least is as wide as the image, which counted on a line of its own there already.
