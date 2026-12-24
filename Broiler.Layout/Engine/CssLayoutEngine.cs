@@ -305,16 +305,18 @@ internal static class CssLayoutEngine
         // The two axes are coupled through the ratio, so this cannot be four independent clamps —
         // see ReplacedBoxSizing for the table §10.4 resolves a double violation with.
         // They are the border box's under `box-sizing: border-box`, and the size is the content box's.
-        double naturalWidth = image is not { } bitmap ? width
-            : imageWord.ImageRectangle == RectangleF.Empty ? bitmap.Width : imageWord.ImageRectangle.Width / density;
+        var (naturalWidth, naturalHeight) = sizeContained ? (box.ContainedIntrinsicContentWidth, box.ContainedIntrinsicContentHeight)
+            : image is not { } bitmap ? (width, height)
+            : imageWord.ImageRectangle == RectangleF.Empty ? (bitmap.Width, bitmap.Height)
+            : (imageWord.ImageRectangle.Width / density, imageWord.ImageRectangle.Height / density);
         var edgesInRatio = hasCssAspectRatio ? box.EdgesInDeclaredRatio() : default;
+        var widthBounds = box.ResolveReplacedWidthBounds(
+            widthIsAuto: !hasStatedWidth, naturalWidth, usedRatio, edgesInRatio, limitBasis);
 
         ReplacedBoxSizing.Resolve(
             ref width, ref height,
             widthIsAuto: !hasStatedWidth, heightIsAuto: !hasStatedHeight, usedRatio, edgesInRatio,
-            box.ResolveReplacedWidthBounds(widthIsAuto: !hasStatedWidth, naturalWidth, usedRatio, edgesInRatio, limitBasis),
-            box.ToContentBoxBounds(box.ResolveBlockSizeBounds(),
-                box.ActualPaddingTop + box.ActualPaddingBottom + box.ActualBorderTopWidth + box.ActualBorderBottomWidth));
+            widthBounds, box.ResolveReplacedHeightBounds(width, naturalHeight, usedRatio, edgesInRatio, widthBounds));
 
         return (width, height);
     }

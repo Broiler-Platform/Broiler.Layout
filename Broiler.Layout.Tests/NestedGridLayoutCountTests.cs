@@ -104,6 +104,31 @@ public sealed class NestedGridLayoutCountTests
     }
 
     /// <summary>
+    /// An item that its grid holds to the height of its content is laid out as often as any other, also where something in it
+    /// refers to its height.
+    /// </summary>
+    [Theory]
+    [InlineData("max-height:max-content", "")]
+    [InlineData("max-height:max-content", "", "height:100%")]
+    [InlineData("min-height:max-content;max-height:8px", "", "height:100%")]
+    [InlineData("max-height:max-content", "display:flex;", "height:50%")]
+    [InlineData("max-height:max-content", "display:flex;flex-direction:column;", "height:100%")]
+    [InlineData("max-height:max-content", "display:flex;flex-direction:column;", "flex:1")]
+    [InlineData("min-height:40%;max-height:max-content", "display:flex;", "height:50%")]
+    [InlineData("min-height:max-content;max-height:8px", "align-self:start;display:flex;", "")]
+    [InlineData("min-height:max-content;max-height:8px", "align-self:start;display:grid;", "")]
+    public void An_Item_Held_To_Its_Content_Is_Laid_Out_As_Often_As_Any_Other(string limit, string item, params string[] inner)
+    {
+        const string Grid = "display:grid;grid-template-columns:1fr;grid-template-rows:4px 90px";
+
+        foreach (int depth in (int[])[1, 12, 24])
+        {
+            long other = Count(depth, [Grid, item, .. inner]).Count, held = Count(depth, [Grid, item + limit, .. inner]).Count;
+            Assert.True(held <= other, $"{held} layouts at {depth} levels, and {other} without the limit");
+        }
+    }
+
+    /// <summary>
     /// Nor does a column that flexes its items: it lays each out as wide as its content, as wide as its line and
     /// as tall as it is flexed. The last two finished the grids in the item, and at six levels the first of these
     /// nests took 146,188 layouts for its 39 boxes, and the sixth, with a grid for the item, 48,436.
