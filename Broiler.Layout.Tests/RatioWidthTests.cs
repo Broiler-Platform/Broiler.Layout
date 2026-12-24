@@ -214,6 +214,7 @@ public sealed class RatioWidthTests
     [InlineData("width:20px", "max-height:10px", "30x40", "20x10", "20x10")]
     [InlineData("width:400px", "min-height:50px", "30x5", "400x50", "100x50")]
     [InlineData("width:400px", "max-height:10px", "30x40", "400x10", "20x10")]
+    [InlineData("width:400px", "height:50%;min-height:20px;max-height:50px", "150x5", "400x50", "100x50")]
     [InlineData("float:left", "height:50px;flex-basis:25px", "30x5", "100x50", "100x50")]
     [InlineData("float:left", "max-height:10px;flex:0 0 25px", "30x40", "25x10", "25x10")]
     [InlineData("float:left;height:50px", "", "30x5", "100x50", "100x50")]
@@ -335,6 +336,40 @@ public sealed class RatioWidthTests
     }
 
     /// <summary>
+    /// A flex item without a height is as tall as what is in it, and a percentage in it is one of that. In browsers, a grid 800px
+    /// wide with a ratio of 2 is 400px tall, and with it the item. Layout gives no height by the ratio to a grid, a flex
+    /// container, a float or an inline-block without a width, and the 5px that the item is tall then say nothing of the width.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("display:flex > flex:1", "display:grid;max-height:100%", "30x5", 800)]
+    [InlineData("display:flex > flex:1", "display:flex;min-height:50%;max-height:100%", "30x5", 800)]
+    [InlineData("display:flex > flex:1", "display:inline-block;height:100%", "aaa bbb", 56)]
+    [InlineData("display:flex > flex:1", "float:left;max-height:100%", "aaa bbb", 56)]
+    [InlineData("display:flex;flex-wrap:wrap;height:120px > flex:1", "display:grid;max-height:100%", "30x5", 800)]
+    [InlineData("display:flex > flex:1;display:flex > flex:1", "display:grid;max-height:100%", "30x5", 800)]
+    [InlineData("display:flex > flex:1 > height:100%", "display:grid;max-height:100%", "30x5", 800)]
+    [InlineData(Column + "height:120px > ", "display:grid;max-height:100%", "30x5", 800)]
+    public void A_Percentage_Of_An_Item_That_Lacks_The_Height_By_The_Ratio_Does_Not_Count(
+        string outer, string style, string content, int width)
+    {
+        Assert.Equal($"{width}", Rounded(LayOut(outer.Split(" > "), "aspect-ratio:2;" + style, content).Box.Size.Width));
+    }
+
+    /// <summary>It counts where the height does not come from that box: by a length around the item, or for one out of the flow.</summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("height:80px", "display:grid;max-height:100%", "30x5", 160)]
+    [InlineData("display:flex;height:80px > flex:1", "display:grid;max-height:100%", "30x5", 160)]
+    [InlineData("display:flex;height:80px > flex:1;display:flex > flex:1", "display:grid;max-height:100%", "30x5", 160)]
+    [InlineData("display:flex;height:60px > ", "display:inline-block;height:100%", "30x5", 120)]
+    [InlineData(Column + "height:120px > height:60px", "display:grid;max-height:100%", "30x5", 120)]
+    [InlineData("display:flex > flex:1", "max-height:50%", "30x5", 400)]
+    [InlineData("display:flex > position:relative;width:400px;padding-top:50px", "position:absolute;top:0px;max-height:100%", "ffffffff gggggggg", 100)]
+    public void A_Percentage_Of_A_Height_That_Is_Known_Counts(string outer, string style, string content, int width)
+    {
+        Assert.Equal($"{width}", Rounded(LayOut(outer.Split(" > "), "aspect-ratio:2;" + style, content).Box.Size.Width));
+    }
+
+    /// <summary>
     /// The content of such a box is measured for the least width that it needs, in place of the box, and not besides: 12 of
     /// them in each other take a few hundred visits to measure, and not twice as many with each.
     /// </summary>
@@ -371,6 +406,30 @@ public sealed class RatioWidthTests
         }
 
         Assert.True(visits <= 1500, $"{visits} visits to measure 12 boxes in each other");
+    }
+
+    /// <summary>
+    /// What a percentage of a height comes to is asked of the box around, which asks the one around it. With a ratio, each asked
+    /// twice: 24 boxes in each other took over 10 seconds, and one more doubled that. 40 of them come to an end only if each
+    /// asks once.
+    /// </summary>
+    [Theory(Timeout = 60000)]
+    [InlineData("height:300px", "height:100%")]
+    [InlineData("height:300px", "height:50%;max-height:100%;display:flex")]
+    [InlineData("", "height:100%;display:flex")]
+    [InlineData("", "height:100%;" + Column)]
+    public async Task Percentages_In_Each_Other_Do_Not_Double_The_Work(string around, string style)
+    {
+        var page = new LayoutTestPage("800px");
+        var box = Styled(page.Block, around);
+
+        for (int level = 0; level < 40; level++)
+            box = Styled(box, "aspect-ratio:2;" + style);
+
+        Styled(box, "width:30px;height:5px");
+        await Task.Run(page.Layout, TestContext.Current.CancellationToken);
+
+        Assert.True(box.Size.Width >= 30, $"the last of them is {Size(box)}");
     }
 
     /// <summary>

@@ -313,7 +313,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </remarks>
     private void GetFlexRowItemContributions(CssBox child, bool multiLine, out double min, out double max)
     {
-        bool isStretchedToAHeight = TryGetWidthOfStretchedItem(child, multiLine, out min);
+        bool isStretchedToAHeight = TryGetWidthOfStretchedItem(child, out min);
 
         if (isStretchedToAHeight)
             max = min;
@@ -377,11 +377,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// The border-box width that its <c>aspect-ratio</c> gives <paramref name="child"/> where this row, which has a height of its
     /// own and one line, stretches it to that: it is as good as a height of the item (<see cref="TryGetWidthByItsHeight"/>).
     /// </summary>
-    private bool TryGetWidthOfStretchedItem(CssBox child, bool multiLine, out double borderBoxWidth)
+    private bool TryGetWidthOfStretchedItem(CssBox child, out double borderBoxWidth)
     {
         borderBoxWidth = 0;
 
-        if (multiLine || !IsAutoSize(child.HeightOnThePage) || IsGiven(child.WidthOnThePage)
+        if (!IsAutoSize(child.HeightOnThePage) || IsGiven(child.WidthOnThePage)
             || !child.TryGetRatioForItsWidth(out double ratio)
             || ResolveFlexItemDefiniteCrossContentHeight(child, TryGetDefiniteContentHeight()) is not { } contentHeight)
         {
@@ -1314,12 +1314,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // limits of that hold the content size suggestion through the ratio.
         if (child.TryGetRatioForItsWidth(out double ratio))
         {
-            // Lines that a row breaks its items into are only as tall as those make them.
-            bool hasDefiniteHeight = IsAutoSize(child.HeightOnThePage)
-                ? child.ParentBox!.FlexWrap is not ("wrap" or "wrap-reverse")
-                : !child.HeightPercentageResolvesToAuto();
-
-            if (hasDefiniteHeight && definiteCrossContentHeight is { } contentHeight)
+            if (definiteCrossContentHeight is { } contentHeight && !child.HeightPercentageResolvesToAuto())
             {
                 double ofItsHeight = child.TransferredWidth(child.ToBorderBoxHeight(contentHeight), ratio);
                 return (Math.Max(min, ofItsHeight), Math.Max(max, ofItsHeight));

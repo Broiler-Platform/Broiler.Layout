@@ -1643,17 +1643,26 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         get
         {
+            // Before what a percentage comes to: that goes up the containing blocks, each of which is asked the same.
+            if (!CanHaveTheHeightOfItsRatio)
+                return false;
+
             // CSS 2.1 §10.5: a percentage height whose containing block has no definite block size
             // *computes to* auto, so it qualifies for the transfer exactly as a written `auto` does.
             // An outer `<svg width="100%" height="100%">` — every conformance-checkers/html-svg page
             // — is that box, and without this arm it got no height at all once the percentage
             // stopped being (wrongly) resolved against the containing block's width.
-            if (Height != CssConstants.Auto && !string.IsNullOrEmpty(Height)
-                && !HeightPercentageResolvesToAuto())
-            {
-                return false;
-            }
+            return Height == CssConstants.Auto || string.IsNullOrEmpty(Height) || HeightPercentageResolvesToAuto();
+        }
+    }
 
+    /// <summary>
+    /// Whether layout gives a box as this one the height that its ratio makes of its width, where it has no other.
+    /// </summary>
+    private bool CanHaveTheHeightOfItsRatio
+    {
+        get
+        {
             if (Position == CssConstants.Absolute || Position == CssConstants.Fixed)
                 return false;
             // A cell is as tall as its row, and browsers give it no ratio.

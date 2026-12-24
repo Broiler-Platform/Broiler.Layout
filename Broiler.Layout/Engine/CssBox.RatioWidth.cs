@@ -98,13 +98,14 @@ internal partial class CssBox
 
     /// <summary>
     /// The border-box height that the <c>height</c> of this box gives it, within its <c>min-height</c> and <c>max-height</c>,
-    /// 0 included. <see langword="false"/> for <c>auto</c>, and for a percentage of a height that is not known.
+    /// 0 included. <see langword="false"/> for <c>auto</c>, and for a percentage of a height that is not known, or not for this
+    /// (<see cref="HasUnknownPercentageHeight"/>).
     /// </summary>
     private bool TryGetHeightToTransfer(out double borderBoxHeight)
     {
         borderBoxHeight = 0;
 
-        return !(IsPercentage(Height) && PercentageHeightRefersToMeasuredWidth())
+        return !(IsPercentage(Height) && HasUnknownPercentageHeight())
             && TryGetDefiniteSpecifiedBorderBoxHeight(out borderBoxHeight, countsNone: true);
     }
 
@@ -228,13 +229,48 @@ internal partial class CssBox
             return ReplacedBoxSizing.Bounds.Unconstrained;
 
         bool hasUnknownPercentage =
-            (IsPercentage(FrameMinHeight) || IsPercentage(FrameMaxHeight)) && PercentageHeightRefersToMeasuredWidth();
+            (IsPercentage(FrameMinHeight) || IsPercentage(FrameMaxHeight)) && HasUnknownPercentageHeight();
         var heights = ResolveBlockSizeBounds(hasUnknownPercentage ? double.NaN : null);
 
         return new ReplacedBoxSizing.Bounds(
             heights.Min > 0 ? TransferredWidth(ResolveSpecifiedHeightToBorderBox(heights.Min), ratio) : 0,
             double.IsPositiveInfinity(heights.Max)
                 ? heights.Max : TransferredWidth(ResolveSpecifiedHeightToBorderBox(heights.Max), ratio));
+    }
+
+    /// <summary>Whether a percentage of the height of its containing block says nothing of the width of this box.</summary>
+    private bool HasUnknownPercentageHeight() => PercentageHeightRefersToMeasuredWidth() || PercentageHeightMissesThatOfItsRatio();
+
+    /// <summary>
+    /// Whether a percentage of the height of its containing block refers to a flex item, or something in one, that is as tall as
+    /// its content makes it, and that lacks the height which the ratio of this box gives the box in browsers. Layout gives none
+    /// to a float, an inline-block, a flex container or a grid without a width (<see cref="CanHaveTheHeightOfItsRatio"/>).
+    /// </summary>
+    /// <remarks>
+    /// In an item 400px wide, a grid with <c>aspect-ratio: 2; max-height: 100%</c> and 5px of content is 200px tall in browsers,
+    /// and so is the item. Here both are 5px tall, and by that the grid would be 10px wide. It keeps its 400px.
+    /// </remarks>
+    private bool PercentageHeightMissesThatOfItsRatio()
+    {
+        if (CanHaveTheHeightOfItsRatio || CssBoxHelper.IsOutOfFlowPositioned(this))
+            return false;
+
+        var block = ContainingBlock;
+
+        while (block.ParentBox is { } container)
+        {
+            if (IsPercentage(block.OwnHeight))
+                block = block.ContainingBlock;
+            else if (!IsAutoSize(block.OwnHeight) || !block.IsFlexItem())
+                return false;
+            else if (container.IsRowFlexContainer() && container.FlexWrap is not ("wrap" or "wrap-reverse")
+                && container.TryGetHeightOfItsLine(out _))
+                block = container;
+            else
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>
