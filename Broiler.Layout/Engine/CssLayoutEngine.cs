@@ -83,6 +83,41 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
+    /// Whether the block-size basis a percentage on <paramref name="box"/> would resolve against
+    /// lies beyond a grid area — in which case there is no basis to use here.
+    /// </summary>
+    /// <remarks>
+    /// A grid item's block size comes from the track that holds it, and its descendants' percentage
+    /// heights resolve against that grid area. Broiler does not model a grid area as a containing
+    /// block, so the basis walk goes straight past the grid to the next ancestor that states a
+    /// height — which is a different, usually larger, number. An `img { height: 100% }` in a `1fr`
+    /// row of a 200px grid would resolve to 200 rather than to the row's 100
+    /// (css-grid/replaced-element-percentage-height-in-grid-nested-in-flex-001). Declining leaves
+    /// the image at its natural size, which is what it had before any of this resolved at all.
+    /// </remarks>
+    private static bool PercentageBlockBasisCrossesAGridArea(CssBox box)
+    {
+        // An image that is an item itself knows its area.
+        if (box.HeightOfAreaAroundThisImage is not null)
+            return false;
+
+        for (var cb = box.FirstBlockForPercentageHeights; cb?.ParentBox != null; cb = cb.ContainingBlock)
+        {
+            bool heightIsAuto = cb.HasAutoHeight;
+
+            // A stated, non-percentage height is the basis the walk would stop at, so nothing
+            // beyond it matters. So is one that an aspect ratio gives the box.
+            if (!heightIsAuto && !cb.Height.Contains('%') || cb.HasDefiniteAspectRatioBlockHeight())
+                return false;
+
+            if (cb.ParentBox.Display is "grid" or "inline-grid")
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Measures an image as it is laid out. A percentage of its width refers to its containing block's, also where that
     /// is 0.
     /// </summary>
@@ -214,6 +249,7 @@ internal static class CssLayoutEngine
             !hasImageTagHeight
             && box.Height is { Length: > 0 } blockSize
             && blockSize.Contains('%')
+            && !PercentageBlockBasisCrossesAGridArea(box)
             && box.TryResolveSpecifiedReplacedContentHeight(out percentHeightPx);
 
         bool hasStatedHeight = hasImageTagHeight || hasPercentageHeight;
@@ -725,6 +761,19 @@ internal static class CssLayoutEngine
                 linebox.BelowBaseline = lineAboveBottom - linebox.Baseline;
                 settledBottom = Math.Max(settledBottom, lineAboveBottom);
                 PlaceEmptyInlineBoxesAlignedToLine(linebox, stackedTop, lineAboveBottom);
+            }
+            else if (linebox.FlowBottom is double flowBottom && flowBottom > linebox.FlowTop)
+            {
+                // An empty line has nothing on it to tell by, and is as tall as the flow made it. Only where the next line
+                // begins told of it, and at the end of the block it was lost: "aa<br><br>" was one line tall in a flex item.
+                // The line that is left over after a <br> has no height, and is none.
+                settledBottom = Math.Max(settledBottom, flowBottom + restack);
+
+                if (linebox.EmptyLineBreak is { } lineBreak)
+                {
+                    linebox.Baseline = stackedTop + EmptyLineExtent(lineBreak == blockBox ? BlockWithTheLinesOf(blockBox) : blockBox, lineBreak).Above;
+                    linebox.BelowBaseline = flowBottom + restack - linebox.Baseline;
+                }
             }
         }
 
@@ -2021,6 +2070,13 @@ internal static class CssLayoutEngine
         // width of "xy", and start the line 20px down.
         bool takesSize = !box.IsInlineNonReplaced || box.IsReplaced;
 
+        // An empty line is as tall as the <br> that makes it, also where that is laid out as a block of its own.
+        if (box.IsBrElement && maxbottom - startY < box.ActualHeight)
+        {
+            maxbottom = startY + box.ActualHeight;
+            line.EmptyLineBreak = box;
+        }
+
         // The block's last line ends where its content does, not where a height takes the block's bottom:
         // the floats that go below the line begin there, and it is aligned beside those that reach it above
         // that (EdgesBesideFloats). In a 100px high block a single 20px line would go by the floats below it.
@@ -2463,7 +2519,7 @@ internal static class CssLayoutEngine
                     if (child.IsLaidOutInItsGridArea)
                         continue;
 
-                    child.LayOutBeforeItsGridArea(g);
+                    child.PerformLayout(g);
                     childMaxBottom = Math.Max(childMaxBottom, child.ActualBottom);
                 }
 
@@ -2490,8 +2546,12 @@ internal static class CssLayoutEngine
         }
         else if (b.Boxes.Count > 0)
         {
+            b.BeginLayoutOfChildren();
+
             foreach (var child in b.Boxes)
                 child.PerformLayout(g);
+
+            b.EndLayoutOfChildren(g);
 
             // An inline-block, and a flex or grid item, establishes a block formatting context
             // (CSS2.1 §9.4.1, CSS Flexbox §3), so its content box ends at the bottom margin edge of
@@ -2614,13 +2674,10 @@ internal static class CssLayoutEngine
         // the transfer reads the same width the box is painted at.
         // As a block with a ratio, the box is no shorter than its content, unless it has a `min-height` or
         // scrolls (CSS Sizing 4 §5.1): 50px wide with a ratio of 5, and 40px of content, it was 10px tall.
-        // With a height in percent of nothing it is that in browsers, too.
         // With `fit-content`, `min-content` or `max-content` it is as tall as its ratio has it without a `width`, too.
         else if (CssBox.IsIntrinsicSizingHeightKeyword(b.Height) || b.TryGetAspectRatioBlockHeight(out _))
         {
-            double heightByContent = b.HeightByContent(contentHeight);
-
-            ibHeight = heightIsPercent ? heightByContent : Math.Max(heightByContent, b.LeastHeightBesideItsRatio(contentHeight));
+            ibHeight = Math.Max(b.HeightByContent(contentHeight), b.LeastHeightBesideItsRatio(contentHeight));
             b.NoteHeightOfItsRatio(ibHeight, contentHeight);
         }
         else
@@ -3857,8 +3914,12 @@ internal static class CssLayoutEngine
                     return filled;
             }
 
-            if (IsOutOfLines(parent) || (parent.Display != CssConstants.Inline && !IsAnonymousOrSplitBlock(parent)))
+            // What is loose in a flex or grid container is an item with lines of its own.
+            if (IsOutOfLines(parent) || (parent.Display != CssConstants.Inline && !IsAnonymousOrSplitBlock(parent))
+                || (parent.ParentBox is { } container && InlineFloats.IsFlexOrGridContainer(container)))
+            {
                 break;
+            }
 
             isFlowed &= parent != lineOwner;
         }
@@ -3932,6 +3993,38 @@ internal static class CssLayoutEngine
     {
         double lineHeight = box.ActualLineHeight;
         return lineHeight > 0 ? Math.Floor((lineHeight - box.ActualFont.Height) / 2) : 0;
+    }
+
+    /// <summary>
+    /// How far an empty line in <paramref name="block"/> reaches above its baseline and below it (CSS 2.1 §10.8.1): as far as
+    /// the block's strut and that of the element that <paramref name="lineBreak"/>, the <c>&lt;br&gt;</c> that makes it, is in.
+    /// </summary>
+    internal static (double Above, double Below) EmptyLineExtent(CssBox block, CssBox lineBreak)
+    {
+        // In quirks mode, the strut of the block has no height on a line without text of the block's own
+        // (https://quirks.spec.whatwg.org/#the-line-height-calculation-quirk).
+        if (lineBreak.DocumentQuirksMode)
+            block = lineBreak;
+
+        return (
+            Math.Max(
+                HalfLeading(block) + block.ActualFont.Height * TypicalAscentRatio,
+                HalfLeading(lineBreak) + lineBreak.ActualFont.Height * TypicalAscentRatio),
+            Math.Max(StrutDescent(block), StrutDescent(lineBreak)));
+    }
+
+    /// <summary>
+    /// The block on whose lines <paramref name="lineBreak"/> would be, a <c>&lt;br&gt;</c> that is laid out as a block between
+    /// those that hold the lines.
+    /// </summary>
+    internal static CssBox BlockWithTheLinesOf(CssBox lineBreak)
+    {
+        var block = lineBreak.ParentBox ?? lineBreak;
+
+        while (block.ParentBox is { } parent && (block.Display == CssConstants.Inline || IsAnonymousOrSplitBlock(block)))
+            block = parent;
+
+        return block;
     }
 
     /// <summary>
@@ -4063,11 +4156,17 @@ internal static class CssLayoutEngine
         if (box.Display is not ("inline-flex" or "inline-grid"))
             return null;
 
-        if ((box.FlexBaselineItem ?? FirstFlexOrGridItem(box)) is not { } item)
+        if (BaselineItem(box) is not { } item)
             return null;
 
         return FirstLineBaseline(item) ?? item.ActualBottom;
     }
+
+    /// <summary>
+    /// The item whose first line a flex or grid container has its baseline from: the first one, or the one that its reversed
+    /// order puts first (<see cref="CssBox.FlexBaselineItem"/>). Null for a container with no item.
+    /// </summary>
+    private static CssBox? BaselineItem(CssBox container) => container.FlexBaselineItem ?? FirstFlexOrGridItem(container);
 
     /// <summary>
     /// Where the baseline of an inline flex, grid or table container lies: its first item's (see
@@ -4155,11 +4254,16 @@ internal static class CssLayoutEngine
         if (box.Words.Count > 0 && !box.IsImage)
             return WordsBaseline(box.Words, box);
 
+        return FirstLine(box) is { } first ? WordsBaseline(first.Words, box) ?? first.Baseline : null;
+    }
+
+    /// <summary>The first in-flow line box in <paramref name="box"/> with a word on it, or that a <c>&lt;br&gt;</c> makes.</summary>
+    private static CssLineBox? FirstLine(CssBox box)
+    {
         CssLineBox? first = null;
         double firstTop = double.MaxValue;
         FindFirstLine(box, box, ref first, ref firstTop);
-
-        return first == null ? null : WordsBaseline(first.Words, box);
+        return first;
     }
 
     private static void FindFirstLine(CssBox box, CssBox root, ref CssLineBox? first, ref double firstTop)
@@ -4173,6 +4277,10 @@ internal static class CssLayoutEngine
                 if (word.OwnerBox != null && !IsInAbsposSubtree(word.OwnerBox, root))
                     top = Math.Min(top, word.Top);
             }
+
+            // An empty line is one as well: a word would begin here.
+            if (line.EmptyLineBreak is { } lineBreak && line.Baseline is double baseline)
+                top = baseline - lineBreak.ActualFont.Height * TypicalAscentRatio;
 
             if (top < firstTop)
             {
@@ -4227,11 +4335,7 @@ internal static class CssLayoutEngine
         if (box.Words.Count > 0)
             return WordsBaseline(box.Words, box);
 
-        CssLineBox? last = null;
-        double lastBottom = double.MinValue;
-        FindLastLine(box, box, ref last, ref lastBottom);
-
-        if (last == null)
+        if (LastLine(box) is not { } last)
             return LastEmptyLineBaseline(box);
 
         foreach (var key in last.Rectangles.Keys)
@@ -4240,7 +4344,9 @@ internal static class CssLayoutEngine
                 return null;
         }
 
-        return WordsBaseline(last.Words, box);
+        // An offset has moved the line, and what is in the box with it, but nothing beside the box (CSS 2.1 §9.4.3).
+        double moved = last.OwnerBox.Location.Y - last.OwnerBox.PlacedAt.Y;
+        return (WordsBaseline(last.Words, box) ?? last.Baseline) - moved;
     }
 
     /// <summary>
@@ -4330,33 +4436,22 @@ internal static class CssLayoutEngine
         return HoldsOnlyEmptyLines(box) ? baseline : null;
     }
 
-    private static void FindLastLine(CssBox box, CssBox root, ref CssLineBox? last, ref double lastBottom)
+    /// <summary>
+    /// The last in-flow line box in <paramref name="box"/> and its in-flow blocks, in the order of the content, or null when
+    /// there is none. A flex or grid container counts with the first one of its first item, as in browsers.
+    /// </summary>
+    private static CssLineBox? LastLine(CssBox box)
     {
-        foreach (var line in box.LineBoxes)
+        if (InlineFloats.IsFlexOrGridContainer(box))
+            return BaselineItem(box) is { } item ? FirstLine(item) : null;
+
+        if (box.LineBoxes.FindLast(static line => line.BelowBaseline != null) is { } last)
+            return last;
+
+        for (int i = box.Boxes.Count - 1; i >= 0; i--)
         {
-            double bottom = double.MinValue;
+            var child = box.Boxes[i];
 
-            foreach (var word in line.Words)
-            {
-                if (word.OwnerBox != null && !IsInAbsposSubtree(word.OwnerBox, root))
-                    bottom = Math.Max(bottom, word.Bottom);
-            }
-
-            foreach (var rect in line.Rectangles)
-            {
-                if (IsNestedAtomicInline(rect.Key, root))
-                    bottom = Math.Max(bottom, rect.Value.Bottom);
-            }
-
-            if (bottom > double.MinValue && bottom >= lastBottom)
-            {
-                last = line;
-                lastBottom = bottom;
-            }
-        }
-
-        foreach (var child in box.Boxes)
-        {
             if (child.Display == CssConstants.None
                 || child.Position is CssConstants.Absolute or CssConstants.Fixed
                 || child.Float != CssConstants.None
@@ -4366,8 +4461,11 @@ internal static class CssLayoutEngine
                 continue;
             }
 
-            FindLastLine(child, root, ref last, ref lastBottom);
+            if (LastLine(child) is { } line)
+                return line;
         }
+
+        return null;
     }
 
     /// <summary>

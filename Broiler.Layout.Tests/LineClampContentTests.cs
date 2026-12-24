@@ -161,6 +161,17 @@ public sealed class LineClampContentTests
         Assert.Equal((30f, 62f), (Marked(clamp).Size.Height, clamp.Size.Height));
     }
 
+    /// <summary>
+    /// A block in the clamped one keeps its height as well if it ends with a block without any text, and that is on its lines.
+    /// </summary>
+    [Fact]
+    public void A_Block_Before_The_Last_Line_Keeps_A_Block_At_Its_End()
+    {
+        var clamp = Clamped(2, "<div id='x'><b>aa<div style='height:10px'/></b></div><div>bb cc dd ee ff gg</div>");
+
+        Assert.Equal((26f, 42f), (Marked(clamp).Size.Height, clamp.Size.Height));
+    }
+
     /// <summary>What a clamp in the block has cut off stays so: its second line, and the block after it.</summary>
     [Fact]
     public void A_Clamp_In_A_Clamp_Keeps_What_It_Has_Cut_Off()
@@ -332,7 +343,7 @@ public sealed class LineClampContentTests
     public void A_Block_Is_Clamped_Whatever_It_Is_In(string container, string display = "-webkit-box")
     {
         const string tall = "<s style='float:left;width:8px;height:90px'/>";
-        (string, int)[] pages = [("aa bb cc dd ee <i>ff gg</i>", 32), ("aa<br>bb<br>cc", 32), ("<div>aa bb</div><div>cc dd</div><div>ee</div>", 32), ($"{tall}aa bb cc dd ee", 32), ($"aa {tall}", 16), ($"<div>aa</div>{tall}", 16)];
+        (string, int)[] pages = [("aa bb cc dd ee <i>ff gg</i>", 32), ("aa<br>bb<br>cc", 32), ("<div>aa bb</div><div>cc dd</div><div>ee</div>", 32), ("<b style='vertical-align:16px'>aa</b><br><br>bb", 48), ($"{tall}aa bb cc dd ee", 32), ($"aa {tall}", 16), ($"<div>aa</div>{tall}", 16)];
 
         foreach (var (content, height) in pages)
         {

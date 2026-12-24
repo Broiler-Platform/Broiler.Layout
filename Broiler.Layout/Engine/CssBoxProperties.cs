@@ -907,10 +907,29 @@ internal abstract partial class CssBoxProperties
     internal double? GridAreaWidth { get; set; }
 
     /// <summary>
-    /// The height of this box's grid area while the grid, which has sized its rows, places the box in it, and null at any
-    /// other time.
+    /// The height of that area, for a block-level image that is the item: a percentage of its height, or of a limit of
+    /// that, refers to it (see <see cref="CssBox.HeightOfAreaAroundThisImage"/>). <see cref="double.NaN"/> while the
+    /// pass sizes the grid's rows, when it is not known, and null before that.
     /// </summary>
-    internal double? GridAreaHeight { get; set; }
+    /// <remarks>
+    /// While the grid, or a box around it, is measured by its content, this is the one that is found for that, and the one of
+    /// the last layout stays as it is. In a grid with a ratio of 2, a 30px image with <c>height: 100%</c> made it 30px wide in
+    /// the first layout, and 15px in the next.
+    /// </remarks>
+    internal double? GridAreaHeight
+    {
+        get => IsInsideContentMeasurement() ? _measuredGridAreaHeight : _gridAreaHeight;
+        set
+        {
+            if (IsInsideContentMeasurement())
+                _measuredGridAreaHeight = value;
+            else
+                _gridAreaHeight = value;
+        }
+    }
+
+    private double? _gridAreaHeight;
+    private double? _measuredGridAreaHeight;
 
     /// <summary>
     /// CSS Grid Level 2 §7.3 (subgrid): when this box is a grid item whose

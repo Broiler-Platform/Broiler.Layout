@@ -51,43 +51,6 @@ internal static class MarkupBoxes
     /// <summary><paramref name="box"/> and the boxes in it, in document order.</summary>
     internal static IEnumerable<CssBox> InDocumentOrder(CssBox box) => box.Boxes.SelectMany(InDocumentOrder).Prepend(box);
 
-    /// <summary>
-    /// Lays <paramref name="markup"/> out in a block 200px wide, and checks that the elements with an <c>id</c> are where
-    /// <paramref name="expected"/> says, each as <c>left,top,width,height</c>, after one layout of the page and after two.
-    /// </summary>
-    internal static void AssertBoxes(string expected, string markup)
-    {
-        var page = new LayoutTestPage("200px");
-        Add(page.Block, markup);
-
-        // Broiler.HTML makes blocks of the inline boxes around a block.
-        foreach (var inline in InDocumentOrder(page.Block).Reverse().Where(box => box.Display == CssConstants.Inline))
-        {
-            if (inline.Boxes.Exists(box => box.Display == CssConstants.Block))
-                (inline.Display, inline.IsBlockifiedInlineSplit) = (CssConstants.Block, true);
-        }
-
-        // And it puts a block around each block-level image that is not an item of a row.
-        FlexGridItemBlockification.Generate(page.Root);
-        BlockLevelImageHorizontalTests.WrapBlockLevelImages(page.Root);
-
-        var boxes = InDocumentOrder(page.Block).Where(box => box.HtmlTag?.TryGetAttribute("id", null) is not null).ToArray();
-
-        for (int layout = 1; layout <= 2; layout++)
-        {
-            page.Layout();
-
-            Assert.Equal((markup, layout, expected), (markup, layout, string.Join(" ", boxes.Select(Place))));
-            page.AssertNothingWaits($" after layout {layout} of {markup}");
-        }
-    }
-
-    /// <summary>Where <paramref name="box"/> is, as <see cref="LayoutTestPage.Boxes"/> has it. An image on a line is where its word is.</summary>
-    private static string Place(CssBox box) =>
-        box is CssBoxImage { Display: CssConstants.Inline } && box.Words[0] is var word
-            ? string.Create(CultureInfo.InvariantCulture, $"{word.Left:0.#},{word.Top:0.#},{word.Width:0.#},{word.Height:0.#}")
-            : LayoutTestPage.Boxes(box);
-
     private static void AddNodes(CssBox parent, XElement element, bool splitAtFloats)
     {
         foreach (var node in element.Nodes())
