@@ -4116,8 +4116,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         /// <summary>
         /// Something that comes to another size or place only if the item gets another height than it had in its last
-        /// layout: a percentage of that, or what browsers resolve in no other case. That is <c>stretch</c> in a block, and
-        /// a percentage in a multi-column item.
+        /// layout: a percentage of that, what <c>align-content</c> moves in a block, or what browsers resolve in no other
+        /// case. That is <c>stretch</c> in a block, and a percentage in a multi-column item.
         /// </summary>
         IfItChanges,
 
@@ -4168,6 +4168,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         var found = (isGrid || IsColumnFlexContainer()) && IsPercentage(RowGap) ? HeightReferences.Unresolved
             : isGrid ? HeightReferences.None
             : FindReferencesToTheHeightOf(this);
+
+        if (found == HeightReferences.None && !isGrid && !IsFlexContainer() && AlignContent is not (null or "" or "normal"))
+            found = HeightReferences.IfItChanges;
 
         bool isResolved = IsMultiColumnItem || TryGetHeightInItsRow(out _)
             || TryParseAspectRatio(AspectRatio, out double ratio) && ratio > 0
@@ -4322,7 +4325,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                         || container.WillStretchRowItem(item) || container.WillBreakLinesOfItemAgain(item)
                         || (haveTheirHeights || !isOnALine)
                             && (container.WillFitColumnItemToItsRatio(item) || item.WillResolvePercentages()
-                                || container.WillStretchItemForPercentages(item) || container.IsFindingItsLines
+                                || container.WillStretchItem(item) || container.IsFindingItsLines
                                 || item._awaitsItsRow))))
             {
                 return item;
@@ -4462,9 +4465,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 && (changes || child.HoldsUnresolvedPercentages || child.StillNeedsLayoutAtItsHeight(g, container: this)
                     || child.HasUnfinishedContent))
             {
+                // What goes by the height only if that changes stays as it was, where something else in the item has waited.
+                bool isGivenItsHeight = child.IsStretchedTo(target)
+                    && (changes || child._heightReferences != HeightReferences.IfItChanges);
+
                 LayoutFlexItemAtTargetSize(
                     g, child, item.TargetOuterWidth,
-                    child.IsStretchedTo(target) ? target + child.ActualMarginTop + child.ActualMarginBottom : null, isFinal: true);
+                    isGivenItsHeight ? target + child.ActualMarginTop + child.ActualMarginBottom : null, isFinal: true);
             }
 
             // One that is held to the height of its content is so last: a percentage in it refers to the height that it is

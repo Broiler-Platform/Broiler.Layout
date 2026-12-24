@@ -107,11 +107,10 @@ internal partial class CssBox
         && IsInFlowFlexItem(child) && StretchesAcrossRow(child);
 
     /// <summary>
-    /// Whether this row flex container lays <paramref name="item"/> out again at the height it stretches it to, for the
-    /// percentages in it. A flex container or a grid is laid out in its height for more than that
-    /// (<see cref="WillStretchRowItem"/>).
+    /// Whether this row lays <paramref name="item"/>, which is no flex container or grid (<see cref="WillStretchRowItem"/>),
+    /// out again at the height it stretches it to, if that is another than the item has, or if something in the item has
+    /// waited for it (<see cref="StillNeedsLayoutAtItsHeight"/>).
     /// </summary>
-    private bool WillStretchItemForPercentages(CssBox item) =>
-        IsRowFlexContainer() && item.HoldsUnresolvedPercentages && !InlineFloats.IsFlexOrGridContainer(item)
-        && GoesByItsStretchedHeight(item);
+    private bool WillStretchItem(CssBox item) =>
+        IsRowFlexContainer() && !InlineFloats.IsFlexOrGridContainer(item) && GoesByItsStretchedHeight(item);
 }
