@@ -1305,6 +1305,25 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
+    /// The first box to ask for the height that a percentage of this one's height, or a limit of it, refers to: its
+    /// containing block, or the column with a height that a block-level image is an item of.
+    /// </summary>
+    /// <remarks>
+    /// The host puts such an image in an anonymous block (<see cref="CssLayoutEngine.WrappedImageOf"/>), and the column flexes
+    /// that. It is as tall as the image then, and a percentage of its height is one of what the percentage came to: with
+    /// <c>height: 50%</c>, an image in a column of 200px was 50px tall. A column that gets its height from its row, though, has
+    /// placed what is below the image by then, and the image stays within the block.
+    /// </remarks>
+    internal CssBox? FirstBlockForPercentageHeights =>
+        BlockAroundThisImage is { _holdsImageOfItsColumn: true } block ? block.ParentBox : ContainingBlock;
+
+    /// <summary>
+    /// The height of the grid area that this block-level image is in, if it is an item of a grid: that is its containing block
+    /// (CSS Grid §6.2), and not the grid. <see cref="double.NaN"/> while the rows are sized, and null for any other box.
+    /// </summary>
+    internal double? HeightOfAreaAroundThisImage => BlockAroundThisImage?.GridAreaHeight;
+
+    /// <summary>
     /// CSS2.1 §10.7: the block size a percentage <c>min-height</c>/<c>max-height</c> on this box
     /// resolves against, or <see langword="false"/> when the containing block's block size is
     /// indefinite — the percentage then takes its initial value (<c>0</c> for <c>min-height</c>,
@@ -1337,7 +1356,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return basis > 0;
         }
 
-        for (var cb = ContainingBlock; cb != null; cb = cb.ContainingBlock)
+        if (HeightOfAreaAroundThisImage is { } areaHeight)
+        {
+            basis = areaHeight > 0 ? areaHeight : 0;
+            return basis > 0;
+        }
+
+        for (var cb = FirstBlockForPercentageHeights; cb != null; cb = cb.ContainingBlock)
         {
             // The initial containing block is the viewport, which is always definite (§10.5).
             if (cb.ParentBox == null)

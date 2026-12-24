@@ -97,7 +97,11 @@ internal static class CssLayoutEngine
     /// </remarks>
     private static bool PercentageBlockBasisCrossesAGridArea(CssBox box)
     {
-        for (var cb = box.ContainingBlock; cb?.ParentBox != null; cb = cb.ContainingBlock)
+        // An image that is an item itself knows its area.
+        if (box.HeightOfAreaAroundThisImage is not null)
+            return false;
+
+        for (var cb = box.FirstBlockForPercentageHeights; cb?.ParentBox != null; cb = cb.ContainingBlock)
         {
             bool heightIsAuto = cb.HasAutoHeight;
 
@@ -2515,7 +2519,7 @@ internal static class CssLayoutEngine
                     if (child.IsLaidOutInItsGridArea)
                         continue;
 
-                    child.LayOutBeforeItsGridArea(g);
+                    child.PerformLayout(g);
                     childMaxBottom = Math.Max(childMaxBottom, child.ActualBottom);
                 }
 
@@ -2670,13 +2674,10 @@ internal static class CssLayoutEngine
         // the transfer reads the same width the box is painted at.
         // As a block with a ratio, the box is no shorter than its content, unless it has a `min-height` or
         // scrolls (CSS Sizing 4 §5.1): 50px wide with a ratio of 5, and 40px of content, it was 10px tall.
-        // With a height in percent of nothing it is that in browsers, too.
         // With `fit-content`, `min-content` or `max-content` it is as tall as its ratio has it without a `width`, too.
         else if (CssBox.IsIntrinsicSizingHeightKeyword(b.Height) || b.TryGetAspectRatioBlockHeight(out _))
         {
-            double heightByContent = b.HeightByContent(contentHeight);
-
-            ibHeight = heightIsPercent ? heightByContent : Math.Max(heightByContent, b.LeastHeightBesideItsRatio(contentHeight));
+            ibHeight = Math.Max(b.HeightByContent(contentHeight), b.LeastHeightBesideItsRatio(contentHeight));
             b.NoteHeightOfItsRatio(ibHeight, contentHeight);
         }
         else

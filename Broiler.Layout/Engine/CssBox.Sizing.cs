@@ -1659,7 +1659,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <c>min-height</c>, <c>0</c> as well, replaces that, a scroll container's content scrolls instead of
     /// pushing its box out, and content that <c>content-visibility</c> hides takes no room. Nor does it count, as
     /// browsers have it, beside a <c>max-height</c> that is that of the content, <c>min-content</c> say, which
-    /// comes to what the ratio makes it. A table is as tall as its rows whatever it says (CSS2.1 §17.5.3).
+    /// comes to what the ratio makes it, or with a <c>height</c> that is a percentage of nothing: 64px wide with a
+    /// ratio of 2 and <c>height: 50%</c>, a box is 32px tall whatever it holds. A table is as tall as its rows
+    /// whatever it says (CSS2.1 §17.5.3).
     /// </para>
     /// <para>
     /// An item of a column is no taller for it than its <c>max-width</c> makes it through the ratio (CSS Flexbox
@@ -1674,7 +1676,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         bool hasMinimum = HasTurnedLimits() ? IsMinWidthSpecified && !IsAutoSize(FrameMinHeight) : !HasAutomaticMinHeight(this);
 
         if (Display is not (CssConstants.Table or CssConstants.InlineTable)
-            && (hasMinimum || IsScrolled(OverflowY)
+            && (hasMinimum || IsScrolled(OverflowY) || HasAPercentageOfNothing
                 || IsIntrinsicSizingHeightKeyword(FrameMaxHeight)
                 || ContentVisibility.Equals("hidden", StringComparison.OrdinalIgnoreCase)))
         {
@@ -1694,6 +1696,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 ? Math.Min(contentHeight, most)
                 : contentHeight;
     }
+
+    /// <summary>
+    /// Whether the <c>height</c> of this box, which has none by it, is a percentage: of a containing block without a height, or
+    /// of a grid area whose rows are not sized yet. While a column measures the content of the box, it states another, and the
+    /// percentage can refer to the height of the column.
+    /// </summary>
+    private bool HasAPercentageOfNothing =>
+        IsPercentage(Height) || _gridItemLayout is { IsForItsHeightAlone: true } && IsPercentage(OwnHeight);
 
     /// <summary>
     /// CSS Sizing 4 §4: whether this box's <c>auto</c> block (height) axis may be
@@ -1761,7 +1771,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// laid out in that after (<see cref="NoteHeightOfItsRatio"/>).
     /// </summary>
     private bool IsMeasuredWithoutItsRatio =>
-        !IsFlowedWithItsContainer && ParentBox is { } container && container.WillFitColumnItemToItsRatio(this);
+        !IsFlowedWithItsContainer && !IsPercentage(Height)
+        && ParentBox is { } container && container.WillFitColumnItemToItsRatio(this);
 
     /// <summary>
     /// The height of the content box that an aspect ratio gives this box from its width, where it has no other. Its
@@ -2061,14 +2072,35 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if (!TryGetDefiniteSpecifiedBorderBoxHeight(out double borderBoxHeight))
         {
-            // It can have its height between its `top` and `bottom`, too.
-            if (!TryGetInsetDerivedContentHeight(out double contentHeight))
+            // It can have its height between its `top` and `bottom`, too. It is no narrower for that than its content needs.
+            if (!TryGetInsetDerivedContentHeight(out double contentHeight)
+                || !TryResolveAspectRatioInlineWidth(ToBorderBoxHeight(contentHeight), out borderBoxWidth))
+            {
                 return false;
+            }
 
-            borderBoxHeight = ToBorderBoxHeight(contentHeight);
+            EnsureDescendantWordsMeasured(LayoutEnvironment);
+            borderBoxWidth = Math.Max(borderBoxWidth, LeastWidthBesideItsRatio());
+            return true;
         }
 
         return TryResolveAspectRatioInlineWidth(borderBoxHeight, out borderBoxWidth);
+    }
+
+    /// <summary>
+    /// How wide a border box this box has at the least, where a preferred aspect ratio would make it narrower: as its content
+    /// needs, within its <c>max-width</c>, unless it scrolls or has a <c>min-width</c>. As
+    /// <see cref="LeastHeightBesideItsRatio"/>, that is what <c>min-width: auto</c> comes to (CSS Sizing 4 §5.1).
+    /// </summary>
+    private double LeastWidthBesideItsRatio()
+    {
+        if (IsScrolled(OverflowX) || IsMinWidthSpecified && !IsAutoSize(MinWidth) || IsVerticalWritingMode(WritingMode))
+            return 0;
+
+        // A border-box width, with the borders of the box in it. They were added to it once more: around a 60px box, 10px
+        // borders made an item of a column 100px wide, where browsers make it 80px.
+        GetContentMinMaxWidth(out double least, out _);
+        return Math.Min(least, ResolveSpecifiedWidthToBorderBox(ResolveInlineSizeBounds().Max));
     }
 
     /// <summary>
