@@ -137,6 +137,21 @@ internal partial class CssBox
         && ReferenceEquals(parent.RenderedLegend(), this);
 
     /// <summary>
+    /// Whether browsers have this box beside a box of their own that holds the rest of its parent's content: the
+    /// rendered legend of a fieldset, or the summary of a <c>&lt;details&gt;</c>, which is its first
+    /// <c>&lt;summary&gt;</c> child.
+    /// </summary>
+    internal bool IsOutsideContentOfParent => IsRenderedLegend || IsSummaryOfDetails;
+
+    private bool IsSummaryOfDetails =>
+        IsSummary(this)
+        && string.Equals(ParentBox?.HtmlTag?.Name, "details", StringComparison.OrdinalIgnoreCase)
+        && ParentBox!.Boxes.Find(IsSummary) == this;
+
+    private static bool IsSummary(CssBox box) =>
+        string.Equals(box.HtmlTag?.Name, "summary", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// The fieldset's rendered legend: its first in-flow <c>&lt;legend&gt;</c> child. A second one
     /// is an ordinary block and stays in the content, which is what HTML §15.5.13 says by naming
     /// only the first.
