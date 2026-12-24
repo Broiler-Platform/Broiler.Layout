@@ -21,11 +21,16 @@ namespace Broiler.Layout.Tests;
 /// </remarks>
 public sealed class ItemImageHeightTests
 {
-    /// <summary>The row is as tall as the image is without the percentage, or as the grid makes it.</summary>
+    /// <summary>
+    /// The row is as tall as the image is without the percentage, or as the grid makes it. The image is aligned in it by the
+    /// height that it has with it.
+    /// </summary>
     [Theory]
     [InlineData("height:80px", "<img src='300x200' style='max-height:100%'/>", "0,0,800,80 0,0,300,200")]
     [InlineData("height:80px;grid-template-rows:20px minmax(0,1fr)", "<div/><img src='300x200' style='display:block;height:100%'/>", "0,0,800,80 0,0,800,20 0,20,90,60")]
     [InlineData("height:80px;grid-template-rows:20px minmax(0,1fr)", "<div/><img src='300x200' style='display:block;width:100%;height:100%'/>", "0,0,800,80 0,0,800,20 0,20,800,60")]
+    [InlineData("align-items:center", "<img src='20x40' style='height:50%'/>", "0,0,800,40 0,10,10,20")]
+    [InlineData("align-items:end", "<img src='300x200' style='height:50%'/>", "0,0,800,200 0,100,150,100")]
     [InlineData("width:120px;aspect-ratio:1", "<img src='200x300' style='max-width:100%;max-height:100%'/>", "0,0,120,180 0,0,120,180")]
     [InlineData("width:120px;aspect-ratio:1", "<img src='200x300' style='max-height:50%'/>", "0,0,120,300 0,0,100,150")]
     [InlineData("width:120px;aspect-ratio:1", "<img src='30x20' style='width:100%;height:100%'/>", "0,0,120,120 0,0,120,120")]

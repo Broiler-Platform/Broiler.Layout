@@ -112,8 +112,8 @@ internal partial class CssBox
     /// <remarks>
     /// A grid lays an item out for its height first (<see cref="FinishItemLayout"/> follows), a column flex
     /// container lays one out as wide as its content before it stretches and flexes it
-    /// (<see cref="IsLaidOutAgainByItsColumn"/>), a row a grid with an aspect ratio before it stretches that
-    /// (<see cref="WillStretchItemForPercentages"/>), a table lays a cell with percentages of its height in it out
+    /// (<see cref="IsLaidOutAgainByItsColumn"/>), a row one before it knows how tall its line is
+    /// (<see cref="IsLaidOutAgainByItsRow"/>), a table lays a cell with percentages of its height in it out
     /// for its row first (<see cref="FinishInItsRow"/> follows), and a box that goes by the height of its
     /// containing block is laid out before that has one (<see cref="LayOutAbsposAgainstResolvedHeight"/>). Were a
     /// grid in the box to finish its items in both layouts, each box around it of this kind would double the
@@ -122,9 +122,7 @@ internal partial class CssBox
     private bool IsLaidOutProvisionally =>
         _gridItemLayout is { IsForItsHeightAlone: true }
         || _awaitsItsRow
-        || IsLaidOutAgainByItsColumn
-        || IsGridInTheHeightOfItsRatio && _columnItemLayout != ColumnItemLayout.Finish
-            && ParentBox?.WillStretchItemForPercentages(this) == true
+        || IsLaidOutAgainByItsColumn || IsLaidOutAgainByItsRow
         || Position == CssConstants.Absolute && DependsOnContainingBlockHeight()
             && FindPositionedContainingBlock()._awaitsItsHeight;
 
@@ -212,7 +210,7 @@ internal partial class CssBox
         double height = IsGiven(item.Height) && !IsSizeByContent(item.FrameMaxHeight)
             ? item.ResolveSpecifiedHeightToBorderBox(item.ParseUsedHeight(item.Height, 0))
             : edges;
-        var limits = item.ToContentBoxBounds(item.ResolveBlockSizeBounds(percentBasis: double.NaN), edges);
+        var limits = item.ToContentBoxBounds(item.ResolveBlockSizeBounds(), edges);
 
         return edges + limits.Clamp(height - edges);
     }
@@ -433,17 +431,23 @@ internal partial class CssBox
             return;
         }
 
-        isDefinite |= layout.ContentHeight is { } content && Math.Abs(borderBoxHeight - content) > 0.5
+        bool isHeldToALimit = layout.ContentHeight is { } content && Math.Abs(borderBoxHeight - content) > 0.5
             || IsHeldToAHeightLimit(item, borderBoxHeight);
-        LayOutItem(item, left, top, borderBoxWidth, isDefinite ? borderBoxHeight : null, forItsHeightAlone: false);
+
+        LayOutItem(item, left, top, borderBoxWidth, isDefinite || isHeldToALimit ? borderBoxHeight : null, forItsHeightAlone: false,
+            isDefinite: isDefinite || IsGiven(item.Height) || item.TryGetContentHeightOfItsRatio(out _));
     }
 
+    /// <param name="isDefinite">Whether percentages in the item refer to <paramref name="height"/>, where that is given. One that
+    /// comes from the item's content is not definite, also if its <c>min-height</c> or <c>max-height</c> holds it.</param>
     private void LayOutItem(
-        CssBox item, double left, double top, double borderBoxWidth, double? height, bool forItsHeightAlone)
+        CssBox item, double left, double top, double borderBoxWidth, double? height, bool forItsHeightAlone,
+        bool isDefinite = true)
     {
         var layout = item._gridItemLayout!;
         layout.Place = new PointF((float)left, (float)top);
         (layout.IsInProgress, layout.IsForItsHeightAlone) = (true, forItsHeightAlone);
+        item._flexedHeightIsDefinite = isDefinite ? null : false;
 
         try
         {
@@ -452,6 +456,7 @@ internal partial class CssBox
         finally
         {
             (layout.IsInProgress, layout.IsForItsHeightAlone) = (false, false);
+            item._flexedHeightIsDefinite = null;
         }
 
         (layout.IsLaidOut, layout.StatedHeight) = (true, height);

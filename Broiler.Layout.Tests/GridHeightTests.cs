@@ -157,6 +157,7 @@ public sealed class GridHeightTests
     [InlineData("height:90px", "display:flex;flex-direction:column;height:100%", "0,0,200,45 0,45,200,45", "0,0,200,90")]
     [InlineData("height:60px", "display:grid;height:50%", "0,0,200,15 0,30,200,30", "0,0,200,30")]
     [InlineData("height:60px", "display:grid;grid-template-rows:20px;height:50%", "0,0,200,20 0,40,200,20", "0,0,200,30")]
+    [InlineData("height:45px", "display:grid;grid-template-rows:20px 1fr;height:100%", "0,0,200,32.5 0,32.5,200,12.5", "0,0,200,45")]
     [InlineData("", "height:30px;padding:10%;box-sizing:border-box", "0,0,200,40 0,40,200,0", "0,0,200,40")]
     [InlineData("", "height:15px;padding:10%;max-height:max-content", "0,0,200,40 0,40,200,0", "0,0,200,40")]
     [InlineData("height:70px;align-content:start", "height:15px;min-height:5%;max-height:max-content", "0,0,200,0 0,0,200,0", "0,0,200,0")]

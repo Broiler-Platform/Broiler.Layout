@@ -99,25 +99,19 @@ internal partial class CssBox
 
     /// <summary>
     /// Whether this row stretches <paramref name="child"/> across its line, and what is in it goes by the height that
-    /// gives it: a flex container (<see cref="StretchesFlexContainer"/>), or a box in which something refers to its height.
+    /// gives it: a flex container or a grid (<see cref="StretchesFlexOrGridContainer"/>), a box in which something refers to
+    /// its height, or one with vertical text, whose lines are as long as it is high.
     /// </summary>
-    /// <remarks>
-    /// So is a grid with an aspect ratio, whose rows are sized in the height of that until then. One without is still laid out
-    /// by its content alone, however tall its row stretches it.
-    /// </remarks>
     private bool GoesByItsStretchedHeight(CssBox child) =>
-        (child.IsFlexContainer() || child.IsGridInTheHeightOfItsRatio || child._heightReferences != HeightReferences.None)
-        && IsInFlowFlexItem(child) && StretchesAcrossRow(child) && !IsVerticalWritingMode(child.WritingMode);
-
-    private bool IsGridInTheHeightOfItsRatio =>
-        Display is "grid" or "inline-grid" && IsSizedByItsRatio(this);
+        (InlineFloats.IsFlexOrGridContainer(child) || child._heightReferences != HeightReferences.None || child.IsLaidOutOnItsSide)
+        && IsInFlowFlexItem(child) && StretchesAcrossRow(child);
 
     /// <summary>
     /// Whether this row flex container lays <paramref name="item"/> out again at the height it stretches it to, for the
-    /// percentages in it, or for its rows if it is a grid with an aspect ratio. A flex container is laid out in its height for
-    /// more than that (<see cref="WillStretchRowItem"/>).
+    /// percentages in it. A flex container or a grid is laid out in its height for more than that
+    /// (<see cref="WillStretchRowItem"/>).
     /// </summary>
     private bool WillStretchItemForPercentages(CssBox item) =>
-        IsRowFlexContainer() && (item.HoldsUnresolvedPercentages || item.IsGridInTheHeightOfItsRatio)
-        && !item.IsFlexContainer() && GoesByItsStretchedHeight(item);
+        IsRowFlexContainer() && item.HoldsUnresolvedPercentages && !InlineFloats.IsFlexOrGridContainer(item)
+        && GoesByItsStretchedHeight(item);
 }
