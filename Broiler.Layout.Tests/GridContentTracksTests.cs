@@ -931,8 +931,8 @@ public sealed class GridContentTracksTests
     }
 
     /// <summary>
-    /// Two tables in a grid stand below one another. Centred, both were 40px down. A grid with tables in it
-    /// does not make its rows share its height, or browsers would have these 15 and 65px down.
+    /// Two tables in a grid stand below one another, each centred in a row of its own, and the rows share the height
+    /// of the grid. Centred in all of that, both were 40px down.
     /// </summary>
     [Fact]
     public void Tables_Stand_Below_One_Another()
@@ -942,7 +942,7 @@ public sealed class GridContentTracksTests
         CssBox first = Table(grid), second = Table(grid);
         page.Layout();
 
-        Assert.Equal((0, 20), (first.Location.Y, second.Location.Y));
+        Assert.Equal((15, 65), (first.Location.Y, second.Location.Y));
     }
 
     /// <summary>A table in <paramref name="parent"/>, of one cell that holds a box of 20 by 20px.</summary>
