@@ -468,6 +468,29 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         || (Display is "inline-flex" or "inline-grid" && CssLayoutEngine.FirstFlexOrGridItem(this) == null);
 
     /// <summary>
+    /// Whether the baseline of this box is its bottom border edge where that of another one is its
+    /// bottom margin edge (<see cref="UsesBottomMarginEdgeBaseline"/>): whether it is a checkbox or a
+    /// radio button that the browser draws.
+    /// </summary>
+    /// <remarks>
+    /// So browsers have it, and the box's bottom margin is below the line it stands on. A checkbox
+    /// has one of 3px by default, stood as much higher than its label, and made the line as much
+    /// taller. One with <c>appearance: none</c>, which the page draws, is as any other box.
+    /// </remarks>
+    internal bool HasBorderEdgeBaseline =>
+        string.Equals(HtmlTag?.Name, "input", StringComparison.OrdinalIgnoreCase)
+        && HtmlTag!.TryGetAttribute("type") is { } type
+        && (type.Equals("checkbox", StringComparison.OrdinalIgnoreCase)
+            || type.Equals("radio", StringComparison.OrdinalIgnoreCase))
+        && !Appearance.Trim().Equals(CssConstants.None, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// How far below the bottom of this box its baseline is, where nothing in the box has one
+    /// (<see cref="UsesBottomMarginEdgeBaseline"/>).
+    /// </summary>
+    internal double MarginAboveBaseline => HasBorderEdgeBaseline ? 0 : ActualMarginBottom;
+
+    /// <summary>
     /// Whether <paramref name="box"/> lays any text out in a line box of its own or of an in-flow
     /// descendant — the "has in-flow line boxes" side of CSS2.1 §10.8.1's inline-block baseline.
     /// </summary>

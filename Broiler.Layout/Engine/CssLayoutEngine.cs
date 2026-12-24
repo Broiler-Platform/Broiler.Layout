@@ -528,6 +528,12 @@ internal static class CssLayoutEngine
                 maxBottom = Math.Max(maxBottom, linesStackColumnItems
                     ? rect.Value.Bottom + rect.Key.ActualMarginBottom
                     : rect.Value.Bottom);
+
+                // A checkbox stands on the baseline with its border edge, so its margin is below that, and the
+                // line holds it. That of any other box is above the baseline, and in the line with it.
+                if (rect.Key.HasBorderEdgeBaseline && IsBaselineAligned(rect.Key))
+                    maxBottom = Math.Max(maxBottom, rect.Value.Bottom + rect.Key.ActualMarginBottom);
+
                 // CSS2.1 §10.8: an atomic inline-block contributes its *margin*
                 // box plus the line's strut descent below the baseline to the
                 // line-box height.  Its rectangle is only the border box (it
@@ -562,7 +568,7 @@ internal static class CssLayoutEngine
                         || rect.Key.Display is "inline-flex" or "inline-grid" or CssConstants.InlineTable))
                 {
                     double boxBaseline = AtomicInlineFirstBaseline(rect.Key)
-                        ?? rect.Value.Bottom + rect.Key.ActualMarginBottom;
+                        ?? rect.Value.Bottom + rect.Key.MarginAboveBaseline;
 
                     maxBottom = Math.Max(maxBottom, boxBaseline + StrutDescent(blockBox));
                 }
@@ -2797,7 +2803,7 @@ internal static class CssLayoutEngine
             && ((b.Display == CssConstants.InlineBlock && !b.IsBlockifiedByItsPlace && LastLineBaseline(b) == null)
                 || b.Display is "inline-flex" or "inline-grid" or CssConstants.InlineTable))
         {
-            double boxBaseline = AtomicInlineFirstBaseline(b) ?? b.ActualBottom + b.ActualMarginBottom;
+            double boxBaseline = AtomicInlineFirstBaseline(b) ?? b.ActualBottom + b.MarginAboveBaseline;
             maxbottom = Math.Max(maxbottom, boxBaseline + StrutDescent(blockbox));
         }
 
@@ -5282,7 +5288,7 @@ internal static class CssLayoutEngine
             // An inline box's text stands half its own leading below the line's top too, where
             // the flow put its words.
             double boxBaseline = lineBox.Rectangles[box].Top + BaselineAscentOf(box, lineBox)
-                + (bottomEdge ? box.ActualMarginBottom : 0)
+                + (bottomEdge ? box.MarginAboveBaseline : 0)
                 + (box.IsInlineNonReplaced ? HalfLeading(box) : 0);
 
             // A box lowered from the baseline, by its own alignment or by an inline box around it,
@@ -5350,7 +5356,7 @@ internal static class CssLayoutEngine
                 && baseline > float.MinValue)
             {
                 lineBox.SetBaseLine(box,
-                    parentBaseline - box.ActualMarginBottom - lineBox.Rectangles[box].Height);
+                    parentBaseline - box.MarginAboveBaseline - lineBox.Rectangles[box].Height);
                 continue;
             }
 
