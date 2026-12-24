@@ -1119,12 +1119,33 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
-    /// Whether this is a table, and <paramref name="maximum"/> a function for its <c>max-width</c> that comes to nothing. The
-    /// table takes that for none, as it does for its <c>width</c>: a function that the style engine cannot read, as
-    /// <c>clamp()</c>, comes to nothing here.
+    /// Whether this is a table, and <paramref name="maximum"/> a function for its <c>max-width</c> that the style engine cannot
+    /// read (<see cref="IsFunctionNotRead"/>). The table takes that for none, as it does for its <c>width</c>.
     /// </summary>
     private bool IsNoLimitOfATable(string maximum, double length) =>
-        Display is CssConstants.Table or CssConstants.InlineTable && maximum.Contains('(') && !(length > 0);
+        Display is CssConstants.Table or CssConstants.InlineTable && IsFunctionNotRead(maximum, length);
+
+    /// <summary>
+    /// Whether <paramref name="size"/>, which comes to <paramref name="length"/>, is a function that the style engine cannot
+    /// read, as <c>clamp()</c>. That comes to nothing, but so does <c>calc(10px - 20px)</c>, which it can read, and which is 0.
+    /// </summary>
+    internal static bool IsFunctionNotRead(string size, double length)
+    {
+        if (length > 0)
+            return false;
+
+        for (int open = size.IndexOf('('); open >= 0; open = size.IndexOf('(', open + 1))
+        {
+            int name = open;
+            while (name > 0 && (char.IsAsciiLetter(size[name - 1]) || size[name - 1] == '-'))
+                name--;
+
+            if (size[name..open].ToLowerInvariant() is not ("" or "calc" or "min" or "max"))
+                return true;
+        }
+
+        return double.IsNaN(length);
+    }
 
     /// <summary>
     /// Whether this box is a table that declares a fixed layout: <c>table-layout: fixed</c> and a width of its own (CSS 2.1
@@ -1260,6 +1281,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// Nor does what a side margin came to in an earlier layout count into the measurement, but the
     /// margin as it is specified: see <see cref="CssBoxProperties.SetSolvedSideMargins"/>.
     /// </para>
+    /// <para>
+    /// What is in an item of a column that wraps is not measured, but laid out, where that column finds its
+    /// lines (<see cref="StackFlexColumnLines"/>). The item has its width then, and a percentage of it counts:
+    /// it can make the item taller, and with that the lines other ones.
+    /// </para>
     /// </remarks>
     protected override bool IsInsideContentMeasurement()
     {
@@ -1270,6 +1296,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         {
             if (box._contentMeasurementDepth > 0)
                 return true;
+
+            if (box.ParentBox is { IsFindingItsLines: true })
+                return false;
         }
 
         return false;

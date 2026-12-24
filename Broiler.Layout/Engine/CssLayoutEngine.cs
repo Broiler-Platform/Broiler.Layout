@@ -1025,6 +1025,13 @@ internal static class CssLayoutEngine
     /// present", so what is wider than the block itself goes below the floats beside it, and
     /// overflows there as it would with no float at all. It stayed beside them, running on across
     /// the floats' side, where browsers put it below them.
+    /// <para>
+    /// A block that does not wrap keeps its line beside the floats, whatever room they leave, and
+    /// lets it overflow, as browsers do: with a floated icon first in a one-line
+    /// <c>overflow: hidden</c> row, a title too long for the rest went below the icon, out of the row.
+    /// Only where the floats overlap does the line go on, to where they do not. Chromium counts a
+    /// float wider than the block as that only if another float begins further down.
+    /// </para>
     /// </remarks>
     private static double DropLineBelowNarrowBands(
         CssBox blockbox,
@@ -1034,7 +1041,9 @@ internal static class CssLayoutEngine
         double contentRight,
         double needed)
     {
-        if (needed <= 0 || contentRight >= 90999 || blockbox.LineFloatBands is not { IsEmpty: false } bands)
+        bool wraps = blockbox.WhiteSpace is not (CssConstants.NoWrap or CssConstants.Pre);
+
+        if ((wraps && needed <= 0) || contentRight >= 90999 || blockbox.LineFloatBands is not { IsEmpty: false } bands)
             return top;
 
         for (int step = 0; step < 64; step++)
@@ -1042,8 +1051,11 @@ internal static class CssLayoutEngine
             double left = bands.LeftAt(top, lineHeight, contentLeft);
             double right = bands.RightAt(top, lineHeight, contentRight);
 
-            if (right - left >= needed || (left <= contentLeft && right >= contentRight))
+            if (right - left >= (wraps ? needed : 0) || (left <= contentLeft && right >= contentRight)
+                || (!wraps && !bands.AnyBeginsBelow(top)))
+            {
                 return top;
+            }
 
             double next = bands.NextBandBottom(top, lineHeight);
 
@@ -1302,7 +1314,43 @@ internal static class CssLayoutEngine
     /// beside it that leave no room for what comes next, <paramref name="width"/> wide from
     /// <paramref name="curx"/> (CSS 2.1 §9.5).
     /// </summary>
+    /// <remarks>
+    /// A float that begins the line stays where the line would have begun. One after the left edge of an
+    /// inline box is on the line, and goes along with it. It was placed before the line moved: below a float
+    /// as wide as the block, a right float in a span with left padding did not fit beside that one, and
+    /// ended below the line of its text, where browsers put it beside the text.
+    /// </remarks>
     private static void DropLine(
+        ILayoutEnvironment g, CssLineBox line, double lineHeight, double startx, double limitRight, double width,
+        ref double curx, ref double cury)
+    {
+        var blockbox = line.OwnerBox;
+
+        if (curx + line.FloatShift + width <= BandRightAt(blockbox, cury, lineHeight, limitRight) + FitTolerance)
+            return;
+
+        var floats = InlineFloats.TakeBackAfterEdge(line);
+
+        if (floats.Count > 0)
+        {
+            double before = curx;
+            MoveToRoom(line, lineHeight, startx, limitRight, width, ref curx, ref cury);
+
+            foreach (var floatOnLine in floats)
+                InlineFloats.Place(g, floatOnLine.Box, line, floatOnLine.X + curx - before, cury, isLaidOut: true, floatOnLine);
+        }
+
+        // Past those that went along, too, if they leave no room there.
+        MoveToRoom(line, lineHeight, startx, limitRight, width, ref curx, ref cury);
+    }
+
+    /// <summary>
+    /// Moves <paramref name="line"/> and the flow down to where the floats beside it leave room for what is
+    /// <paramref name="width"/> wide from <paramref name="curx"/>, if they do not where it is. The floats on
+    /// the line stay, and the positioned boxes on it go along or stay with them
+    /// (<see cref="InlineStaticPositions.GoAlong"/>).
+    /// </summary>
+    private static void MoveToRoom(
         CssLineBox line, double lineHeight, double startx, double limitRight, double width, ref double curx, ref double cury)
     {
         var blockbox = line.OwnerBox;
@@ -1322,6 +1370,7 @@ internal static class CssLayoutEngine
         cury = dropped;
         line.FlowTop = cury;
         line.FlowLeft += moved;
+        InlineStaticPositions.GoAlong(line, moved);
     }
 
     /// <summary>
@@ -1570,23 +1619,23 @@ internal static class CssLayoutEngine
                 // a box that does not wrap either, as text and images in a `white-space: nowrap`
                 // block do.
                 //
+                // Nor does it where the line holds nothing yet: what comes first on a line stays on it,
+                // and overflows it, or moves it down below the floats (below). The box went to the next
+                // line wherever a float, a text-indent or left padding had put it past the line's start,
+                // and left an empty one: a link with a floated icon and a title too long for its block
+                // was a line lower than browsers have it.
+                //
                 // CSS Text 3 §5.1: nor where nothing in the text lets it break, at the edge of an
                 // element inside a word (SoftWrapOpportunities), and the word goes on past the box,
                 // up to where the text next lets the line break. "aaa" then a nowrap span holding
                 // "bbb" went on two lines of a 30px block, where browsers keep "aaabbb" on one.
-                // What follows the box counts only where the line holds content before it: a word
-                // that starts a line stays on it. Where left padding, an inline box's around it or
-                // text-indent put the box past the line's start, "aaa" in a nowrap span with 4px of
-                // left padding, then "bbbbbbb", went to the second line of a 50px block and left the
-                // first empty, where browsers keep "aaabbbbbbb" on the first.
                 //
                 // A `white-space: pre` box does not wrap either, up to the first line break it
-                // keeps, and goes to the next line whole in the same way where the line holds
-                // content before it. It stayed where it started: "x " then a pre span holding "aaa"
-                // and a span holding "bbb" kept "aaabbb" beside "x", past the side of a 50px block,
-                // where browsers break at the space.
-                bool doesNotWrap = b.WhiteSpace == CssConstants.NoWrap
-                    || (b.WhiteSpace == CssConstants.Pre && LineHoldsContent(line));
+                // keeps, and goes to the next line whole in the same way. It stayed where it
+                // started: "x " then a pre span holding "aaa" and a span holding "bbb" kept
+                // "aaabbb" beside "x", past the side of a 50px block, where browsers break at the
+                // space.
+                bool doesNotWrap = b.WhiteSpace is CssConstants.NoWrap or CssConstants.Pre && LineHoldsContent(line);
 
                 // CSS 2.1 §9.5: the text joined to the box, up to where the line may break, has to fit
                 // beside the floats too, and where it does not the box goes to the next line, or the
@@ -1621,7 +1670,7 @@ internal static class CssLayoutEngine
                         && SoftWrapOpportunities.LineEndsAfter(b, out closingEdges);
                     double space = (breaksBefore ? spaceBefore : 0) + (lineBreak || lineEnds ? 0 : last.ActualWordSpacing);
 
-                    if (!lineBreak && LineHoldsContent(line) && (lineEnds || !SoftWrapOpportunities.After(last)))
+                    if (!lineBreak && (lineEnds || !SoftWrapOpportunities.After(last)))
                     {
                         width += lineEnds
                             ? closingEdges
@@ -1634,18 +1683,19 @@ internal static class CssLayoutEngine
                         wrapNoWrapBox = true;
                 }
 
-                // At the start of a line beside floats, that width is what the line moves down for,
-                // in a block whose lines wrap. A block that does not wrap keeps its line beside the
-                // floats and lets it overflow, as browsers do: measured whole there, the first line
-                // of a nowrap or pre block would go below a float beside it, and the title of a
-                // one-line `overflow: hidden` row with a floated badge first would leave the row.
+                // At the start of a line beside floats, that width is what the line moves down for:
+                // all of the text up to the first line break it keeps, and not only its first word.
                 if (b.WhiteSpace is CssConstants.NoWrap or CssConstants.Pre && !LineHoldsContent(line)
-                    && blockbox.WhiteSpace is not (CssConstants.NoWrap or CssConstants.Pre)
-                    && InlineFloats.AreBeside(line) && !SoftWrapOpportunities.After(b.Words[^1]))
+                    && InlineFloats.AreBeside(line))
                 {
-                    double width = WidthToLineBreak(b, out bool lineBreak);
+                    noWrapRunWidth = WidthToLineBreak(b, out bool lineBreak);
+
                     if (!lineBreak)
-                        noWrapRunWidth = width + SoftWrapOpportunities.RunAfterLastWord(g, b, limitRight - startx - width);
+                    {
+                        noWrapRunWidth += SoftWrapOpportunities.After(b.Words[^1])
+                            ? rightspacing
+                            : SoftWrapOpportunities.RunAfterLastWord(g, b, limitRight - startx - noWrapRunWidth);
+                    }
                 }
 
                 curx += spaceBefore;
@@ -1780,7 +1830,7 @@ internal static class CssLayoutEngine
                     // goes after the left edges of the inline boxes and beside the floats that came
                     // along with it.
                     if (!word.IsLineBreak && !word.IsSpaces && !lineHasContent)
-                        DropLine(line, lineHeight, startx, limitRight, runWidth, ref curx, ref cury);
+                        DropLine(g, line, lineHeight, startx, limitRight, runWidth, ref curx, ref cury);
 
                     if (maxbottom - cury < lineHeight)
                         maxbottom += lineHeight - (maxbottom - cury);
@@ -2714,7 +2764,7 @@ internal static class CssLayoutEngine
         if (edgeBeforeBox + totalExtent <= lineRight + FitTolerance)
             return;
 
-        bool isFirst = edgeBeforeBox <= bandLeft;
+        bool isFirst = edgeBeforeBox <= bandLeft || !LineHoldsContent(line);
 
         // The strut's descent below a box on the line it leaves is already in maxbottom (see
         // FlowInlineBlock). It was added here too, below any line an inline-block wrapped from,
@@ -2722,7 +2772,8 @@ internal static class CssLayoutEngine
         //
         // Where the line may not break before the box (MayBreakBefore), it overflows the
         // line instead: an 84px and a 20px inline-block in a 25px `white-space: nowrap`
-        // block went on two lines, where browsers keep them on one.
+        // block went on two lines, where browsers keep them on one. So does a box that comes
+        // first on the line, after a text-indent or left padding, where no float is beside it.
         if (!isFirst && MayBreakBefore(b, blockbox))
         {
             BreakLine(
@@ -2732,7 +2783,7 @@ internal static class CssLayoutEngine
         }
 
         if (isFirst)
-            DropLine(line, lineHeight, startx, limitRight, totalExtent - leftspacing, ref curx, ref cury);
+            DropLine(g, line, lineHeight, startx, limitRight, totalExtent - leftspacing, ref curx, ref cury);
     }
 
     /// <summary>
