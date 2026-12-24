@@ -1344,7 +1344,7 @@ internal abstract partial class CssBoxProperties
             CssConstants.Large => (18, 16, 16),
             CssConstants.XLarge => (24, 20, 20),
             CssConstants.XXLarge => (32, 26, 26),
-            XXXLarge => (48, 39, 40),
+            XXXLarge or WebkitXXXLarge => (48, 39, 40),
             _ => null,
         };
 
@@ -1363,8 +1363,11 @@ internal abstract partial class CssBoxProperties
         return px * CssMetrics.PxToPt;
     }
 
-    /// <summary>The one absolute-size keyword that <see cref="CssConstants"/> does not have.</summary>
+    /// <summary>The one absolute-size keyword of the standard that <see cref="CssConstants"/> does not have.</summary>
     private const string XXXLarge = "xxx-large";
+
+    /// <summary>The older name of <see cref="XXXLarge"/>. Chromium still takes it, and Broiler.CSS lets it through.</summary>
+    private const string WebkitXXXLarge = "-webkit-xxx-large";
 
     /// <summary>
     /// <c>font-size: math</c> (MathML Core §the-math-script-level-property, CSS Fonts 4).
