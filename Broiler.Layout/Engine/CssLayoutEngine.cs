@@ -915,7 +915,7 @@ internal static class CssLayoutEngine
             return;
         }
 
-        if (!LineHoldsContent(ended))
+        if (ended.Words.Count == 0 && ended.Rectangles.Count == 0)
         {
             foreach (var word in last.Words)
             {
@@ -1187,10 +1187,17 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
-    /// Whether anything is on <paramref name="line"/> yet: a word, or a box placed on it whole, as
-    /// an inline-block is.
+    /// Whether the flow has put anything on <paramref name="line"/> yet: a word, a space that its
+    /// <c>white-space</c> keeps, or a box placed on it whole, as an inline-block is. The line feed
+    /// that starts a line is not on it.
     /// </summary>
-    private static bool LineHoldsContent(CssLineBox line) => line.Words.Count > 0 || line.Rectangles.Count > 0;
+    /// <remarks>
+    /// The line feed is among the words of the line, and counted. What came first after it went to the
+    /// line after that where the block has no room for it, and left an empty line: in an 80px
+    /// <c>pre-wrap</c> block, "ccccc", a line feed and a word of 88px were on three lines, where
+    /// browsers have them on two (CSS Text 3 §5.1).
+    /// </remarks>
+    private static bool LineHoldsContent(CssLineBox line) => line.ContentCount > 0;
 
     /// <summary>
     /// How wide the words of <paramref name="box"/>, a box that does not wrap, are up to the first
@@ -1774,10 +1781,9 @@ internal static class CssLayoutEngine
                     // would double the block's height (WPT max-height-109: a
                     // 3000px Ahem word in a 200px line was wrapping to a second
                     // line, so #red-parent grew to ~400px and red showed above
-                    // the green). Words are added to the line via
-                    // ReportExistanceOf below, and a box placed on it whole, as
-                    // an inline-block is, is in its rectangles: with neither,
-                    // this word is the first on the current line. Such a box
+                    // the green). With no word on the current line, and no box
+                    // placed on it whole, as an inline-block is, this word is
+                    // the first on it (LineHoldsContent). Such a box
                     // did not count, so a word after an inline-block that it
                     // did not fit beside never wrapped and ran on past the
                     // block's edge: in a 100px block, "abcdefgh" after a 90px
@@ -1785,6 +1791,9 @@ internal static class CssLayoutEngine
                     // the next line.
                     bool lineHasContent = LineHoldsContent(line);
                     double lineRight = BandRightAt(blockbox, cury, lineHeight, limitRight) - line.FloatShift;
+
+                    // An image counts as spaces (IsSpaces), but it is content like a word, and wraps like one.
+                    bool isSpaces = word.IsSpaces && !word.IsImage;
 
                     // CSS Text 3 §5.1, §5.2: a line breaks only where the text lets it, and the edge
                     // of an element inside a word is no such place (SoftWrapOpportunities). What has
@@ -1801,12 +1810,16 @@ internal static class CssLayoutEngine
                     // move its line down for it (below), for which it is measured as far as a whole
                     // line. Measured from every box it crosses, a word thousands of elements long
                     // would take time that grows with the square of their number.
+                    //
+                    // Spaces that `pre-wrap` keeps stay on their line, and hang at its end (§4.1.3). So did
+                    // an image in a `pre-wrap` or `pre-line` block, whatever room it had: in 80px, one of
+                    // 48px after "aaaaaa " ran out at the right, where browsers put it on the second line.
                     double runWidth = wordIndex == 0 && noWrapRunWidth > 0 ? noWrapRunWidth : word.Width + rightspacing;
                     bool wrapWord = false;
 
                     if (b.WhiteSpace != CssConstants.NoWrap && b.WhiteSpace != CssConstants.Pre
-                        && (b.WhiteSpace != CssConstants.PreWrap || !word.IsSpaces)
-                        && (b.WhiteSpace != CssConstants.PreLine || !word.IsSpaces))
+                        && (b.WhiteSpace != CssConstants.PreWrap || !isSpaces)
+                        && (b.WhiteSpace != CssConstants.PreLine || !isSpaces))
                     {
                         bool runGoesOn = wordIndex == b.Words.Count - 1 && !SoftWrapOpportunities.After(word);
                         bool floats = InlineFloats.AreBeside(line);
@@ -1857,10 +1870,10 @@ internal static class CssLayoutEngine
                     // goes after the left edges of the inline boxes and beside the floats that came
                     // along with it.
                     //
-                    // An image is such content, too, though IsSpaces takes it for a space. It stayed
-                    // beside the float: in an 80px block, one of 48px after a 40px left float ran out at
-                    // the right, where browsers put it below the float, as they do a word.
-                    if (!word.IsLineBreak && (!word.IsSpaces || word.IsImage) && !lineHasContent)
+                    // An image that came first stayed beside the float, taken for a space: in an 80px block,
+                    // one of 48px after a 40px left float ran out at the right, where browsers put it below
+                    // the float.
+                    if (!word.IsLineBreak && !isSpaces && !lineHasContent)
                         DropLine(g, line, lineHeight, startx, limitRight, runWidth, ref curx, ref cury);
 
                     if (maxbottom - cury < lineHeight)
