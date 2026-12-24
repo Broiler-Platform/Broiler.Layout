@@ -549,6 +549,10 @@ internal partial class CssBox
             if (HasAPercentageForItsHeight(child))
                 return true;
 
+            // A percentage of an offset refers to it, too, but not to a height that is the content's.
+            if (isOfItsArea && child.Position == CssConstants.Relative && (IsPercentage(child.Top) || IsPercentage(child.Bottom)))
+                return true;
+
             // So does one in an anonymous block, as an image is, or in an inline box. A column flexes that block, though,
             // and what is in it refers to the height it gets.
             if (isOfItsArea && !isColumn && child.HasNoHeightForPercentages

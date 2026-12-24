@@ -3467,7 +3467,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// A percentage <c>top</c> or <c>bottom</c> whose containing block's height depends on its content
     /// is <c>auto</c>, as Chromium resolves it (<see cref="RelativeInsetPercentageResolvesToAuto"/>).
     /// Measured in Chromium: <c>left: 50%</c> in a 200px-wide containing block moves the box 100px,
-    /// <c>top: 50%</c> in a 100px-tall one 50px, and in one of <c>auto</c> height not at all.
+    /// <c>top: 50%</c> in a 100px-tall one 50px, and in one of <c>auto</c> height not at all. The containing block of a grid
+    /// item is its grid area (CSS Grid §6.2), which has a height once the grid has sized its rows.
     /// </para>
     /// </remarks>
     internal (double X, double Y) RelativePositionOffset()
@@ -3496,7 +3497,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         var vertical = hasTop ? Top : hasBottom ? Bottom : null;
         if (vertical is not null && !RelativeInsetPercentageResolvesToAuto(vertical))
         {
-            var offset = ParseUsedLength(vertical, PercentageHeightContainingBlockHeight());
+            var offset = ParseUsedLength(vertical, KnownGridAreaHeight ?? PercentageHeightContainingBlockHeight());
             dy = hasTop ? offset : -offset;
         }
 
@@ -3523,6 +3524,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             - cb.ActualPaddingLeft - cb.ActualPaddingRight);
     }
 
+    /// <summary>The height of the grid area of this item, once the grid has sized its rows, and null for any other box.</summary>
+    private double? KnownGridAreaHeight => GridAreaHeight is { } height && !double.IsNaN(height) ? height : null;
+
     /// <summary>
     /// Whether <paramref name="inset"/>, this relatively positioned box's <c>top</c> or <c>bottom</c>,
     /// is a percentage that is <c>auto</c> because its containing block's height depends on its
@@ -3531,7 +3535,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     private bool RelativeInsetPercentageResolvesToAuto(string inset)
     {
-        if (!inset.Contains('%'))
+        if (!inset.Contains('%') || KnownGridAreaHeight is not null)
             return false;
 
         var cb = PercentageHeightContainingBlock;
