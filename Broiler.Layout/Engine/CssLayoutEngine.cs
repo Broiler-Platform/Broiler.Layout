@@ -2781,14 +2781,16 @@ internal static class CssLayoutEngine
         // was never moved: an inline-block too wide for the room beside a left float went to the
         // block's left edge, over the float, where browsers put it below the float.
         double lineHeight = blockbox.ActualLineHeight > 0 ? blockbox.ActualLineHeight : blockbox.ActualFont.Height;
-        double bandLeft = BandLeftAt(blockbox, cury, lineHeight, startx) - line.FloatShift;
-
         double lineRight = BandRightAt(blockbox, cury, lineHeight, limitRight) - line.FloatShift;
 
         if (edgeBeforeBox + totalExtent <= lineRight + FitTolerance)
             return;
 
-        bool isFirst = edgeBeforeBox <= bandLeft || !LineHoldsContent(line);
+        // First is what has no word and no other box before it. A box at the line's left edge was taken for it whatever
+        // was there: after an empty inline-block, as one that centres the next box vertically is, or after text that a
+        // negative margin or text-indent takes back to the edge, a box without room stayed on the line, where browsers
+        // put it on the next one.
+        bool isFirst = line.ContentCount == 0;
 
         // The strut's descent below a box on the line it leaves is already in maxbottom (see
         // FlowInlineBlock). It was added here too, below any line an inline-block wrapped from,

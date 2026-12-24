@@ -123,6 +123,18 @@ public sealed class InlineBlockRoomTests
         AssertPlaces(expected, style, markup);
 
     /// <summary>
+    /// What is at the left edge of the line is content all the same: a box that takes no room, such as one that centres the next
+    /// one vertically, and text that a negative margin or indent takes back there. The box went over it, on the same line.
+    /// </summary>
+    [Theory]
+    [InlineData("width:100px", $"<i style='display:inline-block;vertical-align:top'></i>{SizedBox}", "0,16 152x16")]
+    [InlineData("width:100px", $"<i style='display:inline-block;vertical-align:top;height:60px;margin-right:-4px'></i>{SizedBox}", "0,60 152x16")]
+    [InlineData("width:100px", $"<u style='margin-right:-32px'>aaaa</u>{SizedBox}", "0,16 152x16")]
+    [InlineData("width:100px;text-indent:-32px", $"aaaa{SizedBox}", "0,16 152x16")]
+    public void A_Box_Is_Not_The_First_After_What_Is_At_The_Edge(string style, string markup, string expected) =>
+        AssertPlaces(expected, style, markup);
+
+    /// <summary>
     /// The inline boxes that open with the box begin the next line with it (CSS Text 3 §5), and their left edges are before it
     /// there. <paramref name="expectedLink"/> is where the first <c>u</c> is on each line. A box with a width of its own was at
     /// the line's edge, and the link's padding was gone.
