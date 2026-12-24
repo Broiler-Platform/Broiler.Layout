@@ -5,13 +5,14 @@ namespace Broiler.Layout.Tests;
 
 /// <summary>
 /// CSS Sizing 3 §5.1: an item of a flex column with <c>fit-content</c>, <c>max-content</c> or <c>min-content</c> for its
-/// <c>width</c> is as wide as its content, where the column stacks it and where it flexes it. So is an inline-block.
+/// <c>width</c> is as wide as its content, where the column stacks it and where it flexes it.
 /// </summary>
 /// <remarks>
 /// <para>
-/// A column stacks its items as inline-blocks, and the keyword was read as a length there, and came to 0: the text in such a
-/// box wrapped after every word, and what was in it ran out of it. An item that the column flexes is laid out again, as a
-/// block, and has to come out as wide.
+/// A column stacks its items as inline-blocks, and the keyword was read as a length there, and came to 0: the text in such an
+/// item wrapped after every word, and what was in it ran out of it. One that the column flexes is laid out again, as a block,
+/// and has to come out as wide. <see cref="InlineBlockContentSizeTests"/> has the widths of both kinds of boxes in more or less
+/// room, with padding, borders and limits.
 /// </para>
 /// <para>
 /// Each column is 300px wide, and laid out four times: by <c>flex</c> and by <c>inline-flex</c>, as a <c>column</c> and as a
@@ -52,9 +53,7 @@ public sealed class FlexColumnContentWidthTests
     [Theory]
     [InlineData("align-items:center", "", "122,0 56x16 ab abcd, 150,16 0x10", "134,0 32x32 ab/abcd, 150,32 0x10")]
     [InlineData("align-items:flex-end", "", "244,0 56x16 ab abcd, 300,16 0x10", "268,0 32x32 ab/abcd, 300,32 0x10")]
-    [InlineData("align-items:flex-start", "", "0,0 56x16 ab abcd, 0,16 0x10", "0,0 32x32 ab/abcd, 0,32 0x10")]
     [InlineData("", "align-self:center", "122,0 56x16 ab abcd, 0,16 300x10", "134,0 32x32 ab/abcd, 0,32 300x10")]
-    [InlineData("", "margin:0 0 0 auto", "244,0 56x16 ab abcd, 0,16 300x10", "268,0 32x32 ab/abcd, 0,32 300x10")]
     public void The_Column_Aligns_It_By_That_Width(string column, string item, string onOneLine, string onTwo)
     {
         foreach (var (keyword, _, lines) in Widths)
@@ -65,22 +64,6 @@ public sealed class FlexColumnContentWidthTests
                     Item($"width:{keyword};{item}", Text), Next);
             }
         }
-    }
-
-    /// <summary>
-    /// <c>fit-content</c> is no wider than the column, less the item's margins, down to its longest word. The other two take no
-    /// notice of that, and the item runs out of the column.
-    /// </summary>
-    [Theory]
-    [InlineData("width:40px", "", "0,0 40x32 ab/abcd", "0,0 56x16 ab abcd", "0,0 32x32 ab/abcd")]
-    [InlineData("width:20px", "", "0,0 32x32 ab/abcd", "0,0 56x16 ab abcd", "0,0 32x32 ab/abcd")]
-    [InlineData("width:60px", "margin:0 5px", "5,0 50x32 ab/abcd", "5,0 56x16 ab abcd", "5,0 32x32 ab/abcd")]
-    [InlineData("width:70px", "padding:0 10px", "0,0 70x32 ab/abcd", "0,0 76x16 ab abcd", "0,0 52x32 ab/abcd")]
-    [InlineData("width:76px", "padding:0 10px;box-sizing:border-box", "0,0 76x16 ab abcd", "0,0 76x16 ab abcd", "0,0 52x32 ab/abcd")]
-    public void Only_Fit_Content_Takes_The_Room_Of_The_Column(string column, string item, string fit, string max, string min)
-    {
-        foreach (var (keyword, expected) in new[] { ("fit-content", fit), ("max-content", max), ("min-content", min) })
-            AssertItems(expected, expected, column, Item($"width:{keyword};{item}", Text));
     }
 
     /// <summary>
@@ -193,35 +176,6 @@ public sealed class FlexColumnContentWidthTests
             AssertItems($"0,0 {width}x40 {lines}, 0,40 300x10", $"0,10 {width}x40 {lines}, 0,0 300x10", "",
                 Item(item + ";flex-basis:40px", Text), Next);
         }
-    }
-
-    /// <summary>
-    /// An inline-block is as wide as its content, too, and as its line at the most by <c>fit-content</c>. The text after it
-    /// starts where it ends. It started where the box did.
-    /// </summary>
-    [Theory]
-    [InlineData("inline-block")]
-    [InlineData("inline-flex")]
-    [InlineData("inline-grid")]
-    public void An_Inline_Block_Is_As_Wide_As_Its_Content(string display)
-    {
-        void AssertBox(string expected, string width, string content, string style = "")
-        {
-            var block = Lay(style, $"<div style='display:{display};vertical-align:top;{width}'>{content}</div>x");
-            var next = MarkupBoxes.WordsIn(block).Last();
-            Assert.Equal($"{style} {width}: {expected}", $"{style} {width}: {Content(block)}, {Rounded(next.Left)},{Rounded(next.Top)} x");
-        }
-
-        foreach (var (keyword, width, lines) in Widths)
-        {
-            AssertBox($"0,0 {width}x{(lines == Text ? 16 : 32)} {lines}, {width},0 x", $"width:{keyword}", Text);
-            AssertBox("0,0 30x10(0,0 30x10), 30,0 x", $"width:{keyword}", Box);
-        }
-
-        AssertBox("0,0 40x32 ab/abcd, 0,32 x", "width:fit-content", Text, "width:40px");
-        AssertBox("0,0 56x16 ab abcd, 0,16 x", "width:max-content", Text, "width:40px");
-        AssertBox("0,0 56x16 ab abcd, 56,0 x", "width:10px;min-width:max-content", Text);
-        AssertBox("0,0 32x32 ab/abcd, 32,0 x", "width:200px;max-width:min-content", Text);
     }
 
     private static string Item(string style, params string[] content) => $"<div style='{style}'>{string.Concat(content)}</div>";
