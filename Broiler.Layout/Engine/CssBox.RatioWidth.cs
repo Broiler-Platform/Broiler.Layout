@@ -178,11 +178,9 @@ internal partial class CssBox
         }
     }
 
-    // A box that scrolls along one axis does along the other (CSS Overflow 3 §3.1). A `max-width` by the content is the very
-    // width that the ratio gives, and lets the box be no wider.
+    // A `max-width` by the content is the very width that the ratio gives, and lets the box be no wider.
     private bool HasAutomaticMinWidthBesideItsRatio =>
-        IsVisibleOverflow(Overflow) && IsVisibleOverflow(OverflowX) && IsVisibleOverflow(OverflowY)
-        && (!IsMinWidthSpecified || IsAutoSize(MinWidth)) && !IsSizeByContent(MaxWidth);
+        !IsScrolled(OverflowX) && (!IsMinWidthSpecified || IsAutoSize(MinWidth)) && !IsSizeByContent(MaxWidth);
 
     /// <summary>
     /// <paramref name="borderBoxWidth"/> held to <paramref name="bounds"/>, lengths of the box that <c>box-sizing</c> names.

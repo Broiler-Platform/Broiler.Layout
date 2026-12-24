@@ -748,6 +748,7 @@ internal static class CssLayoutEngine
             {
                 lineAboveBottom = lineBottoms[linebox] + linebox.RestackBottom;
                 linebox.SettledBottom = lineAboveBottom;
+                linebox.BelowBaseline = lineAboveBottom - linebox.Baseline;
                 settledBottom = Math.Max(settledBottom, lineAboveBottom);
                 PlaceEmptyInlineBoxesAlignedToLine(linebox, stackedTop, lineAboveBottom);
             }
@@ -827,10 +828,12 @@ internal static class CssLayoutEngine
         // Not where the height is a percentage that comes to auto (§10.5): the box had no height
         // then, and `overflow: hidden` with `height: 100%` hid the text in a block with an auto
         // height, where browsers make the box as tall as its lines.
+        //
+        // Nor where the box is held to the height of its content, all of its lines.
         if (hasExplicitHeight
-            && blockBox.Overflow is CssConstants.Hidden or CssConstants.Auto or CssConstants.Scroll
+            && CssBoxProperties.IsScrolled(blockBox.OverflowY)
             && blockBox.ActualBottom - blockBox.Location.Y > blockBox.ActualHeight
-            && !blockBox.HeightPercentageResolvesToAuto())
+            && !blockBox.HeightPercentageResolvesToAuto() && !blockBox.HasHeightLimitsByContent)
             blockBox.ActualBottom = blockBox.Location.Y + blockBox.ActualHeight;
 
         // The inline boxes an inline-block sits in wrap it only now that the lines are settled,
@@ -2486,10 +2489,13 @@ internal static class CssLayoutEngine
                 if (child.Display == CssConstants.None)
                     continue;
 
-                // A float's margins never collapse, and the box contains the float (§10.6.7).
+                // A float's margins never collapse, and the box contains the float (§10.6.7), if it does not clamp
+                // its lines (see CssBox.MarginBottomCollapse).
                 if (child.Float != CssConstants.None)
                 {
-                    childMaxBottom = Math.Max(childMaxBottom, child.OuterBottom);
+                    if (b.ResolveLineClamp() is null)
+                        childMaxBottom = Math.Max(childMaxBottom, child.OuterBottom);
+
                     continue;
                 }
 
@@ -2509,6 +2515,11 @@ internal static class CssLayoutEngine
             // block the host wraps it in: an inline-block around one had no height.
             b.ContainDescendantFloats();
         }
+
+        // As for a block (CssBox.PerformLayoutImp): once the lines are there, and before the height is settled. An
+        // inline-block, and an item of a flex column with a width of its own or aligned `flex-start`, showed all of its
+        // lines, whatever its clamp.
+        b.ApplyLineClamp(g);
 
         // --- Compute height ---
         double ibHeight;
@@ -2569,9 +2580,12 @@ internal static class CssLayoutEngine
         // As a block with a ratio, the box is no shorter than its content, unless it has a `min-height` or
         // scrolls (CSS Sizing 4 §5.1): 50px wide with a ratio of 5, and 40px of content, it was 10px tall.
         // With a height in percent of nothing it is that in browsers, too.
-        else if (b.TryGetAspectRatioBlockHeight(out double ratioHeight))
+        // With `fit-content`, `min-content` or `max-content` it is as tall as its ratio has it without a `width`, too.
+        else if (CssBox.IsIntrinsicSizingHeightKeyword(b.Height) || b.TryGetAspectRatioBlockHeight(out _))
         {
-            ibHeight = heightIsPercent ? ratioHeight : Math.Max(ratioHeight, b.LeastHeightBesideItsRatio(contentHeight));
+            double heightByContent = b.HeightByContent(contentHeight);
+
+            ibHeight = heightIsPercent ? heightByContent : Math.Max(heightByContent, b.LeastHeightBesideItsRatio(contentHeight));
             b.NoteHeightOfItsRatio(ibHeight, contentHeight);
         }
         else
@@ -2588,15 +2602,8 @@ internal static class CssLayoutEngine
         // with `height: 1000px; max-height: 60px` stayed 1000px tall while the same declarations on
         // a `display: block` box clamped correctly (WPT issue #1562 problem 30 recorded it as the
         // second of the three gaps behind css-sizing/replaced-max-size-saturation).
-        // Those of a table hold its height (see CssBox.LeastTableHeight), and not the rows, which may need more.
-        var blockBounds = isReplaced || b.IsTable ? ReplacedBoxSizing.Bounds.Unconstrained : b.ResolveBlockSizeBounds();
-        if (!blockBounds.IsUnconstrained)
-        {
-            ibHeight = new ReplacedBoxSizing.Bounds(
-                    b.ResolveSpecifiedHeightToBorderBox(blockBounds.Min),
-                    b.ResolveSpecifiedHeightToBorderBox(blockBounds.Max))
-                .Clamp(ibHeight);
-        }
+        if (!isReplaced)
+            ibHeight = b.HoldToHeightLimits(ibHeight, contentHeight);
 
         b.ActualBottom = b.Location.Y + ibHeight;
         b.Size = new SizeF(b.Size.Width, (float)ibHeight);
@@ -4252,7 +4259,7 @@ internal static class CssLayoutEngine
                 }
 
                 bool countsLines = child.IsBlock
-                    ? string.IsNullOrEmpty(child.Overflow) || child.Overflow is CssConstants.Visible or "clip"
+                    ? !CssBoxProperties.IsScrolled(child.OverflowY)
                     : child.IsInlineNonReplaced;
 
                 if (!countsLines || child.Words.Count > 0 || !HoldsOnlyEmptyLines(child))

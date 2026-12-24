@@ -564,7 +564,7 @@ internal static class CssBoxHelper
     /// blocks (CSS 2.1 §9.2.1.1). A block-level <c>::before</c> or <c>::after</c> has no tag either, and is a block of
     /// its own.
     /// </summary>
-    private static bool IsAnonymousTextBlock(CssBox box) =>
+    internal static bool IsAnonymousTextBlock(CssBox box) =>
         box.HtmlTag == null
         && box.Display == CssConstants.Block
         && box.Content == CssConstants.Normal
@@ -729,8 +729,7 @@ internal static class CssBoxHelper
     /// that reason — the black body border ended up flush with the bottom edge of the image
     /// with none of the blue canvas below it.
     /// </remarks>
-    internal static bool IsRootElement(CssBox box) =>
-        box.HtmlTag is { } tag && tag.Name.Equals("html", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsRootElement(CssBox box) => box.IsRootElement;
 
     /// <summary>
     /// Whether <paramref name="box"/> has top padding or a top border, which separates its top
@@ -1005,7 +1004,11 @@ internal static class CssBoxHelper
             || box.Display is "flex" or "inline-flex" or "grid" or "inline-grid"
             || box.Position == CssConstants.Absolute
             || box.Position == CssConstants.Fixed
-            || (box.Overflow != null && box.Overflow != CssConstants.Visible)
+            || box.IsScrollContainer
+            // CSS Display 3 §2.8: the root element does in any case. Its overflow is the viewport's,
+            // so a page is laid out in the same way with one and without. It held its floats only
+            // with one.
+            || IsRootElement(box)
             || (box.AlignContent != null && box.AlignContent != "normal")
             // The document in a frame is laid out on its own: no margin and no float gets out
             // of it into the page, nor any float of the page into it.

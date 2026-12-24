@@ -339,6 +339,12 @@ internal sealed class CssLineBox
     internal double? SettledBottom { get; set; }
 
     /// <summary>
+    /// How far below its <see cref="Baseline"/> the line ends. The baseline moves with the box that the line is in, and
+    /// <see cref="SettledBottom"/> does not, so this says where the line ends after that. Null where that is.
+    /// </summary>
+    internal double? BelowBaseline { get; set; }
+
+    /// <summary>
     /// The bottom of the line where the flow ended it, before vertical alignment moved what is on it: the
     /// lowest the flow had reached when it began the next line, or when it ended. Null for a line made
     /// outside the flow.

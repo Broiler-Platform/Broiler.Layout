@@ -150,6 +150,8 @@ public sealed class ForcedPageBreakTests
     [InlineData("page-break-inside", "avoid")]
     [InlineData("overflow", "hidden")]
     [InlineData("overflow", "scroll")]
+    [InlineData("overflow-x", "hidden")]
+    [InlineData("overflow-y", "auto")]
     [InlineData("contain", "size")]
     [InlineData("contain", "strict")]
     [InlineData("contain", "content")]
