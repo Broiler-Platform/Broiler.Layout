@@ -1534,6 +1534,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (TryComputeGridIntrinsicContentWidth(out _, out double gridMaxContent))
             return gridMaxContent;
 
+        // CSS Containment 2 §3.2: a size-contained box measures as though it were empty, here as in GetMinMaxWidth, unless
+        // its height gives it a width through a ratio. In a flex column, one with `width: max-content` was 0px wide until
+        // the column flexed it. It is laid out as a block then, and was as wide as the text in it.
+        if (AppliesSizeContainment
+            && !(TryGetPreferredRatioForBlockTransfer(out _) && TryGetDefiniteSpecifiedBorderBoxHeight(out _)))
+        {
+            return ContainedContentWidths().Greatest;
+        }
+
         CssBoxHelper.GetMinMaxSumWords(this, out _, out double maxWidth, suppressExplicitWidthFor: this);
 
         return Math.Max(0, maxWidth - ActualBorderLeftWidth - ActualBorderRightWidth - ActualPaddingLeft - ActualPaddingRight);
@@ -1685,14 +1694,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </remarks>
     internal double LeastHeightBesideItsRatio(double contentHeight)
     {
-        // A box that scrolls along one axis does along the other (CSS Overflow 3 §3.1).
-        bool scrolls = !IsVisibleOverflow(Overflow) || !IsVisibleOverflow(OverflowX) || !IsVisibleOverflow(OverflowY);
-
         // The height that vertical text is laid out with is its width on the page.
         bool hasMinimum = HasTurnedLimits() ? IsMinWidthSpecified && !IsAutoSize(FrameMinHeight) : !HasAutomaticMinHeight(this);
 
         if (Display is not (CssConstants.Table or CssConstants.InlineTable)
-            && (hasMinimum || scrolls
+            && (hasMinimum || IsScrolled(OverflowY)
                 || IsIntrinsicSizingHeightKeyword(FrameMaxHeight)
                 || ContentVisibility.Equals("hidden", StringComparison.OrdinalIgnoreCase)))
         {
@@ -2062,12 +2068,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     internal static bool IsPercentageWidth(string? width) => width is not null && width.Contains('%');
 
     /// <summary>
-    /// Whether this box scrolls down to what is too tall for it: whether its <c>overflow</c>, or the second value of it
-    /// where it has two, is <c>auto</c> or <c>scroll</c>.
+    /// Whether this box scrolls down to what is too tall for it: whether its <c>overflow-y</c> comes to <c>auto</c> or
+    /// <c>scroll</c>.
     /// </summary>
-    private bool ScrollsDown => Overflow is not null
-        && (Overflow.EndsWith(CssConstants.Auto, StringComparison.OrdinalIgnoreCase)
-            || Overflow.EndsWith(CssConstants.Scroll, StringComparison.OrdinalIgnoreCase));
+    private bool ScrollsDown => OverflowY is CssConstants.Auto or CssConstants.Scroll;
 
     /// <summary>
     /// Computes the shrink-to-fit content width of this box: the maximum

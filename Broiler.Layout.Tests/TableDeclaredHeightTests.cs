@@ -62,7 +62,10 @@ public sealed class TableDeclaredHeightTests
     [Theory(Timeout = 600000)]
     [InlineData("overflow:auto", 1)]
     [InlineData("overflow:hidden auto", 1)]
+    [InlineData("overflow-y:auto", 1)]
+    [InlineData("overflow-x:hidden", 1)]
     [InlineData("overflow:auto hidden", 40)]
+    [InlineData("overflow-y:hidden", 40)]
     public void A_Pane_That_Scrolls_Does_Not_Make_A_Table_Taller(string pane, int height)
     {
         var table = Table("height:1px", Item("height:100%;" + pane, Item("width:30px;height:40px")));

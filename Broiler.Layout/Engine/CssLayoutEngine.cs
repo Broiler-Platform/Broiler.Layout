@@ -831,7 +831,7 @@ internal static class CssLayoutEngine
         //
         // Nor where the box is held to the height of its content, all of its lines.
         if (hasExplicitHeight
-            && blockBox.Overflow is CssConstants.Hidden or CssConstants.Auto or CssConstants.Scroll
+            && CssBoxProperties.IsScrolled(blockBox.OverflowY)
             && blockBox.ActualBottom - blockBox.Location.Y > blockBox.ActualHeight
             && !blockBox.HeightPercentageResolvesToAuto() && !blockBox.HasHeightLimitsByContent)
             blockBox.ActualBottom = blockBox.Location.Y + blockBox.ActualHeight;
@@ -4256,7 +4256,7 @@ internal static class CssLayoutEngine
                 }
 
                 bool countsLines = child.IsBlock
-                    ? string.IsNullOrEmpty(child.Overflow) || child.Overflow is CssConstants.Visible or "clip"
+                    ? !CssBoxProperties.IsScrolled(child.OverflowY)
                     : child.IsInlineNonReplaced;
 
                 if (!countsLines || child.Words.Count > 0 || !HoldsOnlyEmptyLines(child))

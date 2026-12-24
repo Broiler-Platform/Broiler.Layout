@@ -67,6 +67,7 @@ public sealed class FlowRootBlockFormattingContextTests
     [Theory]
     [InlineData("overflow", CssConstants.Hidden, true)]
     [InlineData("overflow", CssConstants.Visible, false)]
+    [InlineData("overflow", "clip", false)]
     [InlineData("float", CssConstants.Left, true)]
     [InlineData("position", CssConstants.Absolute, true)]
     [InlineData("position", CssConstants.Fixed, true)]

@@ -697,7 +697,7 @@ internal partial class CssBox
         if (item.IsMinWidthOnThePageSpecified && !string.IsNullOrEmpty(minWidth) && minWidth != CssConstants.Auto)
             return item.ResolveSpecifiedWidthToBorderBox(item.ResolveMinWidthLength(0));
 
-        return acrossFlexible || ScrollsItsContent(item)
+        return acrossFlexible || IsScrolled(item.OverflowX)
             ? item.ActualPaddingLeft + item.ActualPaddingRight + item.ActualBorderLeftWidth + item.ActualBorderRightWidth
             : minContent;
     }
@@ -715,7 +715,7 @@ internal partial class CssBox
 
         bool hasMinimum = item.IsMinHeightOnThePageSpecified && !IsAutoSize(item.MinHeightOnThePage);
 
-        if (!hasMinimum && !acrossFlexible && !ScrollsItsContent(item))
+        if (!hasMinimum && !acrossFlexible && !IsScrolled(item.OverflowY))
             return content;
 
         double edges = item.ActualPaddingTop + item.ActualPaddingBottom + item.ActualBorderTopWidth + item.ActualBorderBottomWidth;
@@ -723,11 +723,6 @@ internal partial class CssBox
 
         return Math.Min(content, Math.Max(0, minimum + edges + margins));
     }
-
-    /// <summary>Whether <paramref name="item"/> scrolls its content. A table does not, but can hide it.</summary>
-    private static bool ScrollsItsContent(CssBox item) => item.IsTable
-        ? item.Overflow == CssConstants.Hidden
-        : !string.IsNullOrEmpty(item.Overflow) && item.Overflow is not (CssConstants.Visible or "clip");
 
     /// <summary>
     /// Whether <paramref name="item"/> can be of another height at another width: whether it holds anything,
@@ -1686,7 +1681,7 @@ internal partial class CssBox
                     return false;
             }
 
-            if (!string.IsNullOrEmpty(child.Overflow) && child.Overflow != CssConstants.Visible)
+            if (child.IsScrollContainer)
                 return false;
         }
 
