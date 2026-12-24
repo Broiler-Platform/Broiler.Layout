@@ -103,12 +103,14 @@ public sealed class AlignedLineEndingWithBoxTests
         AssertLefts(lefts, content, Right);
 
     /// <summary>
-    /// The boxes were at 169px, but for the last one, which was in place. That is on the second line of an element that runs from
-    /// right to left, which has its right edges where it starts. On the first line the box is 8px off, as a word is.
+    /// The first two were at 169px, and the others were in place. An empty element after the box belongs at the left of it, and
+    /// its negative margin takes nothing away at the right. The last box is on the second line of an element that runs from right
+    /// to left, which has its right edges where it starts. On the first line the box is 8px off, as a word is.
     /// </summary>
     [Theory]
     [InlineData("<u style='padding:0 20px 0 8px'>*</u>", 201, "149")]
     [InlineData("<i style='margin:0 14px'><u style='padding:0 8px'>* </u></i>", 201, "147")]
+    [InlineData("*<s style='padding-right:1px;margin-right:-18px'/>", 201, "169")]
     [InlineData("<u style='padding:0 8px'>* *</u>", 75, "43")]
     public void A_Right_To_Left_Line_Is_Aligned_So(string content, int width, string lefts) =>
         Assert.Equal(lefts, Lefts(LayOut(content, RightToLeft, width)).Split(" | ")[^1]);

@@ -5747,10 +5747,6 @@ internal static class CssLayoutEngine
     /// </remarks>
     private static double RightAfterLastBox(CssLineBox line, CssBox box)
     {
-        // An empty inline box after it ends the line instead, with the inline boxes that end there.
-        if (line.EmptyInlineBoxes is [.., var empty] && empty.ContentBefore == line.ContentCount)
-            return EmptyInlineBoxExtent(line, empty.Box, empty.Box.Location.X).Right;
-
         double right = line.Rectangles[box].Right + RightMargin(box);
 
         foreach (var around in InlineBoxesEndingWith(box, line))
@@ -5758,6 +5754,14 @@ internal static class CssLayoutEngine
             // One that runs from right to left has its right edges where it starts, which can be a line before.
             if (around.Direction != CssConstants.Rtl || around.FirstHostingLineBox == line)
                 right += RightEdges(around);
+        }
+
+        // An empty inline box after it ends the line instead, with the inline boxes that end there. From right to left it
+        // belongs at the left of the box, and a negative margin of it takes nothing away at the right.
+        if (line.EmptyInlineBoxes is [.., var empty] && empty.ContentBefore == line.ContentCount)
+        {
+            double end = EmptyInlineBoxExtent(line, empty.Box, empty.Box.Location.X).Right;
+            return line.IsRightToLeft ? Math.Max(right, end) : end;
         }
 
         return right;
