@@ -166,6 +166,8 @@ public sealed class AspectRatioContainerTests
     [Theory(Timeout = 600000)]
     [InlineData("block", "", "width:9px;height:50%", "64x64 | 0,0 9x32")]
     [InlineData("flex", "", "width:9px;height:50%", "64x64 | 0,0 9x32")]
+    [InlineData("block", "", "9x60;max-height:50%", "64x64 | 0,0 9x32")]
+    [InlineData("flex", "", "9x60;max-height:50%", "64x64 | 0,0 9x32")]
     [InlineData("flex", "flex-direction:column;row-gap:25%", "width:9px;height:50% | 9x9", "64x64 | 0,0 9x32 | 0,48 9x9")]
     [InlineData("flex", "flex-direction:column;flex-wrap:wrap", "20x40 | 20x20 | 20x20", "64x64 | 0,0 20x40 | 0,40 20x20 | 32,0 20x20")]
     [InlineData("grid", "row-gap:25%", "9x9 | 9x9", "64x64 | 0,0 9x9 | 0,40 9x9")]
