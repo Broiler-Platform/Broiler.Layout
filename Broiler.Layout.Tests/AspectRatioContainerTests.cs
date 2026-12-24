@@ -244,6 +244,7 @@ public sealed class AspectRatioContainerTests
     [InlineData("", "20x120 | 20x30", "90x120 | 0,0 20x120 | 45,0 20x30")]
     [InlineData("", "20x120 | width:20px;flex:1 1 30px", "90x120 | 0,0 20x120 | 45,0 20x120")]
     [InlineData("", "20x60 | 20x40 | 20x120", "90x120 | 0,0 20x60 | 30,0 20x40 | 60,0 20x120", "90x120 | 0,0 20x60 | 0,60 20x40 | 45,0 20x120")]
+    [InlineData("", "20x120 | 20x0", "90x120 | 0,0 20x120 | 45,0 20x0", "90x120 | 0,0 20x120 | 0,120 20x0")]
     [InlineData("justify-content:flex-end", "20x120 | 20x30", "90x120 | 0,0 20x120 | 45,90 20x30")]
     [InlineData("justify-content:flex-end", "20x60 | 20x60", "90x90 | 0,30 20x60 | 45,30 20x60")]
     [InlineData("max-height:70px", "20x40 | 20x40", "90x70 | 0,0 20x40 | 45,0 20x40")]
@@ -479,6 +480,7 @@ public sealed class AspectRatioContainerTests
     [InlineData("display:grid;aspect-ratio:1", "display:flex;aspect-ratio:1")]
     [InlineData("display:grid;aspect-ratio:1", "display:flex;flex-direction:column;aspect-ratio:1")]
     [InlineData("aspect-ratio:1", "display:flex;flex-direction:column;aspect-ratio:1")]
+    [InlineData("display:flex;flex-direction:column;aspect-ratio:1;margin:0 5px", "flex-grow:1")]
     [InlineData("display:flex;aspect-ratio:3;min-height:0", "display:flex;flex-direction:column;aspect-ratio:1;height:100%")]
     public void Nested_Containers_Do_Not_Double_The_Work_Per_Level(string outer, string? inner = null)
     {

@@ -4428,10 +4428,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             - ActualBorderTopWidth - ActualBorderBottomWidth);
 
         // If that is the height it has by its aspect ratio, or by its content beside that, it is not stretched: it still
-        // breaks its lines at what the ratio gives it, and percentages refer to that. If it is stretched, what refers to its
-        // height has been laid out by the ratio's.
-        bool hasOneOfItsRatio = TryGetContentHeightOfItsRatio(out _);
-        bool isStretched = !hasOneOfItsRatio || Math.Abs(borderBoxHeight - Size.Height) > 0.5;
+        // breaks its lines at what the ratio gives it, and percentages refer to that. Otherwise, they have had nothing to
+        // refer to yet, or another height.
+        bool isStretched = !TryGetContentHeightOfItsRatio(out _) || Math.Abs(borderBoxHeight - Size.Height) > 0.5;
         double? definiteMain = isStretched ? contentHeight : null;
         var stated = StatedSizes;
 
@@ -4439,8 +4438,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         _flexedHeightIsDefinite = isStretched ? null : false;
 
         bool isLaidOutAgain = FlexWrap is "wrap" or "wrap-reverse"
-            && (HoldsUnresolvedPercentages
-                || hasOneOfItsRatio && isStretched && _heightReferences != HeightReferences.None
+            && (isStretched && _heightReferences != HeightReferences.None
                 || CollectFlexColumnLines(g, CollectFlexColumnItems(), definiteMain, ResolveFlexColumnRowGap(definiteMain)).Count > 1);
 
         if (!isLaidOutAgain)
