@@ -106,14 +106,10 @@ internal partial class CssBox
         _gridTrackLayoutApplied = false;
         GridBaselineItem = null;
 
-        // A grid can be 0px wide, as one in a cell with `max-width: 0` or in a side panel that is closed. Its columns are as wide
-        // as its items need at the least then. The pass left all of those but subgrids to the approximation, and `auto auto` was
-        // one column there.
-        double contentWidth = Size.Width - ActualPaddingLeft - ActualPaddingRight
-            - ActualBorderLeftWidth - ActualBorderRightWidth;
-
-        if (contentWidth < 0)
-            contentWidth = 0;
+        // A grid can have no width, as a flex item in which everything is empty, or a subgrid whose
+        // parent's auto columns collapsed to 0. It still sizes its rows and places its items in them.
+        double contentWidth = Math.Max(0, Size.Width - ActualPaddingLeft - ActualPaddingRight
+            - ActualBorderLeftWidth - ActualBorderRightWidth);
 
         // CSS Grid Level 2 §7.3 (subgrid): an axis whose template is `subgrid`
         // takes its tracks from the parent grid over the item's spanned area. The
@@ -561,10 +557,10 @@ internal partial class CssBox
         // axis so its first baseline sits on the group's shared (max) baseline.
         AlignGridRowBaselines(placements);
 
-        // The grid's block size is the block-end edge of its last row track. Every
-        // grid-template-rows track contributes even when unoccupied, so a 4-track
-        // template with items in only the first 3 rows still sizes to all four.
-        double gridHeight = rowSizes.Length > 0 ? rowEndEdge[rowSizes.Length - 1] : 0;
+        // The grid's block size is that of its row tracks, with the space that align-content puts
+        // between them, but not before or after. Every grid-template-rows track contributes even when
+        // unoccupied, so a 4-track template with items in only the first 3 rows still sizes to all four.
+        double gridHeight = rowSizes.Length > 0 ? rowEndEdge[^1] - rowStartEdge[0] : 0;
 
         // §7.2.1: an indefinite-height grid keeps its intrinsic block size even
         // after percentage rows resolved against it, whether they leave trailing
@@ -2955,7 +2951,7 @@ internal partial class CssBox
         // distribution, leftover space in a definite container is shared equally
         // among the tracks with an 'auto' max sizing function. fr tracks already
         // absorbed free space, so skip when any is present.
-        if (stretchAutoTracks && definite && containerSize > 0 && sumFr == 0)
+        if (stretchAutoTracks && definite && sumFr == 0)
         {
             double used = 0;
             for (int t = 0; t < count; t++) used += sizes[t];

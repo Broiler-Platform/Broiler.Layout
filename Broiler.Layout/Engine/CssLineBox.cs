@@ -86,8 +86,36 @@ internal sealed class CssLineBox
     /// </summary>
     internal List<OutOfFlowBox> OutOfFlowBoxes { get; } = [];
 
-    /// <summary>Whether the line runs from right to left; set once the line is flowed.</summary>
+    /// <summary>
+    /// Whether the line runs from right to left. The flow lays such a line out from left to right too, as its
+    /// mirror image, with the right side of each box first, and it is mirrored once it is aligned
+    /// (CssLayoutEngine.ApplyRightToLeftOnLine).
+    /// </summary>
+    /// <remarks>
+    /// With <c>unicode-bidi: plaintext</c> the text on the line says so. Until that is flowed, the line is taken
+    /// to run as the first text in its block does.
+    /// </remarks>
     internal bool IsRightToLeft { get; set; }
+
+    /// <summary>
+    /// Whether the line ends because what comes next did not fit on it, and not at a forced break or with
+    /// its block.
+    /// </summary>
+    internal bool IsWrapped { get; set; }
+
+    /// <summary>
+    /// The margin, border and padding of <paramref name="box"/> on the side the flow comes to first on the
+    /// line: the left, and on a line that runs from right to left the right (CSS 2.1 §8.6).
+    /// </summary>
+    internal double EdgesBefore(CssBox box) => SideEdges(box, right: IsRightToLeft);
+
+    /// <summary>Those on the other side, which the flow comes to last (<see cref="EdgesBefore"/>).</summary>
+    internal double EdgesAfter(CssBox box) => SideEdges(box, right: !IsRightToLeft);
+
+    /// <summary>The margin, border and padding of <paramref name="box"/> on its right, or on its left.</summary>
+    internal static double SideEdges(CssBox box, bool right) => right
+        ? box.ActualMarginRight + box.ActualBorderRightWidth + box.ActualPaddingRight
+        : box.ActualMarginLeft + box.ActualBorderLeftWidth + box.ActualPaddingLeft;
 
     /// <summary>
     /// What justifying the line has to know of what the flow puts on it; null on the lines of a block
@@ -435,10 +463,12 @@ internal sealed class CssLineBox
         double contentTop = y;
         double contentBottom = b;
 
-        if ((box.FirstHostingLineBox != null && box.FirstHostingLineBox.Equals(this)) || box.IsImage)
+        var (hasLeft, hasRight) = SidesOnLine(box);
+
+        if (hasLeft || box.IsImage)
             x -= leftspacing;
 
-        if ((box.LastHostingLineBox != null && box.LastHostingLineBox.Equals(this)) || box.IsImage)
+        if (hasRight || box.IsImage)
             r += rightspacing;
 
         if (!box.IsImage)
@@ -468,8 +498,14 @@ internal sealed class CssLineBox
         // and 139px tall, where it is 96px tall at the top of its line. The inline boxes around it
         // got their rectangles from its lines too; CssLayoutEngine.BubbleAtomicInlineRectangles
         // gives them theirs on the line it sits on.
+        //
+        // It holds their margins, too (CSS 2.1 §9.4.2, see UpdateRectangleAlongLine).
         if (box.ParentBox != null && box.ParentBox.IsInline && box.ParentBox != OwnerBox)
-            UpdateRectangle(box.ParentBox, x, contentTop, r, contentBottom);
+        {
+            UpdateRectangle(box.ParentBox,
+                hasLeft ? x - OuterMargin(box.ActualMarginLeft) : x, contentTop,
+                hasRight ? r + OuterMargin(box.ActualMarginRight) : r, contentBottom);
+        }
     }
 
     /// <summary>
@@ -505,13 +541,12 @@ internal sealed class CssLineBox
     internal void UpdateRectangleAlongLine(
         CssBox box, double x, double r, Func<CssBox, (double Top, double Bottom)> contentArea)
     {
-        bool starts = box.FirstHostingLineBox != null && box.FirstHostingLineBox.Equals(this);
-        bool ends = box.LastHostingLineBox != null && box.LastHostingLineBox.Equals(this);
+        var (hasLeft, hasRight) = SidesOnLine(box);
 
-        if (starts)
+        if (hasLeft)
             x -= box.ActualBorderLeftWidth + box.ActualPaddingLeft;
 
-        if (ends)
+        if (hasRight)
             r += box.ActualBorderRightWidth + box.ActualPaddingRight;
 
         if (Rectangles.TryGetValue(box, out RectangleF f))
@@ -519,7 +554,7 @@ internal sealed class CssLineBox
             Rectangles[box] = RectangleF.FromLTRB(
                 (float)Math.Min(f.X, x), f.Top, (float)Math.Max(f.Right, r), f.Bottom);
         }
-        else if (r > x || ends || box.LastHostingLineBox == null)
+        else if (r > x || box.LastHostingLineBox == this || box.LastHostingLineBox == null)
         {
             var (top, bottom) = contentArea(box);
             Rectangles.Add(box, RectangleF.FromLTRB(
@@ -530,10 +565,21 @@ internal sealed class CssLineBox
         if (box.ParentBox != null && box.ParentBox.IsInline && box.ParentBox != OwnerBox)
         {
             UpdateRectangleAlongLine(box.ParentBox,
-                starts ? x - OuterMargin(box.ActualMarginLeft) : x,
-                ends ? r + OuterMargin(box.ActualMarginRight) : r,
+                hasLeft ? x - OuterMargin(box.ActualMarginLeft) : x,
+                hasRight ? r + OuterMargin(box.ActualMarginRight) : r,
                 contentArea);
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="box"/>, an inline box, has its left and its right side on the line. One that
+    /// goes on over several lines has the left on the first of them and the right on the last, and where the
+    /// lines run from right to left the other way round (CSS 2.1 §8.6).
+    /// </summary>
+    internal (bool Left, bool Right) SidesOnLine(CssBox box)
+    {
+        bool starts = box.FirstHostingLineBox == this, ends = box.LastHostingLineBox == this;
+        return IsRightToLeft ? (ends, starts) : (starts, ends);
     }
 
     /// <summary>

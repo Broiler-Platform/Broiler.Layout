@@ -30,6 +30,7 @@ public sealed class BorderBoxImageTests
         { "", "" },
         { "", "display:block" },
         { "", "display:block;margin:0 auto" },
+        { "", "display:inline-block" },
         { "", "float:left" },
         { "position:relative", "position:absolute" },
         { "display:inline-block", "" },
@@ -37,6 +38,7 @@ public sealed class BorderBoxImageTests
         { "display:flex", "" },
         { "display:flex;align-items:flex-start", "" },
         { "display:flex;flex-direction:column;align-items:flex-start", "" },
+        { "display:grid", "" },
         { "display:grid;justify-items:start;align-items:start", "" },
     };
 
