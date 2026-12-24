@@ -1646,6 +1646,12 @@ internal static class CssLayoutEngine
                 // and left an empty one: a link with a floated icon and a title too long for its block
                 // was a line lower than browsers have it.
                 //
+                // What is at the line's start or left of it is on the line all the same: an empty
+                // inline-block, or text that a negative text-indent or margin takes back there. A box
+                // after it was taken for the first on the line, and overflowed it: in an 80px block with
+                // a text-indent of -50px, a nowrap span holding "bbbb cccc dddd" after "aaa " stayed on
+                // the first line, where browsers put it on the second.
+                //
                 // CSS Text 3 §5.1: nor where nothing in the text lets it break, at the edge of an
                 // element inside a word (SoftWrapOpportunities), and the word goes on past the box,
                 // up to where the text next lets the line break. "aaa" then a nowrap span holding
@@ -1667,7 +1673,7 @@ internal static class CssLayoutEngine
                 // holding "bbbbbbb" were drawn over a 50px right float, where browsers put them below.
                 double noWrapRunWidth = 0;
 
-                if (doesNotWrap && curx + line.FloatShift > startx && MayBreakBefore(b, blockbox) && SoftWrapOpportunities.BeforeFirstWord(b))
+                if (doesNotWrap && MayBreakBefore(b, blockbox) && SoftWrapOpportunities.BeforeFirstWord(b))
                 {
                     double width = WidthToLineBreak(b, out bool lineBreak);
                     var right = limitRight - line.FloatShift;
@@ -1850,7 +1856,11 @@ internal static class CssLayoutEngine
                     // word up to where the line may break in it, as above. On a line that wrapped, it
                     // goes after the left edges of the inline boxes and beside the floats that came
                     // along with it.
-                    if (!word.IsLineBreak && !word.IsSpaces && !lineHasContent)
+                    //
+                    // An image is such content, too, though IsSpaces takes it for a space. It stayed
+                    // beside the float: in an 80px block, one of 48px after a 40px left float ran out at
+                    // the right, where browsers put it below the float, as they do a word.
+                    if (!word.IsLineBreak && (!word.IsSpaces || word.IsImage) && !lineHasContent)
                         DropLine(g, line, lineHeight, startx, limitRight, runWidth, ref curx, ref cury);
 
                     if (maxbottom - cury < lineHeight)

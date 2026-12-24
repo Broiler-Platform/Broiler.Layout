@@ -56,6 +56,26 @@ public sealed class LineStartAfterIndentTests
     }
 
     /// <summary>
+    /// What comes after something is not first, though a negative indent or margin, or an inline-block that takes no room, has it
+    /// start at the left of the line or before it. It goes to the next line, as an inline-block does
+    /// (<see cref="InlineBlockRoomTests"/>). It stayed on its line and overflowed it. The last one has room there.
+    /// </summary>
+    [Theory]
+    [InlineData("text-indent:-50px", "aaa <b style='white-space:nowrap'>bbbb cccc dddd</b>", "-50 | 0 40 80", 40)]
+    [InlineData("text-indent:-50px", "aaa <b style='white-space:pre'>bbbb cccc dddd</b>", "-50 | 0 40 80", 40)]
+    [InlineData("", "<u style='margin-left:-50px'>aaa</u> <b style='white-space:nowrap'>bbbb cccc dddd</b>", "-50 | 0 40 80", 40)]
+    [InlineData("", "<u style='margin-right:-32px'>aaa</u> <b style='white-space:nowrap'>bbbb cccc dddd</b>", "0 | 0 40 80", 40)]
+    [InlineData("", "<i style='display:inline-block;height:10px'/><b style='white-space:nowrap'>bbbb cccc dddd</b>", " | 0 40 80", 40)]
+    [InlineData("text-indent:-50px", "aaa <b style='white-space:nowrap'>bbbb cccc</b>", "-50 -18 22", 20)]
+    public void Text_After_Something_Left_Of_The_Line_Goes_To_The_Next(string style, string content, string words, double height)
+    {
+        var block = new InlineTestBlock(content, style, width: 80);
+
+        block.AssertLefts(words);
+        Assert.Equal(height, block.Block.Size.Height, 1);
+    }
+
+    /// <summary>
     /// The flow places the items of these containers as it does inline-blocks. The indent moves none of them, but what comes
     /// first in them, which was at 0 as well.
     /// </summary>

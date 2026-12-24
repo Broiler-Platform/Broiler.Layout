@@ -18,8 +18,8 @@ namespace Broiler.Layout.Tests;
 /// <para>
 /// Every place here is the one Chromium 159 gives the same markup in a font of the same metrics: a character is 8px wide, and a
 /// line 16px tall. A float is written as <c>{left 20x20}</c>, a link that does not wrap as <c>&lt;nowrap&gt;</c>, a span with 5px
-/// of left padding as <c>&lt;padded&gt;</c>, and a positioned box that holds "x" as <c>{x}</c>. Places are <c>left,top</c> from the
-/// block's content box. Each page is laid out twice, to the same places.
+/// of left padding as <c>&lt;padded&gt;</c>, a positioned box that holds "x" as <c>{x}</c>, and an image, at the top of its line, as
+/// <c>{img 80x16}</c>. Places are <c>left,top</c> from the block's content box. Each page is laid out twice, to the same places.
 /// </para>
 /// </remarks>
 public sealed class LineStartBesideFloatTests
@@ -55,6 +55,28 @@ public sealed class LineStartBesideFloatTests
 
         Assert.Equal(10, MarkupBoxes.Find(block, "b").Location.X - block.ClientLeft, 1);
     }
+
+    /// <summary>
+    /// An image that begins a line goes below the float it has no room beside, as a word does, with the padding or the indent
+    /// before it. It stayed beside the float, 40px in, and ran out of its block.
+    /// </summary>
+    [Theory]
+    [InlineData("", "{left 40x20}{img 80x16}", 36, "0,0", "0,20 image")]
+    [InlineData("", "{right 40x20}{img 80x16}", 36, "70,0", "0,20 image")]
+    [InlineData("", "{left 40x20}{img 130x16}", 36, "0,0", "0,20 image")] // Wider than the block.
+    [InlineData("", "{left 40x20}<a>{img 80x16}</a> ab", 36, "0,0", "0,20 image ab")]
+    [InlineData("", "<nowrap>{left 40x20}{img 80x16}</nowrap>", 36, "0,0", "0,20 image")]
+    [InlineData("", "{left 40x20}<padded>{img 66x16}</padded>", 36, "0,0", "5,20 image")] // Has room without the padding.
+    [InlineData("text-indent:10px", "{left 40x20}{img 66x16}", 36, "0,0", "10,20 image")]
+    [InlineData("", "{left 40x40}abcdefgh {img 80x16}", 56, "0,0", "40,0 abcdefgh | 0,40 image")] // Did after a word already.
+    [InlineData("", "{left 40x20}{img 70x16}", 16, "0,0", "40,0 image")] // Fits beside the float.
+    [InlineData("white-space:nowrap", "{left 40x20}{img 80x16}", 16, "0,0", "40,0 image")]
+    [InlineData("direction:rtl", "{right 40x20}{img 80x16}", 36, "70,0", "30,20 image")]
+    [InlineData("direction:rtl", "{left 40x20}{img 80x16}", 36, "0,0", "30,20 image")]
+    [InlineData("direction:rtl", "{right 40x20}<a>{img 80x16}</a> אב", 36, "70,0", "30,20 image אב")]
+    [InlineData("direction:rtl", "<nowrap>{right 40x20}{img 80x16}</nowrap>", 36, "70,0", "30,20 image")]
+    public void An_Image_Goes_Below_The_Float_Too(string style, string content, int height, string floats, string lines) =>
+        AssertPlaces(110, style, content, height, floats, lines);
 
     /// <summary>
     /// A block that does not wrap keeps its line beside the float, whatever room that leaves, as a one-line row with a floated
@@ -98,12 +120,13 @@ public sealed class LineStartBesideFloatTests
     /// <summary>
     /// Text that has no room beside the float in its span either goes below that one, too (CSS 2.1 §9.5), with a positioned box
     /// in the link it is in. One before the span stays beside the float, which is where Chromium has it. But Chromium lets the
-    /// text run out beside the float.
+    /// text run out beside the float. An image does as text does, in both.
     /// </summary>
     [Theory]
     [InlineData("{left 200x30}<padded>{right 180x20}abcd efg</padded>", 66, "0,0 20,30", "5,50 abcd efg")]
     [InlineData("{x}<padded>{left 150x20}abcdefgh</padded>", 36, "0,0", "150,0 x | 5,20 abcdefgh")]
     [InlineData("<padded>{left 150x20}<a>{x}abcdefgh</a></padded>", 36, "0,0", "5,20 x abcdefgh")]
+    [InlineData("<padded>{left 150x20}{img 64x16}</padded>", 36, "0,0", "5,20 image")]
     public void Text_Without_Room_Beside_Its_Own_Float_Goes_Below_It(string content, int height, string floats, string lines) =>
         AssertPlaces(200, "", content, height, floats, lines);
 
@@ -148,6 +171,7 @@ public sealed class LineStartBesideFloatTests
     private static string Markup(string content)
     {
         content = Regex.Replace(content, @"\{(left|right) (\d+)x(\d+)([^}]*)\}", "<div style='float:$1;width:$2px;height:$3px$4'></div>");
+        content = Regex.Replace(content, @"\{img (\d+x\d+)\}", "<img src='$1' style='vertical-align:top'/>");
 
         return content.Replace("{x}", "<i style='position:absolute'>x</i>")
             .Replace("<nowrap>", "<span style='white-space:nowrap'>").Replace("</nowrap>", "</span>")
@@ -160,12 +184,14 @@ public sealed class LineStartBesideFloatTests
         var lines = new List<string>();
         double top = double.NaN;
 
-        foreach (var word in MarkupBoxes.WordsIn(block).Where(word => !word.IsSpaces))
+        foreach (var word in MarkupBoxes.WordsIn(block).Where(word => !word.IsSpaces || word.IsImage))
         {
+            string? text = word.IsImage ? "image" : word.Text;
+
             if (Math.Abs(word.Top - top) < 0.05)
-                lines[^1] += " " + word.Text;
+                lines[^1] += " " + text;
             else
-                lines.Add($"{Place(block, word.Left, word.Top)} {word.Text}");
+                lines.Add($"{Place(block, word.Left, word.Top)} {text}");
 
             top = word.Top;
         }
