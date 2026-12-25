@@ -34,6 +34,7 @@ public sealed class AlignedLineBesideFloatTests
     [InlineData("[R60x20]אא בב גג דד הה וו", "direction:rtl", "75 51 27 3 | 135 111")]
     [InlineData("[R60x20]אא בב גג דד הה וו", "direction:rtl;text-align:center", "73.5 49.5 25.5 1.5 | 79.5 55.5")]
     [InlineData("[R60x20]aa bb cc dd ee ff", "text-align:justify;text-align-last:right", "0 25 50 75 | 111 135")]
+    [InlineData("[R60x20]aa bb", "text-align:end", "51 75")]
     [InlineData("[R60x20]אא בב", "direction:rtl;text-align:justify", "75 51")]
     [InlineData("[R60x20;margin-left:15px;margin-right:5px]aa bb", "text-align:right", "31 55")]
     [InlineData("[R60x20]aa bb", "text-align:right;padding-right:9px;border-right:2px solid", "51 75")]
