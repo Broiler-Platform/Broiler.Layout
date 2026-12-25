@@ -8,8 +8,8 @@ namespace Broiler.Layout.Tests;
 /// <summary>
 /// Pins the native CSS <c>zoom</c> inset increment (increment-3 follow-up): the <c>top</c>/<c>right</c>/
 /// <c>bottom</c>/<c>left</c> insets scale like every other used length — absolute insets by
-/// <see cref="CssBoxProperties.EffectiveZoom"/>, percentages (resolved against the ancestor-zoomed
-/// containing block) by this box's own zoom. Observed through
+/// <see cref="CssBoxProperties.EffectiveZoom"/>, and percentages not at all, as the containing block has
+/// the zoom around the box in its size. Observed through
 /// <see cref="CssBox.ResolveOverconstrainedAutoMargins"/>, whose §10.3.7 auto-margin split subtracts the
 /// resolved insets, so a larger (zoomed) inset leaves less free space and a smaller centring margin.
 /// Gated by <see cref="NativeZoom"/> — flag-off the insets are unscaled.
@@ -60,16 +60,17 @@ public sealed class ZoomInsetTests
         });
     }
 
-    [Fact(Timeout = 600000)]
-    public void PercentInset_ScalesBy_OwnZoom_AgainstContainingBlock()
+    [Theory(Timeout = 600000)]
+    [InlineData("10%", 85)]              // 10% of the 300 = 30; margin = (300 - 30 - 100) / 2
+    [InlineData("calc(10% + 20px)", 65)] // 30 + 20px × 2 = 70; margin = (300 - 70 - 100) / 2
+    public void PercentInset_IsOf_TheContainingBlock_WithoutOwnZoom(string inset, double expected)
     {
-        var b = InsetBox("10%", "2");
+        var b = InsetBox(inset, "2");
         WithNativeZoom(() =>
         {
             b.ResolveOverconstrainedAutoMargins(300, 300);
-            // 10% of the (ancestor-zoomed) 300 CB = 30, × ownZoom 2 = 60; margin = (300 - 60 - 100) / 2 = 70.
-            Assert.Equal(70, b.ActualMarginLeft, 3);
-            Assert.Equal(70, b.ActualMarginTop, 3);
+            Assert.Equal(expected, b.ActualMarginLeft, 3);
+            Assert.Equal(expected, b.ActualMarginTop, 3);
         });
     }
 

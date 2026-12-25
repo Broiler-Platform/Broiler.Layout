@@ -662,8 +662,7 @@ internal partial class CssBox
         }
         else
         {
-            used = item.ResolveSpecifiedWidthToBorderBox(
-                item.ParseLengthWithLineHeight(item.Width, areaWidth, percentAgainstContainingBlock: true));
+            used = item.ResolveSpecifiedWidthToBorderBox(item.ParseLengthWithLineHeight(item.Width, areaWidth));
         }
 
         // What the height of an item makes of its `auto` width is found once it has one (ItemWidthFollowsItsHeight).
