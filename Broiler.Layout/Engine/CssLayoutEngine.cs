@@ -3391,23 +3391,30 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
-    /// How the line is aligned: <c>left</c>, <c>right</c>, <c>center</c> or <c>justify</c>, whatever
-    /// logical or legacy keyword says so.
+    /// How a line of <paramref name="box"/> is aligned: <c>left</c>, <c>right</c>, <c>center</c> or
+    /// <c>justify</c>, whatever logical or legacy keyword says so.
     /// </summary>
-    internal static string LineAlignment(CssLineBox lineBox, bool lineRtl)
+    /// <param name="box">The block the line belongs to.</param>
+    /// <param name="lineRtl">Whether the line runs from right to left.</param>
+    /// <param name="isWrapped">Whether the text wraps from the line (<see cref="CssLineBox.IsWrapped"/>).</param>
+    /// <remarks>
+    /// Only the last line of the block went by <c>text-align-last</c>. In justified text a line before a
+    /// newline that <c>pre-line</c> keeps, or before a <c>&lt;br&gt;</c> in an inline-block or a flex item,
+    /// was stretched: on a 151px line of 8px characters the second word of "aa bb" was 135px along, where
+    /// browsers have it 24px along.
+    /// </remarks>
+    internal static string LineAlignment(CssBox box, bool lineRtl, bool isWrapped)
     {
-        var box = lineBox.OwnerBox;
-
         // CSS Text 4 §text-align / §text-align-last: text-align governs every line;
-        // the *last* line of the block is instead governed by text-align-last.  The
-        // shorthand value 'justify-all' additionally sets the last line to justify
-        // (a plain 'justify' leaves the last line 'start'-aligned).  Resolve the
-        // per-line alignment keyword first, then map the logical values below.
-        bool isLastLine = lineBox.Equals(box.LineBoxes[^1]);
+        // the *last* line of the block, and any other that ends in a forced break, is
+        // instead governed by text-align-last.  The shorthand value 'justify-all'
+        // additionally sets those lines to justify (a plain 'justify' leaves them
+        // 'start'-aligned).  Resolve the per-line alignment keyword first, then map
+        // the logical values below.
         bool justifyAll = string.Equals(box.TextAlign, "justify-all", StringComparison.OrdinalIgnoreCase);
-        string effectiveAlign = isLastLine
-            ? ResolveTextAlignLast(box, justifyAll)
-            : (justifyAll ? CssConstants.Justify : box.TextAlign);
+        string effectiveAlign = isWrapped
+            ? (justifyAll ? CssConstants.Justify : box.TextAlign)
+            : ResolveTextAlignLast(box, justifyAll);
 
         // Resolve the logical 'start'/'end' keywords (and the initial value, which
         // is 'start') against the line's base direction.  In a left-to-right base,
@@ -3436,7 +3443,7 @@ internal static class CssLayoutEngine
         // A right-to-left line is still as the flow laid it out, from the left, and is mirrored once it is
         // aligned (ApplyRightToLeftOnLine). To be at the right it stays where it starts, unless it is too long
         // for a float there (AlignInRoom), and to be at the left it goes to the end of the room it has.
-        switch (LineAlignment(lineBox, lineRtl))
+        switch (LineAlignment(lineBox.OwnerBox, lineRtl, lineBox.IsWrapped))
         {
             case CssConstants.Right:
                 AlignInRoom(lineBox, lineRtl, share: lineRtl ? 0 : 1);
@@ -3447,9 +3454,9 @@ internal static class CssLayoutEngine
                 break;
 
             case CssConstants.Justify:
-                // The caller only routes the last line here when text-align-last
-                // resolved to justify (justify-all or text-align-last:justify), so
-                // justify it too — no last-line skip needed at this point.
+                // The last line, or another that ends in a forced break, only gets here
+                // when text-align-last resolved to justify (justify-all or
+                // text-align-last:justify), so justify it too — no skip needed at this point.
                 //
                 // A line that cannot be stretched, as one holding a single word, is aligned to its
                 // start, as in browsers, where the flow has put it.
@@ -3466,11 +3473,12 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
-    /// Resolves the effective alignment keyword for a block's <b>last</b> line per
-    /// CSS Text 4 §text-align-last.  An explicit <c>text-align-last</c> value wins;
-    /// the initial <c>auto</c> follows <c>text-align</c>, except that a plain
-    /// <c>justify</c> text-align leaves the last line <c>start</c>-aligned (ragged)
-    /// unless the shorthand value was <c>justify-all</c>, which justifies it too.
+    /// Resolves the effective alignment keyword for a block's <b>last</b> line, and for
+    /// any other that ends in a forced break, per CSS Text 4 §text-align-last.  An
+    /// explicit <c>text-align-last</c> value wins; the initial <c>auto</c> follows
+    /// <c>text-align</c>, except that a plain <c>justify</c> text-align leaves such a
+    /// line <c>start</c>-aligned (ragged) unless the shorthand value was
+    /// <c>justify-all</c>, which justifies it too.
     /// </summary>
     private static string ResolveTextAlignLast(CssBox box, bool justifyAll)
     {

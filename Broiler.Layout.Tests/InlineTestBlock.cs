@@ -122,7 +122,11 @@ internal sealed class InlineTestBlock
     /// <summary>Fails unless the elements <paramref name="name"/> start at <paramref name="expected"/> (<see cref="LeftsOf(string)"/>).</summary>
     internal void AssertLeftsOf(string name, string expected) => AssertNear(expected, LeftsOf(name));
 
-    private static void AssertNear(string expected, string actual)
+    /// <summary>
+    /// Fails unless the numbers in <paramref name="actual"/> are the expected ones, to a tenth of a pixel, with
+    /// the bars between the same ones.
+    /// </summary>
+    internal static void AssertNear(string expected, string actual)
     {
         string[] wanted = expected.Split(' '), found = actual.Split(' ');
 
