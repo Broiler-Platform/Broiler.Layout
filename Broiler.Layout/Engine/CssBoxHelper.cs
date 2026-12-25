@@ -404,6 +404,11 @@ internal static class CssBoxHelper
                 CssLayoutEngineTable.MeasureWidths(box, out double leastColumns, out double greatestColumns);
                 lines.AddColumns(leastColumns, greatestColumns);
             }
+            // Nor does a flex or grid container have lines, but its items do. And a block-level image is on none.
+            else if (!isOnLines && !InlineFloats.IsFlexOrGridContainer(box) && CssLayoutEngine.BlockLevelImageOf(box) == null)
+            {
+                lines.IndentFirstLine(CssLayoutEngine.ContributedFirstLineIndent(box));
+            }
 
             // recursively on all the child boxes
             foreach (CssBox childBox in box.Boxes)
@@ -427,7 +432,7 @@ internal static class CssBoxHelper
                 // A <br> forces a line break, so max-content is the widest line.
                 if (childBox.IsBrElement)
                 {
-                    lines.EndLine();
+                    lines.AddLineBreak();
                     continue;
                 }
 
@@ -452,7 +457,7 @@ internal static class CssBoxHelper
                 if (childBox.Float != CssConstants.None)
                 {
                     var (min, max) = MeasureContribution(childBox);
-                    lines.AddFloat(min + marginLeft + marginRight, max + marginLeft + marginRight, childBox.Float, childBox.Clear);
+                    lines.AddFloat(min + marginLeft + marginRight, max + marginLeft + marginRight, childBox.Float, childBox.Clear, wraps);
                 }
                 else if (IsAtomicInlineLevel(childBox.Display))
                 {

@@ -26,6 +26,9 @@ internal partial class CssBox
     /// <summary>Whether this box is a table.</summary>
     internal bool IsTable => Display is CssConstants.Table or CssConstants.InlineTable;
 
+    /// <summary>Whether this is the box of a <c>&lt;table&gt;</c>, whatever its <c>display</c>.</summary>
+    internal bool IsTableElement => string.Equals(HtmlTag?.Name, "table", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// Whether this table has a height that is known: a length, or a percentage of one that is. Percentages of the heights
     /// of its cells refer to those then, once its rows have theirs. They do not for a <c>min-height</c>, as in browsers.
