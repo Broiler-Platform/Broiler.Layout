@@ -5843,7 +5843,8 @@ internal static class CssLayoutEngine
     /// Where what is on <paramref name="line"/> ends, for aligning it: the rightmost of its last word
     /// (<see cref="LastWordForAlignment"/>) and the right margin edge of each box placed on the line
     /// whole, each with the right padding, border and margin of the boxes it ends. A right-to-left line
-    /// is not mirrored yet, and ends with the left ones there.
+    /// is not mirrored yet, and ends with the left ones there. Where a box placed whole comes last, only that
+    /// counts (<see cref="RightAfterLastBox"/>).
     /// </summary>
     /// <remarks>
     /// CSS 2.1 §16.2 aligns the line's inline-level boxes within the line box, each with its margins,
@@ -5879,6 +5880,10 @@ internal static class CssLayoutEngine
 
     private static double AlignedContentRight(CssLineBox line, CssRect? lastWord)
     {
+        // A flex or grid container's lines are not lines of text, but how its items are laid out.
+        if (line.LastBox is { } lastBox && !InlineFloats.IsFlexOrGridContainer(line.OwnerBox))
+            return RightAfterLastBox(line, lastBox);
+
         double contentRight = 0;
         if (lastWord != null)
         {
@@ -5926,6 +5931,27 @@ internal static class CssLayoutEngine
             contentRight = Math.Max(contentRight, empty.Box.Location.X + ClosingEdges(line, empty.Box) + EdgesClosedAfter(line, empty.Box));
 
         return contentRight;
+    }
+
+    /// <summary>
+    /// Where <paramref name="line"/> ends, on which nothing but white space and empty inline boxes comes after
+    /// <paramref name="box"/>, one placed on it whole: after its margin, and after the inline boxes that end with it
+    /// (<see cref="EdgesClosedAfter"/>).
+    /// </summary>
+    /// <remarks>
+    /// What comes before the box can go further along the line, where a negative margin takes the end of that back, and
+    /// sticks out of the block then in browsers. The line was put by what goes furthest: in a right-aligned 201px block,
+    /// 64px of text and an inline-block 32px wide in an element with <c>margin-right: -40px</c> were 137 and 201px in,
+    /// where browsers have them 145 and 209px in.
+    /// </remarks>
+    private static double RightAfterLastBox(CssLineBox line, CssBox box)
+    {
+        // An empty inline box after it ends the line instead, with the inline boxes that end there.
+        if (line.EmptyInlineBoxes is [.., var empty] && empty.ContentBefore == line.ContentCount)
+            return empty.Box.Location.X + ClosingEdges(line, empty.Box) + EdgesClosedAfter(line, empty.Box);
+
+        double margin = line.IsRightToLeft ? LeftMargin(box) : RightMargin(box);
+        return line.Rectangles[box].Right + margin + EdgesClosedAfter(line, box);
     }
 
     /// <summary>The box's left margin, 0 where it has none to speak of.</summary>
