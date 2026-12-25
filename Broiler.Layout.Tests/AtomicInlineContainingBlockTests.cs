@@ -34,28 +34,18 @@ public sealed class AtomicInlineContainingBlockTests
 {
     private static readonly Uri BaseUrl = new("file:///containing-block.html");
 
-    /// <summary>The four atomic inline-level displays. Each establishes a containing block
-    /// for its contents exactly as its block-level counterpart does.</summary>
+    /// <summary>Atomic inline-level boxes and their block-level counterparts establish
+    /// a containing block for their contents.</summary>
     [Theory]
     [InlineData(CssConstants.InlineBlock)]
     [InlineData("inline-table")]
     [InlineData("inline-flex")]
     [InlineData("inline-grid")]
-    public void AnAtomicInlineLevelBoxIsTheContainingBlockForItsContents(string display)
-    {
-        var (wrapper, child) = PageWithAWrapper(display);
-
-        Assert.Same(wrapper, child.ContainingBlock);
-    }
-
-    /// <summary>The block-level counterparts, which were already right — kept beside the
-    /// theory above so the pairing is the assertion rather than a comment about one.</summary>
-    [Theory]
     [InlineData(CssConstants.Block)]
     [InlineData(CssConstants.Table)]
     [InlineData("flex")]
     [InlineData("grid")]
-    public void SoIsItsBlockLevelCounterpart(string display)
+    public void AtomicInlineAndBlockLevelBoxesAreContainingBlocksForTheirContents(string display)
     {
         var (wrapper, child) = PageWithAWrapper(display);
 

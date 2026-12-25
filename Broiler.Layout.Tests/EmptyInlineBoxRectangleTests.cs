@@ -160,12 +160,14 @@ public sealed class EmptyInlineBoxRectangleTests
     /// 4px wide from 196px in. "abc" started 176px in, as though the line ended with it, and the
     /// span was 0 × 0 at the top of the line, 26px in.
     /// </summary>
-    [Fact]
-    public void An_Empty_Span_Ending_A_Right_Aligned_Line_Ends_It()
+    [Theory]
+    [InlineData("abc")]
+    [InlineData("abc ")] // The trailing space collapses.
+    public void An_Empty_Span_Ending_A_Right_Aligned_Line_Ends_It(string text)
     {
         var block = Block();
         block.TextAlign = CssConstants.Right;
-        Text(block, "abc");
+        Text(block, text);
         var span = Span(block);
         span.PaddingLeft = span.PaddingRight = "2px";
         Layout(block);
@@ -317,26 +319,6 @@ public sealed class EmptyInlineBoxRectangleTests
 
         AssertRectangle(24, 2, 4, 16, ScriptRectangle(first, block));
         AssertRectangle(28, 2, 4, 16, ScriptRectangle(second, block));
-    }
-
-    /// <summary>
-    /// "abc ", then an empty span with <c>padding: 0 2px</c>, right-aligned: the space before the
-    /// span is removed at the end of the line, which ends with the span, so "abc" starts 172px in
-    /// and the span stands against it, 4px wide from 196px in. "abc" started 176px in, and the span
-    /// was 0 × 0 at the top of the line, 30px in.
-    /// </summary>
-    [Fact]
-    public void An_Empty_Span_After_A_Space_Ends_A_Right_Aligned_Line()
-    {
-        var block = Block();
-        block.TextAlign = CssConstants.Right;
-        Text(block, "abc ");
-        var span = Span(block);
-        span.PaddingLeft = span.PaddingRight = "2px";
-        Layout(block);
-
-        Assert.Equal(172, Word(block, "abc").Left - block.Location.X, 1);
-        AssertRectangle(196, 2, 4, 16, ScriptRectangle(span, block));
     }
 
     /// <summary>
