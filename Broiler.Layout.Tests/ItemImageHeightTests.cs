@@ -67,6 +67,9 @@ public sealed class ItemImageHeightTests
     [InlineData("justify-content:start;grid-template-columns:auto auto;grid-template-rows:auto auto", "<img src='100x50' style='display:block;height:50%'/><div style='display:table;width:30px'><div style='height:20px'/></div>", "0,0,800,50 0,0,50,25 50,0,30,50 50,0,30,20")]
     [InlineData("justify-content:start;grid-template-columns:auto auto", "<img src='100x50' style='display:block;height:50%;margin:0 auto'/><div style='width:10px;height:10px'/>", "0,0,800,50 0,0,50,25 50,0,10,10")]
     [InlineData("grid-template-columns:min-content auto;width:200px", "<img src='100x50' style='display:block;max-height:50%'/><div style='height:10px'/>", "0,0,200,50 0,0,50,25 50,0,150,10")]
+    // A percentage in the margins of the image refers to its column, and counts for nothing in how wide that is.
+    [InlineData("justify-content:start;grid-template-columns:auto auto", "<img src='100x50' style='display:block;height:50%;margin:0 5%'/><div style='width:10px;height:10px'/>", "0,0,800,50 2.5,0,50,25 50,0,10,10")]
+    [InlineData("justify-content:end;width:400px;grid-template-columns:auto auto", "<img src='100x50' style='display:block;max-height:50%;margin:0 5%'/><div style='width:10px;height:10px'/>", "0,0,400,50 342.5,0,50,25 390,0,10,10")]
     // The padding of an empty item beside the image is a percentage of its column, and of the columns as they are in the end.
     [InlineData("grid-template-columns:auto 1fr;width:300px", "<img src='100x50' style='display:block;max-height:25%'/><div style='height:10px;padding:5%'/>", "0,0,300,50 0,0,25,12.5 25,0,275,37.5")]
     // A percentage of the width of the column is not one of the image's in that, and lets it be as narrow as nothing.
