@@ -681,7 +681,9 @@ internal partial class CssBox
             return;
 
         string w = item.Width;
-        if (!string.IsNullOrEmpty(w) && w.EndsWith('%'))
+        if (IsPercentage(w) && item.TryGetWidthByItsHeight(out min))
+            max = min;
+        else if (!string.IsNullOrEmpty(w) && w.EndsWith('%'))
             item.GetContentMinMaxWidth(out min, out max);
         else if (item.IsSizedByItsGridArea && !item.IsTable && IsLength(w))
         {
@@ -703,7 +705,9 @@ internal partial class CssBox
         if (w == "min-content" && !item.HasNaturalWidth)
             max = min;
 
+        double least = IsLength(w) ? 0 : item.LeastWidthInItsRow(min);
         item.HoldContributions(ref min, ref max);
+        (min, max) = (Math.Max(min, least), Math.Max(max, least));
 
         // Browsers let an image with `max-content` for its width be no narrower than that, whatever its `max-width` is.
         if (w == "max-content" || CssLayoutEngine.BlockLevelImageOf(item)?.Width == "max-content")
@@ -1257,7 +1261,7 @@ internal partial class CssBox
         if (replacedDefiniteH <= 0 && ItemWidthFollowsItsHeight(item, newHeight, areaHeight)
             && item.TryResolveAspectRatioInlineWidth(newHeight, out double ratioWidth, onThePage: true))
         {
-            newWidth = ratioWidth;
+            newWidth = HasHeightGivenInItsArea(item) ? item.AtLeastAsWideAsItsContent(ratioWidth, areaWidth) : ratioWidth;
         }
 
         double targetLeft = areaLeft + item.ActualMarginLeft + OffsetInAreaWidth(item, areaWidth, newWidth);

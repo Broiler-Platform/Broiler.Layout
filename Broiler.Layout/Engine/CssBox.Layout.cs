@@ -457,7 +457,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // viewport-wide band where every engine paints a 100px square.
         bool inlineSizeFromAspectRatio = false;
 
-        if (!replacedSizeSettled && TryResolveAspectRatioAutoInlineWidth(out double aspectRatioInlineWidth))
+        if (!replacedSizeSettled && TryResolveAspectRatioAutoInlineWidth(basisWidth, out double aspectRatioInlineWidth))
         {
             inlineSizeFromAspectRatio = true;
             width = aspectRatioInlineWidth;
@@ -788,7 +788,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <paramref name="borderBoxWidth"/> held to this box's <c>max-width</c> and <c>min-width</c>,
     /// percentages of <paramref name="containingWidth"/> (CSS2.1 §10.4); <c>min-width</c> wins where they
     /// conflict. Its initial 0 holds the content box to nothing at least, and so the box to its padding and
-    /// border.
+    /// border. Where its <c>width</c> is no length, its <c>max-height</c> and <c>min-height</c> hold it as well, through its
+    /// <c>aspect-ratio</c> (<see cref="TransferredWidthBounds"/>).
     /// </summary>
     /// <remarks>
     /// They are limits of the box that <c>box-sizing</c> names. A box as wide as its content had its content
@@ -796,9 +797,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// 10px of padding at its sides was 220px wide, where browsers make it 200px wide.
     /// </remarks>
     /// <param name="isOnALine">Whether the box is on a line, where its lengths are those of <see cref="CssBoxProperties.ParseUsedWidth"/>.</param>
-    internal double HoldToWidthLimits(double borderBoxWidth, double containingWidth, bool isOnALine = false)
+    /// <param name="throughItsRatio">Whether the limits of its height hold it as well.</param>
+    internal double HoldToWidthLimits(
+        double borderBoxWidth, double containingWidth, bool isOnALine = false, bool throughItsRatio = true)
     {
         var (least, most) = BorderBoxWidthLimits(containingWidth, isOnALine);
+
+        if (throughItsRatio && (IsAutoSize(Width) || IsIntrinsicSizingWidthKeyword(Width)))
+        {
+            var transferred = TransferredWidthBounds();
+            least = Math.Max(least, Math.Min(transferred.Min, most));
+            most = Math.Min(most, Math.Max(transferred.Min, transferred.Max));
+        }
 
         return Math.Max(Math.Max(Math.Min(borderBoxWidth, most), least),
             ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth);

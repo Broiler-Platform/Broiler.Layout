@@ -305,7 +305,7 @@ internal static class CssBoxHelper
 
         // See GetMinimumWidth_LongestWord: a display:none box generates no boxes, so it adds
         // nothing to the running max-content line. This is the max-content half of the same fix.
-        if (box.Display == CssConstants.None)
+        if (box.Display == CssConstants.None || box.IsUnknownBesideARatio)
             return;
 
         // When measuring a grid item's content contribution, its own explicit

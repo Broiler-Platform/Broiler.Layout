@@ -666,7 +666,9 @@ internal partial class CssBox
                 item.ParseLengthWithLineHeight(item.Width, areaWidth, percentAgainstContainingBlock: true));
         }
 
-        used = item.HoldToWidthLimits(used, areaWidth);
+        // What the height of an item makes of its `auto` width is found once it has one (ItemWidthFollowsItsHeight).
+        used = item.HoldToWidthLimits(
+            used, areaWidth, throughItsRatio: !IsAutoSize(width) && !HasHeightGivenInItsArea(item));
 
         // Here, a table has vertical text, and so has the grid. Both are laid out on their sides, and its columns are beside
         // one another in that.
@@ -1011,6 +1013,14 @@ internal partial class CssBox
         var (least, most) = BorderBoxHeightLimits(item, areaHeight);
         return item.IsMinHeightOnThePageSpecified && height <= least + 0.01 || height >= most - 0.01;
     }
+
+    /// <summary>
+    /// Whether <paramref name="item"/> has its height in its area whatever is in it: by its <c>height</c>, or because its own
+    /// <c>align-self</c> stretches it.
+    /// </summary>
+    private static bool HasHeightGivenInItsArea(CssBox item) =>
+        !IsAutoSize(item.SpecifiedHeight) && !IsIntrinsicSizingHeightKeyword(item.SpecifiedHeight)
+        || UsedSelfAlignment(item.AlignSelf, CssConstants.Normal).Keyword == "stretch";
 
     private static bool ItemFillsArea(CssBox item, string size, string self, string items, bool hasAutoMargin)
     {
