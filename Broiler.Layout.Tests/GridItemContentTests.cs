@@ -223,6 +223,24 @@ public sealed class GridItemContentTests
     }
 
     /// <summary>
+    /// Control: a column that goes up from its bottom places a grid by the height that it has found for it, while the grid was
+    /// only as wide as its content. The gap in the column in it counts in that.
+    /// </summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("align-items:flex-start")]
+    public void Control_A_Grid_In_A_Reversed_Column_Is_As_Tall_As_The_Gaps_In_It_Make_It(string style)
+    {
+        var page = new LayoutTestPage("200px");
+        var grid = Styled(Styled(page.Block, "display:flex;flex-direction:column-reverse;height:200px"), "display:grid;grid-template-columns:50px");
+        var item = Styled(grid, "display:flex;flex-direction:column;row-gap:20px;" + style);
+        CssBox first = Styled(item, "width:10px;height:10px"), second = Styled(item, "width:10px;height:10px");
+        page.Layout();
+
+        Assert.Equal("0,160,200,40 0,160,50,40 0,160,10,10 0,190,10,10", LayoutTestPage.Boxes(grid, item, first, second));
+    }
+
+    /// <summary>
     /// A column with vertical text, which no pass flexes, leaves no grid in it unfinished: the box stands in the
     /// bottom right corner of the item.
     /// </summary>

@@ -15,8 +15,8 @@ namespace Broiler.Layout.Engine;
 /// level.
 /// </para>
 /// <para>
-/// A row with one line and a height of its own has its items laid out in that from the start, and measured, too
-/// (<see cref="TryGetHeightInItsRow"/>).
+/// A row with one line and a height of its own, or one by its aspect ratio, has its items laid out in that from the
+/// start, and measured, too (<see cref="TryGetHeightInItsRow"/>).
 /// </para>
 /// <para>
 /// The items of a column are flexed to their heights, and laid out in them (<see cref="WillResolvePercentages"/>).
@@ -71,20 +71,38 @@ internal partial class CssBox
         return true;
     }
 
-    /// <summary>The height of this row's content box, where the row has a definite height of its own.</summary>
+    /// <summary>
+    /// The height of this row's content box, where the row has a definite height of its own, or one that its aspect ratio
+    /// makes of its width.
+    /// </summary>
     /// <remarks>
+    /// <para>
     /// One that is a percentage is known once the row's layout has begun, and is not looked up before that: each row in a
     /// nest would have the whole nest around it gone through twice as often as the one in it.
+    /// </para>
+    /// <para>
+    /// What is in the row can make it taller than its ratio does. As browsers have it, the items are measured by the height
+    /// of the ratio then, too, and laid out again in the one they come to (<see cref="StretchFlexLineItems"/>).
+    /// </para>
     /// </remarks>
     private bool TryGetHeightOfItsLine(out double contentHeight)
     {
         contentHeight = 0;
 
-        if (_flexedHeightIsDefinite is false || IsIntrinsicSizingHeightKeyword(Height))
+        if (_flexedHeightIsDefinite is false)
             return false;
 
-        if (IsAutoSize(Height))
-            return TryGetInsetDerivedContentHeight(out contentHeight);
+        if (IsHeightOfContent(Height))
+        {
+            if (TryGetInsetDerivedContentHeight(out contentHeight))
+                return true;
+
+            if (HeightForPercentages(null) is not { } heightOfItsRatio)
+                return false;
+
+            contentHeight = heightOfItsRatio;
+            return true;
+        }
 
         if (!IsPercentage(Height))
             contentHeight = ResolveSpecifiedHeightToContentBox(ParseUsedHeight(Height, 0));
@@ -99,16 +117,19 @@ internal partial class CssBox
 
     /// <summary>
     /// Whether this row stretches <paramref name="child"/> across its line, and what is in it goes by the height that
-    /// gives it: a flex container (<see cref="StretchesFlexContainer"/>), or a box in which something refers to its height.
+    /// gives it: a flex container or a grid (<see cref="StretchesFlexOrGridContainer"/>), a box in which something refers to
+    /// its height, or one with vertical text, whose lines are as long as it is high.
     /// </summary>
     private bool GoesByItsStretchedHeight(CssBox child) =>
-        (child.IsFlexContainer() || child._heightReferences != HeightReferences.None)
-        && IsInFlowFlexItem(child) && StretchesAcrossRow(child) && !IsVerticalWritingMode(child.WritingMode);
+        (InlineFloats.IsFlexOrGridContainer(child) || child._heightReferences != HeightReferences.None || child.IsLaidOutOnItsSide)
+        && IsInFlowFlexItem(child) && StretchesAcrossRow(child);
 
     /// <summary>
     /// Whether this row flex container lays <paramref name="item"/> out again at the height it stretches it to, for the
-    /// percentages in it. A flex container is laid out in its height for more than that (<see cref="WillStretchRowItem"/>).
+    /// percentages in it. A flex container or a grid is laid out in its height for more than that
+    /// (<see cref="WillStretchRowItem"/>).
     /// </summary>
     private bool WillStretchItemForPercentages(CssBox item) =>
-        IsRowFlexContainer() && item.HoldsUnresolvedPercentages && !item.IsFlexContainer() && GoesByItsStretchedHeight(item);
+        IsRowFlexContainer() && item.HoldsUnresolvedPercentages && !InlineFloats.IsFlexOrGridContainer(item)
+        && GoesByItsStretchedHeight(item);
 }

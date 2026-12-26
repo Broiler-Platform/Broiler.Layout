@@ -37,6 +37,25 @@ internal partial class CssBox
         (IsSvg || IsFrameOrVideo) && LayoutEnvironment is not null && !HasVerticalLines();
 
     /// <summary>
+    /// Makes one of those boxes with <c>display: table</c> or that of a part of a table a block, and one with <c>inline-table</c>
+    /// an inline-block, as Chromium does: there is nothing in a replaced element that could be a table (CSS Tables 3 §2.1).
+    /// </summary>
+    /// <remarks>
+    /// Laid out as a table, it was as high as its content, and not as its <c>height</c> says: a frame with 30px was 150px high. By
+    /// CSS Display 3 §2.4, one with the display of a part of a table would be on a line.
+    /// </remarks>
+    internal void LeaveOutTheTableOfAReplacedBox()
+    {
+        if (!IsSvg && !IsFrameOrVideo)
+            return;
+
+        if (Display == CssConstants.InlineTable)
+            Display = CssConstants.InlineBlock;
+        else if (Display is CssConstants.Table or CssConstants.TableCell || AnonymousTableBoxes.IsProperTableChild(Display))
+            Display = CssConstants.Block;
+    }
+
+    /// <summary>
     /// Whether this is one of those boxes, an inline-block, and a block where it is: a float (CSS 2.1 §9.7), or an item of a flex
     /// container or a grid (CSS Flexbox §4, CSS Grid §6).
     /// </summary>
@@ -52,7 +71,8 @@ internal partial class CssBox
     /// <remarks>
     /// It is what the ratio of the element makes of its height. Without either, it is what the <c>width</c> attribute of an
     /// <c>&lt;svg&gt;</c> says, or 300px. An element that tells nothing but a ratio, as an <c>&lt;svg&gt;</c> with a <c>viewBox</c>
-    /// alone, fills its containing block, as far as its <c>max-height</c> lets it, and such a limit of its width holds nothing.
+    /// alone, is as wide as there is room, and fills its containing block. To a <c>min-width</c> that is nothing, and to a
+    /// <c>max-width</c> no limit. Its height holds it, and so do the limits of that.
     /// </remarks>
     protected override string WidthOfReplacedContent(string size, string initial)
     {
@@ -63,14 +83,29 @@ internal partial class CssBox
         bool hasHeight = TryGetLengthOfAttribute("height", out double height);
         double ratio = RatioOfReplacedContent(out var edgesInRatio);
 
-        if (!hasWidth && ratio > 0 && !hasHeight && !TryResolveSpecifiedReplacedContentHeight(out _))
+        if (!hasWidth && !hasHeight && ratio > 0)
         {
+            // A row sizes its items before there is a width that such a limit of the height could go by, and it holds nothing yet.
+            bool holdsByContent = !(IsFlexItem() && ParentBox!.IsRowFlexContainer());
+            double most = ReplacedWidthByContent(double.PositiveInfinity, ratio, edgesInRatio, holdsByContent);
+
+            // Only a height or a least one can make it wider than the room.
+            double least = IsAutoSize(Height) && MinHeight == "0" ? 0 : ReplacedWidthByContent(0, ratio, edgesInRatio, holdsByContent);
+            bool isHeld = !double.IsPositiveInfinity(most);
+
+            if (initial == "0" || least >= most)
+                return StatedLength(least);
+
             if (initial != CssConstants.Auto)
-                return initial;
+                return isHeld ? StatedLength(most) : initial;
 
             string room = StretchSize("stretch", initial, isWidth: true);
-            double most = ReplacedWidthByContent(double.PositiveInfinity, ratio, edgesInRatio);
-            return double.IsPositiveInfinity(most) || !IsPercentageWidth(room) ? room : $"min({room}, {StatedLength(most)})";
+
+            if (!IsPercentageWidth(room))
+                return room;
+
+            string held = isHeld ? $"min({room}, {StatedLength(most)})" : room;
+            return least > 0 ? $"max({StatedLength(least)}, {held})" : held;
         }
 
         if (!hasWidth)

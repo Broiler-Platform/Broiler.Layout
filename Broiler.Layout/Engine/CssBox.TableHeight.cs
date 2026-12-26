@@ -26,6 +26,9 @@ internal partial class CssBox
     /// <summary>Whether this box is a table.</summary>
     internal bool IsTable => Display is CssConstants.Table or CssConstants.InlineTable;
 
+    /// <summary>Whether this is the box of a <c>&lt;table&gt;</c>, whatever its <c>display</c>.</summary>
+    internal bool IsTableElement => string.Equals(HtmlTag?.Name, "table", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// Whether this table has a height that is known: a length, or a percentage of one that is. Percentages of the heights
     /// of its cells refer to those then, once its rows have theirs. They do not for a <c>min-height</c>, as in browsers.
@@ -109,7 +112,7 @@ internal partial class CssBox
     }
 
     /// <summary>How tall this cell's border box was in its last layout, as tall as its content.</summary>
-    private double _heightForItsContent;
+    internal double HeightForItsContent { get; private set; }
 
     /// <summary>
     /// Whether this cell has yet to be laid out at the height of its row, because something in it refers to that.
@@ -151,7 +154,7 @@ internal partial class CssBox
             _measuresForAKnownHeight = false;
         }
 
-        _heightForItsContent = ActualBottom - Location.Y;
+        HeightForItsContent = ActualBottom - Location.Y;
 
         if (hasOwnHeight)
             ActualBottom = Math.Max(ActualBottom, Location.Y + ownHeight);
@@ -172,21 +175,57 @@ internal partial class CssBox
             // Where the table alone has a height, browsers do so only for a cell that its row has made taller. Percentages
             // stay `auto` in the cell that the row has its height from, however far down the page it has lost some
             // hundredths of a pixel.
-            bool isKnown = height > 0 && (TryGetOwnHeight(out _) || height > _heightForItsContent + 0.1);
+            bool isKnown = height > 0 && (TryGetOwnHeight(out _) || height > HeightForItsContent + 0.1);
 
-            if (isKnown || HasUnfinishedContent || NeedsLayoutAtItsHeight)
-            {
-                // That is for the last layout of the table. Done in one that a cell, a flex container or a grid around it follows
-                // with another, it would double the work for each table of a nest with `height: 100%`.
-                if (FindGridLayoutContext().ProvisionalBox is { } provisional)
-                    provisional.HasUnfinishedContent = true;
-                else if (!LeavesHeightsToALaterLayout())
-                    LayOutInItsRow(g, isKnown ? height : null);
-            }
+            if ((isKnown || HasUnfinishedContent || NeedsLayoutAtItsHeight) && !LeavesItsRowToALaterLayout())
+                LayOutInItsRow(g, isKnown ? height : null);
         }
 
-        AlignContentInItsRow(height - _heightForItsContent);
+        AlignContentInItsRow(height - HeightForItsContent);
         LayOutAbsposAgainstResolvedHeight(g);
+    }
+
+    /// <summary>
+    /// Whether this cell leaves its layout at the height of its row to the next layout of a box around its table: a cell, or an
+    /// item of a flex container or a grid. That box gets one then.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The cell is as tall either way. Laid out for good in a layout that is followed by another, it would double the work for
+    /// each table of a nest with <c>height: 100%</c>.
+    /// </para>
+    /// <para>
+    /// But the line that an inline table is on goes by where the text in its cells is, and so does the height of the box around,
+    /// unless that is an item that its column stretches. Such a cell is laid out for good in the first layout of that box. In
+    /// one that is part of the first layout of another box, it is not, as that would double the work as well.
+    /// </para>
+    /// </remarks>
+    private bool LeavesItsRowToALaterLayout()
+    {
+        CssBox? item = FindItemLaidOutAgain(), stretched = ItemLaidOutAgainByAStretch(), inner = null;
+        bool setsABaseline = false;
+
+        for (CssBox? box = LaidOutIn; box is not null; box = box.LaidOutIn)
+        {
+            // What has waited in a column is laid out for the item that it has waited for.
+            box = box._hasWaitedFor ?? box;
+            setsABaseline |= box.Display is CssConstants.InlineTable or "inline-flex" or "inline-grid";
+
+            if (box != item && !box.IsLaidOutProvisionally)
+                continue;
+
+            if (setsABaseline && box != stretched && inner is null)
+            {
+                inner = box;
+                continue;
+            }
+
+            inner ??= box;
+            inner.NeedsLayoutAtItsHeight = inner.HasUnfinishedContent = true;
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -208,7 +247,7 @@ internal partial class CssBox
         PerformLayout(g);
         (HeightFromItsRow, _measuresForAKnownHeight) = (null, false);
 
-        _heightForItsContent = ActualBottom - Location.Y;
+        HeightForItsContent = ActualBottom - Location.Y;
         Size = size;
     }
 

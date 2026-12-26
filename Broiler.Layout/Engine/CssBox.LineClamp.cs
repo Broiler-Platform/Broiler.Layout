@@ -317,7 +317,7 @@ internal partial class CssBox
     private static void CollectClampedPieces(CssBox root, List<ClampedPiece> pieces)
     {
         foreach (var line in root.LineBoxes)
-            pieces.Add(new ClampedPiece(root, line, IsLine: IsClampedLine(root, line), IsBlock: false));
+            pieces.Add(new ClampedPiece(root, line, IsLine: line.BelowBaseline != null, IsBlock: false));
 
         if (root.LineBoxes.Count > 0)
             return;
@@ -338,21 +338,6 @@ internal partial class CssBox
                 CollectClampedPieces(child, pieces);
         }
     }
-
-    /// <summary>
-    /// Whether layout has found something on <paramref name="line"/> that makes it one, be it only an empty inline box with
-    /// a margin, padding or a border at its sides (CSS 2.1 §9.4.2), or it is an empty one that a forced break makes, and as
-    /// tall as one. The line that is left over after the break at the end of another is neither.
-    /// </summary>
-    private static bool IsClampedLine(CssBox owner, CssLineBox line) =>
-        line.SettledBottom != null || EmptyLineHeight(owner, line) > 0.01;
-
-    /// <summary>
-    /// How tall <paramref name="line"/> is, which has nothing on it to tell by: as tall as the flow made it, or as the
-    /// <c>&lt;br&gt;</c> among blocks that has it.
-    /// </summary>
-    private static double EmptyLineHeight(CssBox owner, CssLineBox line) =>
-        owner.IsBrElement ? owner.Size.Height : line.FlowBottom - line.FlowTop ?? 0;
 
     /// <summary>
     /// Whether the lines in <paramref name="box"/>, a block in the flow of a clamped one, are its own and not the clamp's:
@@ -428,7 +413,7 @@ internal partial class CssBox
         double contentBottom = box.ClientTop;
 
         foreach (var lineBox in box.LineBoxes)
-            contentBottom = Math.Max(contentBottom, ClampedLineBottom(box, lineBox, contentBottom));
+            contentBottom = Math.Max(contentBottom, ClampedLineBottom(lineBox, contentBottom));
 
         // An offset has moved the lines with the box, and not the place where the box takes its room.
         double moved = box.Location.Y - box.PlacedAt.Y;
@@ -459,14 +444,17 @@ internal partial class CssBox
         return box.PlacedBottom;
     }
 
-    /// <summary>The bottom of <paramref name="line"/>, which begins at <paramref name="top"/> if it has nothing on it.</summary>
+    /// <summary>
+    /// The bottom of <paramref name="line"/>, which begins at <paramref name="top"/> if it is none, but a block without any
+    /// lines among those of the block around it.
+    /// </summary>
     /// <remarks>
     /// It is where layout has put it: the line stays as tall as it was, whatever the ellipsis takes the place of, and
     /// however large its font is. It was measured again from what was on the line, with the ellipsis: a line of 16px text in
     /// a block with a larger font was too tall, and one with an image was too short by its bottom margin.
     /// </remarks>
-    private static double ClampedLineBottom(CssBox owner, CssLineBox line, double top) =>
-        line.Baseline + line.BelowBaseline ?? top + EmptyLineHeight(owner, line);
+    private static double ClampedLineBottom(CssLineBox line, double top) =>
+        line.Baseline + line.BelowBaseline ?? top + (line.FlowBottom - line.FlowTop ?? 0);
 
     /// <summary>
     /// Places the block ellipsis at the end of the last line a clamp kept.
@@ -522,9 +510,7 @@ internal partial class CssBox
         // the container's font. It stood at the top of the line's last word, which is the same
         // place only for a word in that font on the baseline: after one aligned `text-bottom` in
         // a 10px font it stood 1px low, and made the line it ends 1px taller.
-        double top = line.Baseline is double baseline
-            ? baseline - ActualFont.Height * CssLayoutEngine.TypicalAscentRatio
-            : line.Words.Count > 0 ? line.Words[^1].Top : EmptyLineTextTop(lineOwner, line);
+        double top = line.Baseline.GetValueOrDefault() - ActualFont.Height * CssLayoutEngine.TypicalAscentRatio;
 
         var word = new CssRectWord(this, ellipsis, hasSpaceBefore: false, hasSpaceAfter: false)
         {
@@ -535,21 +521,6 @@ internal partial class CssBox
         };
 
         line.Words.Add(word);
-    }
-
-    /// <summary>
-    /// Where text in this box's font is on <paramref name="line"/>, the last of <paramref name="lineOwner"/>'s that is left,
-    /// if it has nothing on it: below the lines above it, by half of the leading.
-    /// </summary>
-    private double EmptyLineTextTop(CssBox lineOwner, CssLineBox line)
-    {
-        double top = lineOwner.ClientTop;
-
-        foreach (var above in lineOwner.LineBoxes.TakeWhile(above => above != line))
-            top = Math.Max(top, ClampedLineBottom(lineOwner, above, top));
-
-        double lineHeight = lineOwner.ActualLineHeight > 0 ? lineOwner.ActualLineHeight : lineOwner.ActualFont.Height;
-        return top + (lineHeight - ActualFont.Height) / 2;
     }
 
     /// <summary>The left edge of the words currently on <paramref name="line"/>, null if there are none.</summary>

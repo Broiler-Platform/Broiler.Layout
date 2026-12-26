@@ -89,6 +89,9 @@ internal static class FlexGridItemBlockification
         {
             CssBox child = box.Boxes[i];
 
+            // Before anything below asks for its display, or the next fix-up, AnonymousTableBoxes, puts a table around it.
+            child.LeaveOutTheTableOfAReplacedBox();
+
             if (blockifiesChildren && IsInFlowItem(child))
             {
                 // CSS Flexbox §3 / CSS Grid §6: `float` and `clear` have no effect on an item.
@@ -226,20 +229,15 @@ internal static class FlexGridItemBlockification
     /// later), and leaving it in place keeps this pass from changing anything about a tree that has
     /// no real text run in a flex or grid container.
     /// </para>
+    /// <para>
+    /// A <c>&lt;br&gt;</c> breaks a line of the text it is in, and is part of the run, as in browsers. It ended the
+    /// run, and was an item itself: <c>Hello&lt;br&gt;World</c> in a row was "Hello World", side by side. Between two
+    /// elements, a <c>&lt;br&gt;</c> is a run of its own, one line tall.
+    /// </para>
     /// </remarks>
     private static void WrapTextRunsInAnonymousItems(CssBox box)
     {
-        bool anyRenderedRun = false;
-        foreach (var child in box.Boxes)
-        {
-            if (IsTextRun(child) && !IsWhiteSpaceOnly(child))
-            {
-                anyRenderedRun = true;
-                break;
-            }
-        }
-
-        if (!anyRenderedRun)
+        if (!box.Boxes.Exists(IsRendered))
             return;
 
         // Rebuilt rather than spliced in place, for the reason AnonymousTableBoxes.WrapRuns is:
@@ -254,11 +252,7 @@ internal static class FlexGridItemBlockification
             if (pending.Count == 0)
                 return;
 
-            bool rendered = false;
-            foreach (var run in pending)
-                rendered |= !IsWhiteSpaceOnly(run);
-
-            if (rendered)
+            if (pending.Exists(IsRendered))
             {
                 var wrapper = CssBoxHelper.CreateBox(box, box.BaseUrl);
                 wrapper.Display = CssConstants.Block;
@@ -277,7 +271,8 @@ internal static class FlexGridItemBlockification
 
         foreach (var child in children)
         {
-            if (IsTextRun(child))
+            // A `display: none` child generates no box, and the run goes on after it.
+            if (IsTextRun(child) || IsLineBreak(child) || child.Display == CssConstants.None)
             {
                 pending.Add(child);
                 continue;
@@ -299,6 +294,16 @@ internal static class FlexGridItemBlockification
         && box.Boxes.Count == 0
         && !box.Text.IsEmpty
         && box.Display != CssConstants.None;
+
+    /// <summary>
+    /// Whether the box is a <c>&lt;br&gt;</c>, or a <c>&lt;wbr&gt;</c>, which lets a line break. Neither is a box of its own.
+    /// </summary>
+    private static bool IsLineBreak(CssBox box) =>
+        (box.IsBrElement || SoftWrapOpportunities.IsWordBreak(box)) && box.Display != CssConstants.None;
+
+    /// <summary>Whether the box makes the run it is in an item: text to show, or a <c>&lt;br&gt;</c>.</summary>
+    private static bool IsRendered(CssBox box) =>
+        IsTextRun(box) ? !IsWhiteSpaceOnly(box) : box.IsBrElement && box.Display != CssConstants.None;
 
     private static bool IsWhiteSpaceOnly(CssBox box) =>
         box.Text.Span.IsWhiteSpace()

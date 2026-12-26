@@ -208,8 +208,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         var box = ParentBox;
         while (box != null)
         {
+            // A piece of a broken inline element stands for all of it.
             if (box.IsPositioned || box.ParentBox == null)
-                return box;
+                return box.SplitFrom ?? box;
 
             // Native anchor mode (P5.8d.2b transform/contain CB expansion): a box that
             // establishes a containing block for absolutely-positioned descendants through a
@@ -275,7 +276,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return false;
         }
 
-        for (var box = FindPositionedContainingBlock(); box != null; box = box.ParentBox)
+        var containingBlock = FindPositionedContainingBlock();
+
+        // The pieces of a broken inline element are in several boxes. Once the element is laid out, and the box with it, those
+        // move only together, as the content of a table cell does.
+        if (moved.ParentBox != null && BlockAroundPiecesOf(containingBlock) == moved.ParentBox)
+            return false;
+
+        for (var box = containingBlock; box != null; box = box.ParentBox)
         {
             if (ReferenceEquals(box, moved))
                 return false;
@@ -355,10 +363,19 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// origin is the root's content origin, which is the frame's, so the fixed box lands at
     /// <c>frameContentOrigin + inset</c>.
     /// </summary>
-    private RectangleF FixedPositioningViewport()
+    private RectangleF FixedPositioningViewport() => FixedPositioningViewport(out _);
+
+    /// <inheritdoc cref="FixedPositioningViewport()"/>
+    /// <param name="holder">The box whose viewport that is: the root of the page or of the frame, or an ancestor that holds
+    /// fixed boxes itself.</param>
+    private RectangleF FixedPositioningViewport(out CssBox holder)
     {
+        holder = this;
+
         for (var box = ParentBox; box != null; box = box.ParentBox)
         {
+            holder = box;
+
             // CSS Transforms 1 §4 / CSS Containment §2: a transform, a layout/paint containment,
             // or will-change:transform makes an ancestor the containing block for *all* its
             // descendants — fixed-position ones included, not just absolutely-positioned ones.
@@ -418,7 +435,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// What this box is laid out in, and is moved and clipped with. Null for the root, and for a box that is fixed in the
-    /// window (<see cref="FixedPositioningViewport"/>).
+    /// window (<see cref="FixedPositioningViewport()"/>).
     /// </summary>
     private CssBox? FindContainer()
     {
@@ -515,8 +532,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         if (IsInlineContainingBlock(cb))
         {
-            var bbox = GetInlineBoundingBox(cb);
-            if (bbox != RectangleF.Empty)
+            var bbox = cb.SplitFragments != null ? GetBoxOfPieces(cb) : GetInlineBoundingBox(cb);
+            if (cb.SplitFragments != null || bbox != RectangleF.Empty)
             {
                 cbPadLeft = bbox.Left;
                 cbPadTop = bbox.Top;
@@ -526,24 +543,22 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             }
 
             // One with no rectangle is where the flow opened it, which is the left of its content, at
-            // the top of its line (CssLayoutEngine.FlowBox). Of one that the host broke around a block,
-            // that is the first piece.
-            var opened = cb.SplitFragments is [var first, ..] ? first : cb;
-            cbPadLeft = opened.Location.X - opened.ActualPaddingLeft;
-            cbPadTop = opened.Location.Y + opened.ActualBorderTopWidth;
+            // the top of its line (CssLayoutEngine.FlowBox).
+            cbPadLeft = cb.Location.X - cb.ActualPaddingLeft;
+            cbPadTop = cb.Location.Y + cb.ActualBorderTopWidth;
             cbPadWidth = cb.ActualPaddingLeft + cb.ActualPaddingRight;
             cbPadHeight = 0;
 
             // Of an element around another inline one, which the block was in, an older host leaves no piece. It is where the
             // block is.
-            if (cb.SplitFragments == null && BlockTakenOutOf(cb) is { } block)
+            if (BlockTakenOutOf(cb) is { } block)
                 (cbPadLeft, cbPadTop) = (block.ContainingBlock.ClientLeft, block.Location.Y);
 
             // Its text is still to come on that line where the block is only around something positioned.
-            if (opened.LastHostingLineBox is { } hosting && CssLayoutEngine.IsBrokenAroundNothing(opened, hosting.OwnerBox))
+            if (cb.LastHostingLineBox is { } hosting && CssLayoutEngine.IsBrokenAroundNothing(cb, hosting.OwnerBox))
             {
-                cbPadTop = opened.Location.Y + CssLayoutEngine.HalfLeading(opened) - opened.ActualPaddingTop;
-                cbPadHeight = opened.ActualPaddingTop + opened.ActualFont.Height + opened.ActualPaddingBottom;
+                cbPadTop = cb.Location.Y + CssLayoutEngine.HalfLeading(cb) - cb.ActualPaddingTop;
+                cbPadHeight = cb.ActualPaddingTop + cb.ActualFont.Height + cb.ActualPaddingBottom;
             }
 
             return;
@@ -689,14 +704,14 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// the bounding box around the padding boxes of the first and last inline
     /// boxes generated for that element.  Returns the bounding rectangle in
     /// absolute coordinates, or <see cref="RectangleF.Empty"/> if the inline
-    /// has no line-box rectangles and no laid-out children.
+    /// has no line-box rectangles and no laid-out children.  For one that is
+    /// broken around a block, see <see cref="GetBoxOfPieces"/>.
     /// </summary>
     private static RectangleF GetInlineBoundingBox(CssBox cb)
     {
         float minX = float.MaxValue, minY = float.MaxValue;
         float maxX = float.MinValue, maxY = float.MinValue;
 
-        // Accumulate extents from one box (the original or a fragment).
         void AccumulateBox(CssBox box)
         {
             // Try the inline's own Rectangles (populated when the
@@ -704,9 +719,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             foreach (var (line, rect) in box.Rectangles)
             {
                 // The rectangle has the border in it, at the left of the line the inline starts on and
-                // at the right of the one it ends on, and the padding box does not.
-                double left = rect.Left + (box.FirstHostingLineBox == line ? box.ActualBorderLeftWidth : 0);
-                double right = rect.Right - (box.LastHostingLineBox == line ? box.ActualBorderRightWidth : 0);
+                // at the right of the one it ends on, or from right to left the other way round, and the
+                // padding box does not.
+                var (hasLeft, hasRight) = line.SidesOnLine(box);
+                double left = rect.Left + (hasLeft ? box.ActualBorderLeftWidth : 0);
+                double right = rect.Right - (hasRight ? box.ActualBorderRightWidth : 0);
                 double top = rect.Top + box.ActualBorderTopWidth;
                 double bottom = rect.Bottom - box.ActualBorderBottomWidth;
 
@@ -754,23 +771,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             }
         }
 
-        // Scan the original box.
         AccumulateBox(cb);
-
-        // If the positioned inline was split by the block-inside-inline
-        // correction, also scan inline fragment copies that received its
-        // children so the bounding box covers the full inline extent.
-        // Only include fragments that are still inline — block-level
-        // anonymous wrappers created during the split are structural
-        // containers, not inline fragments.
-        if (cb.SplitFragments != null)
-        {
-            foreach (var frag in cb.SplitFragments)
-            {
-                if (frag.Display == CssConstants.Inline)
-                    AccumulateBox(frag);
-            }
-        }
 
         if (minX > maxX || minY > maxY)
             return RectangleF.Empty;
@@ -788,43 +789,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </remarks>
     private static bool IsInlineContainingBlock(CssBox cb) =>
         cb.Display == CssConstants.Inline && !CssBoxHelper.IsOutOfFlowPositioned(cb);
-
-    /// <summary>
-    /// Whether <paramref name="cb"/> is an inline box with a part on a line that is not laid out yet, so that nothing says how wide
-    /// it is. The host breaks an inline box around a block, also around one that is positioned against it, and what comes after the
-    /// block is laid out after it.
-    /// </summary>
-    private static bool IsStillToBeLaidOut(CssBox cb)
-    {
-        if (!IsInlineContainingBlock(cb))
-            return false;
-
-        foreach (var part in cb.SplitFragments ?? [cb])
-        {
-            if (part.Rectangles.Count == 0 && HasContentForALine(part))
-                return true;
-        }
-
-        return false;
-    }
-
-    /// <summary>Whether <paramref name="box"/> has a word in it, or a box that a line holds whole, and that is in the flow.</summary>
-    private static bool HasContentForALine(CssBox box)
-    {
-        if (box.Words.Count > 0)
-            return true;
-
-        foreach (var child in box.Boxes)
-        {
-            if (child.Display != CssConstants.None && child.Float == CssConstants.None && !CssBoxHelper.IsOutOfFlowPositioned(child)
-                && (CssBoxHelper.IsAtomicInlineLevel(child.Display) || HasContentForALine(child)))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
 
     /// <summary>
     /// Returns true when <see cref="Height"/> is a percentage that resolves
@@ -1094,11 +1058,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return;
 
         foreach (var box in stale)
-        {
-            box._laidOutForTheHeightOf = this;
-            box.PerformLayout(g);
-            box._laidOutForTheHeightOf = null;
-        }
+            box.LayOutIn(g, block: this);
+    }
+
+    /// <summary>
+    /// Lays this positioned box out as a part of the layout of <paramref name="block"/>, which it is in and which has laid out the
+    /// boxes between the two by now.
+    /// </summary>
+    internal void LayOutIn(ILayoutEnvironment g, CssBox block)
+    {
+        _laidOutIn = block;
+        PerformLayout(g);
+        _laidOutIn = null;
     }
 
     /// <summary>
@@ -1113,9 +1084,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// While this absolutely positioned box is laid out again for the height of its containing block, that
-    /// block. The boxes between the two have been laid out by then, and are not again after it.
+    /// block, or while it is after the lines it is on or the inline element it is placed by, the block around
+    /// those (<see cref="LayOutIn"/>, <see cref="LayOutAfterItsInline"/>). The boxes between the two have been
+    /// laid out by then, and are not again after it.
     /// </summary>
-    private CssBox? _laidOutForTheHeightOf;
+    private CssBox? _laidOutIn;
 
     private void CollectAbsposPlacedAgainstAnotherHeight(CssBox parent, ref List<CssBox>? stale)
     {
@@ -1348,6 +1321,25 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
+    /// The first box to ask for the height that a percentage of this one's height, or a limit of it, refers to: its
+    /// containing block, or the column with a height that a block-level image is an item of.
+    /// </summary>
+    /// <remarks>
+    /// The host puts such an image in an anonymous block (<see cref="CssLayoutEngine.WrappedImageOf"/>), and the column flexes
+    /// that. It is as tall as the image then, and a percentage of its height is one of what the percentage came to: with
+    /// <c>height: 50%</c>, an image in a column of 200px was 50px tall. A column that gets its height from its row, though, has
+    /// placed what is below the image by then, and the image stays within the block.
+    /// </remarks>
+    internal CssBox? FirstBlockForPercentageHeights =>
+        BlockAroundThisImage is { _holdsImageOfItsColumn: true } block ? block.ParentBox : ContainingBlock;
+
+    /// <summary>
+    /// The height of the grid area that this block-level image is in, if it is an item of a grid: that is its containing block
+    /// (CSS Grid §6.2), and not the grid. <see cref="double.NaN"/> while the rows are sized, and null for any other box.
+    /// </summary>
+    internal double? HeightOfAreaAroundThisImage => BlockAroundThisImage?.GridAreaHeight;
+
+    /// <summary>
     /// CSS2.1 §10.7: the block size a percentage <c>min-height</c>/<c>max-height</c> on this box
     /// resolves against, or <see langword="false"/> when the containing block's block size is
     /// indefinite — the percentage then takes its initial value (<c>0</c> for <c>min-height</c>,
@@ -1380,7 +1372,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return basis > 0;
         }
 
-        for (var cb = ContainingBlock; cb != null; cb = cb.ContainingBlock)
+        if (HeightOfAreaAroundThisImage is { } areaHeight)
+        {
+            basis = areaHeight > 0 ? areaHeight : 0;
+            return basis > 0;
+        }
+
+        for (var cb = FirstBlockForPercentageHeights; cb != null; cb = cb.ContainingBlock)
         {
             // The initial containing block is the viewport, which is always definite (§10.5).
             if (cb.ParentBox == null)

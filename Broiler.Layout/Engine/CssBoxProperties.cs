@@ -56,7 +56,8 @@ internal abstract partial class CssBoxProperties
     private string _backgroundClip = "border-box";
     private string _clipPath = "none";
     private string _clip = "auto";
-    private string _textIndent = "0";
+    private const string InitialTextIndent = "0";
+    private string _textIndent = InitialTextIndent;
     private string _textDecorationColor = "currentcolor";
     private string _top = "auto";
     private string _wordSpacing = "normal";
@@ -834,9 +835,7 @@ internal abstract partial class CssBoxProperties
         if (!double.IsNaN(cache))
             return cache;
 
-        // min-/max-width resolve against the containing block width (CSS2.1 §10.4), so a percentage
-        // carries only the ancestor zoom and needs this box's own zoom to reach the effective factor.
-        double resolved = ParseLengthWithLineHeight(value, basis, percentAgainstContainingBlock: true);
+        double resolved = ParseLengthWithLineHeight(value, basis);
 
         // Only an absolute length (no percentage term) is independent of the
         // basis; cache it. Percentage / expression-with-% values differ per
@@ -911,6 +910,31 @@ internal abstract partial class CssBoxProperties
     /// other box.
     /// </summary>
     internal double? GridAreaWidth { get; set; }
+
+    /// <summary>
+    /// The height of that area, for a block-level image that is the item: a percentage of its height, or of a limit of
+    /// that, refers to it (see <see cref="CssBox.HeightOfAreaAroundThisImage"/>). <see cref="double.NaN"/> while the
+    /// pass sizes the grid's rows, when it is not known, and null before that.
+    /// </summary>
+    /// <remarks>
+    /// While the grid, or a box around it, is measured by its content, this is the one that is found for that, and the one of
+    /// the last layout stays as it is. In a grid with a ratio of 2, a 30px image with <c>height: 100%</c> made it 30px wide in
+    /// the first layout, and 15px in the next.
+    /// </remarks>
+    internal double? GridAreaHeight
+    {
+        get => IsInsideContentMeasurement() ? _measuredGridAreaHeight : _gridAreaHeight;
+        set
+        {
+            if (IsInsideContentMeasurement())
+                _measuredGridAreaHeight = value;
+            else
+                _gridAreaHeight = value;
+        }
+    }
+
+    private double? _gridAreaHeight;
+    private double? _measuredGridAreaHeight;
 
     /// <summary>
     /// CSS Grid Level 2 §7.3 (subgrid): when this box is a grid item whose
@@ -1325,7 +1349,7 @@ internal abstract partial class CssBoxProperties
             CssConstants.Large => (18, 16, 16),
             CssConstants.XLarge => (24, 20, 20),
             CssConstants.XXLarge => (32, 26, 26),
-            XXXLarge => (48, 39, 40),
+            XXXLarge or WebkitXXXLarge => (48, 39, 40),
             _ => null,
         };
 
@@ -1344,8 +1368,11 @@ internal abstract partial class CssBoxProperties
         return px * CssMetrics.PxToPt;
     }
 
-    /// <summary>The one absolute-size keyword that <see cref="CssConstants"/> does not have.</summary>
+    /// <summary>The one absolute-size keyword of the standard that <see cref="CssConstants"/> does not have.</summary>
     private const string XXXLarge = "xxx-large";
+
+    /// <summary>The older name of <see cref="XXXLarge"/>. Chromium still takes it, and Broiler.CSS lets it through.</summary>
+    private const string WebkitXXXLarge = "-webkit-xxx-large";
 
     /// <summary>
     /// <c>font-size: math</c> (MathML Core §the-math-script-level-property, CSS Fonts 4).
@@ -2428,7 +2455,7 @@ internal abstract partial class CssBoxProperties
     private double ResolveMarginOrPadding(string length)
     {
         if (IsPercentageDependent(length) && TryGetPercentageBasisWidth(out double basis))
-            return ParseLengthWithLineHeight(length, basis, percentAgainstContainingBlock: true);
+            return ParseLengthWithLineHeight(length, basis);
 
         return ParseLengthWithLineHeight(length, Size.Width);
     }
@@ -3088,10 +3115,10 @@ internal abstract partial class CssBoxProperties
 
         // Paint-only used length (increment 5): border-radius scales with the box's zoom — absolute
         // radii × EffectiveZoom, a `%` radius resolves against the box's own (already zoom-scaled) border
-        // box so it carries the full factor already (percentAgainstContainingBlock: false). Where the paint
-        // walker derives the Y radius proportionally from this X value, that scales with no further work.
+        // box so it carries the full factor already. Where the paint walker derives the Y radius
+        // proportionally from this X value, that scales with no further work.
         // A calculation that comes out below 0 counts as 0 (CSS Values 4 §10.12).
-        return Math.Max(0, ParseUsedLength(radius, basis, percentAgainstContainingBlock: false));
+        return Math.Max(0, ParseUsedLength(radius, basis));
     }
 
     public double ActualCornerNw
@@ -3287,6 +3314,17 @@ internal abstract partial class CssBoxProperties
         }
     }
 
+    /// <summary>
+    /// The <c>text-indent</c> of this box as it counts in a width that goes by the content. A percentage in it is one of the
+    /// width that is being measured, and counts for nothing (CSS Text 3 §8.1).
+    /// </summary>
+    /// <remarks>
+    /// Not <see cref="ActualTextIndent"/>, which keeps what a percentage first comes to: the box does not have its width yet
+    /// when it is measured, and would be laid out with a percentage of none.
+    /// </remarks>
+    internal double ContributedTextIndent =>
+        IsPercentageDependent(TextIndent) ? ParseLengthWithLineHeight(TextIndent, 0) : ActualTextIndent;
+
     public double ActualBorderSpacingHorizontal
     {
         get
@@ -3370,18 +3408,16 @@ internal abstract partial class CssBoxProperties
     /// <c>rlh</c>, keyword widths and unitless values scale by the full effective zoom; font-relative
     /// units (<c>em</c>/<c>ex</c>/<c>ch</c>/<c>ic</c>/non-root <c>lh</c>) are already scaled through the
     /// zoomed font metrics (<see cref="ActualFont"/>) and are left unchanged; viewport units are
-    /// unaffected. Percentages and <c>calc()</c> resolve against their (already-zoomed) basis and are not
-    /// re-scaled here — full <c>%</c>/<c>calc()</c> zoom is a follow-up. No-op unless
+    /// unaffected. A percentage has no zoom of its own, whichever size it is one of, and the terms of a
+    /// <c>calc()</c> each have theirs from the parser (<see cref="NeedsCalcZoomScope"/>). No-op unless
     /// <see cref="NativeZoom"/> is enabled and this box is zoomed, so it is inert by default.
     /// </summary>
-    /// <param name="percentAgainstContainingBlock">
-    /// Whether a <c>%</c> length was resolved against the containing block (ancestor-zoomed) rather than
-    /// this box's own already-<see cref="EffectiveZoom"/>-scaled size. When the basis is the box's own
-    /// size (padding/margin/…), the percentage already carries the full effective zoom, so it is not
-    /// re-scaled; when it is the containing block (width/height/insets), the percentage carries only the
-    /// ancestor zoom and needs the box's own <see cref="OwnZoom"/> to reach the effective factor.
-    /// </param>
-    internal double ApplyZoomToLength(string length, double resolved, bool percentAgainstContainingBlock = false)
+    /// <remarks>
+    /// Browsers take a percentage of the size that it refers to as that is on the page. The containing block has the
+    /// <c>zoom</c> of all that is around the box in its size, and the box's own does not count: in 200px, one with
+    /// <c>zoom: 2; width: 50%</c> is 100px wide. It was multiplied by the box's own zoom, which made that 200px.
+    /// </remarks>
+    internal double ApplyZoomToLength(string length, double resolved)
     {
         if (!NativeZoom.Enabled)
             return resolved;
@@ -3392,13 +3428,9 @@ internal abstract partial class CssBoxProperties
         if (t.Contains('('))
             return resolved; // calc()/math — handled by CssLengthParser (increment 3 calc patch)
 
-        // Last, as it is a walk to the root, and most lengths are 0.
-        if (EffectiveZoom == 1.0 && OwnZoom == 1.0)
-            return resolved;
-
         var lower = t.ToLowerInvariant();
         if (lower.EndsWith('%'))
-            return percentAgainstContainingBlock ? resolved * OwnZoom : resolved;
+            return resolved; // one of a size that has its zoom in it already
         if (HasFontRelativeUnit(lower))
             return resolved; // font-relative — already scaled via the zoomed font metrics
         if (lower.EndsWith("vw") || lower.EndsWith("vh") || lower.EndsWith("vmin") || lower.EndsWith("vmax"))
@@ -3418,19 +3450,14 @@ internal abstract partial class CssBoxProperties
     /// <summary>
     /// Resolves a used length (an inset, or an abspos/percentage block size / min-/max-size) against its
     /// basis via <see cref="ParseLength(string,double,bool)"/> —
-    /// i.e. without the line-height context of <see cref="ParseLengthWithLineHeight(string,double,bool)"/> —
+    /// i.e. without the line-height context of <see cref="ParseLengthWithLineHeight(string,double)"/> —
     /// and applies native <c>zoom</c> the same way <see cref="ApplyZoomToLength"/> does: absolute lengths
-    /// scale by <see cref="EffectiveZoom"/>, <c>em</c>/<c>ch</c> ride the already-zoomed font, viewport units
-    /// are untouched, and percentages scale by this box's own zoom when the basis is the (ancestor-zoomed)
-    /// containing block. Inert unless <see cref="NativeZoom"/> is enabled and the box is zoomed — flag-off it
-    /// is byte-identical to a bare <c>ParseLength</c>.
+    /// scale by <see cref="EffectiveZoom"/>, <c>em</c>/<c>ch</c> ride the already-zoomed font, and viewport units
+    /// and percentages are untouched. Inert unless <see cref="NativeZoom"/> is enabled and the box is zoomed —
+    /// flag-off it is byte-identical to a bare <c>ParseLength</c>.
     /// </summary>
-    /// <param name="percentAgainstContainingBlock">
-    /// <c>true</c> (the default) when <paramref name="basis"/> is the containing block's size — the usual
-    /// case for insets and percentage/abspos block sizes; <c>false</c> when it is the box's own already
-    /// effective-zoom-scaled size (e.g. a relative-positioning offset resolved against <c>Size</c>).
-    /// </param>
-    private protected double ParseUsedLength(string? value, double basis, bool percentAgainstContainingBlock = true)
+    /// <param name="basis">The size a percentage is one of, as it is on the page: with its zoom.</param>
+    private protected double ParseUsedLength(string? value, double basis)
     {
         if (string.IsNullOrWhiteSpace(value))
             return 0;
@@ -3443,15 +3470,15 @@ internal abstract partial class CssBoxProperties
             double emHeight = GetEmHeight();
             double? rootEmHeight = RootEmHeightFor(value);
 
-            CssLengthParser.SetElementZoom(EffectiveZoom, percentAgainstContainingBlock ? OwnZoom : 1.0);
+            CssLengthParser.SetElementZoom(EffectiveZoom, 1.0);
             try
             {
                 return ApplyZoomToLength(value, CssLengthParser.ParseLength(
-                    value, basis, emHeight, null, false, false, rootEmFactor: rootEmHeight), percentAgainstContainingBlock);
+                    value, basis, emHeight, null, false, false, rootEmFactor: rootEmHeight));
             }
             finally { CssLengthParser.SetElementZoom(1.0, 1.0); }
         }
-        return ApplyZoomToLength(value, ParseLength(value, basis), percentAgainstContainingBlock);
+        return ApplyZoomToLength(value, ParseLength(value, basis));
     }
 
     /// <summary>
@@ -3459,19 +3486,16 @@ internal abstract partial class CssBoxProperties
     /// line holds it, a box around it is measured by its content, or it is a replaced box or an <c>&lt;hr&gt;</c>.
     /// </summary>
     /// <remarks>
-    /// The <c>zoom</c> of this box scales its lengths, as in <see cref="ParseUsedLength"/>, but not a percentage, which
-    /// browsers take of the width it refers to as it is. These widths went without the zoom: in a table with
-    /// <c>zoom: 2</c>, a cell with <c>width: 20px</c> was 20px wide, where browsers make it 40px wide.
+    /// The <c>zoom</c> of this box scales its lengths, as in <see cref="ParseUsedLength"/>. These widths went without the
+    /// zoom: in a table with <c>zoom: 2</c>, a cell with <c>width: 20px</c> was 20px wide, where browsers make it 40px wide.
     /// </remarks>
-    internal double ParseUsedWidth(string? width, double basis) =>
-        ParseUsedLength(width, basis, percentAgainstContainingBlock: false);
+    internal double ParseUsedWidth(string? width, double basis) => ParseUsedLength(width, basis);
 
     /// <summary>
     /// Resolves a <c>height</c>, <c>min-height</c> or <c>max-height</c> of this box, zoomed as
     /// <see cref="ParseUsedWidth"/> zooms a width.
     /// </summary>
-    internal double ParseUsedHeight(string? height, double basis) =>
-        ParseUsedLength(height, basis, percentAgainstContainingBlock: false);
+    internal double ParseUsedHeight(string? height, double basis) => ParseUsedLength(height, basis);
 
     /// <summary>
     /// True when a length must be parsed under the CSS length parser's element-<c>zoom</c> scope
@@ -3486,15 +3510,10 @@ internal abstract partial class CssBoxProperties
         => NativeZoom.Enabled
            && !string.IsNullOrEmpty(length)
            && length.Contains('(')
-           && (EffectiveZoom != 1.0 || OwnZoom != 1.0);
+           && EffectiveZoom != 1.0;
 
-    /// <param name="percentAgainstContainingBlock">
-    /// Set when <paramref name="hundredPercent"/> is the containing block's (ancestor-zoomed) size —
-    /// e.g. resolving <c>width</c>/<c>height</c>/insets — so a <c>%</c> length picks up this box's own
-    /// zoom to reach the effective factor. Leave <c>false</c> when the basis is the box's own already
-    /// effective-zoom-scaled size (padding/margin), where the percentage already carries the full factor.
-    /// </param>
-    protected double ParseLengthWithLineHeight(string length, double hundredPercent, bool percentAgainstContainingBlock = false)
+    /// <param name="hundredPercent">The size a percentage is one of, as it is on the page: with its zoom.</param>
+    protected double ParseLengthWithLineHeight(string length, double hundredPercent)
     {
         // CSS Values 3 §5.1.1: 1ch is the advance measure of the "0" glyph in the
         // element's font. Resolve it from the real font metrics when a measuring
@@ -3508,7 +3527,7 @@ internal abstract partial class CssBoxProperties
         {
             double chWidth = GetChWidth();
             if (!double.IsNaN(chWidth) && chWidth > 0)
-                return ApplyZoomToLength(length, chCount * chWidth, percentAgainstContainingBlock);
+                return ApplyZoomToLength(length, chCount * chWidth);
         }
 
         if (NeedsCalcZoomScope(length))
@@ -3521,12 +3540,12 @@ internal abstract partial class CssBoxProperties
             double rootLineHeight = GetRootLineHeight();
             double? rootEmHeight = RootEmHeightFor(length);
 
-            CssLengthParser.SetElementZoom(EffectiveZoom, percentAgainstContainingBlock ? OwnZoom : 1.0);
+            CssLengthParser.SetElementZoom(EffectiveZoom, 1.0);
             try
             {
                 return ApplyZoomToLength(length, CssLengthParser.ParseLength(
                     length, hundredPercent, emHeight, null, false, false,
-                    lineHeight, rootLineHeight, rootEmHeight), percentAgainstContainingBlock);
+                    lineHeight, rootLineHeight, rootEmHeight));
             }
             finally { CssLengthParser.SetElementZoom(1.0, 1.0); }
         }
@@ -3543,7 +3562,7 @@ internal abstract partial class CssBoxProperties
             false,
             usesLineHeight ? ActualLineHeight : null,
             usesLineHeight ? GetRootLineHeight() : null,
-            RootEmHeightFor(length)), percentAgainstContainingBlock);
+            RootEmHeightFor(length)));
     }
 
     /// <summary>Whether a length may be in <c>lh</c> or <c>rlh</c>: ends in one, or is a function that may hold one.</summary>
@@ -3881,8 +3900,18 @@ internal abstract partial class CssBoxProperties
         // the reset there would throw away the author values the original had ended up with.
         if (!everything)
         {
-            if (this is CssBox self && TableFontInheritanceQuirk.AppliesTo(self))
-                TableFontInheritanceQuirk.Apply(self);
+            if (this is CssBox self)
+            {
+                if (TableFontInheritanceQuirk.AppliesTo(self))
+                    TableFontInheritanceQuirk.Apply(self);
+
+                // HTML Rendering §Tables, §Form controls: in any mode, `text-indent` starts anew in a <table>, an <input>, a
+                // <select>, a <button> and a <textarea>. Browsers' default style has that, and the host's lacks it. In a
+                // paragraph with an indent of 50px, the text in a button and in each cell of a table began 50px in, out of a
+                // narrow one, and now that the indent counts in their widths, all would be 50px wider than browsers make them.
+                if (_textIndent != InitialTextIndent && (self.IsFormControl || self.IsTableElement))
+                    _textIndent = InitialTextIndent;
+            }
 
             return;
         }

@@ -294,6 +294,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // cannot size, and the single-column approximation below lays that out.
         if (!TryApplyGridTrackLayout())
         {
+            _hasColumns = false;
+
             if (DescribeApproximatedTemplates(GridTemplateColumns, GridTemplateRows, GridTemplateAreas) is { } templates)
                 Diagnostics.LayoutDiagnostics.ReportFallback("grid", templates);
 

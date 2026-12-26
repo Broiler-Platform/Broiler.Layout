@@ -146,9 +146,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// it is decided here for each <c>&lt;br&gt;</c>, whatever the parser says.
     /// </para>
     /// <para>
-    /// The empty line is a line box holding nothing but the <c>&lt;br&gt;</c>, as tall as the line
-    /// height (CSS2.1 §10.8). The parser's .95em is shorter than that: 15.2px against a 20px line
-    /// height, where browsers make the line 20px, and against the 19px of a 16px font's own.
+    /// The empty line is a line box holding nothing but the <c>&lt;br&gt;</c>, as tall as the strut of
+    /// its block and that of the element the <c>&lt;br&gt;</c> is in make it together (CSS2.1 §10.8.1;
+    /// see <see cref="CssLayoutEngine.EmptyLineExtent"/>). The parser's .95em is shorter than that:
+    /// 15.2px against a 20px line height, where browsers make the line 20px, and against the 19px of a
+    /// 16px font's own. The line height of the element alone was, too, in a <c>&lt;small&gt;</c>.
     /// </para>
     /// <para>
     /// A block lays a <c>&lt;br&gt;</c> out through <see cref="PerformLayoutImp"/>, which calls
@@ -164,8 +166,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
         else if ((string.IsNullOrEmpty(Height) || Height is CssConstants.Auto or ParserEmptyLineHeight) && ActualLineHeight > 0)
         {
+            var (above, below) = CssLayoutEngine.EmptyLineExtent(lineOwner ?? CssLayoutEngine.BlockWithTheLinesOf(this), this);
+
             // Without the zoom the line height has: a height is zoomed when it is resolved.
-            Height = (ActualLineHeight / EffectiveZoom).ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + "px";
+            Height = ((above + below) / EffectiveZoom).ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + "px";
         }
     }
 
@@ -381,8 +385,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // CSS2.1 §10.3.4/§10.3.8: a block-level or out-of-flow *replaced* element resolves its width
         // with the inline rules (§10.3.2) — an auto width is its natural width, not the containing
         // block's, and for an absolutely positioned one it is not the inset constraint equation
-        // either (`right` is what gives way). The min/max pass inside settles both axes together,
-        // and ResolveUsedBlockHeight reads the block one back.
+        // either (one of the insets gives way, see LeftByInsets). The min/max pass inside settles
+        // both axes together, and ResolveUsedBlockHeight reads the block one back.
         if (TryResolveReplacedBorderBoxSize(WidthBasis(), out double replacedWidth, out _))
         {
             width = replacedWidth;
@@ -404,7 +408,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             width = ResolveSpecifiedWidthToBorderBox(
                 string.Equals(Width, "inherit", StringComparison.OrdinalIgnoreCase) && GetParent() is { } wParent
                     ? wParent.ActualWidth
-                    : ParseLengthWithLineHeight(Width, width, percentAgainstContainingBlock: true));
+                    : ParseLengthWithLineHeight(Width, width));
         }
         else if ((Position == CssConstants.Absolute || Position == CssConstants.Fixed)
             && Left != null && Left != CssConstants.Auto
@@ -453,7 +457,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // viewport-wide band where every engine paints a 100px square.
         bool inlineSizeFromAspectRatio = false;
 
-        if (!replacedSizeSettled && TryResolveAspectRatioAutoInlineWidth(out double aspectRatioInlineWidth))
+        if (!replacedSizeSettled && TryResolveAspectRatioAutoInlineWidth(basisWidth, out double aspectRatioInlineWidth))
         {
             inlineSizeFromAspectRatio = true;
             width = aspectRatioInlineWidth;
@@ -784,7 +788,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <paramref name="borderBoxWidth"/> held to this box's <c>max-width</c> and <c>min-width</c>,
     /// percentages of <paramref name="containingWidth"/> (CSS2.1 §10.4); <c>min-width</c> wins where they
     /// conflict. Its initial 0 holds the content box to nothing at least, and so the box to its padding and
-    /// border.
+    /// border. Where its <c>width</c> is no length, its <c>max-height</c> and <c>min-height</c> hold it as well, through its
+    /// <c>aspect-ratio</c> (<see cref="TransferredWidthBounds"/>).
     /// </summary>
     /// <remarks>
     /// They are limits of the box that <c>box-sizing</c> names. A box as wide as its content had its content
@@ -792,9 +797,18 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// 10px of padding at its sides was 220px wide, where browsers make it 200px wide.
     /// </remarks>
     /// <param name="isOnALine">Whether the box is on a line, where its lengths are those of <see cref="CssBoxProperties.ParseUsedWidth"/>.</param>
-    internal double HoldToWidthLimits(double borderBoxWidth, double containingWidth, bool isOnALine = false)
+    /// <param name="throughItsRatio">Whether the limits of its height hold it as well.</param>
+    internal double HoldToWidthLimits(
+        double borderBoxWidth, double containingWidth, bool isOnALine = false, bool throughItsRatio = true)
     {
         var (least, most) = BorderBoxWidthLimits(containingWidth, isOnALine);
+
+        if (throughItsRatio && (IsAutoSize(Width) || IsIntrinsicSizingWidthKeyword(Width)))
+        {
+            var transferred = TransferredWidthBounds();
+            least = Math.Max(least, Math.Min(transferred.Min, most));
+            most = Math.Min(most, Math.Max(transferred.Min, transferred.Max));
+        }
 
         return Math.Max(Math.Max(Math.Min(borderBoxWidth, most), least),
             ActualPaddingLeft + ActualPaddingRight + ActualBorderLeftWidth + ActualBorderRightWidth);
@@ -1129,6 +1143,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             double baseTop = ParentBox == null ? Location.Y : ParentBox.ClientTop;
             double advance = flowPrev != null ? flowPrevBottom - baseTop : 0;
 
+            // The parent has its relative offset by now if this box has waited for that (LayOutAfterItsInline), and the
+            // sibling is where it was without it.
+            if (flowPrev != null && ParentBox != null)
+                advance += ParentBox.RelativeShiftDown;
+
             if (flowPrev is { IsInline: true })
                 advance = Math.Max(0, advance);
 
@@ -1424,18 +1443,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                 float newX = Location.X, newY = Location.Y;
 
-                if (Left != null && Left != CssConstants.Auto)
-                {
-                    double cssLeft = ParseUsedLength(Left, cbPadWidth);
-                    newX = (float)(cbPadLeft + cssLeft + ActualMarginLeft);
-                }
-                else if (Right != null && Right != CssConstants.Auto)
-                {
-                    // CSS2.1 §10.3.7: When left is auto and right is
-                    // specified, position from the right padding edge.
-                    double cssRight = ParseUsedLength(Right, cbPadWidth);
-                    newX = (float)(cbPadLeft + cbPadWidth - cssRight - ActualMarginRight - Size.Width);
-                }
+                if (Left is not (null or CssConstants.Auto) || Right is not (null or CssConstants.Auto))
+                    newX = (float)LeftByInsets(cbPadLeft, cbPadWidth, Size.Width);
 
                 if (Top != null && Top != CssConstants.Auto)
                 {
@@ -1505,16 +1514,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
                     float newX = Location.X, newY = Location.Y;
 
-                    if (hasLeft)
-                    {
-                        double cssLeft = ParseUsedLength(Left, vp.Width);
-                        newX = (float)(vp.X + cssLeft + ActualMarginLeft);
-                    }
-                    else if (hasRight)
-                    {
-                        double cssRight = ParseUsedLength(Right, vp.Width);
-                        newX = (float)(vp.X + vp.Width - cssRight - ActualMarginRight - Size.Width);
-                    }
+                    if (hasLeft || hasRight)
+                        newX = (float)LeftByInsets(vp.X, vp.Width, Size.Width);
 
                     if (hasTop)
                     {
@@ -1990,7 +1991,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 // the block (cross) axis per align-items / align-self.
                 ApplyFlexGridCrossAxisAlignment();
 
-                FinishFlexColumnLayout(g);
+                // In an item that a column stretches, its passes wait for that, as on a line (CssLayoutEngine.LayOutOnLines).
+                if (IsColumnFlexContainer() && ItemLaidOutAgainByAStretch() is { } stretched)
+                    stretched.HasUnfinishedContent = true;
+                else
+                    FinishFlexColumnLayout(g);
             }
             else if (Boxes.Count > 0)
             {
@@ -2010,7 +2015,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 {
                     // Auto column-count from column-width: compute the
                     // number of columns so we can pre-constrain width.
-                    double cwVal = ParseUsedLength(ColumnWidth, Size.Width, percentAgainstContainingBlock: false);
+                    double cwVal = ParseUsedLength(ColumnWidth, Size.Width);
                     double gap = ResolveColumnGap();
                     double available = Size.Width - ActualPaddingLeft - ActualPaddingRight
                         - ActualBorderLeftWidth - ActualBorderRightWidth;
@@ -2034,6 +2039,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 }
 
                 CssBox? previousInFlow = null;
+                BeginLayoutOfChildren();
                 for (int childIndex = 0; childIndex < Boxes.Count; childIndex++)
                 {
                     var childBox = Boxes[childIndex];
@@ -2065,6 +2071,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     if (childBox.Float != CssConstants.None && PageBreakInside == CssConstants.Avoid)
                         childBox.BreakPage();
                 }
+
+                EndLayoutOfChildren(g);
 
                 // Restore original width after children are laid out.
                 if (isMultiColumn)
@@ -2123,7 +2131,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (!hasExplicitCount && hasColumnWidth)
             {
                 // Auto column-count from column-width: CSS Multi-column §3.4
-                double cw = ParseUsedLength(ColumnWidth, Size.Width, percentAgainstContainingBlock: false);
+                double cw = ParseUsedLength(ColumnWidth, Size.Width);
                 double gap = GetEmHeight();
                 double available = Size.Width - ActualPaddingLeft - ActualPaddingRight
                     - ActualBorderLeftWidth - ActualBorderRightWidth;
@@ -2473,6 +2481,31 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
+    /// CSS2.1 §10.3.7, §10.3.8: where the left border edge of this positioned box, whose border box is
+    /// <paramref name="boxWidth"/> wide, is by its <c>left</c> and its <c>right</c>, one of which may be <c>auto</c>, in a
+    /// containing block <paramref name="cbWidth"/> wide that begins at <paramref name="cbLeft"/>.
+    /// </summary>
+    /// <remarks>
+    /// With both, a box that has another width than they leave it is over-constrained, as an image nearly always is, and one of
+    /// them gives way: <c>right</c>, or <c>left</c> where the containing block starts at its right side. It was always
+    /// <c>right</c>, so an image with <c>left: 10px; right: 10px</c> in right-to-left text was 10px from the left, where
+    /// browsers have it 10px from the right.
+    /// </remarks>
+    private double LeftByInsets(double cbLeft, double cbWidth, double boxWidth)
+    {
+        bool hasLeft = Left is not (null or CssConstants.Auto), hasRight = Right is not (null or CssConstants.Auto);
+        double byLeft = hasLeft ? cbLeft + ParseUsedLength(Left, cbWidth) + ActualMarginLeft : double.NaN;
+
+        if (!hasRight || hasLeft && !ContainingBlockStartsAtRight(cbWidth))
+            return byLeft;
+
+        double byRight = cbLeft + cbWidth - ParseUsedLength(Right, cbWidth) - ActualMarginRight - boxWidth;
+
+        // Where the box fills the space between them, both come to the same, but for rounding.
+        return Math.Abs(byRight - byLeft) < 0.01 ? byLeft : byRight;
+    }
+
+    /// <summary>
     /// CSS2.1 §10.6.4: the top margin of this positioned box, whose border box is <paramref name="boxHeight"/> tall, between
     /// its insets in a containing block <paramref name="cbHeight"/> tall. What the box leaves there goes to its <c>auto</c>
     /// margins, and what it lacks, too: one that is too tall sticks out at both ends where both are.
@@ -2660,20 +2693,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 float newX = Location.X;
                 float newY = Location.Y;
 
-                if (!hasLeft && hasRight)
-                {
-                    double boxWidth = ActualRight - Location.X;
-                    if (boxWidth <= 0)
-                        boxWidth = Size.Width;
-
-                    double cssRight = ParseUsedLength(Right, cbPadWidth);
-                    newX = (float)(cbPadLeft + cbPadWidth - cssRight - ActualMarginRight - boxWidth);
-                }
-                else if (isTableBetweenInsets)
-                {
+                if (isTableBetweenInsets)
                     SolveSideMarginsBetweenInsets(cbPadWidth, Size.Width);
-                    newX = (float)(cbPadLeft + ParseUsedLength(Left, cbPadWidth) + ActualMarginLeft);
-                }
+
+                if (isTableBetweenInsets || (!hasLeft && hasRight))
+                    newX = (float)LeftByInsets(cbPadLeft, cbPadWidth, Size.Width);
 
                 if (!hasTop && hasBottom)
                 {

@@ -33,15 +33,7 @@ public sealed class TrailingForcedBreakLineTests
 {
     private static readonly Uri BaseUrl = new("file:///pre.html");
 
-    // "Line 1\n" is one line, not two — the case every browser agrees on and
-    // the engine got wrong.
-    [Fact(Timeout = 600000)]
-    public void A_Trailing_Newline_Adds_No_Line()
-    {
-        Assert.Equal(LineCount("Line 1"), LineCount("Line 1\n"));
-    }
-
-    // ...and it is still only the *trailing* one that goes.
+    // Only the trailing newline is omitted.
     [Theory]
     [InlineData("Line 1", 1)]
     [InlineData("Line 1\n", 1)]

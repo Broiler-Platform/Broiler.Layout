@@ -228,8 +228,10 @@ internal sealed class LayoutTestPage
 
         page.Layout();
         Assert.Equal(expected, PlacesOnThePage(page.Block));
+        page.AssertNothingWaits();
         page.Layout();
         Assert.Equal("again: " + expected, "again: " + PlacesOnThePage(page.Block));
+        page.AssertNothingWaits(" after another layout");
     }
 
     /// <summary>Lays the page out, and fails if layout reports an error, which it goes on after.</summary>
@@ -299,7 +301,7 @@ internal sealed class LayoutTestPage
     }
 
     /// <summary>Finds an image of the size its source names, as <c>20x10</c>, and none for any other source.</summary>
-    private sealed class ImageLoader(Action<object?, RectangleF, bool> onComplete) : ILayoutImageLoader
+    internal sealed class ImageLoader(Action<object?, RectangleF, bool> onComplete) : ILayoutImageLoader
     {
         public object? Image { get; private set; }
         public RectangleF Rectangle => RectangleF.Empty;
