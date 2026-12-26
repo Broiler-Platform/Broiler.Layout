@@ -80,6 +80,49 @@ internal sealed class CssLineBox
     /// </summary>
     internal List<InlineBoxOpening> Openings { get; } = [];
 
+    // Where the line may break after what the flow has put on it.
+    private SoftWrapTracker _breaks;
+
+    /// <summary>Where the line may break after what the flow has put on it.</summary>
+    internal SoftWrapTracker Breaks => _breaks;
+
+    // How many inline boxes the flow had opened when it came to the last word or box placed whole, and where the white space after
+    // that begins, if there is any, which text box begins it, and whether a box that wraps holds some of it.
+    private int _openingsBeforeContent;
+    private double _spaceStart;
+    private CssBox? _spaceBox;
+    private bool _spaceWraps;
+
+    /// <summary>
+    /// Whether the line holds content and may break before <paramref name="next"/>, a word, or a box placed whole where it is
+    /// null. After text, the flow breaks it before a word also where <see cref="CssLayoutEngine.MayBreakBetweenTexts"/> lets it.
+    /// </summary>
+    internal bool MayBreakBefore(CssRect? next) => ContentCount > 0
+        && (_breaks.MayBreak || (LineJustification.IsPreservedSpace(next)
+            ? _breaks.MayBreakBeforeKeptSpace(next!.OwnerBox) : _breaks.MayBreakBefore(next)));
+
+    /// <summary>Notes that the flow opened an inline box on the line, or came to white space between two boxes.</summary>
+    internal void Open(InlineBoxOpening opening)
+    {
+        Openings.Add(opening);
+
+        if (!SoftWrapOpportunities.IsCollapsedSpace(opening.Box))
+            _breaks.Enter();
+    }
+
+    /// <summary>Notes that the flow is through with <paramref name="box"/>, which it had opened.</summary>
+    internal void Close(CssBox box)
+    {
+        if (!SoftWrapOpportunities.IsCollapsedSpace(box))
+            _breaks.Leave(box);
+    }
+
+    /// <summary>
+    /// Notes that the flow came to something that puts nothing on the line, and that it may break at
+    /// (<see cref="SoftWrapOpportunities.IsBreakWithoutContent"/>).
+    /// </summary>
+    internal void PassBreak() => _breaks.PassBreak();
+
     /// <summary>
     /// The floats the flow came to on the line, in that order, beside it or to go below it
     /// (<see cref="InlineFloats"/>).
@@ -134,6 +177,7 @@ internal sealed class CssLineBox
     {
         ReportContent(word.HasSpaceAfter && CssLayoutEngine.CollapsesSpaces(word.OwnerBox) ? word.ActualWordSpacing : null);
         Justification?.Add(word);
+        _breaks.PassWord(word);
 
         if (word.HasSpaceAfter)
             Justification?.AddSpace();
@@ -144,13 +188,18 @@ internal sealed class CssLineBox
     {
         ReportContent(trailingSpace: null, box);
         Justification?.Add(box, Rectangles[box].X);
+        _breaks.Pass(null, box.ParentBox!);
     }
 
-    /// <summary>Notes that the flow put a space on the line that its <c>white-space</c> keeps.</summary>
-    internal void ReportKeptSpace()
+    /// <summary>
+    /// Notes that the flow put a space on the line that the <c>white-space</c> of <paramref name="box"/>, the text box it is
+    /// in, keeps.
+    /// </summary>
+    internal void ReportKeptSpace(CssBox box)
     {
         ReportContent(trailingSpace: null);
         Justification?.AddSpace();
+        _breaks.PassKeptSpace(box);
     }
 
     private void ReportContent(double? trailingSpace, CssBox? box = null)
@@ -158,12 +207,13 @@ internal sealed class CssLineBox
         ContentCount++;
         LastBox = box;
         TrailingSpace = trailingSpace;
-        OpeningsBeforeBreak = Openings.Count;
+        OpeningsBeforeBreak = _openingsBeforeContent = Openings.Count;
     }
 
     /// <summary>
     /// Puts a collapsible space <paramref name="width"/> wide on the line, after what is there, and
-    /// returns how much room it takes.
+    /// returns how much room it takes. <paramref name="box"/> is the text box it is in, and <paramref name="x"/> where the flow
+    /// is.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -182,17 +232,21 @@ internal sealed class CssLineBox
     /// (ApplyRightToLeftOnLine), ended a space short of its edge.
     /// </para>
     /// </remarks>
-    internal double AddCollapsibleSpace(double width)
+    internal double AddCollapsibleSpace(CssBox box, double width, double x)
     {
         if (ContentCount == 0)
             return 0;
 
         OpeningsBeforeBreak = Openings.Count;
+        _breaks.PassSpace(box, collapses: TrailingSpace != null);
 
         if (TrailingSpace != null)
+        {
+            _spaceWraps |= SoftWrapTracker.Wraps(box);
             return 0;
+        }
 
-        TrailingSpace = width;
+        (TrailingSpace, _spaceStart, _spaceBox, _spaceWraps) = (width, x, box, SoftWrapTracker.Wraps(box));
         Justification?.AddSpace();
         return width;
     }
@@ -218,6 +272,12 @@ internal sealed class CssLineBox
     /// goes along otherwise (<see cref="InlineFloats.TakeBack"/>).
     /// </para>
     /// <para>
+    /// After a box placed whole, the line can also break right there, before any white space. So it does where the white space is
+    /// in what does not wrap, or comes past the end of the line. All that opens after the box goes along then, and the white space
+    /// is removed. In a 60px block, a 50px inline-block and a link that begins with a space and holds another are on two lines,
+    /// and the link is on the second with its left padding, which was on neither.
+    /// </para>
+    /// <para>
     /// This follows Chromium 159, which does so in all but one of the arrangements of up to five spaces, starts
     /// and ends of inline boxes, and boxes out of the flow, that it breaks the line in after the first space.
     /// With floats among them it is the same, but where white space of its own, between two inline boxes, fits
@@ -225,12 +285,13 @@ internal sealed class CssLineBox
     /// </para>
     /// </remarks>
     /// <returns>
-    /// Where that is on this line, and the first of <see cref="Openings"/> and of <see cref="OutOfFlowBoxes"/>
-    /// to go along.
+    /// Where that is on this line, the first of <see cref="Openings"/> and of <see cref="OutOfFlowBoxes"/>
+    /// to go along, and how much white space comes after that, which is removed.
     /// </returns>
-    internal (double X, int FirstOpening, int FirstOutOfFlow)? StartOfNextLine(CssBox inner, double lineRight)
+    internal (double X, int FirstOpening, int FirstOutOfFlow, double Space)? StartOfNextLine(CssBox inner, double lineRight)
     {
         int opening = Openings.Count, outOfFlow = OutOfFlowBoxes.Count;
+        bool breaksAtBox = TrailingSpace != null && _breaks.FollowsBoxInWrapping && (!_spaceWraps || _spaceStart > lineRight);
 
         while (opening > 0 && IsAfterBreak(Openings[opening - 1].ContentBefore, Openings[opening - 1].SpaceBefore))
             opening--;
@@ -252,10 +313,12 @@ internal sealed class CssLineBox
             startX = firstFloat.X;
         }
 
-        bool spaceFits = TrailingSpace == null || startX <= lineRight;
+        bool spaceFits = TrailingSpace == null || breaksAtBox || startX <= lineRight;
 
         // What comes before a box out of the flow that stays, stays with it.
-        int staying = OutOfFlowBoxes.FindLastIndex(box => !box.FollowsOpening && (box.SpaceBefore == null || box.X <= lineRight));
+        int staying = OutOfFlowBoxes.FindLastIndex(box => breaksAtBox
+            ? box.OpeningsBefore <= _openingsBeforeContent
+            : !box.FollowsOpening && (box.SpaceBefore == null || box.X <= lineRight));
 
         if (staying >= outOfFlow)
         {
@@ -284,20 +347,24 @@ internal sealed class CssLineBox
                 opening--;
         }
 
-        return opening < end ? (Openings[opening].X, opening, outOfFlow)
-            : first != null ? (first.X, end, outOfFlow)
+        return opening < end ? (Openings[opening].X, opening, outOfFlow, SpaceAfter(Openings[opening].SpaceBefore))
+            : first != null ? (first.X, end, outOfFlow, SpaceAfter(first.SpaceBefore))
             : null;
 
         // Since the white space the line breaks at, or since its content where it breaks without any.
         bool IsAfterBreak(int contentBefore, double? spaceBefore) =>
-            contentBefore == ContentCount && (spaceBefore != null || TrailingSpace == null);
+            contentBefore == ContentCount && (spaceBefore != null || TrailingSpace == null || breaksAtBox);
 
-        bool Holds(int i) => Openings[i].Box == held || CssLayoutEngine.IsInside(held, Openings[i].Box);
+        double SpaceAfter(double? spaceBefore) => spaceBefore == null ? TrailingSpace ?? 0 : 0;
+
+        // White space in what does not wrap is not left at the end of this line, and takes the inline boxes it is in along.
+        bool Holds(int i) => Openings[i].Box == held || CssLayoutEngine.IsInside(held, Openings[i].Box)
+            || breaksAtBox && !_spaceWraps && CssLayoutEngine.IsInside(_spaceBox!, Openings[i].Box);
     }
 
     /// <summary>What the flow has put on the line so far, for <see cref="RestoreFlowState"/>.</summary>
     internal FlowState SaveFlowState() =>
-        new(ContentCount, LastBox, TrailingSpace, Openings.Count, OpeningsBeforeBreak, Justification?.Save() ?? default);
+        new(ContentCount, LastBox, TrailingSpace, Openings.Count, OpeningsBeforeBreak, _openingsBeforeContent, _breaks, Justification?.Save() ?? default);
 
     /// <summary>
     /// Takes the line back to what the flow had put on it before it laid out a box out of the flow
@@ -309,6 +376,8 @@ internal sealed class CssLineBox
         LastBox = state.LastBox;
         TrailingSpace = state.TrailingSpace;
         OpeningsBeforeBreak = state.OpeningsBeforeBreak;
+        _openingsBeforeContent = state.OpeningsBeforeContent;
+        _breaks = state.Breaks;
 
         if (Openings.Count > state.Openings)
             Openings.RemoveRange(state.Openings, Openings.Count - state.Openings);
@@ -318,6 +387,7 @@ internal sealed class CssLineBox
 
     internal readonly record struct FlowState(
         int ContentCount, CssBox? LastBox, double? TrailingSpace, int Openings, int OpeningsBeforeBreak,
+        int OpeningsBeforeContent, SoftWrapTracker Breaks,
         LineJustification.State Justification);
 
     /// <summary>

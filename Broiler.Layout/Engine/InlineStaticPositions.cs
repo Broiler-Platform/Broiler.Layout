@@ -121,17 +121,20 @@ internal static class InlineStaticPositions
     /// <summary>
     /// The flow has just gone on from <paramref name="line"/> to <paramref name="next"/>: takes along the boxes it
     /// came to after the point where the line broke, those from <paramref name="first"/> on, which are
-    /// <paramref name="shift"/> along there.
+    /// <paramref name="shift"/> along there, or <paramref name="shiftAfterSpace"/> after the white space at the end of the line.
     /// </summary>
     /// <remarks>
     /// A box right after the white space the line breaks at stays, but an inline box that opens there begins
     /// the next line (<see cref="CssLineBox.StartOfNextLine"/>), and what comes after goes along: the tooltip in
     /// a link that wraps is at the start of the link.
     /// </remarks>
-    internal static void Carry(CssLineBox line, CssLineBox next, int first, double shift)
+    internal static void Carry(CssLineBox line, CssLineBox next, int first, double shift, double shiftAfterSpace)
     {
         foreach (var box in line.OutOfFlowBoxes.Skip(first))
-            next.OutOfFlowBoxes.Add(new OutOfFlowBox(box.Box, next, box.X + shift, next.FlowTop ?? box.LineTop));
+        {
+            double x = box.X + (box.SpaceBefore == null ? shift : shiftAfterSpace);
+            next.OutOfFlowBoxes.Add(new OutOfFlowBox(box.Box, next, x, next.FlowTop ?? box.LineTop));
+        }
 
         line.OutOfFlowBoxes.RemoveRange(first, line.OutOfFlowBoxes.Count - first);
     }

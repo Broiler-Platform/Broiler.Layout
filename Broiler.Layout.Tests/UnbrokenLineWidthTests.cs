@@ -227,7 +227,7 @@ public sealed class UnbrokenLineWidthTests
 
     /// <summary>
     /// So it does in elements in elements: a line breaks at a space right after the end of one that wraps, whatever is around it,
-    /// but not where another has begun since.
+    /// but not where another has begun since. An empty one that wraps, with another in it, is no break without a space.
     /// </summary>
     [Theory]
     [InlineData($"{Wraps}{NoWrap}aaa</b></b> bbbbb", 40)]
@@ -238,6 +238,9 @@ public sealed class UnbrokenLineWidthTests
     [InlineData($"aaa-{Wraps}</b>bbbbb", 72)]
     [InlineData($"{NoWrap}{NoWrap}aaa-</b></b>bbbbb", 72)]
     [InlineData("aaa<b><wbr></b>bbbbb", 40)]
+    [InlineData($"aaa-{Wraps}<i></i></b>bbbbb", 72)]
+    [InlineData($"{InlineBlock}aaa</i>{Wraps}<i></i></b>bbbbb", 64)]
+    [InlineData($"aaa-{Wraps}<i></i></b> bbbbb", 40)]
     public void So_It_Does_In_Nested_Elements(string content, int width) => AssertLeastWidth(width, "white-space:nowrap", content);
 
     /// <summary>
