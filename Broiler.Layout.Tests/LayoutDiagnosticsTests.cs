@@ -31,7 +31,8 @@ public sealed class LayoutDiagnosticsTests
     /// <summary>
     /// The cascade hands a box <c>margin</c> beside <c>margin-top</c> and the rest, because the style
     /// engine's expansion keeps the shorthand; the longhands are applied, so the shorthand is no gap.
-    /// <c>animation</c> and <c>place-items</c> are not expanded and not modeled: nothing applies them.
+    /// <c>place-items</c> likewise expands into <c>align-items</c> and <c>justify-items</c>.
+    /// <c>animation</c> has no expanded longhands here, so it is reported.
     /// </summary>
     [Fact(Timeout = 600000)]
     public void A_Shorthand_Is_Reported_Only_When_No_Longhand_Stands_In_For_It()
@@ -47,7 +48,7 @@ public sealed class LayoutDiagnosticsTests
             CssUtils.SetPropertyValue(box, "place-items", "center");
         }, static handler => LayoutDiagnostics.PropertyNotModeled = handler, static () => LayoutDiagnostics.PropertyNotModeled = null);
 
-        Assert.Equal([("animation", "spin 2s steps(4) infinite"), ("place-items", "center")], reported);
+        Assert.Equal([("animation", "spin 2s steps(4) infinite")], reported);
     }
 
     [Fact(Timeout = 600000)]
