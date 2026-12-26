@@ -273,15 +273,7 @@ internal partial class CssBox
                 continue;
             }
 
-            int start = i, paren = 0;
-            while (i < n && (paren > 0 || !char.IsWhiteSpace(v[i])))
-            {
-                if (v[i] == '(') paren++;
-                else if (v[i] == ')') paren--;
-                i++;
-            }
-
-            string token = v[start..i];
+            string token = ReadTrackToken(v, ref i);
 
             if (token.StartsWith("repeat(", StringComparison.OrdinalIgnoreCase) && token.EndsWith(')'))
             {

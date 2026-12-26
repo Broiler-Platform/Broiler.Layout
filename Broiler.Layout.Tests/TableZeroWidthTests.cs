@@ -39,9 +39,11 @@ public sealed class TableZeroWidthTests
     [InlineData("width:CALC((10px - 20px) * 2)")]
     [InlineData("width:min(0px, 50%)")]
     [InlineData("width:max(-5px, 0px)")]
+    [InlineData("width:clamp(0px, 100% - 900px, 90px)")]
     [InlineData("box-sizing:border-box;width:0")]
     [InlineData("max-width:calc(0px)")]
     [InlineData("max-width:calc(100% - 900px)")]
+    [InlineData("max-width:clamp(0px, 0%, 90px)")]
     [InlineData("width:100px;max-width:calc(10px - 20px)")]
     [InlineData("width:0;max-width:100px")]
     [InlineData("float:left;width:0")]
@@ -199,8 +201,7 @@ public sealed class TableZeroWidthTests
     }
 
     /// <summary>
-    /// What is no width leaves the table as wide as what is in it. So does a function that the style engine cannot read, which comes
-    /// to nothing: browsers make the table as wide as it says, but without that, all of its content is better than one word on a line.
+    /// An automatic width fits the table's content. A maximum above that width leaves it unchanged.
     /// </summary>
     [Theory]
     [InlineData("")]
@@ -208,22 +209,32 @@ public sealed class TableZeroWidthTests
     [InlineData("width:auto")]
     [InlineData("width:-5px")]
     [InlineData("max-width:none")]
-    [InlineData("width:clamp(20px, 10%, 90px)")]
-    [InlineData("width:min(clamp(20px, 10%, 90px), 50%)")]
+    [InlineData("width:round(up, 71px, 10px)")]
+    [InlineData("width:min(round(up, 71px, 10px), 50%)")]
+    [InlineData("max-width:round(up, 31px, 10px)")]
+    [InlineData("max-width:calc(round(up, 31px, 10px) + 1px)")]
     [InlineData("max-width:clamp(20px, 10%, 90px)")]
     [InlineData("max-width:calc(clamp(20px, 10%, 90px) + 1px)")]
     public void What_Is_Not_A_Width_Is_Not_A_Zero(string style) =>
         AssertPlaces("0,0 800x16(0,0 48x16(0,0 48x16(0,0 20x10 28,0 20x10)))", Item("", Table(style, Cell("", InlineBlocks))));
 
+    /// <summary>Ten percent of the 800px containing block resolves to 80px, within both functions' bounds.</summary>
+    [Theory]
+    [InlineData("width:clamp(20px, 10%, 90px)")]
+    [InlineData("width:min(clamp(20px, 10%, 90px), 50%)")]
+    public void A_Resolvable_Width_Function_Sizes_The_Table(string style) =>
+        AssertPlaces("0,0 800x16(0,0 80x16(0,0 80x16(0,0 20x10 28,0 20x10)))", Item("", Table(style, Cell("", InlineBlocks))));
+
     /// <summary>
     /// Whether the style engine cannot read a function is told by what is in it, and only where it comes to nothing. Once it does
-    /// read <c>clamp()</c>, a table has the width that this comes to.
+    /// read <c>round()</c>, a table has the width that this comes to.
     /// </summary>
     [Theory]
     [InlineData("calc(10px - 20px)", -10, false)]
     [InlineData("calc(50% - 10px)", double.NaN, true)]
-    [InlineData("clamp(20px, 10%, 90px)", 0, true)]
-    [InlineData("clamp(20px, 10%, 90px)", 80, false)]
+    [InlineData("clamp(0px, 0%, 90px)", 0, false)]
+    [InlineData("round(up, 71px, 10px)", 0, true)]
+    [InlineData("round(up, 71px, 10px)", 80, false)]
     [InlineData("0px", 0, false)]
     public void A_Function_Is_Read_Where_It_Comes_To_Something(string size, double length, bool isNotRead) =>
         Assert.Equal(isNotRead, CssBox.IsFunctionNotRead(size, length));

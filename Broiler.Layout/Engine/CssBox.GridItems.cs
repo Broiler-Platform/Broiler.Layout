@@ -249,6 +249,24 @@ internal partial class CssBox
             EnsureDescendantWordsMeasured(LayoutEnvironment);
     }
 
+    /// <summary>
+    /// How wide a grid is where the room for it has no end, as in a page of no given width, which is laid out in 99999px first:
+    /// as wide as its columns ask for (CSS Grid §5.2). 0 for any other box, which is as wide as what is on its lines.
+    /// </summary>
+    /// <remarks>
+    /// So was a grid, but it lays its items out in their areas, and not on its lines (<see cref="IsLaidOutInItsGridArea"/>). It had
+    /// no width then, and all text in it broke after every word: the page came out as wide as the longest of those.
+    /// </remarks>
+    internal double WidthOfGridInUnlimitedSpace()
+    {
+        if (Display is not ("grid" or "inline-grid"))
+            return 0;
+
+        EnsureDescendantWordsMeasured(LayoutEnvironment);
+        GetMinMaxWidth(out _, out double maxContent);
+        return double.IsNaN(maxContent) ? 0 : maxContent;
+    }
+
     /// <remarks>
     /// <para>
     /// What a grid leaves unfinished moves nothing around it, as its rows are sized. But an inline box stands on
@@ -637,8 +655,9 @@ internal partial class CssBox
         string width = item.SpecifiedWidth;
         double used;
 
-        // A column can be 0px wide, as in `0fr 1fr`. A grid that is has its items as wide as they need.
-        if (ItemFillsAreaWidth(item) && (filled > 0 || ClientRight > ClientLeft))
+        // A column can be 0px wide, as in `0fr 1fr`. In a grid that is, and whose columns are not sized, the items are as wide as
+        // they need.
+        if (ItemFillsAreaWidth(item) && (filled > 0 || _hasColumns || ClientRight > ClientLeft))
         {
             used = Math.Max(0, filled);
         }
@@ -662,11 +681,12 @@ internal partial class CssBox
         }
         else
         {
-            used = item.ResolveSpecifiedWidthToBorderBox(
-                item.ParseLengthWithLineHeight(item.Width, areaWidth, percentAgainstContainingBlock: true));
+            used = item.ResolveSpecifiedWidthToBorderBox(item.ParseLengthWithLineHeight(item.Width, areaWidth));
         }
 
-        used = item.HoldToWidthLimits(used, areaWidth);
+        // What the height of an item makes of its `auto` width is found once it has one (ItemWidthFollowsItsHeight).
+        used = item.HoldToWidthLimits(
+            used, areaWidth, throughItsRatio: !IsAutoSize(width) && !HasHeightGivenInItsArea(item));
 
         // Here, a table has vertical text, and so has the grid. Both are laid out on their sides, and its columns are beside
         // one another in that.
@@ -1011,6 +1031,14 @@ internal partial class CssBox
         var (least, most) = BorderBoxHeightLimits(item, areaHeight);
         return item.IsMinHeightOnThePageSpecified && height <= least + 0.01 || height >= most - 0.01;
     }
+
+    /// <summary>
+    /// Whether <paramref name="item"/> has its height in its area whatever is in it: by its <c>height</c>, or because its own
+    /// <c>align-self</c> stretches it.
+    /// </summary>
+    private static bool HasHeightGivenInItsArea(CssBox item) =>
+        !IsAutoSize(item.SpecifiedHeight) && !IsIntrinsicSizingHeightKeyword(item.SpecifiedHeight)
+        || UsedSelfAlignment(item.AlignSelf, CssConstants.Normal).Keyword == "stretch";
 
     private static bool ItemFillsArea(CssBox item, string size, string self, string items, bool hasAutoMargin)
     {

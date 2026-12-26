@@ -69,6 +69,12 @@ internal sealed class CssLineBox
     internal int ContentStart { get; }
 
     /// <summary>
+    /// The box placed whole that is the last of the words and boxes the flow has put on the line, or null where that is
+    /// a word, or a space that its <c>white-space</c> keeps.
+    /// </summary>
+    internal CssBox? LastBox { get; private set; }
+
+    /// <summary>
     /// The inline boxes the flow opened on the line, in the order it opened them, and what it had
     /// put on the line when it did (CssLayoutEngine.CarryOpenedInlineBoxes).
     /// </summary>
@@ -180,7 +186,7 @@ internal sealed class CssLineBox
     /// <summary>Notes that the flow put <paramref name="box"/> on the line whole, where its rectangle is.</summary>
     internal void ReportContent(CssBox box)
     {
-        ReportContent(trailingSpace: null);
+        ReportContent(trailingSpace: null, box);
         Justification?.Add(box, Rectangles[box].X);
         _breaks.Pass(null, box.ParentBox!);
     }
@@ -196,9 +202,10 @@ internal sealed class CssLineBox
         _breaks.PassKeptSpace(box);
     }
 
-    private void ReportContent(double? trailingSpace)
+    private void ReportContent(double? trailingSpace, CssBox? box = null)
     {
         ContentCount++;
+        LastBox = box;
         TrailingSpace = trailingSpace;
         OpeningsBeforeBreak = _openingsBeforeContent = Openings.Count;
     }
@@ -357,7 +364,7 @@ internal sealed class CssLineBox
 
     /// <summary>What the flow has put on the line so far, for <see cref="RestoreFlowState"/>.</summary>
     internal FlowState SaveFlowState() =>
-        new(ContentCount, TrailingSpace, Openings.Count, OpeningsBeforeBreak, _breaks, Justification?.Save() ?? default);
+        new(ContentCount, LastBox, TrailingSpace, Openings.Count, OpeningsBeforeBreak, _openingsBeforeContent, _breaks, Justification?.Save() ?? default);
 
     /// <summary>
     /// Takes the line back to what the flow had put on it before it laid out a box out of the flow
@@ -366,8 +373,10 @@ internal sealed class CssLineBox
     internal void RestoreFlowState(FlowState state)
     {
         ContentCount = state.ContentCount;
+        LastBox = state.LastBox;
         TrailingSpace = state.TrailingSpace;
         OpeningsBeforeBreak = state.OpeningsBeforeBreak;
+        _openingsBeforeContent = state.OpeningsBeforeContent;
         _breaks = state.Breaks;
 
         if (Openings.Count > state.Openings)
@@ -377,7 +386,8 @@ internal sealed class CssLineBox
     }
 
     internal readonly record struct FlowState(
-        int ContentCount, double? TrailingSpace, int Openings, int OpeningsBeforeBreak, SoftWrapTracker Breaks,
+        int ContentCount, CssBox? LastBox, double? TrailingSpace, int Openings, int OpeningsBeforeBreak,
+        int OpeningsBeforeContent, SoftWrapTracker Breaks,
         LineJustification.State Justification);
 
     /// <summary>
@@ -701,7 +711,13 @@ internal sealed class CssLineBox
         //
         // An inline flex, grid or table container is an atomic box too, moved here as a whole. It
         // was left where the flow put it, at the top of the line, whatever its alignment.
-        if (b.Display is CssConstants.InlineBlock or "inline-flex" or "inline-grid" or CssConstants.InlineTable)
+        //
+        // An image is none of these, whatever its `display` says: that is about how a box lays its
+        // content out, and an image has none (CSS Display 3 §2). The flow puts an image's word on the
+        // line, and not its box, which gets its place and its size below. Moved here, the box got a
+        // top and a height, and no left edge and no width: script found a 20px wide image with
+        // `display: inline-block; vertical-align: top` 0px wide at the left edge of the page.
+        if (!b.IsImage && b.Display is CssConstants.InlineBlock or "inline-flex" or "inline-grid" or CssConstants.InlineTable)
         {
             bool usesDefaultBaseline = string.IsNullOrEmpty(b.VerticalAlign)
                 || b.VerticalAlign == CssConstants.Baseline;

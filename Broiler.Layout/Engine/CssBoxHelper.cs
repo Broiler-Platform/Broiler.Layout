@@ -305,7 +305,7 @@ internal static class CssBoxHelper
 
         // See GetMinimumWidth_LongestWord: a display:none box generates no boxes, so it adds
         // nothing to the running max-content line. This is the max-content half of the same fix.
-        if (box.Display == CssConstants.None)
+        if (box.Display == CssConstants.None || box.IsUnknownBesideARatio)
             return;
 
         // When measuring a grid item's content contribution, its own explicit
@@ -404,6 +404,11 @@ internal static class CssBoxHelper
                 CssLayoutEngineTable.MeasureWidths(box, out double leastColumns, out double greatestColumns);
                 lines.AddColumns(leastColumns, greatestColumns);
             }
+            // Nor does a flex or grid container have lines, but its items do. And a block-level image is on none.
+            else if (!isOnLines && !InlineFloats.IsFlexOrGridContainer(box) && CssLayoutEngine.BlockLevelImageOf(box) == null)
+            {
+                lines.IndentFirstLine(CssLayoutEngine.ContributedFirstLineIndent(box));
+            }
 
             // recursively on all the child boxes
             foreach (CssBox childBox in box.Boxes)
@@ -427,7 +432,7 @@ internal static class CssBoxHelper
                 // A <br> forces a line break, so max-content is the widest line.
                 if (childBox.IsBrElement)
                 {
-                    lines.EndLine();
+                    lines.AddLineBreak();
                     continue;
                 }
 
@@ -452,7 +457,7 @@ internal static class CssBoxHelper
                 if (childBox.Float != CssConstants.None)
                 {
                     var (min, max) = MeasureContribution(childBox);
-                    lines.AddFloat(min + marginLeft + marginRight, max + marginLeft + marginRight, childBox.Float, childBox.Clear);
+                    lines.AddFloat(min + marginLeft + marginRight, max + marginLeft + marginRight, childBox.Float, childBox.Clear, wraps);
                 }
                 else if (IsAtomicInlineLevel(childBox.Display))
                 {
@@ -1088,7 +1093,7 @@ internal static class CssBoxHelper
 
             if (!resolvedToAuto)
             {
-                double h = CssLengthParser.ParseLength(box.Height, box.Size.Height, box.GetEmHeight());
+                double h = box.ParseLength(box.Height, box.Size.Height);
                 if (h > 0.1)
                     return false;
             }

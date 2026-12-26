@@ -131,6 +131,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <c>list-style-type</c> is <c>none</c>.
     /// </summary>
     internal CssBox? ListItemMarkerBox => _listItemBox;
+
+    /// <summary>
+    /// The list item this box is the <see cref="ListItemMarkerBox"/> of, or null for any other box. A marker has
+    /// no <see cref="ParentBox"/>, and this is its way to the root element.
+    /// </summary>
+    internal CssBox? MarkerOf { get; private init; }
+
     private List<ILayoutImageLoader?>? _backgroundImageLoadHandlers;
     private bool _backgroundImagesInitialized;
 
@@ -840,7 +847,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if (_listItemBox == null)
         {
-            _listItemBox = new CssBox(null, null, BaseUrl);
+            _listItemBox = new CssBox(null, null, BaseUrl) { MarkerOf = this };
             _listItemBox.InheritStyle(this);
             _listItemBox.Display = CssConstants.Inline;
             _listItemBox._htmlContainer = ContainerInt;
@@ -968,8 +975,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     protected override PointF GetActualLocation(string X, string Y)
     {
         var vpSize = LayoutEnvironment.ViewportSize;
-        var left = CssLengthParser.ParseLength(X, vpSize.Width, GetEmHeight(), null);
-        var top = CssLengthParser.ParseLength(Y, vpSize.Height, GetEmHeight(), null);
+        var left = ParseLength(X, vpSize.Width);
+        var top = ParseLength(Y, vpSize.Height);
 
         return new PointF((float)left, (float)top);
     }

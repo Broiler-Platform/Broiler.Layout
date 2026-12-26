@@ -237,8 +237,9 @@ public sealed class FlexItemPercentageTests
         AssertBoxes(expected, $"<div style='display:flex;min-height:120px'><div style='width:200px'>{content}</div></div>");
 
     /// <summary>
-    /// A logo with <c>height: 100%</c> in a bar with a height. The link around it is as wide as that makes the logo, and what
-    /// follows is beside it. The logo was as large as its file, 200x100px, and what follows 200px from the left.
+    /// A logo with <c>height: 100%</c> in a bar with a height, also one by an <c>aspect-ratio</c>. The link around it is as wide
+    /// as that makes the logo, and what follows is beside it. The logo was as large as its file, 200x100px, and what follows
+    /// 200px from the left.
     /// </summary>
     [Theory]
     [InlineData("", "display:flex;height:60px", "", "0,0,120,60 0,0,120,60 120,0,16,60")]
@@ -251,6 +252,13 @@ public sealed class FlexItemPercentageTests
     [InlineData(Column + "height:120px", "display:flex;flex-grow:1", "", "0,0,240,120 0,0,240,120 240,0,16,120")]
     [InlineData("", "display:flex;height:60px", "padding-top:10px;margin-bottom:10px", "0,0,80,50 0,10,80,40 80,0,16,60")]
     [InlineData("", "display:flex;height:60px", "padding-top:70px", "0,0,0,70 0,70,0,0 0,0,16,60")]
+    [InlineData("", "display:flex;width:120px;aspect-ratio:2", "", "0,0,120,60 0,0,120,60 120,0,16,60")]
+    [InlineData("display:flex", "display:flex;width:120px;aspect-ratio:2", "", "0,0,120,60 0,0,120,60 120,0,16,60")]
+    [InlineData("display:grid", "display:flex;width:120px;aspect-ratio:2", "", "0,0,120,60 0,0,120,60 120,0,16,60")]
+    [InlineData("position:absolute", "display:flex;width:120px;aspect-ratio:2", "", "0,0,120,60 0,0,120,60 120,0,16,60")]
+    [InlineData("", "display:flex;aspect-ratio:2;max-height:60px", "", "0,0,120,60 0,0,120,60 120,0,16,60")]
+    [InlineData("", "display:flex;width:120px;aspect-ratio:2;height:fit-content", "", "0,0,120,60 0,0,120,60 120,0,16,60")]
+    [InlineData("", "display:flex;width:120px;aspect-ratio:2", "padding-top:10px;margin-bottom:10px", "0,0,80,50 0,10,80,40 80,0,16,60")]
     public void A_Logo_Is_As_Tall_As_The_Bar_It_Is_In(string outer, string bar, string link, string expected) =>
         AssertBoxes(expected, Bar(outer, bar, link));
 
@@ -267,8 +275,22 @@ public sealed class FlexItemPercentageTests
     [InlineData("", "display:flex;min-height:120px", "", "0,0,200,120 0,0,240,120 200,0,16,120")]
     [InlineData("float:left", "display:flex;height:100%;min-height:120px", "", "0,0,200,120 0,0,240,120 200,0,16,120")]
     [InlineData(Column + "min-height:120px", "display:flex;flex-grow:1", "", "0,0,200,120 0,0,240,120 200,0,16,120")]
+    [InlineData("", "display:flex;width:120px;aspect-ratio:2", "align-self:flex-start", "0,0,200,100 0,0,200,100 200,0,16,100")]
+    [InlineData("", "display:flex;width:120px;aspect-ratio:2;flex-wrap:wrap", "", "0,0,200,100 0,0,200,100 0,100,16,16")]
     public void The_Link_Is_As_Wide_As_The_Logo_Is_By_Itself(string outer, string bar, string link, string expected) =>
         AssertBoxes(expected, Bar(outer, bar, link));
+
+    /// <summary>
+    /// A box beside the link makes a bar 100px tall that is 60px tall by its ratio. The link is as wide as a logo of 60px, and
+    /// the logo in it is as tall as the link in the end.
+    /// </summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("display:flex")]
+    public void A_Bar_That_Grows_Around_Its_Ratio_Measures_The_Link_By_That(string outer) =>
+        AssertBoxes("0,0,120,100 0,0,200,100",
+            $"<div style='{outer}'><div style='display:flex;width:120px;aspect-ratio:2'><div id='link'>"
+            + "<img id='logo' src='200x100' style='display:block;height:100%'></img></div><div style='height:100px'></div></div></div>");
 
     /// <summary>So is one in a box in the link that has a percentage of the height itself.</summary>
     [Theory]

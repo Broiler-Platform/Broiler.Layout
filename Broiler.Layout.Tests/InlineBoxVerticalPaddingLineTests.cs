@@ -240,7 +240,7 @@ public sealed class InlineBoxVerticalPaddingLineTests
         Display = "block",
         Location = new PointF(0, 0),
         Size = new SizeF(1024, 768),
-        LayoutEnvironment = new FakeLayoutEnvironment(),
+        LayoutEnvironment = FixedFontLayoutEnvironment.FixedTextWidth(),
     };
 
     /// <summary>A block of the given width in a root.</summary>
@@ -289,37 +289,5 @@ public sealed class InlineBoxVerticalPaddingLineTests
         var text = new CssBox(parent, null, BaseUrl) { Display = "inline", Text = "X ".AsMemory() };
         text.ParseToWords();
         return Assert.Single(text.Words);
-    }
-
-    private sealed class FakeLayoutEnvironment : ILayoutEnvironment
-    {
-        private static readonly Broiler.Graphics.Text.ILayoutFont TheFont = new FakeFont();
-        public Broiler.Graphics.Text.ILayoutFont GetFont(string family, double size, LayoutFontStyle style, string? fontFeatures = null) => TheFont;
-        public SizeF MeasureText(Broiler.Graphics.Text.ILayoutFont font, string text) => new(8, 16);
-        public void MeasureText(Broiler.Graphics.Text.ILayoutFont font, string text, double maxWidth, out int charFit, out double charFitWidth) { charFit = text.Length; charFitWidth = 8; }
-        public double GetWhitespaceWidth(Broiler.Graphics.Text.ILayoutFont font) => 4;
-        public ImageIntrinsics GetImageIntrinsics(object imageHandle) => default;
-        public Broiler.Graphics.Color.BColor ParseColor(string value) => default;
-        public void RequestRefresh(bool relayout) { }
-        public SizeF ViewportSize => new(1024, 768);
-        public PointF RootLocation => PointF.Empty;
-        public SizeF ActualSize { get; set; }
-        public bool AvoidGeometryAntialias => false;
-        public SizeF PageSize => new(1024, 768);
-        public int MarginTop => 0;
-        public void ReportLayoutError(string message, Exception? exception = null) { }
-        public bool AvoidAsyncImagesLoading => true;
-        public bool AvoidImagesLateLoading => true;
-        public ILayoutImageLoader CreateImageLoader(Action<object?, RectangleF, bool> onComplete) => null!;
-        public string FormatListMarker(int number, string style) => string.Empty;
-    }
-
-    private sealed class FakeFont : Broiler.Graphics.Text.ILayoutFont
-    {
-        public double Size => 16;
-        public double Height => 16;
-        public double UnderlineOffset => 0;
-        public double LeftPadding => 0;
-        public string? FontFeatures => null;
     }
 }

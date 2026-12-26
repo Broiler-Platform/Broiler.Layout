@@ -468,14 +468,14 @@ internal static class ResponsiveImageSourceSet
     /// <summary>
     /// The math functions a source size may be written as. This is deliberately the set
     /// <see cref="CSS.CssLengthParser"/> evaluates rather than the full CSS Values 4 list:
-    /// <c>clamp()</c> and the stepped/exponential functions are not among them, so a <c>sizes</c>
+    /// the stepped/exponential functions are not among them, so a <c>sizes</c>
     /// entry written with one is a parse error here and the attribute falls through to its next
     /// entry. Teaching the length parser those functions is a change to the CSS engine, not to this
     /// algorithm, and it would fix them for every property at once.
     /// </summary>
     private static bool IsMathFunction(string name) => name.ToLowerInvariant() switch
     {
-        "calc" or "min" or "max" => true,
+        "calc" or "min" or "max" or "clamp" => true,
         _ => false,
     };
 
@@ -543,6 +543,8 @@ internal static class ResponsiveImageSourceSet
     {
         try
         {
+            // `rem` is 16px here on any page: a source size belongs to no element, as a media query does not, so
+            // it goes by the initial font size and not by that of the root.
             return CSS.CssLengthParser.ParseLength(text, 0, em);
         }
         catch

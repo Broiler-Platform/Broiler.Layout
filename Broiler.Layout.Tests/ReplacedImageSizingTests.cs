@@ -82,6 +82,34 @@ public sealed class ReplacedImageSizingTests
         Assert.Equal(30, word.Height, 3);
     }
 
+    /// <summary>
+    /// A size in any math function is a stated one. Only <c>calc()</c> was, so a square image with
+    /// <c>width: max(5rem, 4px)</c> and a height of 10px was 10px wide, where Chromium makes it 80px.
+    /// </summary>
+    [Theory]
+    [InlineData("max(5rem, 4px)", 80)]
+    [InlineData("min(5rem, 100px)", 80)]
+    [InlineData("CLAMP(4px, 5rem, 500px)", 80)]
+    [InlineData("calc(5rem + 4px)", 84)]
+    [InlineData("max(50%, 4px)", 200)]
+    [InlineData("calc(1rem - 20px)", 0)] // Below 0 counts as 0 (CSS Values 4 §10.12).
+    // No size for the parser, so the ratio gives one as with a keyword.
+    [InlineData("max(5rem, round(up, 81px, 10px))", 10)]
+    [InlineData("fit-content(40px)", 10)]
+    public void A_Function_Is_A_Stated_Size(string function, double expected)
+    {
+        var wide = Measure(function, "10px");
+        Assert.Equal(expected, wide.Width, 3);
+        Assert.Equal(10, wide.Height, 3);
+
+        if (!function.Contains('%'))
+        {
+            var tall = Measure("10px", function);
+            Assert.Equal(10, tall.Width, 3);
+            Assert.Equal(expected, tall.Height, 3);
+        }
+    }
+
     [Fact(Timeout = 600000)]
     public void Neither_Stated_Is_The_Intrinsic_Size()
     {

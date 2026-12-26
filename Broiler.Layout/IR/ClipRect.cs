@@ -63,10 +63,7 @@ internal static class ClipRect
             return false;
         }
 
-        // The em height comes from the box's resolved font, so it is asked for only once a side
-        // that needs it is in hand: this runs for every box the style phase builds, and all but a
-        // handful say `auto`.
-        if (!TryParseRect(box.Clip, box.GetEmHeight, out var top, out var right, out var bottom, out var left))
+        if (!TryParseRect(box, out var top, out var right, out var bottom, out var left))
             return false;
 
         var (width, height) = BorderBoxSize(box);
@@ -91,11 +88,12 @@ internal static class ClipRect
     /// <c>clip-016</c>…<c>-021</c> exist to say so, one per mixture.
     /// </summary>
     private static bool TryParseRect(
-        string? clip, Func<double> emHeight,
+        CssBoxProperties box,
         out double? top, out double? right, out double? bottom, out double? left)
     {
         top = right = bottom = left = null;
 
+        var clip = box.Clip;
         if (string.IsNullOrWhiteSpace(clip))
             return false;
 
@@ -106,14 +104,14 @@ internal static class ClipRect
             return false;
         }
 
-        var sides = value[5..^1].Split([',', ' ', '\t', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries);
-        if (sides.Length != 4)
+        var sides = CssUtils.SplitOutsideFunctions(value[5..^1], separator: ',');
+        if (sides.Count != 4)
             return false;
 
         var resolved = new double?[4];
         for (int i = 0; i < 4; i++)
         {
-            if (!TryParseSide(sides[i], emHeight, out resolved[i]))
+            if (!TryParseSide(box, sides[i], out resolved[i]))
                 return false;
         }
 
@@ -127,23 +125,24 @@ internal static class ClipRect
     /// than resolved against something — so it is rejected here and the element is left unclipped,
     /// which is what dropping the declaration means.
     /// </remarks>
-    private static bool TryParseSide(string side, Func<double> emHeight, out double? length)
+    private static bool TryParseSide(CssBoxProperties box, string side, out double? length)
     {
         length = null;
 
         if (side.Equals("auto", StringComparison.OrdinalIgnoreCase))
             return true;
 
-        // A `<length>` starts with its number. The length parser is forgiving — it falls back to
-        // zero for a token it cannot read — so the grammar is checked here instead, or
+        // A `<length>` starts with its number, or is a math function. The length parser is forgiving — it
+        // falls back to zero for a token it cannot read — so the grammar is checked here instead, or
         // `rect(0, 0, 0, red)` would be a valid clip of zero.
-        if (side.Length == 0 || (!char.IsAsciiDigit(side[0]) && side[0] is not ('+' or '-' or '.')))
+        if (!char.IsAsciiDigit(side[0]) && side[0] is not ('+' or '-' or '.')
+            && !(side.Contains('(') && CssLengthParser.IsValidLength(side)))
             return false;
 
         if (side.Contains('%', StringComparison.Ordinal))
             return false;
 
-        double parsed = CssLengthParser.ParseLength(side, 0, emHeight());
+        double parsed = box.ParseLength(side, 0);
         if (double.IsNaN(parsed) || double.IsInfinity(parsed))
             return false;
 

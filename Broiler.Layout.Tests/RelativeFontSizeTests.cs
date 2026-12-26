@@ -174,7 +174,7 @@ public sealed class RelativeFontSizeTests
     [InlineData("calc(1em + 2px)", 18)]
     public void The_Size_Of_The_Root_Is_Relative_To_The_Initial_One(string size, double pixels)
     {
-        var root = Page("medium").ParentBox!;
+        var root = Page("medium").ParentBox!.ParentBox!;
         root.FontSize = size;
 
         AssertSize(pixels, root);
@@ -314,11 +314,12 @@ public sealed class RelativeFontSizeTests
     }
 
     /// <summary>
-    /// A block of text of a size, in a root of the initial size, as the renderer has one around every page.
+    /// A block of text of a size, in a root element of the initial size, and that in a box like the one that the renderer
+    /// has around every page.
     /// </summary>
     private CssBox Page(string fontSize, string zoom = "1")
     {
-        var root = new CssBox(null, null, BaseUrl)
+        var viewport = new CssBox(null, null, BaseUrl)
         {
             Display = CssConstants.Block,
             Location = new PointF(0, 0),
@@ -326,7 +327,7 @@ public sealed class RelativeFontSizeTests
             LayoutEnvironment = _environment,
         };
 
-        var page = Block(root);
+        var page = Block(Styled(viewport, "html", CssConstants.Block));
         page.FontSize = fontSize;
         page.Zoom = zoom;
         return page;
@@ -364,7 +365,7 @@ public sealed class RelativeFontSizeTests
 
     private void Layout(CssBox page)
     {
-        page.ParentBox!.PerformLayout(_environment);
+        page.ParentBox!.ParentBox!.PerformLayout(_environment);
         Assert.Empty(_environment.Errors);
     }
 

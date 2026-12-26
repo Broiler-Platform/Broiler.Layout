@@ -26,6 +26,9 @@ internal partial class CssBox
     /// <summary>Whether this box is a table.</summary>
     internal bool IsTable => Display is CssConstants.Table or CssConstants.InlineTable;
 
+    /// <summary>Whether this is the box of a <c>&lt;table&gt;</c>, whatever its <c>display</c>.</summary>
+    internal bool IsTableElement => string.Equals(HtmlTag?.Name, "table", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// Whether this table has a height that is known: a length, or a percentage of one that is. Percentages of the heights
     /// of its cells refer to those then, once its rows have theirs. They do not for a <c>min-height</c>, as in browsers.
@@ -109,7 +112,7 @@ internal partial class CssBox
     }
 
     /// <summary>How tall this cell's border box was in its last layout, as tall as its content.</summary>
-    private double _heightForItsContent;
+    internal double HeightForItsContent { get; private set; }
 
     /// <summary>
     /// Whether this cell has yet to be laid out at the height of its row, because something in it refers to that.
@@ -151,7 +154,7 @@ internal partial class CssBox
             _measuresForAKnownHeight = false;
         }
 
-        _heightForItsContent = ActualBottom - Location.Y;
+        HeightForItsContent = ActualBottom - Location.Y;
 
         if (hasOwnHeight)
             ActualBottom = Math.Max(ActualBottom, Location.Y + ownHeight);
@@ -172,13 +175,13 @@ internal partial class CssBox
             // Where the table alone has a height, browsers do so only for a cell that its row has made taller. Percentages
             // stay `auto` in the cell that the row has its height from, however far down the page it has lost some
             // hundredths of a pixel.
-            bool isKnown = height > 0 && (TryGetOwnHeight(out _) || height > _heightForItsContent + 0.1);
+            bool isKnown = height > 0 && (TryGetOwnHeight(out _) || height > HeightForItsContent + 0.1);
 
             if ((isKnown || HasUnfinishedContent || NeedsLayoutAtItsHeight) && !LeavesItsRowToALaterLayout())
                 LayOutInItsRow(g, isKnown ? height : null);
         }
 
-        AlignContentInItsRow(height - _heightForItsContent);
+        AlignContentInItsRow(height - HeightForItsContent);
         LayOutAbsposAgainstResolvedHeight(g);
     }
 
@@ -244,7 +247,7 @@ internal partial class CssBox
         PerformLayout(g);
         (HeightFromItsRow, _measuresForAKnownHeight) = (null, false);
 
-        _heightForItsContent = ActualBottom - Location.Y;
+        HeightForItsContent = ActualBottom - Location.Y;
         Size = size;
     }
 

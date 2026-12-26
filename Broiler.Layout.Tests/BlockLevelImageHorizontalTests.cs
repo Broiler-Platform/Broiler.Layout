@@ -29,6 +29,12 @@ namespace Broiler.Layout.Tests;
 /// where one 100px wide does, and stuck out of the wrapper at its end.
 /// </para>
 /// <para>
+/// Now that layout places an image by its own width and margins, the fix-up leaves them to it, unless it is an item of a
+/// column or a grid. The wrapper got them wrong for some: it is in the flow, so it was centred, and not a floated image in it;
+/// a positioned image that fills it is as wide as the box it is positioned in; and an <c>em</c> was one of the font around the
+/// image.
+/// </para>
+/// <para>
 /// Each tree is built the way <c>DomParser.PrepareCssTree</c> leaves it:
 /// <see cref="FlexGridItemBlockification.Generate"/>, then what <c>CorrectImgBoxes</c> does. The
 /// container is 320px wide, and an image is a 300×150 bitmap. Where an image has a width, they are
@@ -177,9 +183,8 @@ public sealed class BlockLevelImageHorizontalTests
 
     /// <summary>
     /// Controls, which pass before and after: an image with a 5px left margin starts at 5; one that
-    /// is centred with a declared <c>width: 50%</c>, which the fix-up hands to the wrapper, is 160px
-    /// wide at 80; and an inline image in a container with <c>text-align: center</c> is centred, at
-    /// 10, since it is inline content.
+    /// is centred with a declared <c>width: 50%</c> is 160px wide at 80; and an inline image in a
+    /// container with <c>text-align: center</c> is centred, at 10, since it is inline content.
     /// </summary>
     [Theory]
     [InlineData("margin-left", 5, 300)]
@@ -374,6 +379,23 @@ public sealed class BlockLevelImageHorizontalTests
     }
 
     /// <summary>
+    /// A floated image is at the edge, the margins of a positioned one place it between its insets, in a column and a grid as
+    /// well, and an <c>em</c> is one of the image's own font. Where the wrapper had the width and the margins, a floated image
+    /// was in the middle, a positioned one was 400px wide, and <c>5em</c> of 20px were 80px.
+    /// </summary>
+    [Theory]
+    [InlineData("", "float:left;width:100px", 0, 100)]
+    [InlineData("", "float:right;width:100px", 300, 100)]
+    [InlineData("position:relative", "position:absolute;left:0;right:0;width:100px", 150, 100)]
+    [InlineData("position:relative", "position:absolute;left:0;right:0;width:300px;max-width:50%", 100, 200)]
+    [InlineData("position:relative;display:flex;flex-direction:column", "position:absolute;left:0;right:0;width:100px", 150, 100)]
+    [InlineData("position:relative;display:grid", "position:absolute;left:0;right:0;width:100px", 150, 100)]
+    [InlineData("", "font-size:20px;width:5em;padding:10px", 140, 120)]
+    [InlineData("", "font-size:20px;width:300px;max-width:5em", 150, 100)]
+    public void An_Image_With_A_Width_Of_Its_Own_Is_Placed_By_That(string container, string image, double x, double width) =>
+        AssertPlace(container, image, x, width);
+
+    /// <summary>
     /// Controls, which pass before and after: without padding and borders, without a width, without an <c>auto</c> margin, and
     /// with a <c>border-box</c> width that has room for them, an image is where it was. One too wide for its container still
     /// starts at its start, a floated one is at its edge, and a percentage of a positioned one is not of the wrapper.
@@ -394,6 +416,24 @@ public sealed class BlockLevelImageHorizontalTests
     /// A control, too: vertical text is laid out on its side, where the width that the fix-up hands over is the image's height.
     /// The wrapper does not have the width of the image then, and leaves it the size it had, 20×20 with its padding.
     /// </summary>
+    [Theory]
+    [InlineData("display:flex;flex-direction:column")]
+    [InlineData("display:grid")]
+    public void Control_An_Item_In_Vertical_Text_Has_The_Size_It_Had(string container)
+    {
+        var page = new LayoutTestPage("400px");
+        var block = LayoutTestPage.Styled(page.Block, "writing-mode:vertical-rl;width:200px;" + container);
+        var image = AddImage(block, "margin:auto;box-sizing:border-box;padding:0 10px;width:5px;height:20px");
+        Prepare(page.Root);
+
+        for (int layout = 1; layout <= 2; layout++)
+        {
+            page.Layout();
+            Assert.Equal(new SizeF(20, 20), ScriptRectangle(image).Size);
+        }
+    }
+
+    /// <summary>So has a floated one, which the fix-up leaves its width.</summary>
     [Fact]
     public void Control_An_Image_In_Vertical_Text_Has_The_Size_It_Had()
     {
@@ -428,7 +468,7 @@ public sealed class BlockLevelImageHorizontalTests
     /// </summary>
     private static CssBox AssertPlace(string container, string image, double x, double width, double y = 0)
     {
-        var page = new LayoutTestPage("400px");
+        var page = new LayoutTestPage("400px", scalesFont: true);
         var box = LayoutTestPage.Styled(page.Block, container);
         var img = AddImage(box, "margin:0 auto;" + image);
         Prepare(page.Root);
@@ -512,9 +552,10 @@ public sealed class BlockLevelImageHorizontalTests
 
     /// <summary>
     /// What <c>DomParser.CorrectImgBoxes</c> does: a <c>display: block</c> image that is not a row
-    /// flex item is wrapped in an anonymous block and made inline. An image with an <c>auto</c> side
-    /// margin and a declared width hands both to the wrapper and fills it; one a column flex container
-    /// will stretch is given <c>width: 100%</c> of the wrapper.
+    /// flex item is wrapped in an anonymous block and made inline. An item of a column or a grid, which
+    /// take the wrapper for the item, hands its width to it, and fills it, if it has an <c>auto</c> side
+    /// margin and a declared width; one a column flex container will stretch is given
+    /// <c>width: 100%</c> of the wrapper.
     /// </summary>
     internal static void WrapBlockLevelImages(CssBox box)
     {
@@ -530,9 +571,11 @@ public sealed class BlockLevelImageHorizontalTests
                 child.ParentBox = wrapper;
                 child.Display = CssConstants.Inline;
 
+                bool isItem = box.Display is "flex" or "inline-flex" or "grid" or "inline-grid"
+                    && child.Position is not (CssConstants.Absolute or CssConstants.Fixed);
                 bool autoMargin = child.MarginLeft == CssConstants.Auto || child.MarginRight == CssConstants.Auto;
                 bool declaredWidth = !string.IsNullOrEmpty(child.Width) && child.Width != CssConstants.Auto;
-                if (autoMargin && declaredWidth)
+                if (isItem && autoMargin && declaredWidth)
                 {
                     wrapper.Width = child.Width;
                     wrapper.MarginLeft = child.MarginLeft;
