@@ -46,11 +46,15 @@ public static class CssPositionValue
     /// <param name="areaSize">The positioning area — a content box, or a background positioning area.</param>
     /// <param name="objectSize">The object being placed — a concrete object size, or a tile.</param>
     /// <param name="emSize">Font size in px, for an offset stated in font-relative units.</param>
+    /// <param name="rootEmSize">
+    /// Font size of the root element in px, for an offset in <c>rem</c>:
+    /// <see cref="ComputedStyle.RootFontSize"/> for an element.
+    /// </param>
     /// <returns>
     /// The offset in px, which may be negative or exceed the free space when the declaration says so.
     /// An empty declaration resolves to the origin, which is what dropping it means.
     /// </returns>
-    public static PointF Resolve(string? position, SizeF areaSize, SizeF objectSize, double emSize)
+    public static PointF Resolve(string? position, SizeF areaSize, SizeF objectSize, double emSize, double rootEmSize)
     {
         if (string.IsNullOrWhiteSpace(position))
             return PointF.Empty;
@@ -63,9 +67,16 @@ public static class CssPositionValue
         float freeY = areaSize.Height - objectSize.Height;
 
         return tokens.Count >= 3
-            ? ResolveEdgeOffsets(tokens, freeX, freeY, emSize)
-            : ResolveShort(tokens, freeX, freeY, emSize);
+            ? ResolveEdgeOffsets(tokens, freeX, freeY, emSize, rootEmSize)
+            : ResolveShort(tokens, freeX, freeY, emSize, rootEmSize);
     }
+
+    /// <summary>
+    /// <see cref="Resolve(string?, SizeF, SizeF, double, double)"/> with the default font size for that of the
+    /// root, which is wrong for an offset in <c>rem</c> on a page that sets another one.
+    /// </summary>
+    public static PointF Resolve(string? position, SizeF areaSize, SizeF objectSize, double emSize) =>
+        Resolve(position, areaSize, objectSize, emSize, CssMetrics.DefaultFontSizePx);
 
     /// <summary>
     /// Splits the declaration on whitespace, but not inside parentheses — the component count is
@@ -112,7 +123,7 @@ public static class CssPositionValue
     /// first unless a pair of keywords states otherwise (<c>top right</c> is as valid as
     /// <c>right top</c>). An omitted component is <c>center</c>.
     /// </summary>
-    private static PointF ResolveShort(List<string> tokens, float freeX, float freeY, double emSize)
+    private static PointF ResolveShort(List<string> tokens, float freeX, float freeY, double emSize, double rootEmSize)
     {
         string? x, y;
 
@@ -134,8 +145,8 @@ public static class CssPositionValue
         }
 
         return new PointF(
-            ResolveComponent(x, fromStartEdge: true, freeX, emSize),
-            ResolveComponent(y, fromStartEdge: true, freeY, emSize));
+            ResolveComponent(x, fromStartEdge: true, freeX, emSize, rootEmSize),
+            ResolveComponent(y, fromStartEdge: true, freeY, emSize, rootEmSize));
     }
 
     /// <summary>
@@ -144,7 +155,7 @@ public static class CssPositionValue
     /// left without one centres — which is exactly what a <c>center</c> in the other group asks for,
     /// and is why <c>center right 25%</c> and <c>right 25% center</c> mean the same thing.
     /// </summary>
-    private static PointF ResolveEdgeOffsets(List<string> tokens, float freeX, float freeY, double emSize)
+    private static PointF ResolveEdgeOffsets(List<string> tokens, float freeX, float freeY, double emSize, double rootEmSize)
     {
         string? xEdge = null, xOffset = null, yEdge = null, yOffset = null;
 
@@ -165,27 +176,27 @@ public static class CssPositionValue
         }
 
         return new PointF(
-            ResolveAxis(xEdge, xOffset, freeX, emSize),
-            ResolveAxis(yEdge, yOffset, freeY, emSize));
+            ResolveAxis(xEdge, xOffset, freeX, emSize, rootEmSize),
+            ResolveAxis(yEdge, yOffset, freeY, emSize, rootEmSize));
     }
 
     /// <summary>
     /// One axis of the edge-offset form: no edge centres, and an edge without an offset is that edge
     /// flush (<c>right</c> alone is <c>right 0</c>).
     /// </summary>
-    private static float ResolveAxis(string? edge, string? offset, float freeSpace, double emSize)
+    private static float ResolveAxis(string? edge, string? offset, float freeSpace, double emSize, double rootEmSize)
     {
         if (edge == null)
             return freeSpace / 2f;
 
-        return ResolveComponent(offset ?? "0", fromStartEdge: !IsFarEdge(edge), freeSpace, emSize);
+        return ResolveComponent(offset ?? "0", fromStartEdge: !IsFarEdge(edge), freeSpace, emSize, rootEmSize);
     }
 
     /// <summary>
     /// One component: a keyword, or an offset measured from <paramref name="fromStartEdge"/>'s side
     /// of the free space. A null component centres, which is the initial value on both axes.
     /// </summary>
-    private static float ResolveComponent(string? value, bool fromStartEdge, float freeSpace, double emSize)
+    private static float ResolveComponent(string? value, bool fromStartEdge, float freeSpace, double emSize, double rootEmSize)
     {
         if (string.IsNullOrEmpty(value))
             return freeSpace / 2f;
@@ -204,7 +215,8 @@ public static class CssPositionValue
 
         // A percentage is a fraction of the free space; every other unit is an absolute offset. The
         // length parser reads both, given the free space as its 100% basis.
-        double offset = CssLengthParser.ParseLength(value, freeSpace, emSize, defaultUnit: null);
+        double offset = CssLengthParser.ParseLength(
+            value, freeSpace, emSize, defaultUnit: null, fontAdjust: false, returnPoints: false, rootEmFactor: rootEmSize);
 
         // A unitless number is not a valid <length-percentage> and the parser answers 0 for it.
         // Reading it as px is a tolerance the background-position code carried, kept here so

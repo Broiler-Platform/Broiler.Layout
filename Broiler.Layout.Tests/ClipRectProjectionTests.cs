@@ -114,6 +114,17 @@ public sealed class ClipRectProjectionTests
     public void Commas_And_Spaces_Separate_The_Sides_Alike(string clip) =>
         Assert.True(ClipRect.TryProjectAsInset(NewBox(clip), out _));
 
+    // The commas and spaces in a math function separate nothing. Each of these is rect(20px, 80px, 84px, 16px).
+    [Theory]
+    [InlineData("rect(calc(16px + 3pt), max(60px, 5pc), calc(5pc + 4px), min(1pc, 40px))")]
+    [InlineData("rect(calc(16px + 3pt) max(60px, 5pc) calc(5pc + 4px) min(1pc, 40px))")]
+    [InlineData("rect(calc(16px + 3pt),max(60px,5pc)84px,1pc)")]
+    public void A_Side_Can_Be_A_Function(string clip)
+    {
+        Assert.True(ClipRect.TryProjectAsInset(NewBox(clip, size: 100), out var inset));
+        Assert.Equal("inset(20px 20px 16px 16px)", inset);
+    }
+
     // "Applies to: absolutely positioned elements."
     [Theory]
     [InlineData("static")]
@@ -135,6 +146,8 @@ public sealed class ClipRectProjectionTests
     [InlineData("rect(0, 0, 0, 0, 0)")]
     [InlineData("rect(0%, 0%, 0%, 0%)")]
     [InlineData("rect(0, 0, 0, red)")]
+    [InlineData("rect(0, 0, 0, rgb(1, 2, 3))")]
+    [InlineData("rect(calc(10% + 4px), 0, 0, 0)")]
     public void An_Invalid_Value_Projects_Nothing(string clip) =>
         Assert.False(ClipRect.TryProjectAsInset(NewBox(clip), out _));
 

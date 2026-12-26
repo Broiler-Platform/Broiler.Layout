@@ -20,7 +20,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (!string.IsNullOrEmpty(ColumnGap) && ColumnGap != "normal")
             // column-gap resolves against the multicol container's own (already zoom-scaled) content
             // width, so a percentage carries the full effective factor; an absolute gap scales by zoom.
-            return ParseUsedLength(ColumnGap, Size.Width);
+            // A calculation that comes out below 0 counts as 0 (CSS Values 4 §10.12).
+            return Math.Max(0, ParseUsedLength(ColumnGap, Size.Width));
 
         return GetEmHeight(); // 'normal' ≈ 1em, already zoomed via GetEmHeight (increment 2)
     }
@@ -3671,7 +3672,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         try
         {
-            return ParseUsedLength(value, percentBase);
+            // A calculation that comes out below 0 counts as 0 (CSS Values 4 §10.12).
+            return Math.Max(0, ParseUsedLength(value, percentBase));
         }
         catch
         {
