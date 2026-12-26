@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 namespace Broiler.Layout.Tests;
@@ -121,6 +122,36 @@ public sealed class LayoutArchitectureTests
             .ToArray();
 
         Assert.Empty(implementors);
+    }
+
+    /// <summary>
+    /// A box resolves its lengths itself (<c>CssBoxProperties.ParseLength</c>), as it can find the font size of the
+    /// root for <c>rem</c>. The length parser cannot, and takes 16px if nobody tells it: some sixty calls with the
+    /// font size of the box alone went unnoticed until a page had another root font size.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void Only_These_Files_Call_The_Length_Parser_Directly()
+    {
+        var call = new Regex(@"^(?!\s*///).*\bCssLengthParser\.(ParseLength|GetActualBorderWidth)\(", RegexOptions.Multiline);
+        var directory = Path.GetDirectoryName(FindProjectPath())!;
+        var callers = Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories)
+            .Where(path => !Path.GetRelativePath(directory, path).Split(Path.DirectorySeparatorChar).Any(static part => part is "bin" or "obj"))
+            .Where(path => call.IsMatch(File.ReadAllText(path)))
+            .Select(static path => Path.GetFileName(path))
+            .Order(StringComparer.Ordinal);
+
+        Assert.Equal(
+            [
+                // Border widths as keywords.
+                "CssBox.Anchor.cs",
+                // The box's own methods.
+                "CssBoxProperties.cs",
+                // Is given both font sizes.
+                "CssPositionValue.cs",
+                // The sizes of an image, which go by the initial font size.
+                "ResponsiveImageSourceSet.cs",
+            ],
+            callers);
     }
 
     private static IEnumerable<Type> GetMemberTypes(Type type)

@@ -59,20 +59,24 @@ internal static class CssLayoutEngine
 
         string t = value.Trim();
 
-        // Only a numeric length (or calc()) is a definite tag size. Reject every
-        // keyword size — auto, none, min/max/fit-content, stretch,
+        // Only a numeric length or a math function is a definite tag size. Reject
+        // every keyword size — auto, none, min/max/fit-content, stretch,
         // fill-available, … — which resolves against layout, not to a fixed px
         // value here (and a percentage, which the caller resolves against the
-        // containing block). A definite length always begins with a digit, sign,
+        // containing block). A numeric length always begins with a digit, sign,
         // or decimal point.
         char c0 = t[0];
         bool looksNumeric = char.IsDigit(c0) || c0 == '+' || c0 == '-' || c0 == '.';
-        bool isCalc = t.StartsWith("calc(", StringComparison.OrdinalIgnoreCase);
+        bool isFunction = t.EndsWith(')') && CssLengthParser.IsValidLength(t);
 
-        if (!(looksNumeric || isCalc) || t.Contains('%'))
+        if (!(looksNumeric || isFunction) || t.Contains('%'))
             return false;
 
         double v = box.ParseUsedWidth(t, 0);
+
+        // A calculation that comes out below 0 counts as 0 (CSS Values 4 §10.12).
+        if (isFunction)
+            v = Math.Max(0, v);
 
         if (double.IsNaN(v) || double.IsInfinity(v) || v < 0)
             return false;
@@ -3274,7 +3278,7 @@ internal static class CssLayoutEngine
         // positioned elements.
         if (box.Top != CssConstants.Auto && !string.IsNullOrEmpty(box.Top))
         {
-            double topOffset = CssLengthParser.ParseLength(box.Top, box.Size.Height, box.GetEmHeight());
+            double topOffset = box.ParseLength(box.Top, box.Size.Height);
 
             if (!double.IsNaN(topOffset))
                 top += topOffset;
@@ -3282,7 +3286,7 @@ internal static class CssLayoutEngine
 
         if (box.Left != CssConstants.Auto && !string.IsNullOrEmpty(box.Left))
         {
-            double leftOffset = CssLengthParser.ParseLength(box.Left, box.Size.Width, box.GetEmHeight());
+            double leftOffset = box.ParseLength(box.Left, box.Size.Width);
 
             if (!double.IsNaN(leftOffset))
                 left += leftOffset;
@@ -4935,7 +4939,7 @@ internal static class CssLayoutEngine
             return 0;
 
         double lineHeight = box.ActualLineHeight > 0 ? box.ActualLineHeight : box.ActualFont.Height;
-        double offset = CssLengthParser.ParseLength(box.VerticalAlign, lineHeight, box.GetEmHeight());
+        double offset = box.ParseLength(box.VerticalAlign, lineHeight);
         return double.IsNaN(offset) ? 0 : offset;
     }
 

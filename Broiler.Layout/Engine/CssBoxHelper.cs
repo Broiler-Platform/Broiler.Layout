@@ -1093,7 +1093,7 @@ internal static class CssBoxHelper
 
             if (!resolvedToAuto)
             {
-                double h = CssLengthParser.ParseLength(box.Height, box.Size.Height, box.GetEmHeight());
+                double h = box.ParseLength(box.Height, box.Size.Height);
                 if (h > 0.1)
                     return false;
             }

@@ -1347,7 +1347,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
     /// <summary>
     /// Whether <paramref name="size"/>, which comes to <paramref name="length"/>, is a function that the style engine cannot
-    /// read, as <c>clamp()</c>. That comes to nothing, but so does <c>calc(10px - 20px)</c>, which it can read, and which is 0.
+    /// read, as <c>round()</c>. That comes to nothing, but so does <c>calc(10px - 20px)</c>, which it can read, and which is 0.
     /// </summary>
     internal static bool IsFunctionNotRead(string size, double length)
     {
@@ -1360,7 +1360,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             while (name > 0 && (char.IsAsciiLetter(size[name - 1]) || size[name - 1] == '-'))
                 name--;
 
-            if (size[name..open].ToLowerInvariant() is not ("" or "calc" or "min" or "max"))
+            if (size[name..open].ToLowerInvariant() is not ("" or "calc" or "min" or "max" or "clamp"))
                 return true;
         }
 
@@ -1698,8 +1698,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </para>
     /// <para>
     /// The length is resolved as it is when the box is laid out, so that the box has the room it will
-    /// take. The layout of an atomic inline-level box and of a table does not know the root's font size
-    /// for <c>rem</c>.
+    /// take. The layout of an atomic inline-level box and of a table does not know the line height for
+    /// <c>lh</c>, nor how wide a "0" is for <c>ch</c>.
     /// </para>
     /// <para>
     /// A table takes what its columns need at the least. A float around one with <c>width: 20px</c> and 80px

@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using Broiler.CSS;
 
 namespace Broiler.Layout.IR;
 
@@ -56,13 +57,17 @@ public static class ObjectFitPlacement
     /// <param name="objectFit">The computed <c>object-fit</c>; <c>fill</c> when not declared.</param>
     /// <param name="objectPosition">The computed <c>object-position</c>; <c>50% 50%</c> when not declared.</param>
     /// <param name="emSize">Font size in px, for an <c>object-position</c> offset in font-relative units.</param>
+    /// <param name="rootEmSize">
+    /// Font size of the root element in px, for one in <c>rem</c>: <see cref="ComputedStyle.RootFontSize"/>.
+    /// </param>
     public static Placement Resolve(
         RectangleF contentBox,
         SizeF intrinsicSize,
         float intrinsicRatio,
         string? objectFit,
         string? objectPosition,
-        double emSize)
+        double emSize,
+        double rootEmSize)
     {
         if (contentBox.Width <= 0 || contentBox.Height <= 0)
             return new Placement(contentBox, NeedsClip: false);
@@ -80,7 +85,8 @@ public static class ObjectFitPlacement
             string.IsNullOrWhiteSpace(objectPosition) ? "50% 50%" : objectPosition,
             contentBox.Size,
             size,
-            emSize);
+            emSize,
+            rootEmSize);
 
         var dest = new RectangleF(contentBox.X + offset.X, contentBox.Y + offset.Y, size.Width, size.Height);
 
@@ -91,6 +97,19 @@ public static class ObjectFitPlacement
 
         return new Placement(dest, needsClip);
     }
+
+    /// <summary>
+    /// <see cref="Resolve(RectangleF, SizeF, float, string?, string?, double, double)"/> with the default font
+    /// size for that of the root, which is wrong for an offset in <c>rem</c> on a page that sets another one.
+    /// </summary>
+    public static Placement Resolve(
+        RectangleF contentBox,
+        SizeF intrinsicSize,
+        float intrinsicRatio,
+        string? objectFit,
+        string? objectPosition,
+        double emSize) =>
+        Resolve(contentBox, intrinsicSize, intrinsicRatio, objectFit, objectPosition, emSize, CssMetrics.DefaultFontSizePx);
 
     /// <summary>Whether a declaration is absent or spelled exactly as its initial value.</summary>
     private static bool IsInitial(string? value, string initial) =>

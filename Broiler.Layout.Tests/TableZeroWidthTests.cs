@@ -39,9 +39,11 @@ public sealed class TableZeroWidthTests
     [InlineData("width:CALC((10px - 20px) * 2)")]
     [InlineData("width:min(0px, 50%)")]
     [InlineData("width:max(-5px, 0px)")]
+    [InlineData("width:clamp(0px, 100% - 900px, 90px)")]
     [InlineData("box-sizing:border-box;width:0")]
     [InlineData("max-width:calc(0px)")]
     [InlineData("max-width:calc(100% - 900px)")]
+    [InlineData("max-width:clamp(0px, 0%, 90px)")]
     [InlineData("width:100px;max-width:calc(10px - 20px)")]
     [InlineData("width:0;max-width:100px")]
     [InlineData("float:left;width:0")]
@@ -207,6 +209,10 @@ public sealed class TableZeroWidthTests
     [InlineData("width:auto")]
     [InlineData("width:-5px")]
     [InlineData("max-width:none")]
+    [InlineData("width:round(up, 71px, 10px)")]
+    [InlineData("width:min(round(up, 71px, 10px), 50%)")]
+    [InlineData("max-width:round(up, 31px, 10px)")]
+    [InlineData("max-width:calc(round(up, 31px, 10px) + 1px)")]
     [InlineData("max-width:clamp(20px, 10%, 90px)")]
     [InlineData("max-width:calc(clamp(20px, 10%, 90px) + 1px)")]
     public void What_Is_Not_A_Width_Is_Not_A_Zero(string style) =>
@@ -221,13 +227,14 @@ public sealed class TableZeroWidthTests
 
     /// <summary>
     /// Whether the style engine cannot read a function is told by what is in it, and only where it comes to nothing. Once it does
-    /// read <c>clamp()</c>, a table has the width that this comes to.
+    /// read <c>round()</c>, a table has the width that this comes to.
     /// </summary>
     [Theory]
     [InlineData("calc(10px - 20px)", -10, false)]
     [InlineData("calc(50% - 10px)", double.NaN, true)]
-    [InlineData("clamp(20px, 10%, 90px)", 0, true)]
-    [InlineData("clamp(20px, 10%, 90px)", 80, false)]
+    [InlineData("clamp(0px, 0%, 90px)", 0, false)]
+    [InlineData("round(up, 71px, 10px)", 0, true)]
+    [InlineData("round(up, 71px, 10px)", 80, false)]
     [InlineData("0px", 0, false)]
     public void A_Function_Is_Read_Where_It_Comes_To_Something(string size, double length, bool isNotRead) =>
         Assert.Equal(isNotRead, CssBox.IsFunctionNotRead(size, length));

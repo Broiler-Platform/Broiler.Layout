@@ -1,3 +1,4 @@
+using Broiler.CSS;
 using Broiler.Graphics;
 using Broiler.Graphics.Color;
 
@@ -76,6 +77,13 @@ public sealed class ComputedStyle
     /// those stand for depends on the font family, and layout has resolved them.
     /// </summary>
     public string FontSize { get; init; } = "medium";
+
+    /// <summary>
+    /// The font size of the root element in CSS pixels, which <c>rem</c> goes by. The paint layer needs it for
+    /// the lengths that it resolves from raw strings itself, as in <see cref="BackgroundPosition"/>,
+    /// <see cref="ObjectPosition"/> or <see cref="ClipPath"/>, since there is no box tree to ask.
+    /// </summary>
+    public double RootFontSize { get; init; } = CssMetrics.DefaultFontSizePx;
 
     public string FontStyle { get; init; } = "normal";
     public string FontVariant { get; init; } = "normal";
