@@ -164,6 +164,41 @@ public sealed class OverflowAxisTests
     }
 
     /// <summary>
+    /// With <c>position-visibility: anchor-valid</c>, a box is hidden if there is no anchor of the name that it has. The words
+    /// of this property were in the plural once.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("anchor-valid", true)]
+    [InlineData("anchors-valid", true)]
+    [InlineData("anchor-valid no-overflow", true)]
+    [InlineData("always", false)]
+    public void A_Box_Is_Hidden_Without_Its_Anchor(string visibility, bool isHidden)
+    {
+        Assert.Equal((isHidden, false), (IsHidden("--other"), IsHidden("--a")));
+
+        bool IsHidden(string anchor)
+        {
+            var page = new LayoutTestPage("800px");
+            var around = MarkupBoxes.Add(page.Block, "<div style='position:relative'><div style='height:20px;anchor-name:--a'></div>"
+                + "<div style='position:absolute;width:50px;height:50px'></div></div>");
+            var box = around.Boxes[1];
+            (box.Top, box.PositionVisibility) = ($"anchor({anchor} bottom)", visibility);
+
+            try
+            {
+                NativeAnchorPlacement.Enabled = true;
+                page.Layout();
+            }
+            finally
+            {
+                NativeAnchorPlacement.Enabled = false;
+            }
+
+            return box.PositionHidden;
+        }
+    }
+
+    /// <summary>
     /// With <c>position-visibility: anchors-visible</c>, a box is hidden with its anchor, which a box cuts off that is
     /// 100px tall, if it is 200px down in there, and not if it is 20px down. For browsers, <c>clip</c> does so along either
     /// axis, too.

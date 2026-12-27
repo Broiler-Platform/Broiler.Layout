@@ -50,7 +50,16 @@ partial class CssBox
         if (posVis == "normal" && hasAnchor && hasArea)
             posVis = "anchors-visible";
 
-        if (string.Equals(posVis, "anchors-visible", StringComparison.OrdinalIgnoreCase))
+        // The words were in the plural once, and pages use both. Several can stand together.
+        var conditions = posVis.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        bool Requires(string word, string plural) => Array.Exists(conditions, condition =>
+            condition.Equals(word, StringComparison.OrdinalIgnoreCase) || condition.Equals(plural, StringComparison.OrdinalIgnoreCase));
+
+        if (Requires("anchor-valid", "anchors-valid") && !HasValidAnchor(registry, posAnchor, hasAnchor))
+        {
+            PositionHidden = true;
+        }
+        else if (Requires("anchor-visible", "anchors-visible"))
         {
             if (!hasAnchor)
                 return;
@@ -58,11 +67,6 @@ partial class CssBox
             Func<object?, bool> inScope = scope => scope is CssBox src && IsBoxDescendantOf(src, cb);
             var anchorBox = registry.ResolveScope<CssBox>(posAnchor, inScope);
             if (anchorBox == null || !IsAnchorVisibleFor(anchorBox))
-                PositionHidden = true;
-        }
-        else if (string.Equals(posVis, "anchors-valid", StringComparison.OrdinalIgnoreCase))
-        {
-            if (!HasValidAnchor(registry, posAnchor, hasAnchor))
                 PositionHidden = true;
         }
     }
