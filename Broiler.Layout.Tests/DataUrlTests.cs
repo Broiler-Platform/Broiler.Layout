@@ -197,10 +197,11 @@ public sealed class DataUrlTests
         return base64.TrimEnd('=');
     }
 
-    /// <summary>The fragment of a <paramref name="tagName"/> box with these attributes, in a root block.</summary>
-    private static Fragment Embedded(string tagName, Dictionary<string, string> attributes)
+    /// <summary>The fragment of a <paramref name="tagName"/> box with these attributes, in a root block of a page at <paramref name="baseUrl"/>.</summary>
+    internal static Fragment Embedded(string tagName, Dictionary<string, string> attributes, Uri? baseUrl = null)
     {
-        var root = new CssBox(null, new HtmlTag("div", false, null), BaseUrl)
+        baseUrl ??= BaseUrl;
+        var root = new CssBox(null, new HtmlTag("div", false, null), baseUrl)
         {
             Display = "block",
             Location = new PointF(0, 0),
@@ -208,7 +209,7 @@ public sealed class DataUrlTests
             LayoutEnvironment = new FakeLayoutEnvironment(),
         };
 
-        _ = new CssBox(root, new HtmlTag(tagName, false, attributes), BaseUrl)
+        _ = new CssBox(root, new HtmlTag(tagName, false, attributes), baseUrl)
         {
             Display = "block",
             Location = new PointF(10, 10),
