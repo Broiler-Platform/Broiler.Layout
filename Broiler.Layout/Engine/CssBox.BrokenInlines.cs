@@ -137,18 +137,10 @@ internal partial class CssBox
     /// </summary>
     private static (double Left, double Top, double Right, double Bottom) PaddingBoxOnLine(CssBox piece, CssLineBox? line)
     {
-        if (line != null && piece.Rectangles.TryGetValue(line, out var rectangle))
+        if (line != null && piece.Rectangles.ContainsKey(line))
         {
-            var (hasLeft, hasRight) = line.SidesOnLine(piece);
-            double left = rectangle.Left + (hasLeft ? piece.ActualBorderLeftWidth : 0);
-            double right = rectangle.Right - (hasRight ? piece.ActualBorderRightWidth : 0);
-
-            if (CssLayoutEngine.InlinePaddingBoxOn(line, piece) is not var (fontTop, fontBottom))
-                return (left, rectangle.Top + piece.ActualBorderTopWidth, right, rectangle.Bottom - piece.ActualBorderBottomWidth);
-
-            // The baseline of the line does not move with a relative offset of the element.
-            double shift = piece.RelativeShiftDown - line.OwnerBox.RelativeShiftDown;
-            return (left, fontTop + shift, right, fontBottom + shift);
+            var box = piece.InlinePaddingBoxOn(line);
+            return (box.Left, box.Top, box.Right, box.Bottom);
         }
 
         double top = piece.Location.Y - piece.ActualPaddingTop, height = 0;

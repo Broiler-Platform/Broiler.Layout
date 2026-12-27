@@ -28,6 +28,12 @@ internal sealed class CssLineBox
     public Dictionary<CssBox, RectangleF> Rectangles { get; }
 
     /// <summary>
+    /// The inline boxes on the line whose box is not their rectangle in <see cref="Rectangles"/>, as they hold no text of
+    /// their own that it would go by.
+    /// </summary>
+    internal Dictionary<CssBox, FontBoxEdges> FontBoxes { get; } = [];
+
+    /// <summary>
     /// The inline boxes the flow put on the line with nothing in them, in the order it put them
     /// there, each at its <see cref="CssBoxProperties.Location"/>: the left of its content, at the
     /// top of the line.

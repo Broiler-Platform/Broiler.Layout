@@ -714,34 +714,21 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         void AccumulateBox(CssBox box)
         {
-            // Try the inline's own Rectangles (populated when the
-            // inline element has direct text words).
-            foreach (var (line, rect) in box.Rectangles)
+            foreach (var line in box.Rectangles.Keys)
             {
-                // The rectangle has the border in it, at the left of the line the inline starts on and
-                // at the right of the one it ends on, or from right to left the other way round, and the
-                // padding box does not.
-                var (hasLeft, hasRight) = line.SidesOnLine(box);
-                double left = rect.Left + (hasLeft ? box.ActualBorderLeftWidth : 0);
-                double right = rect.Right - (hasRight ? box.ActualBorderRightWidth : 0);
-                double top = rect.Top + box.ActualBorderTopWidth;
-                double bottom = rect.Bottom - box.ActualBorderBottomWidth;
+                var onLine = box.InlinePaddingBoxOn(line);
 
-                // CSS2.1 §10.6.1: the inline is as tall as its own font whatever it holds, where
-                // its rectangle is fitted around that: around an 8px image, a link was 8px tall.
-                if (CssLayoutEngine.InlinePaddingBoxOn(line, box) is var (fontTop, fontBottom))
-                {
-                    top = Math.Min(top, fontTop);
-                    bottom = Math.Max(bottom, fontBottom);
-                }
-
-                minX = Math.Min(minX, (float)left);
-                minY = Math.Min(minY, (float)top);
-                maxX = Math.Max(maxX, (float)right);
-                maxY = Math.Max(maxY, (float)bottom);
+                minX = Math.Min(minX, onLine.Left);
+                minY = Math.Min(minY, onLine.Top);
+                maxX = Math.Max(maxX, onLine.Right);
+                maxY = Math.Max(maxY, onLine.Bottom);
             }
 
-            // Also scan child boxes (inline-blocks etc.) for their
+            // What it holds is on its lines, and does not make its boxes there any taller.
+            if (box.Rectangles.Count > 0)
+                return;
+
+            // One without a line is where its child boxes are, by their
             // laid-out positions and sizes.
             foreach (var child in box.Boxes)
             {
