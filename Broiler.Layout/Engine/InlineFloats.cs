@@ -320,7 +320,7 @@ internal static class InlineFloats
     private static bool TakesNoRoomOnLine(CssBox box) =>
         box.Display == CssConstants.None
         || box.Float != CssConstants.None
-        || box.Position is CssConstants.Absolute or CssConstants.Fixed
+        || CssBoxHelper.IsOffTheLines(box)
         || (box.HtmlTag == null && box.Words.Count == 0 && box.Boxes.Count == 0);
 
     /// <summary>Where the floats leave <paramref name="line"/> its left edge.</summary>

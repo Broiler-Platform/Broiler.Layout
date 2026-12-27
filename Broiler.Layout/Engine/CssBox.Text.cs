@@ -424,6 +424,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         RestoreUnturnedWords();
         RestoreUncutWords();
+        RubyColumn?.Measure(g);
         if (_wordsSizeMeasured)
             return;
 
@@ -449,7 +450,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         word.Height = ActualFont.Height;
         word.Width = word.Text is not { } text || text == "\n" ? 0
             : isVertical && word is CssRectWord whole ? VerticalText.Cut(g, whole)
-            : g.MeasureText(ActualFont, text).Width;
+            : SpacedLetters.Measure(g, this, text) + ((word as CssRectWord)?.SpreadWidth ?? 0);
     }
 
     /// <summary>

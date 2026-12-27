@@ -105,7 +105,7 @@ internal sealed class BidiParagraphs
     private static bool Is(string? value, string keyword) => string.Equals(value, keyword, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsInFlow(CssBox box) => box.Display != CssConstants.None && box.Float == CssConstants.None
-        && box.Position is not (CssConstants.Absolute or CssConstants.Fixed);
+        && !CssBoxHelper.IsOffTheLines(box);
 
     /// <summary>Whether what is in the box is on the lines of the block. An image is a word on them.</summary>
     private static bool IsReadThrough(CssBox box) => IsInFlow(box) && (box.IsImage || !CssBoxHelper.IsAtomicInlineLevel(box.Display));
@@ -371,7 +371,7 @@ internal sealed class BidiParagraphs
         var pieces = PiecesOf(word.Text, levels);
         if (pieces.Count == 1)
         {
-            word.SetDrawnText(pieces[0].DrawnText);
+            word.SetDrawnText(pieces[0].DrawnText, pieces[0].IsRightToLeft);
             parts.Add(new Part(item, word, word.Left, word.Width, levels[0]));
             return;
         }
@@ -432,7 +432,7 @@ internal sealed class BidiParagraphs
                 && (type is BidiClass.NSM or BidiClass.BN || (next == kind && kind != PieceKind.Single));
             if (at > 0 && !goesOn)
             {
-                Add(start, at);
+                Add(start, at, (levels[start] & 1) != 0);
                 start = at;
             }
 
@@ -442,14 +442,14 @@ internal sealed class BidiParagraphs
             at += StringInfo.GetNextTextElementLength(text, at);
         }
 
-        Add(start, text.Length);
+        Add(start, text.Length, start < text.Length && (levels[start] & 1) != 0);
         return pieces;
 
-        void Add(int from, int to)
+        void Add(int from, int to, bool runsFromRight)
         {
             string piece = text[from..to];
             string? drawn = kind == PieceKind.Reversed ? Reverse(piece) : null;
-            pieces.Add(new BidiPiece(from, to, drawn == piece ? null : drawn));
+            pieces.Add(new BidiPiece(from, to, drawn == piece ? null : drawn, runsFromRight));
         }
     }
 
@@ -671,5 +671,5 @@ internal sealed class BidiParagraphs
     private readonly record struct Part(Item Item, CssRect? Word, double Start, double Width, byte Level);
 }
 
-/// <summary>A piece of a word that runs one way, and what is drawn of it if that is not its text.</summary>
-internal readonly record struct BidiPiece(int Start, int End, string? DrawnText);
+/// <summary>A piece of a word that runs one way, what is drawn of it if that is not its text, and which way it runs.</summary>
+internal readonly record struct BidiPiece(int Start, int End, string? DrawnText, bool IsRightToLeft = false);

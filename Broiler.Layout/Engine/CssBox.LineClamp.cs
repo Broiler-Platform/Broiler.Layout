@@ -475,7 +475,8 @@ internal partial class CssBox
     /// </remarks>
     private void PlaceBlockEllipsis(ILayoutEnvironment g, CssBox lineOwner, CssLineBox line, string ellipsis)
     {
-        double ellipsisWidth = g.MeasureText(ActualFont, ellipsis).Width;
+        MeasureWordSpacing(g);
+        double ellipsisWidth = SpacedLetters.Measure(g, this, ellipsis);
         double lineLeft = lineOwner.ClientLeft + line.FloatsAtLeft;
         double lineRight = lineOwner.ClientRight - line.FloatsAtRight;
         bool endsAtLeft = line.IsRightToLeft;

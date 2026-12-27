@@ -164,7 +164,7 @@ internal static class AnonymousBlockBoxes
     /// </remarks>
     private static bool? EndsInLine(CssBox box)
     {
-        if (IsOutOfTheLines(box) || CssBoxHelper.IsOutOfFlowPositioned(box))
+        if (IsOutOfTheLines(box) || CssBoxHelper.IsOffTheLines(box))
             return null;
 
         if (box.Words.Count > 0)

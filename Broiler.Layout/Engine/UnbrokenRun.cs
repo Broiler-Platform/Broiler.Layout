@@ -145,7 +145,7 @@ internal struct UnbrokenRun
             return false;
 
         // What is out of the flow is no break itself, but the line can end before it.
-        if (CssBoxHelper.IsOutOfFlowPositioned(box))
+        if (CssBoxHelper.IsOffTheLines(box))
             return EndsBeforeWhatIsEmpty();
 
         if (box.Float != CssConstants.None)

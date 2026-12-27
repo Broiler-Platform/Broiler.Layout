@@ -535,6 +535,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// </summary>
     internal SettledLineHeights? SettledLineHeights { get; set; }
 
+    /// <summary>What the flow of this block goes by while it balances its lines.</summary>
+    internal BalancedLines? BalancedLines { get; set; }
+
+    /// <summary>Whether there is a ruby on the lines of this block.</summary>
+    internal bool HoldsRuby { get; set; }
+
     internal Uri BaseUrl { get; set; }
 
     private static long _layoutPasses;

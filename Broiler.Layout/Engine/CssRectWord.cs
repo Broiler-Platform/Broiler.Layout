@@ -11,19 +11,42 @@ internal sealed class CssRectWord(CssBox owner, string text, bool hasSpaceBefore
     /// <summary>The pieces that the word was last cut into because they run different ways (<see cref="CssBox.ReplaceWordByPieces"/>).</summary>
     internal CssRectWord[]? BidiPieces { get; set; }
 
+    /// <summary>
+    /// The space between those characters of the word that <c>ruby-align</c> moves apart (<see cref="RubyColumn"/>). It is a part
+    /// of the width.
+    /// </summary>
+    internal double Spread { get; private set; }
+
+    /// <summary>How much of the width that is.</summary>
+    internal double SpreadWidth { get; private set; }
+
+    internal void SetSpread(double spread, int gaps)
+    {
+        Width += spread * gaps - SpreadWidth;
+        (Spread, SpreadWidth) = (gaps > 0 ? spread : 0, spread * gaps);
+    }
+
     private string? _drawnText;
 
     internal override string DrawnText => _drawnText ?? text;
 
-    /// <summary>Sets what is drawn of the word, null for its text (<see cref="BidiParagraphs"/>).</summary>
-    internal void SetDrawnText(string? drawnText)
+    /// <summary>
+    /// Whether what is drawn starts with its last letter, as right-to-left letters do. It is known only of a word with a
+    /// <c>letter-spacing</c>: another one is drawn as a whole.
+    /// </summary>
+    internal bool StartsAtRight { get; private set; }
+
+    /// <summary>Sets what is drawn of the word, null for its text, and which way it runs (<see cref="BidiParagraphs"/>).</summary>
+    internal void SetDrawnText(string? drawnText, bool isRightToLeft = false)
     {
-        if (drawnText == _drawnText)
+        bool startsAtRight = isRightToLeft && drawnText == null && OwnerBox.ActualLetterSpacing != 0;
+        if (drawnText == _drawnText && startsAtRight == StartsAtRight)
             return;
 
         _drawnText = drawnText;
+        StartsAtRight = startsAtRight;
         VerticalPieces = null;
-        OwnerBox.DrawsOtherText |= drawnText != null;
+        OwnerBox.DrawsOtherText |= drawnText != null || startsAtRight;
     }
 
     public override bool HasSpaceBefore => hasSpaceBefore;

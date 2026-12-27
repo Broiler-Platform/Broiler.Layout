@@ -132,6 +132,8 @@ internal partial class CssBox
         marker.Display = CssConstants.Inline;
         marker.WhiteSpace = CssConstants.Pre;
         marker.TextTransform = CssConstants.None;
+        if (HasBullet)
+            marker.LetterSpacing = CssConstants.Normal;
     }
 
     /// <summary>The text of the marker, with the space after a number.</summary>

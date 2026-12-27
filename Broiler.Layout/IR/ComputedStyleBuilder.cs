@@ -135,6 +135,8 @@ internal static class ComputedStyleBuilder
             TextAlign = box.TextAlign,
             TextDecoration = box.TextDecoration,
             TextDecorationStyle = box.TextDecorationStyle,
+            TextDecorationThickness = box.ActualTextDecorationThickness,
+            TextUnderlineOffset = box.ActualTextUnderlineOffset,
             ActualTextDecorationColor = box.ActualTextDecorationColor,
             WhiteSpace = box.WhiteSpace,
             WordBreak = box.WordBreak,

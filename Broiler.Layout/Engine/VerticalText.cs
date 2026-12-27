@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using Broiler.Graphics.Text;
 
@@ -44,17 +45,16 @@ internal static class VerticalText
         bool isAllUpright = Is(box.TextOrientation, "upright");
 
         string text = word.DrawnText;
+        if (box.ActualLetterSpacing != 0)
+            return CutIntoLetters();
+
         var pieces = new List<CssRectWord>();
         double length = 0;
         int sideways = 0;
         for (int start = isAllOnItsSide ? text.Length : 0; start < text.Length;)
         {
             int end = start + StringInfo.GetNextTextElementLength(text, start);
-            Rune.DecodeFromUtf16(text.AsSpan(start), out Rune character, out _);
-            CharacterOrientation orientation = CharacterOrientations.Of(character.Value);
-            if (orientation == CharacterOrientation.Sideways && isAllUpright)
-                orientation = CharacterOrientation.Upright;
-
+            CharacterOrientation orientation = OrientationAt(start);
             if (orientation != CharacterOrientation.Sideways)
             {
                 Add(sideways, start, CharacterOrientation.Sideways);
@@ -78,6 +78,35 @@ internal static class VerticalText
                 new CssRectWord(box, text[start..end], start == 0 && word.HasSpaceBefore, end == text.Length && word.HasSpaceAfter));
             length += piece.Height;
             pieces.Add(piece);
+        }
+
+        // With a letter-spacing, each letter is a piece that has its space as well.
+        double CutIntoLetters()
+        {
+            List<SpacedLetter> letters = SpacedLetters.DrawnLettersOf(environment, word);
+            word.VerticalPieces = [.. letters.Select((letter, at) =>
+            {
+                CssRectWord piece = Place(environment, box.ActualFont, OrientationAt(letter.Start), isUpwards,
+                    new CssRectWord(box, text.Substring(letter.Start, letter.Length), at == 0 && word.HasSpaceBefore, at == letters.Count - 1 && word.HasSpaceAfter));
+                piece.Height += letter.Spacing;
+
+                // The space is above the letter in a line that runs upwards.
+                if (isUpwards && piece.Vertical is { } place)
+                    piece.Vertical = place with { GlyphOffset = place.GlyphOffset + new SizeF(0, (float)letter.Spacing) };
+
+                return piece;
+            })];
+            return word.VerticalPieces.Sum(piece => piece.Height);
+        }
+
+        CharacterOrientation OrientationAt(int start)
+        {
+            if (isAllOnItsSide)
+                return CharacterOrientation.Sideways;
+
+            Rune.DecodeFromUtf16(text.AsSpan(start), out Rune character, out _);
+            CharacterOrientation orientation = CharacterOrientations.Of(character.Value);
+            return orientation == CharacterOrientation.Sideways && isAllUpright ? CharacterOrientation.Upright : orientation;
         }
     }
 

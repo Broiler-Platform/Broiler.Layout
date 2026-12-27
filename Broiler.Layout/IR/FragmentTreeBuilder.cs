@@ -508,6 +508,7 @@ internal static class FragmentTreeBuilder
         IsVertical = word.Vertical is not null,
         GlyphRotationDeg = word.Vertical?.RotationDeg ?? 0f,
         GlyphOffset = word.Vertical?.GlyphOffset ?? PointF.Empty,
+        Letters = word is CssRectWord text ? SpacedLetters.FragmentsOf(text) : null,
         FontHandle = word.OwnerBox.ActualFont,
         Selected = word.Selected,
         SelectedStartOffset = word.SelectedStartOffset,

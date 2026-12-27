@@ -207,7 +207,7 @@ internal static class CssBoxHelper
             foreach (CssBox childBox in box.Boxes)
             {
                 // See GetMinMaxSumWords: a positioned child's words are out of flow with it.
-                if (IsOutOfFlowPositioned(childBox))
+                if (IsOffTheLines(childBox))
                     continue;
 
                 // An item of a row can be narrower than its longest word, or an image in it, by its flex-basis or by a
@@ -227,6 +227,12 @@ internal static class CssBoxHelper
     /// </summary>
     internal static bool IsOutOfFlowPositioned(CssBox box) =>
         box.Position == CssConstants.Absolute || box.Position == CssConstants.Fixed;
+
+    /// <summary>
+    /// Whether <paramref name="box"/> takes no room among the inline content that it is in: it is positioned, or an annotation in
+    /// a ruby.
+    /// </summary>
+    internal static bool IsOffTheLines(CssBox box) => box.IsRubyAnnotation || IsOutOfFlowPositioned(box);
 
     public static double GetWidthMarginDeep(CssBox box)
     {
@@ -418,7 +424,7 @@ internal static class CssBoxHelper
                 // or in any word's path. This walk measured it like any other child, so a dropdown
                 // menu 300px wide, positioned in an inline-block, a float or a table cell, made the
                 // box around it 300px wide, where browsers size that box to the rest of its content.
-                if (IsOutOfFlowPositioned(childBox) || isTable && childBox.Display != CssConstants.TableCaption)
+                if (IsOffTheLines(childBox) || isTable && childBox.Display != CssConstants.TableCaption)
                     continue;
 
                 bool isBreak = SoftWrapOpportunities.IsBreakWithoutContent(childBox, wraps);

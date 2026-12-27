@@ -58,6 +58,21 @@ public sealed class TextDecorationShorthandTests
         Assert.Equal("currentcolor", box.TextDecorationColor);
     }
 
+    /// <summary>A thickness was taken for a colour, which it is not, and the line had the colour of the text.</summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("underline 4px red", "4px", "red")]
+    [InlineData("underline red calc(1px + .1em)", "calc(1px + .1em)", "red")]
+    [InlineData("underline from-font", "from-font", "currentcolor")]
+    [InlineData("underline", "auto", "currentcolor")]
+    public void The_Thickness_Is_Not_The_Colour(string value, string thickness, string color)
+    {
+        var box = Apply("underline 9px blue");
+        CssUtils.SetPropertyValue(box, "text-decoration", value);
+
+        Assert.Equal(thickness, box.TextDecorationThickness);
+        Assert.Equal(color, box.TextDecorationColor);
+    }
+
     [Fact(Timeout = 600000)]
     public void None_Draws_No_Line()
     {
