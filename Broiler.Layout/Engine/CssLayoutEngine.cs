@@ -4476,8 +4476,8 @@ internal static class CssLayoutEngine
     /// line boxes in it and in its in-flow blocks, not in the atomic inlines it holds, whose lines
     /// are their own; its baseline is where its words aligned to the baseline stand on it, a word
     /// of text its font's ascent below its top and an image at its bottom. A last line with an
-    /// atomic inline on it has that box's baseline among its own, which is not tracked, so it gives
-    /// null too, and the inline-block stands as it did before its baseline was tracked at all.
+    /// atomic inline on it has the baseline that the line has been aligned to, the text's and that
+    /// box's: a <c>&lt;label&gt;</c> with a field in it stands with its text on that of the line.
     /// <para>
     /// The lines in a table are not looked at: browsers take an inline-block's baseline from the
     /// lines around a table, and one holding nothing but a table stands on its bottom margin edge,
@@ -4497,15 +4497,6 @@ internal static class CssLayoutEngine
         if (box.Words.Count > 0)
             return WordsBaseline(box.Words, box);
 
-        if (LastLine(box) is { } last)
-        {
-            foreach (var key in last.Rectangles.Keys)
-            {
-                if (IsNestedAtomicInline(key, box))
-                    return null;
-            }
-        }
-
         return LastLineBaselineIn(box);
     }
 
@@ -4520,6 +4511,14 @@ internal static class CssLayoutEngine
 
         // An offset has moved the line, and what is in the box with it, but nothing beside the box (CSS 2.1 §9.4.3).
         double moved = last.OwnerBox.Location.Y - last.OwnerBox.PlacedAt.Y;
+
+        foreach (var key in last.Rectangles.Keys)
+        {
+            // The words on the line may all be raised, or belong to such a box.
+            if (last.Baseline is { } aligned && IsNestedAtomicInline(key, box))
+                return aligned - moved;
+        }
+
         return (WordsBaseline(last.Words, box) ?? last.Baseline) - moved;
     }
 
