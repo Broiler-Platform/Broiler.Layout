@@ -21,15 +21,18 @@ internal sealed class InlineTestBlock
 {
     private static readonly Uri BaseUrl = new("file:///inline-test-block.html");
 
-    private readonly TestEnvironment _environment = new();
+    private readonly TestEnvironment _environment;
     private readonly CssBox _root;
 
     /// <param name="content">The markup.</param>
     /// <param name="style">The declarations of the block, as <c>text-align:right</c>.</param>
     /// <param name="width">The width of the block's content.</param>
     /// <param name="prepare">What to do before the block is laid out that markup cannot say.</param>
-    internal InlineTestBlock(string content, string style = "", int width = 151, Action<InlineTestBlock>? prepare = null)
+    /// <param name="fontOf">The font of a size in points, if not the one of the remarks.</param>
+    internal InlineTestBlock(
+        string content, string style = "", int width = 151, Action<InlineTestBlock>? prepare = null, Func<double, ILayoutFont>? fontOf = null)
     {
+        _environment = new TestEnvironment(fontOf ?? (static size => new TestFont(size)));
         _root = new CssBox(null, new HtmlTag("div", false, null), BaseUrl)
         {
             Display = CssConstants.Block,
@@ -170,11 +173,11 @@ internal sealed class InlineTestBlock
     private static IEnumerable<CssBox> Displayed(CssBox box) =>
         box.Display == CssConstants.None ? [] : box.Boxes.SelectMany(Displayed).Prepend(box);
 
-    private sealed class TestEnvironment : ILayoutEnvironment
+    private sealed class TestEnvironment(Func<double, ILayoutFont> fontOf) : ILayoutEnvironment
     {
         internal List<string> Errors { get; } = [];
 
-        public ILayoutFont GetFont(string family, double size, LayoutFontStyle style, string? fontFeatures = null) => new TestFont(size);
+        public ILayoutFont GetFont(string family, double size, LayoutFontStyle style, string? fontFeatures = null) => fontOf(size);
         public SizeF MeasureText(ILayoutFont font, string text) => new((float)(font.Height / 2 * text.Length), (float)font.Height);
         public double GetWhitespaceWidth(ILayoutFont font) => font.Height / 2;
 

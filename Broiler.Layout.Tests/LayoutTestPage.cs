@@ -55,6 +55,9 @@ internal sealed class LayoutTestPage
     /// <summary>Where the font draws a text (<see cref="ILayoutEnvironment.MeasureInk"/>), which it cannot tell unless this is set.</summary>
     internal Func<string, RectangleF> Ink { set => _environment.Ink = value; }
 
+    /// <summary>How much of a font that scales is above the baseline, four fifths unless this is set.</summary>
+    internal double Ascent { set => _environment.Ascent = value; }
+
     /// <summary>A block in <paramref name="parent"/>, after what it holds.</summary>
     internal static CssBox Box(CssBox parent, Action<CssBox>? style = null)
     {
@@ -267,8 +270,10 @@ internal sealed class LayoutTestPage
 
         internal Func<string, RectangleF> Ink { get; set; } = static _ => RectangleF.Empty;
 
+        internal double Ascent { get; set; } = 0.8;
+
         public ILayoutFont GetFont(string family, double size, LayoutFontStyle style, string? fontFeatures = null) =>
-            scalesFont ? new TestFont(size) : TheFont;
+            scalesFont ? new TestFont(size, Ascent) : TheFont;
 
         public SizeF MeasureText(ILayoutFont font, string text) => new((float)(CharacterWidth(font) * text.Length), (float)font.Height);
         public RectangleF MeasureInk(ILayoutFont font, string text) => Ink(text);
@@ -317,10 +322,11 @@ internal sealed class LayoutTestPage
         public void Dispose() { }
     }
 
-    private sealed class TestFont(double size) : ILayoutFont
+    private sealed class TestFont(double size, double ascent = 0.8) : ILayoutFont
     {
         public double Size => size; // points
         public double Height => size * 4 / 3;
+        public double Ascent => Height * ascent;
         public double UnderlineOffset => 0;
         public double LeftPadding => 0;
         public string? FontFeatures => null;

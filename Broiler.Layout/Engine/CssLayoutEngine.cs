@@ -1,4 +1,5 @@
 using Broiler.CSS;
+using Broiler.Graphics.Text;
 using Broiler.Layout.Diagnostics;
 using System;
 using System.Collections.Generic;
@@ -25,12 +26,8 @@ internal static class CssLayoutEngine
         return false;
     }
 
-    /// <summary>
-    /// Approximate ratio of font ascent to total font height for typical
-    /// Latin fonts.  Used to compute baseline position when full font
-    /// metrics are not directly available (CSS2.1 §10.8 strut).
-    /// </summary>
-    internal const double TypicalAscentRatio = 0.8;
+    /// <summary>How far below the baseline the glyph area of a font reaches.</summary>
+    private static double DescentOf(ILayoutFont font) => font.Height - font.Ascent;
 
     /// <summary>
     /// How far past the end of a line content may reach and still be taken to fit, in pixels. A box
@@ -2057,8 +2054,7 @@ internal static class CssLayoutEngine
                     // within the strut is at the font's ascent from the top.
                     if (word.IsImage && strutHeight > imageMarginBoxHeight)
                     {
-                        double fontHeight = blockbox.ActualFont.Height;
-                        double baseline = fontHeight * TypicalAscentRatio;
+                        double baseline = blockbox.ActualFont.Ascent;
                         word.Top = Math.Max(cury, cury + baseline - imageMarginBoxHeight) + imageMarginTop;
                     }
                     else
@@ -3889,7 +3885,7 @@ internal static class CssLayoutEngine
         // baseline.
         double fontHeight = blockBox.ActualFont.Height;
         double strutGlyphTop = line.Baseline is double lineBaseline
-            ? lineBaseline - fontHeight * TypicalAscentRatio
+            ? lineBaseline - blockBox.ActualFont.Ascent
             : lineTop;
         double top = strutGlyphTop - HalfLeading(blockBox);
         double bottom = strutGlyphTop + fontHeight + LeadingBelow(blockBox);
@@ -4205,8 +4201,8 @@ internal static class CssLayoutEngine
 
         return (
             Math.Max(
-                HalfLeading(block) + block.ActualFont.Height * TypicalAscentRatio,
-                HalfLeading(lineBreak) + lineBreak.ActualFont.Height * TypicalAscentRatio),
+                HalfLeading(block) + block.ActualFont.Ascent,
+                HalfLeading(lineBreak) + lineBreak.ActualFont.Ascent),
             Math.Max(StrutDescent(block), StrutDescent(lineBreak)));
     }
 
@@ -4241,7 +4237,7 @@ internal static class CssLayoutEngine
     /// baseline of a 60px line had 12px below it, where browsers leave the strut's 25px.
     /// </summary>
     internal static double StrutDescent(CssBox blockBox) =>
-        blockBox.ActualFont.Height * (1.0 - TypicalAscentRatio) + LeadingBelow(blockBox);
+        DescentOf(blockBox.ActualFont) + LeadingBelow(blockBox);
 
     /// <summary>
     /// How far below the baseline the strut of a block with a line height of 0 stands, which is
@@ -4251,7 +4247,7 @@ internal static class CssLayoutEngine
     /// baseline.
     /// </summary>
     internal static double ZeroLineHeightStrutBottom(CssBox blockBox) =>
-        blockBox.ActualFont.Height * (0.5 - TypicalAscentRatio);
+        blockBox.ActualFont.Height / 2 - blockBox.ActualFont.Ascent;
 
     /// <summary>
     /// The top of the inline box a word of text stands in on its line: the leading above its glyphs
@@ -4308,7 +4304,7 @@ internal static class CssLayoutEngine
     private static double BaselineAscentOf(CssBox box, CssLineBox lineBox)
     {
         if (!IsAtomicInline(box) || !lineBox.Rectangles.TryGetValue(box, out RectangleF rect))
-            return box.ActualFont.Height * TypicalAscentRatio;
+            return box.ActualFont.Ascent;
 
         // An inline-block with a line of text in it and nothing clipped has that line's baseline.
         if (box.Display == CssConstants.InlineBlock && LastLineBaseline(box) is double baseline)
@@ -4513,7 +4509,7 @@ internal static class CssLayoutEngine
 
             // An empty line is one as well: a word would begin here.
             if (line.EmptyLineBreak is { } lineBreak && line.Baseline is double baseline)
-                top = baseline - lineBreak.ActualFont.Height * TypicalAscentRatio;
+                top = baseline - lineBreak.ActualFont.Ascent;
 
             if (top < firstTop)
             {
@@ -4610,7 +4606,7 @@ internal static class CssLayoutEngine
 
             double wordBaseline = word.Top + (word.IsImage
                 ? word.Height
-                : word.OwnerBox.ActualFont.Height * TypicalAscentRatio);
+                : word.OwnerBox.ActualFont.Ascent);
 
             any = Math.Max(any, wordBaseline);
 
@@ -4654,7 +4650,7 @@ internal static class CssLayoutEngine
 
                 if (child.IsBrElement)
                 {
-                    baseline = lineTop + HalfLeading(child) + child.ActualFont.Height * TypicalAscentRatio;
+                    baseline = lineTop + HalfLeading(child) + child.ActualFont.Ascent;
                     lineTop += child.ActualLineHeight;
                     continue;
                 }
@@ -4827,7 +4823,7 @@ internal static class CssLayoutEngine
     private static (double Top, double Bottom) ContentAreaOn(double lineBaseline, CssBox box)
     {
         double baseline = lineBaseline + ParentBaselineShift(box) + BaselineShift(box);
-        double top = baseline - box.ActualFont.Height * TypicalAscentRatio;
+        double top = baseline - box.ActualFont.Ascent;
         return (top, top + box.ActualFont.Height);
     }
 
@@ -5121,25 +5117,23 @@ internal static class CssLayoutEngine
         if (!box.IsInlineNonReplaced || !IsAlignedToParentFontMetrics(box.VerticalAlign))
             return 0;
 
-        double parentFontHeight = (box.ParentBox ?? box).ActualFont.Height;
-        double fontHeight = box.ActualFont.Height;
-        double above = fontHeight * TypicalAscentRatio + HalfLeading(box);
-        double below = fontHeight * (1.0 - TypicalAscentRatio) + LeadingBelow(box);
+        var parentFont = (box.ParentBox ?? box).ActualFont;
+        double above = box.ActualFont.Ascent + HalfLeading(box);
+        double below = DescentOf(box.ActualFont) + LeadingBelow(box);
 
         return box.VerticalAlign switch
         {
-            CssConstants.TextTop => above - parentFontHeight * TypicalAscentRatio,
-            CssConstants.TextBottom => parentFontHeight * (1.0 - TypicalAscentRatio) - below,
-            _ => (above - below) / 2 - parentFontHeight / 4,
+            CssConstants.TextTop => above - parentFont.Ascent,
+            CssConstants.TextBottom => DescentOf(parentFont) - below,
+            _ => (above - below) / 2 - parentFont.Height / 4,
         };
     }
 
     /// <summary>
-    /// The height of the font of the box's parent, whose content area <c>text-top</c> and
+    /// The font of the box's parent, whose content area <c>text-top</c> and
     /// <c>text-bottom</c> align the box to: an inline box around it, or the block the line is in.
     /// </summary>
-    private static double ParentFontHeightOf(CssBox box, CssLineBox lineBox) =>
-        (box.ParentBox ?? lineBox.OwnerBox)?.ActualFont.Height ?? 0;
+    private static ILayoutFont? ParentFontOf(CssBox box, CssLineBox lineBox) => (box.ParentBox ?? lineBox.OwnerBox)?.ActualFont;
 
     /// <summary>
     /// The inline boxes on <paramref name="lineBox"/> that hold no text on it, only images or boxes
@@ -5222,10 +5216,9 @@ internal static class CssLayoutEngine
     private static (double Top, double Bottom) StrutOnlyExtent(CssBox box, double lineBaseline)
     {
         double baseline = lineBaseline + ParentBaselineShift(box) + BaselineShift(box);
-        double fontHeight = box.ActualFont.Height;
 
-        return (baseline - fontHeight * TypicalAscentRatio - HalfLeading(box),
-            baseline + fontHeight * (1.0 - TypicalAscentRatio) + LeadingBelow(box));
+        return (baseline - box.ActualFont.Ascent - HalfLeading(box),
+            baseline + DescentOf(box.ActualFont) + LeadingBelow(box));
     }
 
     /// <summary>
@@ -5356,12 +5349,6 @@ internal static class CssLayoutEngine
 
     private static void ApplyVerticalAlignment(CssLineBox lineBox)
     {
-        // CSS 2.1 §10.8: The baseline is where text sits, approximated as
-        // the top of each box plus the font ascent. Most Latin fonts have
-        // an ascent/height ratio near 0.8 (e.g. OS/2 sTypoAscender is
-        // typically ~80% of UPM). This matches common browser heuristics.
-        const double TypicalAscentRatio = 0.8;
-
         // CSS2.1 §10.8.1: Boxes with vertical-align:top or bottom do not
         // contribute to the initial line box height calculation.  Collect
         // them for a second positioning pass.
@@ -5421,9 +5408,9 @@ internal static class CssLayoutEngine
         // height with half the leading above its glyphs and half below; the glyphs stood at the
         // line's top, and a 16px letter in a 60px line was drawn at its top, where browsers draw
         // it 21px down.
-        double parentFontHeight = lineBox.OwnerBox?.ActualFont.Height ?? 0;
+        double strutAscent = lineBox.OwnerBox?.ActualFont.Ascent ?? 0;
         double baseline = (lineTop < double.MaxValue)
-            ? lineTop + (lineBox.OwnerBox is { } owner ? HalfLeading(owner) : 0) + parentFontHeight * TypicalAscentRatio
+            ? lineTop + (lineBox.OwnerBox is { } owner ? HalfLeading(owner) : 0) + strutAscent
             : float.MinValue;
 
         // Non-inline-block boxes also contribute to the baseline — but only the ones that are
@@ -5513,7 +5500,7 @@ internal static class CssLayoutEngine
                     continue;
                 }
 
-                double boxBaseline = lineTop + HalfLeading(box) + box.ActualFont.Height * TypicalAscentRatio
+                double boxBaseline = lineTop + HalfLeading(box) + box.ActualFont.Ascent
                     - Math.Max(0, ParentBaselineShift(box) + BaselineShift(box));
                 baseline = Math.Max(baseline, boxBaseline);
             }
@@ -5602,7 +5589,7 @@ internal static class CssLayoutEngine
                     // span's, where browsers put it level with the span's letters.
                     if (baseline > float.MinValue)
                     {
-                        double parentContentTop = parentBaseline - ParentFontHeightOf(box, lineBox) * TypicalAscentRatio;
+                        double parentContentTop = parentBaseline - (ParentFontOf(box, lineBox)?.Ascent ?? 0);
                         lineBox.SetBaseLine(box, parentContentTop + VerticalMargin(box.ActualMarginTop));
                     }
                     break;
@@ -5614,7 +5601,7 @@ internal static class CssLayoutEngine
                     if (baseline > float.MinValue && lineBox.Rectangles.TryGetValue(box, out RectangleF value))
                     {
                         double boxHeight = MarginBoxBottom(box, value) - value.Top;
-                        double parentContentBottom = parentBaseline + ParentFontHeightOf(box, lineBox) * (1.0 - TypicalAscentRatio);
+                        double parentContentBottom = parentBaseline + (ParentFontOf(box, lineBox) is { } parentFont ? DescentOf(parentFont) : 0);
                         lineBox.SetBaseLine(box, parentContentBottom - boxHeight);
                     }
                     break;
@@ -5633,8 +5620,8 @@ internal static class CssLayoutEngine
                     if (lineBox.Rectangles.TryGetValue(box, out RectangleF value1) && baseline > float.MinValue)
                     {
                         double midpoint = (MarginBoxTop(box, value1) + MarginBoxBottom(box, value1)) / 2;
-                        double parentFont = box.ParentBox?.ActualFont.Height ?? 0;
-                        double halfXHeight = parentFont * 0.25;
+                        double parentFontHeight = box.ParentBox?.ActualFont.Height ?? 0;
+                        double halfXHeight = parentFontHeight * 0.25;
                         lineBox.SetBaseLine(box, parentBaseline - halfXHeight - (midpoint - value1.Top));
                     }
                     break;
@@ -5695,7 +5682,7 @@ internal static class CssLayoutEngine
 
             if (baseline > float.MinValue && lineBox.OwnerBox is { ActualLineHeight: > 0 } strutBox)
             {
-                finalTop = Math.Min(finalTop, baseline - parentFontHeight * TypicalAscentRatio - HalfLeading(strutBox));
+                finalTop = Math.Min(finalTop, baseline - strutAscent - HalfLeading(strutBox));
                 finalBottom = Math.Max(finalBottom, baseline + StrutDescent(strutBox));
             }
 
