@@ -128,6 +128,19 @@ internal partial class CssBox
     private bool IsButton => string.Equals(HtmlTag?.Name, "button", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
+    /// The box around all that is in this <c>&lt;button&gt;</c>, where the renderer has made it a flex container to have that in
+    /// the middle of its height (HTML §15.5.2). Null for any other box, and for a button that the page makes a flex container.
+    /// </summary>
+    /// <remarks>
+    /// The renderer's box is an anonymous block, alone in the button, that grows. A flex container of the page has no such item:
+    /// an anonymous one around its text does not grow, and a <c>::before</c>, which can, has a <c>content</c>.
+    /// </remarks>
+    internal CssBox? CentredButtonContent =>
+        IsButton && IsFlexContainer() && Boxes is [{ HtmlTag: null, Display: CssConstants.Block, FlexGrow: "1" } item]
+            && item.Content is null or "" or CssConstants.Normal
+            ? item : null;
+
+    /// <summary>
     /// Whether this box is the rendered legend of the fieldset it is a child of.
     /// </summary>
     /// <remarks>

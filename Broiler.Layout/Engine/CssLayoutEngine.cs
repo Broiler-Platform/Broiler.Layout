@@ -4361,6 +4361,7 @@ internal static class CssLayoutEngine
     /// (<see cref="TableBaseline"/>); and where the item has no line of text in it, the item's
     /// bottom border edge. Null for any other box, and for a container with no item, whose
     /// baseline is its bottom margin edge (<see cref="CssBox.UsesBottomMarginEdgeBaseline"/>).
+    /// A <c>&lt;button&gt;</c> that is one only to centre its content has the baseline of its last line.
     /// </summary>
     /// <remarks>
     /// CSS Flexbox §8.5: a flex container's first baseline is that of its first item, or, where
@@ -4381,6 +4382,9 @@ internal static class CssLayoutEngine
         // none in a table.
         if (((box.Display == "inline-grid" ? box.GridBaselineItem : null) ?? BaselineItem(box)) is not { } item)
             return null;
+
+        if (box.CentredButtonContent is { } content)
+            return LastLineBaselineIn(content) ?? content.ActualBottom;
 
         return TableBaseline(item) ?? FirstLineBaseline(item) ?? item.ActualBottom;
     }
@@ -4569,14 +4573,26 @@ internal static class CssLayoutEngine
         if (box.Words.Count > 0)
             return WordsBaseline(box.Words, box);
 
+        if (LastLine(box) is { } last)
+        {
+            foreach (var key in last.Rectangles.Keys)
+            {
+                if (IsNestedAtomicInline(key, box))
+                    return null;
+            }
+        }
+
+        return LastLineBaselineIn(box);
+    }
+
+    /// <summary>
+    /// Where the baseline of the last in-flow line box in <paramref name="box"/> lies, whatever is on it, or null when there is
+    /// none.
+    /// </summary>
+    private static double? LastLineBaselineIn(CssBox box)
+    {
         if (LastLine(box) is not { } last)
             return LastEmptyLineBaseline(box);
-
-        foreach (var key in last.Rectangles.Keys)
-        {
-            if (IsNestedAtomicInline(key, box))
-                return null;
-        }
 
         // An offset has moved the line, and what is in the box with it, but nothing beside the box (CSS 2.1 §9.4.3).
         double moved = last.OwnerBox.Location.Y - last.OwnerBox.PlacedAt.Y;
