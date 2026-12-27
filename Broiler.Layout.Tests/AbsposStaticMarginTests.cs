@@ -93,6 +93,54 @@ public sealed class AbsposStaticMarginTests
         Assert.Equal(placed.Box.ClientTop, WordTop(placed, "one"), 1);
     }
 
+    /// <summary>
+    /// CSS 2.1 §8.3.1: the box's margin does not collapse, so it stands its own margin below the margin of
+    /// what is before it, which an empty block hands on, and a last child through its parent. The larger of
+    /// the two margins stood for both: after a 20px block with 10px margins, a box with 10px margins began
+    /// 40px down, where browsers begin it 50px down. The places are Chrome 159's.
+    /// </summary>
+    [Theory]
+    [InlineData("height:20px;margin:10px 0", null, "10px", 50)]
+    [InlineData("height:20px;margin:10px 0", null, "-4px", 36)]
+    [InlineData("height:20px;margin:0 0 -5px", null, "10px", 25)]
+    [InlineData("height:20px;margin:0 0 20px", "margin:10px 0 30px", "10px", 60)]
+    [InlineData("margin:10px 0 30px", null, "7px", 37)]
+    public void The_Margin_Does_Not_Collapse_With_The_One_Before(string first, string? second, string margin, double top)
+    {
+        foreach (string position in new[] { "absolute", "fixed" })
+        {
+            var page = new LayoutTestPage("200px");
+            var block = LayoutTestPage.Styled(page.Block, "border:3px solid");
+            LayoutTestPage.Styled(block, first);
+
+            if (second != null)
+                LayoutTestPage.Styled(block, second);
+
+            var box = LayoutTestPage.Styled(block, $"position:{position};width:40px;height:20px;margin:{margin}");
+
+            for (int layout = 1; layout <= 2; layout++)
+            {
+                page.Layout();
+                Assert.Equal((position, layout, top), (position, layout, Math.Round(box.Location.Y - block.ClientTop, 1)));
+            }
+        }
+    }
+
+    /// <summary>A last child's margin that collapses through its parent is before the box as well, which leaves what comes after it alone.</summary>
+    [Fact]
+    public void The_Margin_Of_A_Last_Child_Is_Before_The_Box()
+    {
+        var page = new LayoutTestPage("200px");
+        var block = LayoutTestPage.Styled(page.Block, "border:3px solid");
+        LayoutTestPage.Styled(LayoutTestPage.Styled(block, ""), "height:20px;margin:0 0 15px");
+        var box = LayoutTestPage.Styled(block, "position:absolute;width:40px;height:20px;margin:7px");
+        var next = LayoutTestPage.Styled(block, "height:10px;margin:5px 0");
+        page.Layout();
+
+        Assert.Equal(42, box.Location.Y - block.ClientTop, 1);
+        Assert.Equal(35, next.Location.Y - block.ClientTop, 1);
+    }
+
     /// <summary>The root and the absolutely positioned box.</summary>
     private sealed record Tree(CssBox Root, CssBox Box);
 

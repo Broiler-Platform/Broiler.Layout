@@ -801,8 +801,9 @@ internal static class CssBoxHelper
                 || child.Position == CssConstants.Fixed)
                 continue;
 
-            if (child.Display == CssConstants.Inline
-                || child.Display == CssConstants.InlineBlock)
+            // A box placed on a line whole is no block, however it lays out what is in it. The margin
+            // below it is on its line, and that of an inline-flex box was below this box as well.
+            if (child.Display is CssConstants.Inline or CssConstants.InlineBlock or "inline-flex" or "inline-grid" or CssConstants.InlineTable)
                 continue;
 
             // CSS2.1 §9.2.4 again: a box that is not generated cannot be the last in-flow child

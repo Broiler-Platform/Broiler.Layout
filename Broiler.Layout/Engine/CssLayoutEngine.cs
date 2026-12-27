@@ -528,17 +528,16 @@ internal static class CssLayoutEngine
                 if (rect.Key.IsInlineNonReplaced)
                     continue;
 
-                // A column's item ends its line where its margin box ends (CSS Flexbox §9.2), below
-                // its border box by a bottom margin and above it by a negative one. Its border box
-                // stood for it: a last 10px item with `margin-bottom: -20px` after a 30px one ended
-                // its column 40px down, where browsers end it 20px down.
-                maxBottom = Math.Max(maxBottom, linesStackColumnItems
-                    ? rect.Value.Bottom + rect.Key.ActualMarginBottom
-                    : rect.Value.Bottom);
+                // A box placed on the line whole ends where its margin box does (CSS2.1 §10.8.1),
+                // below its border box by a bottom margin and above it by a negative one, and so does
+                // a column's item (CSS Flexbox §9.2). The border box stood for it: a 24px inline-block
+                // of text with `margin: 10px` made a 34px line, where browsers make it 44px, and a last
+                // 10px item with `margin-bottom: -20px` after a 30px one ended its column 40px down,
+                // where browsers end it 20px down.
+                maxBottom = Math.Max(maxBottom, MarginBoxBottom(rect.Key, rect.Value));
                 // CSS2.1 §10.8: an atomic inline-block contributes its *margin*
                 // box plus the line's strut descent below the baseline to the
-                // line-box height.  Its rectangle is only the border box (it
-                // excludes the bottom margin), so for
+                // line-box height, so for
                 // an *anonymous* block — which has no visual box of its own and
                 // exists purely to position the next block-level sibling (e.g.
                 // the anonymous wrappers a <br> splits inline content into) —
@@ -573,12 +572,6 @@ internal static class CssLayoutEngine
 
                     maxBottom = Math.Max(maxBottom, boxBaseline + StrutDescent(blockBox));
                 }
-                else if (rect.Key.Display == CssConstants.InlineBlock && LastEmptyLineBaseline(rect.Key) != null)
-                {
-                    // One with nothing on its lines stands on the last of them, and still ends at its margin.
-                    maxBottom = Math.Max(maxBottom, rect.Value.Bottom + rect.Key.ActualMarginBottom);
-                }
-
             }
 
             foreach (var word in linebox.Words)
@@ -628,7 +621,7 @@ internal static class CssLayoutEngine
                 if (rect.Key.IsInlineNonReplaced)
                     inlineBoxTop = Math.Min(inlineBoxTop, rect.Value.Top);
                 else
-                    lineTop = Math.Min(lineTop, rect.Value.Top);
+                    lineTop = Math.Min(lineTop, MarginBoxTop(rect.Key, rect.Value));
 
                 hasLineContent = true;
             }
@@ -1181,7 +1174,7 @@ internal static class CssLayoutEngine
 
     /// <summary>
     /// The top of what is on <paramref name="linebox"/>: its words, and the boxes placed on it
-    /// whole, but not the padding and borders of the inline boxes around its words, which are not
+    /// whole, with their margins, but not the padding and borders of the inline boxes around its words, which are not
     /// part of it (CSS2.1 §10.6.1), nor what is out of the flow.
     /// <see cref="double.MaxValue"/> for a line with nothing on it.
     /// </summary>
@@ -1194,7 +1187,7 @@ internal static class CssLayoutEngine
             if (IsInAbsposSubtree(rect.Key, blockBox) || rect.Key.IsInlineNonReplaced)
                 continue;
 
-            top = Math.Min(top, rect.Value.Top);
+            top = Math.Min(top, MarginBoxTop(rect.Key, rect.Value));
         }
 
         foreach (var word in linebox.Words)
@@ -1202,7 +1195,7 @@ internal static class CssLayoutEngine
             if (IsInAbsposSubtree(word.OwnerBox, blockBox))
                 continue;
 
-            top = Math.Min(top, word.IsImage ? word.Top - ImageWordMarginTop(word) : WordLayoutTop(word));
+            top = Math.Min(top, WordLayoutTop(word));
         }
 
         // The strut of an inline box holding no text on the line, which its words would otherwise
@@ -3930,8 +3923,8 @@ internal static class CssLayoutEngine
             if (box.IsInlineNonReplaced || IsInAbsposSubtree(box, blockBox))
                 continue;
 
-            top = Math.Min(top, rect.Top);
-            bottom = Math.Max(bottom, rect.Bottom);
+            top = Math.Min(top, MarginBoxTop(box, rect));
+            bottom = Math.Max(bottom, MarginBoxBottom(box, rect));
         }
 
         return lineTop + (bottom - top);
@@ -4267,19 +4260,36 @@ internal static class CssLayoutEngine
 
     /// <summary>
     /// The top of the inline box a word of text stands in on its line: the leading above its glyphs
-    /// higher, which a line height less than the font's height puts below them. An image's top is
-    /// its own.
+    /// higher, which a line height less than the font's height puts below them. An image's is
+    /// the top of its margin box.
     /// </summary>
     internal static double WordLayoutTop(CssRect word) =>
-        word.IsImage || word.OwnerBox == null ? word.Top : word.Top - HalfLeading(word.OwnerBox);
+        word.IsImage || word.OwnerBox == null ? word.Top - ImageWordMarginTop(word) : word.Top - HalfLeading(word.OwnerBox);
 
     /// <summary>
     /// The bottom of the inline box a word of text stands in on its line: the leading below its
     /// glyphs lower (<see cref="LeadingBelow"/>), which a line height less than the font's height
-    /// puts above their bottom. An image's bottom is its own.
+    /// puts above their bottom. An image's is the bottom of its margin box.
     /// </summary>
     internal static double WordLayoutBottom(CssRect word) =>
-        word.IsImage || word.OwnerBox == null ? word.Bottom : word.Bottom + LeadingBelow(word.OwnerBox);
+        word.IsImage || word.OwnerBox == null ? word.Bottom + ImageWordMarginBottom(word) : word.Bottom + LeadingBelow(word.OwnerBox);
+
+    /// <summary>
+    /// The top of the margin box of <paramref name="box"/>, a box placed on a line whole whose border
+    /// box there is <paramref name="rect"/>.
+    /// </summary>
+    /// <remarks>
+    /// CSS 2.1 §10.8.1: a line holds, and <c>vertical-align</c> aligns, the margin box of an
+    /// inline-block or a replaced element, where an inline box has its line height. The border box stood
+    /// for it: a 24px inline-block with <c>margin: 10px</c> aligned <c>top</c> or <c>middle</c> made a 24px
+    /// line and stood at its top, where browsers make the line 44px tall and put the box 10px down it.
+    /// </remarks>
+    private static double MarginBoxTop(CssBox box, RectangleF rect) => rect.Top - VerticalMargin(box.ActualMarginTop);
+
+    /// <summary>The bottom of the same margin box: see <see cref="MarginBoxTop"/>.</summary>
+    private static double MarginBoxBottom(CssBox box, RectangleF rect) => rect.Bottom + VerticalMargin(box.ActualMarginBottom);
+
+    private static double VerticalMargin(double margin) => double.IsNaN(margin) ? 0 : margin;
 
     /// <summary>
     /// How far below a box's top edge its baseline sits, for the purpose of aligning it on the line.
@@ -4288,7 +4298,7 @@ internal static class CssLayoutEngine
     /// CSS2.1 §10.8 gives two answers. An ordinary inline box sits on the baseline of its own text,
     /// which is its font's ascent below its top. An <b>atomic</b> inline — an <c>inline-block</c>
     /// with no in-flow line boxes, and every inline <b>replaced</b> element — has its baseline at its
-    /// bottom margin edge instead, so its whole height is ascent and it hangs above the line's
+    /// bottom margin edge instead, so its whole height and that margin are ascent and it hangs above the line's
     /// baseline rather than straddling it.
     /// <para>
     /// Only the <c>inline-block</c> half of that was implemented, so an <c>&lt;img&gt;</c> was aligned
@@ -4313,7 +4323,7 @@ internal static class CssLayoutEngine
         if (AtomicInlineFirstBaseline(box) is double itemBaseline)
             return itemBaseline - rect.Top;
 
-        return rect.Height;
+        return rect.Height + VerticalMargin(box.ActualMarginBottom);
     }
 
     /// <summary>
@@ -5248,7 +5258,7 @@ internal static class CssLayoutEngine
     /// <summary>
     /// Where the aligned subtree of <paramref name="root"/>, a box aligned <c>top</c> or
     /// <c>bottom</c>, starts and ends on <paramref name="lineBox"/>: a box placed on the line whole
-    /// is its rectangle, and an inline box reaches as far as the words and whole boxes in its
+    /// is its margin box, and an inline box reaches as far as the words and whole boxes in its
     /// subtree, each word with the leading around it (<see cref="WordLayoutTop"/>,
     /// <see cref="WordLayoutBottom"/>). <see cref="double.MaxValue"/> and
     /// <see cref="double.MinValue"/> for an inline box with nothing in its subtree on the line.
@@ -5258,7 +5268,7 @@ internal static class CssLayoutEngine
         if (!root.IsInlineNonReplaced)
         {
             var rect = lineBox.Rectangles[root];
-            return (rect.Top, rect.Bottom);
+            return (MarginBoxTop(root, rect), MarginBoxBottom(root, rect));
         }
 
         double top = double.MaxValue;
@@ -5268,8 +5278,8 @@ internal static class CssLayoutEngine
         {
             if (!box.IsInlineNonReplaced && LineBoxAlignedRoot(box, lineBox.OwnerBox) == root)
             {
-                top = Math.Min(top, rect.Top);
-                bottom = Math.Max(bottom, rect.Bottom);
+                top = Math.Min(top, MarginBoxTop(box, rect));
+                bottom = Math.Max(bottom, MarginBoxBottom(box, rect));
             }
         }
 
@@ -5370,7 +5380,7 @@ internal static class CssLayoutEngine
             if (kvp.Key.IsInlineNonReplaced)
                 inlineBoxTop = Math.Min(inlineBoxTop, kvp.Value.Top);
             else
-                lineTop = Math.Min(lineTop, kvp.Value.Top);
+                lineTop = Math.Min(lineTop, MarginBoxTop(kvp.Key, kvp.Value));
         }
 
         // The strut stands at the top of the line, where the flow put the line. An image stands
@@ -5465,7 +5475,6 @@ internal static class CssLayoutEngine
             // An inline box's text stands half its own leading below the line's top too, where
             // the flow put its words.
             double boxBaseline = lineBox.Rectangles[box].Top + BaselineAscentOf(box, lineBox)
-                + (bottomEdge ? box.ActualMarginBottom : 0)
                 + (box.IsInlineNonReplaced ? HalfLeading(box) : 0);
 
             // A box lowered from the baseline, by its own alignment or by an inline box around it,
@@ -5584,7 +5593,7 @@ internal static class CssLayoutEngine
                     if (baseline > float.MinValue)
                     {
                         double parentContentTop = parentBaseline - ParentFontHeightOf(box, lineBox) * TypicalAscentRatio;
-                        lineBox.SetBaseLine(box, parentContentTop);
+                        lineBox.SetBaseLine(box, parentContentTop + VerticalMargin(box.ActualMarginTop));
                     }
                     break;
 
@@ -5594,7 +5603,7 @@ internal static class CssLayoutEngine
                     // the parent's font's, as for `text-top`.
                     if (baseline > float.MinValue && lineBox.Rectangles.TryGetValue(box, out RectangleF value))
                     {
-                        double boxHeight = value.Height;
+                        double boxHeight = MarginBoxBottom(box, value) - value.Top;
                         double parentContentBottom = parentBaseline + ParentFontHeightOf(box, lineBox) * (1.0 - TypicalAscentRatio);
                         lineBox.SetBaseLine(box, parentContentBottom - boxHeight);
                     }
@@ -5603,6 +5612,7 @@ internal static class CssLayoutEngine
                 case CssConstants.Middle:
                     // CSS 2.1 §10.8.1: Align the vertical midpoint of the box
                     // with the baseline plus half the x-height of the parent.
+                    // The box is its margin box, as everywhere here (MarginBoxTop).
                     // x-height ≈ 0.5 × font height for Latin fonts; half of
                     // that is 0.25 × font height.
                     //
@@ -5612,10 +5622,10 @@ internal static class CssLayoutEngine
                     // text hung below the text rather than centring on its lowercase letters.
                     if (lineBox.Rectangles.TryGetValue(box, out RectangleF value1) && baseline > float.MinValue)
                     {
-                        double boxHeight = value1.Height;
+                        double midpoint = (MarginBoxTop(box, value1) + MarginBoxBottom(box, value1)) / 2;
                         double parentFont = box.ParentBox?.ActualFont.Height ?? 0;
                         double halfXHeight = parentFont * 0.25;
-                        lineBox.SetBaseLine(box, parentBaseline - halfXHeight - boxHeight / 2);
+                        lineBox.SetBaseLine(box, parentBaseline - halfXHeight - (midpoint - value1.Top));
                     }
                     break;
 
@@ -5653,8 +5663,8 @@ internal static class CssLayoutEngine
             {
                 if (!kvp.Key.IsInlineNonReplaced && LineBoxAlignedRoot(kvp.Key, lineBox.OwnerBox) == null)
                 {
-                    finalTop = Math.Min(finalTop, kvp.Value.Top);
-                    finalBottom = Math.Max(finalBottom, kvp.Value.Bottom);
+                    finalTop = Math.Min(finalTop, MarginBoxTop(kvp.Key, kvp.Value));
+                    finalBottom = Math.Max(finalBottom, MarginBoxBottom(kvp.Key, kvp.Value));
                 }
             }
 
@@ -5735,7 +5745,7 @@ internal static class CssLayoutEngine
                     if (root.IsInlineNonReplaced)
                         ShiftAlignedSubtree(lineBox, root, shift);
                     else
-                        lineBox.SetBaseLine(root, top + shift);
+                        lineBox.SetBaseLine(root, lineBox.Rectangles[root].Top + shift);
                 }
             }
         }

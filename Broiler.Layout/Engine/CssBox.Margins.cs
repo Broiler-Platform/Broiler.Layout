@@ -252,7 +252,25 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         double value;
 
-        if (prevSibling != null)
+        // CSS2.1 §8.3.1: the margins of an absolutely positioned box do not collapse, so at its static
+        // position it stands its own margin below that of the box before it. The larger of the two stood
+        // for both: with 10px each it began 10px below that box, where browsers begin it 20px below. An
+        // inline box before it has no margin below it (§8.3).
+        if (prevSibling != null && Position is CssConstants.Absolute or CssConstants.Fixed)
+        {
+            double above = prevSibling switch
+            {
+                { Display: CssConstants.Inline } => 0,
+                CssBox empty when CssBoxHelper.IsEmptyCollapsible(empty) => CssBoxHelper.GetEffectiveMarginBottom(empty),
+                CssBox before => CssBoxHelper.GetPropagatedMarginBottom(before),
+                _ => prevSibling.ActualMarginBottom,
+            };
+
+            value = above + ActualMarginTop;
+            CollapsedMarginTop = Math.Max(ActualMarginTop, 0);
+            _negativeMarginTopAbove = Math.Min(ActualMarginTop, 0);
+        }
+        else if (prevSibling != null)
         {
             // CSS2.1 §8.3.1: When the previous sibling is an "empty" box
             // (zero content height, no borders/padding, height auto/0), its
@@ -542,8 +560,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // out of it (where nothing would ever contain it, shortening the canvas).
             && !CssBoxHelper.IsRootElement(this)
             && lastInFlowChild.Float == CssConstants.None
-            && lastInFlowChild.Display != CssConstants.Inline
-            && lastInFlowChild.Display != CssConstants.InlineBlock
+            && lastInFlowChild.Display is not (CssConstants.Inline or CssConstants.InlineBlock or "inline-flex" or "inline-grid" or CssConstants.InlineTable)
             // CSS2.1 §8.3.1: nor with the margins of an empty child that collapse with a top margin
             // that has clearance, which stay inside this box (see ClearsFloats): a clearfix's empty
             // ::after ends it below the floats the ::after clears, and below the margin above it.
