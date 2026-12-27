@@ -970,12 +970,13 @@ internal static class FragmentTreeBuilder
     }
 
     /// <summary>A plain-text document: the text preserved in a <c>&lt;pre&gt;</c>, as a
-    /// text document's UA stylesheet presents it.</summary>
+    /// text document's UA stylesheet presents it. The parser drops a line feed right after the tag
+    /// (HTML §13.2.6.4.7), so one goes in front of the text, which may begin with one of its own (§7.5.4).</summary>
     private static string BuildPlainTextDocument(string text)
     {
         var sb = new StringBuilder(
             "<!DOCTYPE html><html><head><style>html,body{margin:0}"
-            + "pre{margin:0;white-space:pre-wrap;word-wrap:break-word}</style></head><body><pre>");
+            + "pre{margin:0;white-space:pre-wrap;word-wrap:break-word}</style></head><body><pre>\n");
         AppendXmlEscaped(sb, text);
         sb.Append("</pre></body></html>");
         return sb.ToString();
