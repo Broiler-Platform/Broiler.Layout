@@ -69,6 +69,9 @@ internal static class ComputedStyleBuilder
     public static ComputedStyle FromBox(CssBoxProperties box, string? tagName = null, bool isolationObservable = true,
         double? rootFontSize = null)
     {
+        // The style has the sizes on the page. Those of vertical text are the other way round for its layout.
+        bool isTurned = box.HasTurnedSizes;
+
         return new ComputedStyle
         {
             // Phase 2: Element classification
@@ -87,13 +90,13 @@ internal static class ComputedStyleBuilder
             Direction = box.Direction,
 
             // Dimensions (raw)
-            Width = box.SpecifiedWidth,
-            Height = box.SpecifiedHeight,
+            Width = isTurned ? box.SpecifiedHeight : box.SpecifiedWidth,
+            Height = isTurned ? box.SpecifiedWidth : box.SpecifiedHeight,
             MaxWidth = box.SpecifiedMaxWidth,
 
             // Computed dimensions
-            ActualWidth = box.ActualWidth,
-            ActualHeight = box.ActualHeight,
+            ActualWidth = isTurned ? box.ActualHeight : box.ActualWidth,
+            ActualHeight = isTurned ? box.ActualWidth : box.ActualHeight,
 
             // Spacing
             Margin = BoxEdges.Of(

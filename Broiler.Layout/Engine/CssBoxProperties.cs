@@ -2896,9 +2896,7 @@ internal abstract partial class CssBoxProperties
         // runtime excludes from its container's rotation) is left untouched.
         // The cheap IsVerticalWritingMode check short-circuits the common
         // horizontal-tb case before the parent-chain walk.
-        if (IsVerticalWritingMode(WritingMode)
-            && VerticalFlowPrototype.Enabled
-            && WillBeVerticalTransposed())
+        if (HasTurnedSizes)
         {
             string logical = isWidth ? InlineSize : BlockSize;
             if (HasExplicitSize(logical))
@@ -2938,6 +2936,13 @@ internal abstract partial class CssBoxProperties
     /// <see cref="CssBox"/>, as <see cref="WillBeVerticalTransposed"/> is.
     /// </summary>
     internal virtual bool HasTurnedLimits() => false;
+
+    /// <summary>
+    /// Whether this box is laid out on its side and turned after, as vertical text is. <see cref="Width"/> is then what its
+    /// width is in that layout, which is its height on the page.
+    /// </summary>
+    internal bool HasTurnedSizes =>
+        IsVerticalWritingMode(WritingMode) && VerticalFlowPrototype.Enabled && WillBeVerticalTransposed();
 
     private static bool HasExplicitSize(string? value) =>
         !string.IsNullOrWhiteSpace(value) &&
