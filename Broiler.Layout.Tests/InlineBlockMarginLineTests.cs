@@ -16,7 +16,7 @@ namespace Broiler.Layout.Tests;
 /// <para>
 /// Each page has a 20px line height, and is laid out twice. <c>5.2px</c> is how far the strut reaches below the baseline,
 /// and <c>2px</c> how far it reaches beyond its glyphs on either side. The heights and places are Chrome 159's, but for the
-/// fractions of a pixel that its font's ascent is different by.
+/// pixel or less that its font's ascent and descent are different by.
 /// </para>
 /// </remarks>
 public sealed class InlineBlockMarginLineTests
@@ -81,6 +81,30 @@ public sealed class InlineBlockMarginLineTests
                 + $"<i style='display:inline-block;width:40px;height:60px;{Margin("4px", "4px")};vertical-align:bottom'></i>"
                 + $"<i style='display:inline-block;width:40px;height:20px;{Margin("4px", "6px")};vertical-align:bottom'></i>",
             68, 10, "i", 4, 42);
+
+    /// <summary>
+    /// The margin below the last box in a block is in the block once, and not below it as well, whatever inline-level
+    /// <c>display</c> the box has. One of <c>inline-flex</c>, as a form field is, was taken for a block there.
+    /// </summary>
+    [Theory]
+    [InlineData("inline-block")]
+    [InlineData("inline-flex")]
+    [InlineData("inline-grid")]
+    [InlineData("inline-table")]
+    public void The_Margin_Is_Not_Below_The_Block_As_Well(string display)
+    {
+        var page = new LayoutTestPage("200px");
+        var block = MarkupBoxes.Add(page.Block, "<div style='line-height:20px'>x "
+            + $"<i style='display:{display};width:40px;height:24px;{Margin("10px", "30px")};vertical-align:top'></i></div>"
+            + "<p style='display:block;height:5px'></p>");
+        var next = MarkupBoxes.Find(page.Block, "p");
+
+        for (int layout = 1; layout <= 2; layout++)
+        {
+            page.Layout();
+            Assert.Equal((layout, "64 64"), (layout, $"{Rounded(block.Size.Height)} {Rounded(next.Location.Y - block.Location.Y)}"));
+        }
+    }
 
     private static string Margin(string top, string bottom) => $"margin-top:{top};margin-bottom:{bottom}";
 

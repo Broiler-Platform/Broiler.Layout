@@ -560,8 +560,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             // out of it (where nothing would ever contain it, shortening the canvas).
             && !CssBoxHelper.IsRootElement(this)
             && lastInFlowChild.Float == CssConstants.None
-            && lastInFlowChild.Display != CssConstants.Inline
-            && lastInFlowChild.Display != CssConstants.InlineBlock
+            && lastInFlowChild.Display is not (CssConstants.Inline or CssConstants.InlineBlock or "inline-flex" or "inline-grid" or CssConstants.InlineTable)
             // CSS2.1 §8.3.1: nor with the margins of an empty child that collapse with a top margin
             // that has clearance, which stay inside this box (see ClearsFloats): a clearfix's empty
             // ::after ends it below the floats the ::after clears, and below the margin above it.
