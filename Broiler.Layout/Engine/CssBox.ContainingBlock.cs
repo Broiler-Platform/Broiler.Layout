@@ -537,8 +537,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             {
                 cbPadLeft = bbox.Left;
                 cbPadTop = bbox.Top;
-                cbPadWidth = bbox.Width;
-                cbPadHeight = bbox.Height;
+
+                // As wide and as high as it is on the page, where it is on its side, as for a block below.
+                (cbPadWidth, cbPadHeight) = cb.IsOnItsSideForNow ? (bbox.Height, bbox.Width) : (bbox.Width, bbox.Height);
                 return;
             }
 

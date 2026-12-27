@@ -1164,6 +1164,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (Position is CssConstants.Absolute or CssConstants.Fixed)
             {
                 left = StaticPositionLeft();
+                _staticTopInBlock = top - ActualMarginTop - ContainingBlock.Location.Y;
+
+                // Until its text is turned again.
+                if (InVerticalFrameLayout)
+                    _turnedStaticPosition = null;
 
                 if (InlineStaticPosition is { } inlineStatic)
                     top = inlineStatic.Y + ActualMarginTop;
@@ -3065,6 +3070,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 if (alignBlockBorderBoxHeight is double abh)
                     ActualBottom = Location.Y + abh;
             }
+
+            MoveToTurnedStaticPosition();
         }
     }
 

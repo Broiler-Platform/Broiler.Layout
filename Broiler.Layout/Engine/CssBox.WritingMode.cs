@@ -75,7 +75,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// Whether the lines of this box's text are turned after they have been laid out. The box is laid out on its side until
     /// then, as wide as it is high on the page.
     /// </summary>
-    private bool HasVerticalLines() => IsVerticalWritingMode(WritingMode) && WillBeVerticalTransposed();
+    internal bool HasVerticalLines() => IsVerticalWritingMode(WritingMode) && WillBeVerticalTransposed();
 
     /// <inheritdoc/>
     /// <remarks>
@@ -209,37 +209,77 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // As the boxes were placed, with the borders where they are while the text is on its side.
         var placed = new List<PlacedInTurnedBox>();
+        var turn = new VerticalTurn(rootX, rootY, logicalBlockExtent, mirror, blockOffset, sidewaysLr, logicalInlineExtent);
         PushVerticalFrameLayout();
         try
         {
-            CollectPlacedInTurnedBoxes(this, placed);
+            CollectPlacedInTurnedBoxes(this, turn, placed);
         }
         finally
         {
             PopVerticalFrameLayout();
         }
 
-        TransformVerticalSubtree(this, rootX, rootY, logicalBlockExtent, mirror, blockOffset,
-            sidewaysLr, logicalInlineExtent, isRoot: true);
+        TransformVerticalSubtree(this, turn, isRoot: true);
 
         foreach (var box in placed)
-            box.FollowContainingBlock();
+            box.GoToItsPlace(turn);
     }
 
     /// <summary>
-    /// An absolutely positioned box in vertical text, the block its insets are measured from, and where that was on its side.
+    /// How vertical text is turned that has been laid out on its side: about the origin of the box it begins in, whose lines are
+    /// <paramref name="InlineExtent"/> long and take <paramref name="BlockExtent"/> together.
     /// </summary>
-    private readonly record struct PlacedInTurnedBox(CssBox Box, CssBox ContainingBlock, RectangleF OnItsSide)
+    /// <param name="Mirror">Whether the first line is the one at the right.</param>
+    /// <param name="BlockOffset">How far to the right the box itself goes.</param>
+    /// <param name="SidewaysLr">Whether the lines run up the page.</param>
+    private readonly record struct VerticalTurn(
+        float RootX, float RootY, double BlockExtent, bool Mirror, double BlockOffset, bool SidewaysLr, double InlineExtent)
     {
+        internal RectangleF Turn(RectangleF r)
+        {
+            double logicalTop = r.Y - RootY;
+            double physLeft = Mirror ? BlockExtent - logicalTop - r.Height : logicalTop;
+
+            return new RectangleF(RootX + (float)(BlockOffset + physLeft), (float)InlineTop(r.X - RootX, r.Width), r.Height, r.Width);
+        }
+
+        // Map an inline offset+size onto the physical Y of a cell's top.
+        // Normal vertical modes: inline runs top→bottom (Y = origin +
+        // offset). sideways-lr: inline runs bottom→top, so flip the cell
+        // about the box's inline extent.
+        internal double InlineTop(double inlineOffset, double inlineSize) => SidewaysLr
+            ? RootY + InlineExtent - inlineOffset - inlineSize
+            : RootY + inlineOffset;
+    }
+
+    /// <summary>
+    /// An absolutely or fixed positioned box in vertical text. Where its containing block is turned with that, the block and where
+    /// it was on its side.
+    /// </summary>
+    private readonly record struct PlacedInTurnedBox(CssBox Box, CssBox? ContainingBlock, RectangleF OnItsSide)
+    {
+        /// <summary>Moves the box, now that the text is turned: to its static position along the axes on which both its insets are auto.</summary>
+        internal void GoToItsPlace(VerticalTurn turn)
+        {
+            if (ContainingBlock is not null)
+                FollowContainingBlock(ContainingBlock, turn);
+
+            Box.MoveToTurnedStaticPosition();
+        }
+
         /// <summary>Moves the box by as much as turning the text has moved its containing block, along the axes on which its insets place it.</summary>
         /// <remarks>
         /// Its insets are resolved as they are on the page, but from where the containing block was before that was turned. It
         /// stayed there: with <c>left: 200px</c> in a block that overflows a vertical-rl one by 300px to the left, it was
         /// 200px in the outer block, and not 100px to the left of it.
         /// </remarks>
-        internal void FollowContainingBlock()
+        private void FollowContainingBlock(CssBox containingBlock, VerticalTurn turn)
         {
-            var turned = ContainingBlock.PlaceAsContainingBlock();
+            // An inline box is turned with its lines, about which it is as tall as its font.
+            var turned = IsInlineContainingBlock(containingBlock)
+                ? turn.Turn(new RectangleF(OnItsSide.Location, new SizeF(OnItsSide.Height, OnItsSide.Width)))
+                : containingBlock.PlaceAsContainingBlock();
             float dx = IsSet(Box.Left) ? turned.Left - OnItsSide.Left : IsSet(Box.Right) ? turned.Right - OnItsSide.Right : 0;
             float dy = IsSet(Box.Top) ? turned.Top - OnItsSide.Top : IsSet(Box.Bottom) ? turned.Bottom - OnItsSide.Bottom : 0;
 
@@ -249,7 +289,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 Box.OffsetTop(dy);
         }
 
-        private static bool IsSet(string? inset) => inset is not (null or "" or CssConstants.Auto);
+        private static bool IsSet(string? inset) => IsSpecifiedInset(inset);
     }
 
     private RectangleF PlaceAsContainingBlock()
@@ -259,20 +299,28 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     /// <summary>
-    /// Collects the absolutely positioned boxes in <paramref name="box"/> whose containing block is turned with it. What is
+    /// Collects the absolutely and fixed positioned boxes in <paramref name="box"/>, and turns their static positions. What is
     /// in one of them moves with it.
     /// </summary>
-    private void CollectPlacedInTurnedBoxes(CssBox box, List<PlacedInTurnedBox> placed)
+    private void CollectPlacedInTurnedBoxes(CssBox box, VerticalTurn turn, List<PlacedInTurnedBox> placed)
     {
         foreach (var child in box.Boxes)
         {
-            if (child.Display == CssConstants.None || child.Position == CssConstants.Fixed)
+            if (child.Display == CssConstants.None)
                 continue;
 
-            if (child.Position != CssConstants.Absolute)
-                CollectPlacedInTurnedBoxes(child, placed);
-            else if (child.FindPositionedContainingBlock() is { } containingBlock && IsAround(containingBlock))
+            if (child.Position is not (CssConstants.Absolute or CssConstants.Fixed))
+            {
+                CollectPlacedInTurnedBoxes(child, turn, placed);
+                continue;
+            }
+
+            child.TurnStaticPosition(turn);
+
+            if (child.Position == CssConstants.Absolute && child.FindPositionedContainingBlock() is { } containingBlock && IsAround(containingBlock))
                 placed.Add(new PlacedInTurnedBox(child, containingBlock, containingBlock.PlaceAsContainingBlock()));
+            else
+                placed.Add(new PlacedInTurnedBox(child, null, default));
         }
 
         bool IsAround(CssBox? inside)
@@ -326,10 +374,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return ActualMarginLeft - marginLeft;
     }
 
-    private static void TransformVerticalSubtree(
-        CssBox box, float rootX, float rootY, double blockExtent, bool mirror, double blockOffset,
-        bool sidewaysLr, double inlineExtent, bool isRoot)
+    private static void TransformVerticalSubtree(CssBox box, VerticalTurn turn, bool isRoot)
     {
+        var (rootX, rootY, blockExtent, mirror, blockOffset, _, _) = turn;
+
         // --- Box border-box: Location + Size ---
         // logical (x,y) measured from root origin → physical (y,x): the inline
         // offset becomes vertical, the block offset becomes horizontal.
@@ -347,7 +395,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 ? blockExtent - logicalTop - logicalHeight
                 : logicalTop;
 
-            box.Location = new PointF(rootX + (float)(blockOffset + physLeft), (float)InlineTop(logicalLeft, logicalWidth));
+            box.Location = new PointF(rootX + (float)(blockOffset + physLeft), (float)turn.InlineTop(logicalLeft, logicalWidth));
         }
         else if (blockOffset != 0)
         {
@@ -359,13 +407,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         // The box of a row is empty, and stays where it is.
         if (box.RowBounds is { } rows)
-            box.PlaceRows(RotateRect(rows));
+            box.PlaceRows(turn.Turn(rows));
 
         // Per-line rectangles cached on the box itself (inline backgrounds).
         var boxRectKeys = new List<CssLineBox>(box.Rectangles.Keys);
 
         foreach (var k in boxRectKeys)
-            box.Rectangles[k] = RotateRect(box.Rectangles[k]);
+            box.Rectangles[k] = turn.Turn(box.Rectangles[k]);
 
         // --- Line boxes owned by this box: words + per-box rectangles ---
         //
@@ -391,7 +439,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             var keys = new List<CssBox>(line.Rectangles.Keys);
 
             foreach (var k in keys)
-                line.Rectangles[k] = RotateRect(line.Rectangles[k]);
+                line.Rectangles[k] = turn.Turn(line.Rectangles[k]);
 
             foreach (var (inline, edges) in line.FontBoxes)
                 line.FontBoxes[inline] = edges.Turned(mirror);
@@ -410,6 +458,13 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             foreach (var word in words)
             {
+                // What a positioned box holds itself is on the line it stands in, and goes where the box goes.
+                if (!ReferenceEquals(word.OwnerBox, box) && CssBoxHelper.IsOutOfFlowPositioned(word.OwnerBox))
+                {
+                    turned.Add(word);
+                    continue;
+                }
+
                 // Column X = the line's block offset (lines advance left→right
                 // for vertical-lr, right→left for vertical-rl).  Column Y top =
                 // the word's inline offset (the inline axis runs top→bottom,
@@ -429,7 +484,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     foreach (CssRectWord piece in pieces)
                     {
                         piece.Left = colX;
-                        piece.Top = InlineTop(wLeft, piece.Height);
+                        piece.Top = turn.InlineTop(wLeft, piece.Height);
                         wLeft += piece.Height;
                     }
 
@@ -439,28 +494,12 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 }
 
                 word.Left = colX;
-                word.Top = InlineTop(wLeft, word.Width);
+                word.Top = turn.InlineTop(wLeft, word.Width);
                 turned.Add(word);
             }
 
             return turned;
         }
-
-        RectangleF RotateRect(RectangleF r)
-        {
-            double logicalTop = r.Y - rootY;
-            double physLeft = mirror ? blockExtent - logicalTop - r.Height : logicalTop;
-
-            return new RectangleF(rootX + (float)(blockOffset + physLeft), (float)InlineTop(r.X - rootX, r.Width), r.Height, r.Width);
-        }
-
-        // Map an inline offset+size onto the physical Y of a cell's top.
-        // Normal vertical modes: inline runs top→bottom (Y = origin +
-        // offset). sideways-lr: inline runs bottom→top, so flip the cell
-        // about the box's inline extent.
-        double InlineTop(double inlineOffset, double inlineSize) => sidewaysLr
-            ? rootY + inlineExtent - inlineOffset - inlineSize
-            : rootY + inlineOffset;
 
         foreach (var child in box.Boxes)
         {
@@ -469,7 +508,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             // Out-of-flow descendants are excluded from the rotation: an
             // absolutely/fixed-positioned box is placed in *physical* space
-            // (ApplyVerticalWritingModeFlow moves it with its containing block) by
+            // (ApplyVerticalWritingModeFlow moves it to its place there) by
             // the abspos self-alignment (which is already writing-mode aware and,
             // per WillBeVerticalTransposed, treats abspos boxes as not
             // transposed). Rotating it here would apply the transform twice and
@@ -479,8 +518,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             if (child.Position is CssConstants.Absolute or CssConstants.Fixed)
                 continue;
 
-            TransformVerticalSubtree(child, rootX, rootY, blockExtent, mirror, blockOffset,
-                sidewaysLr, inlineExtent, isRoot: false);
+            TransformVerticalSubtree(child, turn, isRoot: false);
         }
     }
 }
