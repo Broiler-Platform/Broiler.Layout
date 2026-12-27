@@ -207,8 +207,81 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             blockOffset = SolveSideMarginsOnceTurned(logicalInlineExtent, logicalBlockExtent);
         }
 
+        // As the boxes were placed, with the borders where they are while the text is on its side.
+        var placed = new List<PlacedInTurnedBox>();
+        PushVerticalFrameLayout();
+        try
+        {
+            CollectPlacedInTurnedBoxes(this, placed);
+        }
+        finally
+        {
+            PopVerticalFrameLayout();
+        }
+
         TransformVerticalSubtree(this, rootX, rootY, logicalBlockExtent, mirror, blockOffset,
             sidewaysLr, logicalInlineExtent, isRoot: true);
+
+        foreach (var box in placed)
+            box.FollowContainingBlock();
+    }
+
+    /// <summary>
+    /// An absolutely positioned box in vertical text, the block its insets are measured from, and where that was on its side.
+    /// </summary>
+    private readonly record struct PlacedInTurnedBox(CssBox Box, CssBox ContainingBlock, RectangleF OnItsSide)
+    {
+        /// <summary>Moves the box by as much as turning the text has moved its containing block, along the axes on which its insets place it.</summary>
+        /// <remarks>
+        /// Its insets are resolved as they are on the page, but from where the containing block was before that was turned. It
+        /// stayed there: with <c>left: 200px</c> in a block that overflows a vertical-rl one by 300px to the left, it was
+        /// 200px in the outer block, and not 100px to the left of it.
+        /// </remarks>
+        internal void FollowContainingBlock()
+        {
+            var turned = ContainingBlock.PlaceAsContainingBlock();
+            float dx = IsSet(Box.Left) ? turned.Left - OnItsSide.Left : IsSet(Box.Right) ? turned.Right - OnItsSide.Right : 0;
+            float dy = IsSet(Box.Top) ? turned.Top - OnItsSide.Top : IsSet(Box.Bottom) ? turned.Bottom - OnItsSide.Bottom : 0;
+
+            if (dx != 0)
+                Box.OffsetLeft(dx);
+            if (dy != 0)
+                Box.OffsetTop(dy);
+        }
+
+        private static bool IsSet(string? inset) => inset is not (null or "" or CssConstants.Auto);
+    }
+
+    private RectangleF PlaceAsContainingBlock()
+    {
+        GetPaddingBoxAsContainingBlock(this, out double left, out double top, out double width, out double height);
+        return new RectangleF((float)left, (float)top, (float)width, (float)height);
+    }
+
+    /// <summary>
+    /// Collects the absolutely positioned boxes in <paramref name="box"/> whose containing block is turned with it. What is
+    /// in one of them moves with it.
+    /// </summary>
+    private void CollectPlacedInTurnedBoxes(CssBox box, List<PlacedInTurnedBox> placed)
+    {
+        foreach (var child in box.Boxes)
+        {
+            if (child.Display == CssConstants.None || child.Position == CssConstants.Fixed)
+                continue;
+
+            if (child.Position != CssConstants.Absolute)
+                CollectPlacedInTurnedBoxes(child, placed);
+            else if (child.FindPositionedContainingBlock() is { } containingBlock && IsAround(containingBlock))
+                placed.Add(new PlacedInTurnedBox(child, containingBlock, containingBlock.PlaceAsContainingBlock()));
+        }
+
+        bool IsAround(CssBox? inside)
+        {
+            while (inside != null && !ReferenceEquals(inside, this))
+                inside = inside.ParentBox;
+
+            return inside != null;
+        }
     }
 
     /// <summary>
@@ -392,7 +465,8 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                 continue;
 
             // Out-of-flow descendants are excluded from the rotation: an
-            // absolutely/fixed-positioned box is placed in *physical* space by
+            // absolutely/fixed-positioned box is placed in *physical* space
+            // (ApplyVerticalWritingModeFlow moves it with its containing block) by
             // the abspos self-alignment (which is already writing-mode aware and,
             // per WillBeVerticalTransposed, treats abspos boxes as not
             // transposed). Rotating it here would apply the transform twice and
