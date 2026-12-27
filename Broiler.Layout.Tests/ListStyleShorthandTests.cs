@@ -55,6 +55,20 @@ public sealed class ListStyleShorthandTests
         Assert.Equal("url(bullet.png)", box.ListStyleImage);
     }
 
+    /// <summary>A string can have spaces, brackets and the other quotation mark in it. Only what followed its last space was kept.</summary>
+    [Theory]
+    [InlineData("inside \"- \"", "\"- \"")]
+    [InlineData("'x y ' inside", "'x y '")]
+    [InlineData("inside\") '\" url(bullet.png)", "\") '\"")]
+    [InlineData("\"a\\\" b\" inside", "\"a\\\" b\"")]
+    [InlineData("inside Mine", "Mine")]
+    public void The_Type_Can_Be_A_String_Or_A_Name(string value, string type)
+    {
+        var box = Apply(value);
+
+        Assert.Equal((type, "inside"), (box.ListStyleType, box.ListStylePosition));
+    }
+
     /// <summary>
     /// The one ambiguity in the grammar: a single <c>none</c> is both a valid type and a valid
     /// image, and the spec sets *both* from it. `list-style: none` is how every skin turns a

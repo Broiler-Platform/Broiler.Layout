@@ -120,24 +120,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     protected bool _wordsSizeMeasured;
-    private CssBox? _listItemBox;
-
-    /// <summary>
-    /// The generated list-item marker box (bullet / number glyph) for a
-    /// <c>display:list-item</c> element, laid out by <see cref="CreateListItemBox"/>.
-    /// Exposed so the fragment builder can emit it into the paint tree — the marker
-    /// is not a member of <see cref="Boxes"/>, so it is otherwise never painted.
-    /// <see langword="null"/> when the element is not a list item or its
-    /// <c>list-style-type</c> is <c>none</c>.
-    /// </summary>
-    internal CssBox? ListItemMarkerBox => _listItemBox;
-
-    /// <summary>
-    /// The list item this box is the <see cref="ListItemMarkerBox"/> of, or null for any other box. A marker has
-    /// no <see cref="ParentBox"/>, and this is its way to the root element.
-    /// </summary>
-    internal CssBox? MarkerOf { get; private init; }
-
     private List<ILayoutImageLoader?>? _backgroundImageLoadHandlers;
     private bool _backgroundImagesInitialized;
 
@@ -802,101 +784,6 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     }
 
     protected override sealed CssBoxProperties? GetParent() => _parentBox;
-
-    private int GetIndexForList()
-    {
-        // Phase 2: Read list attributes from CssBoxProperties instead of GetAttribute().
-        var parent = ParentBox ?? throw new InvalidOperationException("List item box has no parent box.");
-        bool reversed = parent.ListReversed;
-
-        int index;
-        if (parent.ListStart.HasValue)
-        {
-            index = parent.ListStart.Value;
-        }
-        else if (reversed)
-        {
-            index = 0;
-            foreach (CssBox b in parent.Boxes)
-            {
-                if (b.Display == CssConstants.ListItem)
-                    index++;
-            }
-        }
-        else
-        {
-            index = 1;
-        }
-
-        foreach (CssBox b in parent.Boxes)
-        {
-            if (b.Equals(this))
-                return index;
-
-            if (b.Display == CssConstants.ListItem)
-                index += reversed ? -1 : 1;
-        }
-
-        return index;
-    }
-
-    private void CreateListItemBox(ILayoutEnvironment g)
-    {
-        if (Display != CssConstants.ListItem || ListStyleType == CssConstants.None)
-            return;
-
-        if (_listItemBox == null)
-        {
-            _listItemBox = new CssBox(null, null, BaseUrl) { MarkerOf = this };
-            _listItemBox.InheritStyle(this);
-            _listItemBox.Display = CssConstants.Inline;
-            _listItemBox._htmlContainer = ContainerInt;
-            _listItemBox._layoutEnvironment = LayoutEnvironment;
-
-            // CSS Counter Styles 3 §6.1: disc, circle and square are the bullet, the white bullet
-            // and the black small square. Circle was a letter "o" and square a spade.
-            if (ListStyleType.Equals(CssConstants.Disc, StringComparison.InvariantCultureIgnoreCase))
-            {
-                _listItemBox.Text = "•".AsMemory();
-            }
-            else if (ListStyleType.Equals(CssConstants.Circle, StringComparison.InvariantCultureIgnoreCase))
-            {
-                _listItemBox.Text = "◦".AsMemory();
-            }
-            else if (ListStyleType.Equals(CssConstants.Square, StringComparison.InvariantCultureIgnoreCase))
-            {
-                _listItemBox.Text = "▪".AsMemory();
-            }
-            else if (ListStyleType.Equals(CssConstants.Decimal, StringComparison.InvariantCultureIgnoreCase))
-            {
-                _listItemBox.Text = (GetIndexForList().ToString(CultureInfo.InvariantCulture) + ".").AsMemory();
-            }
-            else if (ListStyleType.Equals(CssConstants.DecimalLeadingZero, StringComparison.InvariantCultureIgnoreCase))
-            {
-                _listItemBox.Text = (GetIndexForList().ToString("00", CultureInfo.InvariantCulture) + ".").AsMemory();
-            }
-            else
-            {
-                _listItemBox.Text = (LayoutEnvironment.FormatListMarker(GetIndexForList(), ListStyleType) + ".").AsMemory();
-            }
-
-            _listItemBox.ParseToWords();
-
-            _listItemBox.PerformLayoutImp(g);
-            _listItemBox.Size = new SizeF((float)_listItemBox.Words[0].Width, (float)_listItemBox.Words[0].Height);
-        }
-
-        _listItemBox.RestoreUnturnedWords();
-        _listItemBox.Words[0].Left = Location.X - _listItemBox.Size.Width - 5;
-
-        // On the item's first line box, its baseline on that line's, wherever the line is: in a
-        // heading the item starts with, too, as browsers draw it. It stood at the top of the item,
-        // so beside a heading's larger text the bullet sat by the heading's cap height. With no
-        // line, half the item's leading down, where a first line's text would stand (CSS 2.1 §10.8.1).
-        _listItemBox.Words[0].Top = CssLayoutEngine.FirstLineBaseline(this) is { } baseline
-            ? baseline - (_listItemBox.ActualFont.Height * CssLayoutEngine.TypicalAscentRatio)
-            : Location.Y + ActualPaddingTop + CssLayoutEngine.HalfLeading(this);
-    }
 
     internal string GetAttribute(string attribute) => GetAttribute(attribute, string.Empty);
     [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(defaultValue))]

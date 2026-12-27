@@ -1539,7 +1539,8 @@ internal static partial class CssUtils
     /// <summary>
     /// Splits a shorthand value such as <c>list-style</c> or <c>text-decoration</c> on top-level
     /// whitespace, keeping a functional component such as <c>url(a b.png)</c>, <c>image-set(...)</c>
-    /// or <c>rgb(255, 0, 0)</c> in one piece.
+    /// or <c>rgb(255, 0, 0)</c> in one piece, and a string such as <c>"- "</c>, which needs no whitespace
+    /// beside it.
     /// </summary>
     internal static List<string> SplitShorthandComponents(string value)
     {
@@ -1550,29 +1551,45 @@ internal static partial class CssUtils
         {
             char c = value[i];
 
+            if (c is '"' or '\'')
+            {
+                if (depth == 0)
+                {
+                    End(i);
+                    start = i;
+                }
+
+                for (i++; i < value.Length && value[i] != c; i++)
+                {
+                    if (value[i] == '\\')
+                        i++;
+                }
+
+                if (depth == 0)
+                    End(Math.Min(i + 1, value.Length));
+                continue;
+            }
+
             if (c == '(')
                 depth++;
             else if (c == ')' && depth > 0)
                 depth--;
 
             if (depth == 0 && char.IsWhiteSpace(c))
-            {
-                if (start >= 0)
-                {
-                    components.Add(value[start..i]);
-                    start = -1;
-                }
-            }
+                End(i);
             else if (start < 0)
-            {
                 start = i;
-            }
         }
 
-        if (start >= 0)
-            components.Add(value[start..]);
-
+        End(value.Length);
         return components;
+
+        void End(int end)
+        {
+            if (start >= 0)
+                components.Add(value[start..end]);
+            start = -1;
+        }
     }
 
     private static void ApplyTextDecorationShorthand(CssBox cssBox, string value)
