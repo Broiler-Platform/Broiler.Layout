@@ -238,7 +238,7 @@ public sealed class InlineStaticPositionTests
     [Fact(Timeout = 600000)]
     public void A_Right_To_Left_Line_Begins_With_Its_Padding_Too()
     {
-        var page = Page("rtl", "aaaa bbbb cccc dddd eee (*)*ffff", "", "", "padding-left:5px;padding-right:5px");
+        var page = Page("rtl", "אאאא בבבב גגגג דדדד ההה (*)*וווו", "", "", "padding-left:5px;padding-right:5px");
         page.Page.Layout();
 
         Assert.Equal([(175, 16), (170, 16)], Boxes(page.Block).Select(box => Offset(page, box.Location.X, box.Location.Y)));

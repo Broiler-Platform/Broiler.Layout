@@ -474,7 +474,7 @@ public sealed class EmptyInlineBoxRectangleTests
 
     /// <summary>
     /// The same right to left: the line is mirrored, and the span starts it on the right, 200px
-    /// in, with "abc" against it, from 176px in. The span was 0 × 0 at the top-left of the line.
+    /// in, with "אבג" against it, from 176px in. The span was 0 × 0 at the top-left of the line.
     /// </summary>
     [Fact]
     public void An_Empty_Span_And_A_Space_Starting_A_Right_To_Left_Line_Stand_At_Its_Right()
@@ -482,10 +482,10 @@ public sealed class EmptyInlineBoxRectangleTests
         var block = Block();
         block.Direction = CssConstants.Rtl;
         var span = Span(block);
-        Text(block, " abc def");
+        Text(block, " אבג דהו");
         Layout(block);
 
-        Assert.Equal(176, Word(block, "abc").Left - block.Location.X, 1);
+        Assert.Equal(176, Word(block, "אבג").Left - block.Location.X, 1);
         AssertRectangle(200, 2, 0, 16, ScriptRectangle(span, block));
     }
 
@@ -692,11 +692,11 @@ public sealed class EmptyInlineBoxRectangleTests
     }
 
     /// <summary>
-    /// An empty span with <c>padding: 0 2px</c>, then "abcdefgh xyz", right to left: the line is
+    /// An empty span with <c>padding: 0 2px</c>, then "אבגדהוזח קרש", right to left: the line is
     /// mirrored, and the span with it, to its right end, 4px wide from 196px in, where it starts the
-    /// line; "abcdefgh" stands against it, from 132px in, and "xyz" from 104px in. The span was
+    /// line; "אבגדהוזח" stands against it, from 132px in, and "קרש" from 104px in. The span was
     /// 0 × 0 at the top of the line, 2px in, at the left end where the flow had put it, and
-    /// "abcdefgh" and "xyz" stood 136px and 108px in, as though the span took no room.
+    /// "אבגדהוזח" and "קרש" stood 136px and 108px in, as though the span took no room.
     /// </summary>
     [Fact]
     public void An_Empty_Span_On_A_Right_To_Left_Line_Is_Mirrored_With_It()
@@ -705,18 +705,18 @@ public sealed class EmptyInlineBoxRectangleTests
         block.Direction = CssConstants.Rtl;
         var span = Span(block);
         span.PaddingLeft = span.PaddingRight = "2px";
-        Text(block, "abcdefgh xyz");
+        Text(block, "אבגדהוזח קרש");
         Layout(block);
 
         AssertRectangle(196, 2, 4, 16, ScriptRectangle(span, block));
-        Assert.Equal(132, Word(block, "abcdefgh").Left - block.Location.X, 1);
-        Assert.Equal(104, Word(block, "xyz").Left - block.Location.X, 1);
+        Assert.Equal(132, Word(block, "אבגדהוזח").Left - block.Location.X, 1);
+        Assert.Equal(104, Word(block, "קרש").Left - block.Location.X, 1);
     }
 
     /// <summary>
-    /// "abc xyz ", then an empty span with <c>padding: 0 2px</c>, right to left: the space before
+    /// "אבג קרש ", then an empty span with <c>padding: 0 2px</c>, right to left: the space before
     /// the span is removed at the end of the line, and the span ends the line on its left, against
-    /// "xyz", 4px wide from 144px in; "abc" stays 176px in and "xyz" 148px in. The span was 0 × 0 at
+    /// "קרש", 4px wide from 144px in; "אבג" stays 176px in and "קרש" 148px in. The span was 0 × 0 at
     /// the top of the line, 58px in, where the flow had put it, left to right.
     /// </summary>
     [Fact]
@@ -724,13 +724,13 @@ public sealed class EmptyInlineBoxRectangleTests
     {
         var block = Block();
         block.Direction = CssConstants.Rtl;
-        Text(block, "abc xyz ");
+        Text(block, "אבג קרש ");
         var span = Span(block);
         span.PaddingLeft = span.PaddingRight = "2px";
         Layout(block);
 
-        Assert.Equal(176, Word(block, "abc").Left - block.Location.X, 1);
-        Assert.Equal(148, Word(block, "xyz").Left - block.Location.X, 1);
+        Assert.Equal(176, Word(block, "אבג").Left - block.Location.X, 1);
+        Assert.Equal(148, Word(block, "קרש").Left - block.Location.X, 1);
         AssertRectangle(144, 2, 4, 16, ScriptRectangle(span, block));
     }
 
@@ -920,9 +920,9 @@ public sealed class EmptyInlineBoxRectangleTests
 
     /// <summary>
     /// Control, which passes before and after: right to left, a span holding an empty
-    /// <c>&lt;i&gt;</c> and "abcdefgh" before " xyz"; a link holding an empty span and "abc" before
-    /// " def ghi"; and a span holding white space, a <c>&lt;b&gt;</c> with "abc", and white space
-    /// before " def ghi". Each stays around its own word where mirroring the line puts it.
+    /// <c>&lt;i&gt;</c> and "אבגדהוזח" before " קרש"; a link holding an empty span and "אבג" before
+    /// " דהו זחט"; and a span holding white space, a <c>&lt;b&gt;</c> with "אבג", and white space
+    /// before " דהו זחט". Each stays around its own word where mirroring the line puts it.
     /// </summary>
     [Fact]
     public void Control_Inline_Boxes_On_A_Right_To_Left_Line_Stay_Around_Their_Words()
@@ -931,16 +931,16 @@ public sealed class EmptyInlineBoxRectangleTests
         first.Direction = CssConstants.Rtl;
         var span = Span(first);
         Span(span, tag: "i");
-        Text(span, "abcdefgh");
-        Text(first, " xyz");
+        Text(span, "אבגדהוזח");
+        Text(first, " קרש");
         Layout(first);
 
         var second = Block();
         second.Direction = CssConstants.Rtl;
         var link = Span(second, tag: "a");
         Span(link);
-        Text(link, "abc");
-        Text(second, " def ghi");
+        Text(link, "אבג");
+        Text(second, " דהו זחט");
         Layout(second);
 
         var third = Block();
@@ -948,14 +948,14 @@ public sealed class EmptyInlineBoxRectangleTests
         var spaced = Span(third);
         Text(spaced, " ");
         var bold = Span(spaced, tag: "b");
-        Text(bold, "abc");
+        Text(bold, "אבג");
         Text(spaced, " ");
-        Text(third, " def ghi");
+        Text(third, " דהו זחט");
         Layout(third);
 
-        AssertRectangle(Word(first, "abcdefgh").Left - first.Location.X, 2, 64, 16, ScriptRectangle(span, first));
-        AssertRectangle(Word(second, "abc").Left - second.Location.X, 2, 24, 16, ScriptRectangle(link, second));
-        AssertRectangle(Word(third, "abc").Left - third.Location.X, 2, 24, 16, ScriptRectangle(spaced, third));
+        AssertRectangle(Word(first, "אבגדהוזח").Left - first.Location.X, 2, 64, 16, ScriptRectangle(span, first));
+        AssertRectangle(Word(second, "אבג").Left - second.Location.X, 2, 24, 16, ScriptRectangle(link, second));
+        AssertRectangle(Word(third, "אבג").Left - third.Location.X, 2, 24, 16, ScriptRectangle(spaced, third));
     }
 
     /// <summary>
@@ -1011,11 +1011,11 @@ public sealed class EmptyInlineBoxRectangleTests
     }
 
     /// <summary>
-    /// Control, which passes before and after: right to left, an empty named anchor, then " abc
-    /// def"; the anchor, a newline, then "abc def"; and, justified, an empty span, then " aaa bbb ccc"
+    /// Control, which passes before and after: right to left, an empty named anchor, then " אבג
+    /// דהו"; the anchor, a newline, then "אבג דהו"; and, justified, an empty span, then " אאא בבב גגג"
     /// and a word too long for the line. The white space after the empty box starts the line and
-    /// takes no room (CSS Text 3 §4.1.3): "abc" ends the lines at their right edge, 176px in, and
-    /// the justified line fills the block, "aaa" from 176px in and "ccc" at its left edge.
+    /// takes no room (CSS Text 3 §4.1.3): "אבג" ends the lines at their right edge, 176px in, and
+    /// the justified line fills the block, "אאא" from 176px in and "גגג" at its left edge.
     /// </summary>
     [Fact]
     public void Control_A_Space_After_An_Empty_Box_Starting_A_Right_To_Left_Line_Takes_No_Room()
@@ -1023,28 +1023,28 @@ public sealed class EmptyInlineBoxRectangleTests
         var anchor = Block();
         anchor.Direction = CssConstants.Rtl;
         Span(anchor, tag: "a");
-        Text(anchor, " abc def");
+        Text(anchor, " אבג דהו");
         Layout(anchor);
 
         var newline = Block();
         newline.Direction = CssConstants.Rtl;
         Span(newline, tag: "a");
         Text(newline, "\n");
-        Text(newline, "abc def");
+        Text(newline, "אבג דהו");
         Layout(newline);
 
         var justified = Block();
         justified.Direction = CssConstants.Rtl;
         justified.TextAlign = CssConstants.Justify;
         Span(justified);
-        Text(justified, " aaa bbb ccc dddddddddddddddddddddddd");
+        Text(justified, " אאא בבב גגג דדדדדדדדדדדדדדדדדדדדדדדד");
         Layout(justified);
 
-        Assert.Equal(176, Word(anchor, "abc").Left - anchor.Location.X, 1);
-        Assert.Equal(148, Word(anchor, "def").Left - anchor.Location.X, 1);
-        Assert.Equal(176, Word(newline, "abc").Left - newline.Location.X, 1);
-        Assert.Equal(176, Word(justified, "aaa").Left - justified.Location.X, 1);
-        Assert.Equal(0, Word(justified, "ccc").Left - justified.Location.X, 1);
+        Assert.Equal(176, Word(anchor, "אבג").Left - anchor.Location.X, 1);
+        Assert.Equal(148, Word(anchor, "דהו").Left - anchor.Location.X, 1);
+        Assert.Equal(176, Word(newline, "אבג").Left - newline.Location.X, 1);
+        Assert.Equal(176, Word(justified, "אאא").Left - justified.Location.X, 1);
+        Assert.Equal(0, Word(justified, "גגג").Left - justified.Location.X, 1);
     }
 
     /// <summary>
@@ -1165,8 +1165,8 @@ public sealed class EmptyInlineBoxRectangleTests
     }
 
     /// <summary>
-    /// Control, which passes before and after: right to left, "abc ", then a link with
-    /// <c>padding-right: 10px</c> holding "def" and an empty span. The link is as wide as its word
+    /// Control, which passes before and after: right to left, "אבג ", then a link with
+    /// <c>padding-right: 10px</c> holding "דהו" and an empty span. The link is as wide as its word
     /// and its padding, 34px.
     /// </summary>
     [Fact]
@@ -1174,10 +1174,10 @@ public sealed class EmptyInlineBoxRectangleTests
     {
         var block = Block();
         block.Direction = CssConstants.Rtl;
-        Text(block, "abc ");
+        Text(block, "אבג ");
         var link = Span(block, tag: "a");
         link.PaddingRight = "10px";
-        Text(link, "def");
+        Text(link, "דהו");
         Span(link);
         Layout(block);
 

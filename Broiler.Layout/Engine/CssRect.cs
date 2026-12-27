@@ -92,6 +92,10 @@ internal abstract class CssRect(CssBox owner)
     public virtual bool IsSpaces => true;
     public virtual bool IsLineBreak => false;
     public virtual string? Text => null;
+
+    /// <summary>What is drawn of the word, from left to right but for right-to-left letters: its text, unless that runs the other way.</summary>
+    internal virtual string? DrawnText => Text;
+
     public bool Selected => Selection != null;
     public int SelectedStartIndex => Selection != null ? Selection.GetSelectingStartIndex(this) : -1;
     public int SelectedEndIndexOffset => Selection != null ? Selection.GetSelectedEndIndexOffset(this) : -1;

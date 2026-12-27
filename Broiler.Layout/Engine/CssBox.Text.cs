@@ -54,6 +54,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     {
         _unwrappedWords = null;
         _unturnedWords = null;
+        _uncutWords = null;
         Words.Clear();
 
         // CSS2.1 §4.3.8: UAs should not render characters from the Unicode
@@ -422,6 +423,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     internal virtual void MeasureWordsSize(ILayoutEnvironment g)
     {
         RestoreUnturnedWords();
+        RestoreUncutWords();
         if (_wordsSizeMeasured)
             return;
 

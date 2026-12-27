@@ -147,6 +147,12 @@ internal sealed class CssLineBox
     internal bool IsRightToLeft { get; set; }
 
     /// <summary>
+    /// Whether what is on the line is not in the order of its text, nor in the opposite one: some of it runs from left to
+    /// right, and some from right to left (<see cref="BidiParagraphs"/>).
+    /// </summary>
+    internal bool IsReordered { get; set; }
+
+    /// <summary>
     /// Whether the line ends because what comes next did not fit on it, and not at a forced break or with
     /// its block.
     /// </summary>

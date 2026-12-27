@@ -43,7 +43,7 @@ internal static class VerticalText
         bool isAllOnItsSide = isUpwards || Is(box.WritingMode, "sideways-rl") || Is(box.TextOrientation, "sideways");
         bool isAllUpright = Is(box.TextOrientation, "upright");
 
-        string text = word.Text;
+        string text = word.DrawnText;
         var pieces = new List<CssRectWord>();
         double length = 0;
         int sideways = 0;
