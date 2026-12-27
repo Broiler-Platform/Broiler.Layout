@@ -176,11 +176,11 @@ public sealed class VerticalTextTests
         });
 
         CssRect marker = Assert.Single(text.ParentBox!.ListItemMarkerBox!.Words);
-        Assert.Equal(("1.", 90f), (marker.Text, marker.Vertical?.RotationDeg));
-        Assert.Equal(new RectangleF(0, 40 - 5 - 16, 16, 16), marker.Rectangle);
+        Assert.Equal(("1. ", 90f), (marker.Text, marker.Vertical?.RotationDeg));
+        Assert.Equal(new RectangleF(0, 40 - 24, 16, 24), marker.Rectangle);
 
         _page.Layout();
-        Assert.Equal(new RectangleF(0, 40 - 5 - 16, 16, 16), marker.Rectangle);
+        Assert.Equal(new RectangleF(0, 40 - 24, 16, 24), marker.Rectangle);
     }
 
     [Fact]

@@ -2267,6 +2267,9 @@ internal abstract partial class CssBoxProperties
     /// <summary>Whether an <c>&lt;ol&gt;</c> has the <c>reversed</c> attribute.</summary>
     public bool ListReversed { get; set; }
 
+    /// <summary>The number that the <c>value</c> attribute of an <c>&lt;li&gt;</c> gives it, or null if it counts on from the item before.</summary>
+    public int? ListValue { get; set; }
+
     /// <summary>The resolved <c>src</c> attribute for image elements, or null if not applicable.</summary>
     public string? ImageSource { get; set; }
 

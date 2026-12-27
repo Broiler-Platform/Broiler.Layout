@@ -5,12 +5,12 @@ using Broiler.Graphics.Text;
 namespace Broiler.Layout.Tests;
 
 /// <summary>Provides a 16px font with the text measurement used by the calling fixture.</summary>
-internal sealed class FixedFontLayoutEnvironment : ILayoutEnvironment
+internal class FixedFontLayoutEnvironment : ILayoutEnvironment
 {
     private static readonly ILayoutFont Font = new FixedFont();
     private readonly bool _measurePerCharacter;
 
-    private FixedFontLayoutEnvironment(bool measurePerCharacter)
+    protected FixedFontLayoutEnvironment(bool measurePerCharacter)
     {
         _measurePerCharacter = measurePerCharacter;
     }
@@ -43,7 +43,7 @@ internal sealed class FixedFontLayoutEnvironment : ILayoutEnvironment
     public bool AvoidAsyncImagesLoading => true;
     public bool AvoidImagesLateLoading => true;
     public ILayoutImageLoader CreateImageLoader(Action<object?, RectangleF, bool> onComplete) => null!;
-    public string FormatListMarker(int number, string style) => string.Empty;
+    public virtual string FormatListMarker(int number, string style) => string.Empty;
 
     private sealed class FixedFont : ILayoutFont
     {

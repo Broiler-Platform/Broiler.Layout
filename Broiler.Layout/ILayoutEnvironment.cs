@@ -1,8 +1,11 @@
 using Broiler.Graphics;
 using Broiler.Graphics.Color;
 using Broiler.Graphics.Text;
+using Broiler.CSS;
+using Broiler.Dom;
 using System;
 using System.Drawing;
+using System.Globalization;
 
 namespace Broiler.Layout;
 
@@ -117,4 +120,26 @@ public interface ILayoutEnvironment
     /// non-Latin numbering tables.
     /// </summary>
     string FormatListMarker(int number, string style);
+
+    /// <summary>
+    /// The whole text of a list item's marker, with what its counter style has before and after the number
+    /// (CSS Counter Styles 3 §3.5 and §3.6): <c>"iv. "</c> for <c>lower-roman</c>.
+    /// </summary>
+    /// <param name="number">The number of the item.</param>
+    /// <param name="style">
+    /// The <c>list-style-type</c>. It is never a string, nor <c>decimal</c>, <c>disc</c>, <c>circle</c> or <c>square</c>: no
+    /// page can define these otherwise, and layout has them itself.
+    /// </param>
+    /// <param name="document">
+    /// The document that the item is in, if it is in one. A page and the pages in its frames share an environment, and each
+    /// has its own <c>@counter-style</c> rules.
+    /// </param>
+    /// <remarks>
+    /// A host that knows the <c>@counter-style</c> rules of a page overrides this. Without them, each style has a full stop
+    /// and a space after the number.
+    /// </remarks>
+    string FormatListMarkerText(int number, string style, DomDocument? document) =>
+        (style.Equals(CssConstants.DecimalLeadingZero, StringComparison.OrdinalIgnoreCase)
+            ? number.ToString(number < 0 ? "0" : "00", CultureInfo.InvariantCulture)
+            : FormatListMarker(number, style)) + ". ";
 }

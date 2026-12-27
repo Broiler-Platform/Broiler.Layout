@@ -42,6 +42,10 @@ namespace Broiler.Layout.Engine;
 /// table and its cells take in the next layout.
 /// </para>
 /// <para>
+/// It puts the marker of a list item that has it inside before the content of the item, for the marker may need an
+/// anonymous block as well (see <see cref="CssBox.CreateInsideMarker"/>).
+/// </para>
+/// <para>
 /// And it returns the links to the tree that the parser took out of it (see <see cref="BrokenInlineBoxes"/>).
 /// </para>
 /// </remarks>
@@ -63,6 +67,8 @@ internal static class AnonymousBlockBoxes
             AnonymousTableBoxes.GenerateMissingChildren(root);
             CssLayoutEngineTable.EnsureCollapsedBorders(root);
         }
+
+        root.CreateInsideMarker();
 
         if (HoldsBlockAndInlineLevelBoxes(root))
             WrapInlineRuns(root);

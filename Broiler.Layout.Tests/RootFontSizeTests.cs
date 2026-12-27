@@ -484,9 +484,9 @@ public sealed class RootFontSizeTests
 
         var styles = Styles(FragmentTreeBuilder.Build(page.Root)).ToList();
 
-        Assert.Contains(styles, style => style.Text == "1.");
+        Assert.Contains(styles, style => style.Text == "1. ");
         Assert.All(styles, style => Assert.Equal(style.Text == "ccc" || style.InFrame ? 16 : 10, style.Style.RootFontSize, 2));
-        Assert.Equal(["1.", "aaa", "bbb", "ccc"], styles.Select(style => style.Text).OfType<string>().Order());
+        Assert.Equal(["1. ", "aaa", "bbb", "ccc"], styles.Select(style => style.Text).OfType<string>().Order());
         Assert.Equal(10, ComputedStyleBuilder.FromBox(viewport).RootFontSize, 2);
         Assert.Equal(16, ComputedStyleBuilder.FromBox(html).RootFontSize, 2);
         Assert.Equal(16, new ComputedStyle().RootFontSize);
