@@ -503,7 +503,7 @@ internal static class FragmentTreeBuilder
             ? (word.OwnerBox.WhiteSpace is CssConstants.Pre or CssConstants.PreWrap
                 ? word.Text   // CSS2.1 §16.6: preserve space sequences in pre/pre-wrap
                 : " ")
-            : word.Text,
+            : word.DrawnText,
         Style = style,
         IsVertical = word.Vertical is not null,
         GlyphRotationDeg = word.Vertical?.RotationDeg ?? 0f,

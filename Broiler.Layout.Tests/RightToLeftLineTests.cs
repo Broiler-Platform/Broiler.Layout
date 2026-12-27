@@ -514,7 +514,7 @@ public sealed class RightToLeftLineTests
 
     /// <summary>
     /// Whatever is on it, a right-to-left line is the mirror image of the same line from left to right with the sides
-    /// changed over.
+    /// changed over. The letters of that one are Latin, as Hebrew ones run from right to left on it as well.
     /// </summary>
     [Theory]
     [InlineData("אאא <b style='padding:0 7px 0 2px'>* בב <i>גגג דד</i></b> <s style='padding-left:5px'/>ההה * ווווו זז", "text-indent:12px")]
@@ -528,7 +528,7 @@ public sealed class RightToLeftLineTests
     public void It_Is_The_Mirror_Image_Of_A_Left_To_Right_Line(string content, string style)
     {
         var line = new InlineTestBlock(content.Replace("*", InlineBlock), RightToLeft + style, 100);
-        var image = new InlineTestBlock(ChangeSides(content).Replace("*", InlineBlock), ChangeSides(style), 100);
+        var image = new InlineTestBlock(InLatinLetters(ChangeSides(content)).Replace("*", InlineBlock), ChangeSides(style), 100);
 
         double Mirrored(double left, double width) => 100 - left - width;
 
@@ -570,6 +570,8 @@ public sealed class RightToLeftLineTests
         box.Boxes.SelectMany(child => PositionedIn(child).Concat(child.Position == "absolute" ? [child] : []));
 
     private static string Number(double value) => value.ToString("0.##", Invariant);
+
+    private static string InLatinLetters(string markup) => Regex.Replace(markup, "[א-ת]", "x");
 
     /// <summary>Takes the left for the right and the right for the left in the declarations of <paramref name="markup"/>.</summary>
     private static string ChangeSides(string markup)

@@ -390,6 +390,12 @@ public sealed class LineClampTests
     public void An_Aligned_Line_Keeps_The_Ellipsis_In_The_Block(string content, string style, string lefts) =>
         AssertClamped(lefts, content, style);
 
+    // Five Hebrew words stand the other way round after "aa" on the second line. The one that the ellipsis takes the
+    // place of is at the right, the first of them in the text.
+    [Fact(Timeout = 600000)]
+    public void The_Ellipsis_Takes_The_Place_Of_The_Word_That_Is_Seen_There() =>
+        AssertClamped("15 39 63 87 111 135 | 15 39 63 87 111 127", "aa bb cc dd ee ff aa בב גג דד הה וו zz zz", "text-align:right");
+
     // The floats beside any part of the line take room from it, and no others: not one that ends
     // above it or begins below it, but one that reaches 5px down beside it. The 40px line is beside
     // the last 20px of a 30px wide float, and beside a 60px wide one below that. The raised text

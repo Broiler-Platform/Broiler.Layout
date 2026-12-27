@@ -8,6 +8,24 @@ internal sealed class CssRectWord(CssBox owner, string text, bool hasSpaceBefore
     /// </summary>
     internal CssRectWord[]? VerticalPieces { get; set; }
 
+    /// <summary>The pieces that the word was last cut into because they run different ways (<see cref="CssBox.ReplaceWordByPieces"/>).</summary>
+    internal CssRectWord[]? BidiPieces { get; set; }
+
+    private string? _drawnText;
+
+    internal override string DrawnText => _drawnText ?? text;
+
+    /// <summary>Sets what is drawn of the word, null for its text (<see cref="BidiParagraphs"/>).</summary>
+    internal void SetDrawnText(string? drawnText)
+    {
+        if (drawnText == _drawnText)
+            return;
+
+        _drawnText = drawnText;
+        VerticalPieces = null;
+        OwnerBox.DrawsOtherText |= drawnText != null;
+    }
+
     public override bool HasSpaceBefore => hasSpaceBefore;
     public override bool HasSpaceAfter => hasSpaceAfter;
 

@@ -16,8 +16,10 @@ internal partial class CssBox
     {
         if (_unwrappedWords is null) return;
         _unturnedWords = null;
+        _uncutWords = null;
         Words.Clear();
         Words.AddRange(_unwrappedWords);
+        DrawWordsAsTheyAre();
         _unwrappedWords = null;
         _wordsSizeMeasured = false;
     }

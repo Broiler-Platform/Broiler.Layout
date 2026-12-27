@@ -388,8 +388,8 @@ internal static class CssLayoutEngine
         if (CssBoxHelper.IsOutOfFlowPositioned(blockBox))
             PlaceOwnWords(blockBox);
 
-        // CSS Text §bidi-linebox: under unicode-bidi:plaintext each line is its own
-        // bidi paragraph.  Its base direction is the first strong character's; a line
+        // CSS Writing Modes 4 §2.4.1: under unicode-bidi:plaintext each paragraph, up to a
+        // forced break, has the direction of its first strong character; one
         // with no strong character inherits the previous paragraph's base direction,
         // or the containing block's direction when there is none.  Otherwise every
         // line shares the block's own direction.  Because a <br> splits content into
@@ -424,6 +424,8 @@ internal static class CssLayoutEngine
 
         foreach (var linebox in blockBox.LineBoxes)
             MoveBesideFloats(linebox);
+
+        var paragraphs = alignsLines ? BidiParagraphs.Of(blockBox, baseRtl, plaintext) : null;
 
         // if width is not restricted we need to lower it to the actual width
         if (blockBox.ActualRight >= 90999)
@@ -481,7 +483,7 @@ internal static class CssLayoutEngine
             bool lineRtl = baseRtl;
             if (plaintext)
             {
-                lineRtl = LineFirstStrongRtl(linebox) ?? baseRtl;
+                lineRtl = paragraphs?.IsRightToLeft(linebox) ?? baseRtl;
                 baseRtl = lineRtl;
             }
 
@@ -499,7 +501,7 @@ internal static class CssLayoutEngine
             if (alignsLines)
             {
                 ApplyHorizontalAlignment(linebox, lineRtl);
-                ApplyRightToLeft(linebox, lineRtl);
+                PutInVisualOrder(g, linebox, paragraphs);
             }
 
             BubbleRectangles(linebox);
@@ -3605,18 +3607,8 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
-    /// Returns the line's base direction as resolved from its first strong
-    /// (Hebrew/Arabic vs. Latin/Greek/Cyrillic) character: <c>true</c> for
-    /// right-to-left, <c>false</c> for left-to-right, or <c>null</c> when the line
-    /// has no strong character (so the caller inherits the previous paragraph's or
-    /// the containing block's direction).  Used for <c>unicode-bidi: plaintext</c>.
-    /// </summary>
-    private static bool? LineFirstStrongRtl(CssLineBox line) => FirstStrongRtl(line.Words);
-
-    /// <summary>
-    /// The direction of the first strong character among the inline content of <paramref name="box"/>, as
-    /// <see cref="LineFirstStrongRtl"/> gives that of a line: what is in a box placed on the line whole, or
-    /// out of the flow, does not count.
+    /// The direction of the first strong character among the inline content of <paramref name="box"/>: what is in a
+    /// box placed on the line whole, or out of the flow, does not count.
     /// </summary>
     private static bool? FirstStrongRtl(CssBox box)
     {
@@ -3640,19 +3632,8 @@ internal static class CssLayoutEngine
     {
         foreach (CssRect word in words)
         {
-            string? text = word.Text;
-
-            if (string.IsNullOrEmpty(text))
-                continue;
-
-            foreach (char c in text)
-            {
-                if (IsRtlStrongChar(c))
-                    return true;
-
-                if (IsLtrStrongChar(c))
-                    return false;
-            }
+            if (word.Text is { } text && BidiAlgorithm.IsRightToLeft(text) is { } strong)
+                return strong;
         }
 
         return null; // no strong character → inherit base direction
@@ -3702,56 +3683,32 @@ internal static class CssLayoutEngine
 
         for (int i = box.Words.Count - 1; i >= 0; i--)
         {
-            string? text = box.Words[i].Text;
-            if (string.IsNullOrEmpty(text))
-                continue;
-
-            for (int c = text.Length - 1; c >= 0; c--)
-            {
-                if (IsRtlStrongChar(text[c]))
-                    return true;
-
-                if (IsLtrStrongChar(text[c]))
-                    return false;
-            }
+            if (box.Words[i].Text is { } text && BidiAlgorithm.EndsRightToLeft(text) is { } strong)
+                return strong;
         }
 
         return null;
     }
 
-    private static bool IsRtlStrongChar(char c) =>
-        (c >= 0x0590 && c <= 0x05FF) ||   // Hebrew
-        (c >= 0x0600 && c <= 0x06FF) ||   // Arabic
-        (c >= 0x0750 && c <= 0x077F) ||   // Arabic Supplement
-        (c >= 0x08A0 && c <= 0x08FF) ||   // Arabic Extended-A
-        (c >= 0xFB1D && c <= 0xFDFF) ||   // Hebrew/Arabic presentation forms-A
-        (c >= 0xFE70 && c <= 0xFEFF);     // Arabic presentation forms-B
-
-    private static bool IsLtrStrongChar(char c) =>
-        (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-        (c >= 0x00C0 && c <= 0x024F) ||   // Latin-1 supplement / extended
-        (c >= 0x0370 && c <= 0x03FF) ||   // Greek
-        (c >= 0x0400 && c <= 0x04FF);     // Cyrillic
-
-    private static void ApplyRightToLeft(CssLineBox lineBox, bool lineRtl)
+    /// <summary>
+    /// Puts what is on <paramref name="line"/> in the order that it is seen in. The flow has laid it out in the order of its
+    /// text, from the left.
+    /// </summary>
+    private static void PutInVisualOrder(ILayoutEnvironment g, CssLineBox line, BidiParagraphs? paragraphs)
     {
-        // When the line's base direction is right-to-left the whole line is
-        // mirrored; otherwise only the individual inline boxes that opt into RTL
-        // are reversed.  Under unicode-bidi:plaintext 'lineRtl' is the per-line
-        // resolved direction, so left-to-right lines inside an RTL block stay on
-        // the left instead of being mirrored to the right edge.
-        if (lineRtl)
-        {
-            ApplyRightToLeftOnLine(lineBox);
-        }
-        else
-        {
-            foreach (var box in lineBox.RelatedBoxes)
-            {
-                if (box.Direction == CssConstants.Rtl)
-                    ApplyRightToLeftOnSingleBox(lineBox, box);
-            }
-        }
+        if (paragraphs?.Reorder(g, line, SumOfEdges(line)) != true && line.IsRightToLeft)
+            ApplyRightToLeftOnLine(line);
+    }
+
+    /// <summary>What the positions of the two edges of <paramref name="line"/> add up to, between which it is mirrored.</summary>
+    private static double SumOfEdges(CssLineBox line) => line.FlowLeft + line.FloatShift + EdgesBesideFloats(line).Right;
+
+    /// <summary>Moves <paramref name="box"/>, one placed on <paramref name="line"/> whole, to <paramref name="x"/> with what is in it.</summary>
+    internal static void MoveAlongLine(CssLineBox line, CssBox box, double x)
+    {
+        RectangleF r = line.Rectangles[box];
+        line.Rectangles[box] = new RectangleF((float)x, r.Y, r.Width, r.Height);
+        ShiftInlineBlockBox(box, x - r.X);
     }
 
     /// <summary>
@@ -3773,7 +3730,7 @@ internal static class CssLayoutEngine
     /// </remarks>
     private static void ApplyRightToLeftOnLine(CssLineBox line)
     {
-        double edges = line.FlowLeft + line.FloatShift + EdgesBesideFloats(line).Right;
+        double edges = SumOfEdges(line);
 
         foreach (CssRect word in line.Words)
             word.Left = edges - word.Left - word.Width;
@@ -3781,9 +3738,7 @@ internal static class CssLayoutEngine
         foreach (CssBox box in ToList(line.Rectangles.Keys))
         {
             RectangleF r = line.Rectangles[box];
-            double x = edges - r.X - r.Width;
-            line.Rectangles[box] = new RectangleF((float)x, r.Y, r.Width, r.Height);
-            ShiftInlineBlockBox(box, x - r.X);
+            MoveAlongLine(line, box, edges - r.X - r.Width);
         }
 
         // An inline box is where the flow opened it, until it has a rectangle.
@@ -3799,37 +3754,6 @@ internal static class CssLayoutEngine
             box.Location = new PointF((float)(edges - box.Location.X), box.Location.Y);
 
         InlineStaticPositions.Mirror(line, edges);
-    }
-
-    private static void ApplyRightToLeftOnSingleBox(CssLineBox lineBox, CssBox box)
-    {
-        int leftWordIdx = -1;
-        int rightWordIdx = -1;
-
-        for (int i = 0; i < lineBox.Words.Count; i++)
-        {
-            if (lineBox.Words[i].OwnerBox != box)
-                continue;
-
-            if (leftWordIdx < 0)
-                leftWordIdx = i;
-
-            rightWordIdx = i;
-        }
-
-        if (leftWordIdx <= -1 || rightWordIdx <= leftWordIdx)
-            return;
-
-        double left = lineBox.Words[leftWordIdx].Left;
-        double right = lineBox.Words[rightWordIdx].Right;
-
-        for (int i = leftWordIdx; i <= rightWordIdx; i++)
-        {
-            double diff = lineBox.Words[i].Left - left;
-            double wright = right - diff;
-
-            lineBox.Words[i].Left = wright - lineBox.Words[i].Width;
-        }
     }
 
     /// <summary>

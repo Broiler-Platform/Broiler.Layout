@@ -489,6 +489,10 @@ internal partial class CssBox
             ? EllipsisLeft() >= lineLeft - CssLayoutEngine.FitTolerance
             : EllipsisLeft() + ellipsisWidth <= lineRight + CssLayoutEngine.FitTolerance;
 
+        // Words that run both ways are not on the line in the order of their text.
+        if (line.IsReordered)
+            line.Words.Sort((a, b) => endsAtLeft ? b.Left.CompareTo(a.Left) : a.Left.CompareTo(b.Left));
+
         // Trailing collapsible spaces do not hold the ellipsis off the line; drop
         // them first so it lands against the last glyph rather than after a gap.
         // The line break on an empty line stays: it is where the line is aligned.
