@@ -357,7 +357,6 @@ internal static class CssLayoutEngine
 
         using var trace = LayoutWorkTrace.Measure(LayoutWorkTrace.Ops.LineBreak);
 
-        blockBox.LineBoxes.Clear();
         blockBox.SettledLineHeights = settledHeights;
 
         double limitRight = blockBox.ActualRight - blockBox.ActualPaddingRight - blockBox.ActualBorderRightWidth;
@@ -369,15 +368,10 @@ internal static class CssLayoutEngine
         // CSS2.1 §9.5: the floats this block's lines have to share their width with. Those before the
         // block are collected once per pass, because every line consults them and their geometry does
         // not change while the block flows; the floats in it join them as the flow comes to them.
-        blockBox.LineFloatBands = LineFloatBands.For(blockBox);
-
+        // (See Flow, below.)
         double firstLineHeight = blockBox.ActualLineHeight > 0
             ? blockBox.ActualLineHeight
             : blockBox.ActualFont.Height;
-
-        double firstLineLeft = BandLeftAt(blockBox, starty, firstLineHeight, startx);
-        double curx = firstLineLeft + FirstLineIndent(blockBox);
-        double cury = starty;
 
         //Reminds the maximum bottom reached
         double maxRight = startx;
@@ -409,18 +403,32 @@ internal static class CssLayoutEngine
         // middle of its column or at its right, away from its own content.
         bool alignsLines = !blockBox.IsColumnFlexContainer();
 
-        //First line box
-        CssLineBox line = new(blockBox)
+        BalancedLines.LayOut(blockBox, limitRight - startx, Flow);
+
+        void Flow()
         {
-            FlowTop = cury,
-            FlowLeft = firstLineLeft,
-            IsRightToLeft = alignsLines && (plaintext ? FirstStrongRtl(blockBox) ?? baseRtl : baseRtl),
-        };
+            blockBox.LineBoxes.Clear();
+            blockBox.HoldsRuby = false;
+            blockBox.LineFloatBands = LineFloatBands.For(blockBox);
 
-        //Flow words and boxes
-        FlowBox(g, blockBox, blockBox, limitRight, 0, startx, ref line, ref curx, ref cury, ref maxRight, ref maxBottom);
+            double firstLineLeft = BandLeftAt(blockBox, starty, firstLineHeight, startx);
+            double curx = firstLineLeft + FirstLineIndent(blockBox);
+            double cury = starty;
+            (maxRight, maxBottom) = (startx, starty);
 
-        DropTrailingForcedBreakLine(blockBox);
+            //First line box
+            CssLineBox line = new(blockBox)
+            {
+                FlowTop = cury,
+                FlowLeft = firstLineLeft,
+                IsRightToLeft = alignsLines && (plaintext ? FirstStrongRtl(blockBox) ?? baseRtl : baseRtl),
+            };
+
+            //Flow words and boxes
+            FlowBox(g, blockBox, blockBox, limitRight, 0, startx, ref line, ref curx, ref cury, ref maxRight, ref maxBottom);
+
+            DropTrailingForcedBreakLine(blockBox);
+        }
 
         foreach (var linebox in blockBox.LineBoxes)
             MoveBesideFloats(linebox);
@@ -474,6 +482,7 @@ internal static class CssLayoutEngine
         double restack = 0;
         double lineAboveBottom = double.MinValue;
         double settledBottom = starty;
+        var rubySpace = blockBox.HoldsRuby ? RubySpace.Above(blockBox) : default;
         double columnEnd = starty;
 
         // Each line is aligned, measured and moved to its place before the next one is: which floats a
@@ -504,12 +513,16 @@ internal static class CssLayoutEngine
                 PutInVisualOrder(g, linebox, paragraphs);
             }
 
+            if (blockBox.HoldsRuby)
+                RubyLine.SpreadBases(linebox);
+
             BubbleRectangles(linebox);
             ApplyVerticalAlignment(linebox);
             FitWordlessInlineBoxes(linebox);
             PlaceEmptyInlineBoxes(blockBox, linebox);
 
             linebox.AssignRectanglesToBoxes();
+            linebox.Ruby = blockBox.HoldsRuby ? RubyLine.Place(linebox) : null;
 
             double blockBottom = maxBottom;
             maxBottom = double.MinValue;
@@ -694,6 +707,10 @@ internal static class CssLayoutEngine
             if (hasLineContent && !linesHoldFlexItems)
                 maxBottom = Math.Max(maxBottom, TallInlineBoxLineBottom(blockBox, linebox, Math.Min(lineTop, contentTop)));
 
+            // Annotations under a line are in the room of the next one (RubySpace), if there is one.
+            if (linebox.Ruby is { } annotations && linebox == blockBox.LineBoxes[^1] && annotations.Bottom > maxBottom)
+                maxBottom = Math.Max(maxBottom, annotations.Bottom - RubySpace.After(blockBox));
+
             lineBottoms[linebox] = maxBottom;
             maxBottom = Math.Max(blockBottom, maxBottom);
 
@@ -754,6 +771,12 @@ internal static class CssLayoutEngine
                 ShiftLineBox(linebox, raised);
             }
 
+            if (blockBox.HoldsRuby && rubySpace.ShiftOf(linebox, stackedTop) is > 0 and var forAnnotations)
+            {
+                raised += forAnnotations;
+                ShiftLineBox(linebox, forAnnotations);
+            }
+
             // Where the line is now, for the floats placed from it (InlineFloats): its top has
             // moved with the lines above it, and its bottom with its own content too.
             linebox.RestackBottom = restack + raised;
@@ -763,6 +786,8 @@ internal static class CssLayoutEngine
                 lineAboveBottom = lineBottoms[linebox] + linebox.RestackBottom;
                 linebox.SettledBottom = lineAboveBottom;
                 linebox.BelowBaseline = lineAboveBottom - linebox.Baseline;
+                if (blockBox.HoldsRuby)
+                    rubySpace.Pass(linebox, lineAboveBottom);
                 settledBottom = Math.Max(settledBottom, lineAboveBottom);
                 PlaceEmptyInlineBoxesAlignedToLine(linebox, stackedTop, lineAboveBottom);
             }
@@ -1099,10 +1124,14 @@ internal static class CssLayoutEngine
     /// <see cref="CreateLineBoxes"/> narrows afterwards) has no meaningful right edge to subtract a
     /// float from, so it keeps the sentinel and wraps only where its content says.
     /// </remarks>
-    internal static double BandRightAt(CssBox blockbox, double top, double lineHeight, double contentRight) =>
-        contentRight < 90999 && blockbox.LineFloatBands is { IsEmpty: false } bands
+    internal static double BandRightAt(CssBox blockbox, double top, double lineHeight, double contentRight)
+    {
+        contentRight -= blockbox.BalancedLines?.Inset ?? 0;
+
+        return contentRight < 90999 && blockbox.LineFloatBands is { IsEmpty: false } bands
             ? bands.RightAt(top, lineHeight, contentRight)
             : contentRight;
+    }
 
     /// <summary>
     /// Notes how far the floats beside <paramref name="line"/>, which has its place now and ends at
@@ -1229,6 +1258,8 @@ internal static class CssLayoutEngine
 
         if (linebox.Baseline is double baseline)
             linebox.Baseline = baseline + shift;
+
+        linebox.Ruby?.Shift(shift);
     }
 
     /// <summary>
@@ -1396,6 +1427,7 @@ internal static class CssLayoutEngine
         var floats = start is { } first ? InlineFloats.TakeBack(previous, first.FirstOpening, first.FirstOutOfFlow) : [];
 
         previous.IsWrapped = wraps;
+        blockbox.BalancedLines?.BeginLine(isForced);
         EndLine(g, previous, content, ref maxbottom);
         cury = maxbottom + linespacing;
 
@@ -1418,6 +1450,17 @@ internal static class CssLayoutEngine
         double shift = left - along.X;
         double shiftAfterSpace = shift - along.Space;
         curx += shiftAfterSpace;
+
+        // An annotation that reached over the text before it does not reach out of the line.
+        for (int i = along.FirstOpening; i < previous.Openings.Count; i++)
+        {
+            if (previous.Openings[i] is { ContentBefore: > 0, Box.RubyColumn: { } column })
+            {
+                curx += column.OverhangBefore(previous.IsRightToLeft);
+                break;
+            }
+        }
+
         CarryOpenedInlineBoxes(previous, line, along.FirstOpening, shift, shiftAfterSpace, cury);
         InlineStaticPositions.Carry(previous, line, along.FirstOutOfFlow, shift, shiftAfterSpace);
 
@@ -1619,6 +1662,12 @@ internal static class CssLayoutEngine
             // must not participate in layout — skip them entirely.
             if (b.Display == CssConstants.None)
                 continue;
+
+            if (b.IsRubyAnnotation)
+                continue;
+
+            if (b.RubyColumn is { } ruby)
+                BeginRuby(g, blockbox, ruby, curx, cury);
 
             // The grid lays it out once it knows its area (CssBox.GridItems.cs).
             if (isGrid && b.IsLaidOutInItsGridArea)
@@ -2264,6 +2313,28 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
+    /// The flow comes to the base of <paramref name="column"/>: lays its annotation out, on one line, from where
+    /// <see cref="RubyLine"/> moves it to its place.
+    /// </summary>
+    private static void BeginRuby(ILayoutEnvironment g, CssBox blockbox, RubyColumn column, double x, double y)
+    {
+        blockbox.HoldsRuby = true;
+        column.BeginLayout();
+        column.Base.MeasureWordsSize(g);
+
+        // The line is none of the block's.
+        var line = new CssLineBox(blockbox);
+        blockbox.LineBoxes.RemoveAt(blockbox.LineBoxes.Count - 1);
+
+        CssBox annotation = column.Annotation;
+        annotation.RectanglesReset();
+        double left = line.EdgesBefore(annotation), right = line.EdgesAfter(annotation), maxRight = 0, maxBottom = 0;
+        x += left;
+        FlowInlineBlock(g, blockbox, annotation, limitRight: 1e6, linespacing: 0, blockbox.ClientLeft, left, right,
+            ref line, ref x, ref y, ref maxRight, ref maxBottom, staysHere: true);
+    }
+
+    /// <summary>
     /// Whether an absolutely or fixed positioned box in <paramref name="parent"/> is laid out by
     /// <see cref="LayoutOutOfFlowInlineDescendants"/> once <paramref name="blockbox"/>'s lines are
     /// placed: whether every box from <paramref name="parent"/> up to the block is one that walk
@@ -2346,7 +2417,7 @@ internal static class CssLayoutEngine
         {
             if (child.Display == CssConstants.None
                 || child.Float != CssConstants.None
-                || child.Position is CssConstants.Absolute or CssConstants.Fixed)
+                || CssBoxHelper.IsOffTheLines(child))
                 continue;
 
             // An anonymous inline text run that collapsed to nothing — whitespace-only or
@@ -3356,7 +3427,7 @@ internal static class CssLayoutEngine
     /// Recursively measures word sizes on all descendant boxes so that
     /// intrinsic width calculations are reliable.
     /// </summary>
-    private static void MeasureDescendantWords(ILayoutEnvironment g, CssBox box)
+    internal static void MeasureDescendantWords(ILayoutEnvironment g, CssBox box)
     {
         box.MeasureWordsSize(g);
 

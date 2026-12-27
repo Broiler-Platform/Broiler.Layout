@@ -61,6 +61,7 @@ internal abstract partial class CssBoxProperties
     private string _textDecorationColor = "currentcolor";
     private string _top = "auto";
     private string _wordSpacing = "normal";
+    private string _letterSpacing = "normal";
 
     #endregion
 
@@ -207,6 +208,13 @@ internal abstract partial class CssBoxProperties
     /// The box that declares the <see cref="WordSpacing"/> which this one inherited, or null where it is its own.
     /// </summary>
     private CssBoxProperties? _wordSpacingDeclarer;
+
+    /// <summary>The same for <see cref="LetterSpacing"/>.</summary>
+    private CssBoxProperties? _letterSpacingDeclarer;
+
+    /// <summary>The same for <see cref="TextUnderlineOffset"/>.</summary>
+    private CssBoxProperties? _underlineOffsetDeclarer;
+    private string _textUnderlineOffset = CssConstants.Auto;
 
     #endregion
 
@@ -1240,7 +1248,44 @@ internal abstract partial class CssBoxProperties
     internal const string InitialColor = "black";
 
     public string Content { get; set; } = "normal";
-    public string Display { get; set; } = "inline";
+    public string Display
+    {
+        get => _display;
+        set
+        {
+            // The boxes of a ruby are inline ones to everything but RubyBoxes.
+            (_display, RubyRole) = value switch
+            {
+                "ruby" => ("inline", RubyRole.Container),
+                "ruby-text" => ("inline", RubyRole.Annotation),
+                "ruby-base" or "ruby-base-container" or "ruby-text-container" => ("inline", RubyRole.None),
+                _ => (value, RubyRole.None),
+            };
+        }
+    }
+
+    private string _display = "inline";
+
+    /// <summary>What the box is in a ruby, by its <c>display</c>.</summary>
+    internal RubyRole RubyRole { get; private set; }
+
+    /// <summary>
+    /// Whether the box is over or under its base in a ruby, and takes no room in its text (<see cref="RubyLine"/>).
+    /// </summary>
+    internal bool IsRubyAnnotation { get; set; }
+
+    /// <summary>Whether the box is in the base of an annotation, and stays on one line with it.</summary>
+    internal bool IsUnbrokenRubyBase { get; set; }
+
+    /// <summary>The base of an annotation has this.</summary>
+    internal RubyColumn? RubyColumn { get; set; }
+
+    /// <summary><c>ruby-position</c> (CSS Ruby 1 §4.1): over the text, or under it.</summary>
+    public string RubyPosition { get; set; } = "over";
+
+    /// <summary><c>ruby-align</c> (CSS Ruby 1 §4.3): where the room goes beside the narrower of a base and its annotation.</summary>
+    public string RubyAlign { get; set; } = "space-around";
+
     public string Direction { get; set; } = "ltr";
     // CSS Basic UI 'appearance'. Defaults to "auto" so a UA-styled control (e.g. a list box) keeps its
     // native rendering unless the author opts out with 'appearance: none'.
@@ -1560,6 +1605,25 @@ internal abstract partial class CssBoxProperties
 
     public string TextDecoration { get; set; } = string.Empty;
     public string TextDecorationStyle { get; set; } = "solid";
+
+    /// <summary><c>text-decoration-thickness</c> (CSS Text Decoration 4 §2.4).</summary>
+    public string TextDecorationThickness { get; set; } = CssConstants.Auto;
+
+    /// <summary>The thickness in pixels. Null for <c>auto</c> and <c>from-font</c>, which are up to the font.</summary>
+    internal double? ActualTextDecorationThickness =>
+        TextDecorationThickness is CssConstants.Auto or "from-font" ? null : Math.Max(0, UsedSpacing(TextDecorationThickness, null));
+
+    /// <summary><c>text-underline-offset</c> (CSS Text Decoration 4 §2.8), which is inherited.</summary>
+    public string TextUnderlineOffset
+    {
+        get => _textUnderlineOffset;
+        set => (_textUnderlineOffset, _underlineOffsetDeclarer) = (value, null);
+    }
+
+    /// <summary>How far below the baseline an underline begins, in pixels. Null for <c>auto</c>.</summary>
+    internal double? ActualTextUnderlineOffset =>
+        TextUnderlineOffset == CssConstants.Auto ? null : UsedSpacing(TextUnderlineOffset, _underlineOffsetDeclarer);
+
     public string TextDecorationColor
     {
         get => _textDecorationColor;
@@ -1570,6 +1634,11 @@ internal abstract partial class CssBoxProperties
         }
     }
     public string WhiteSpace { get; set; } = "normal";
+
+    /// <summary>
+    /// <c>text-wrap-style</c> (CSS Text 4 §6.3). Only <c>balance</c> makes a difference (<see cref="BalancedLines"/>).
+    /// </summary>
+    public string TextWrapStyle { get; set; } = "auto";
 
     /// <summary>
     /// CSS Overflow 4 §5 <c>line-clamp</c>: the shorthand that clamps a block
@@ -1669,6 +1738,16 @@ internal abstract partial class CssBoxProperties
         {
             _wordSpacing = value;
             _wordSpacingDeclarer = null;
+        }
+    }
+
+    public string LetterSpacing
+    {
+        get { return _letterSpacing; }
+        set
+        {
+            _letterSpacing = value;
+            _letterSpacingDeclarer = null;
         }
     }
 
@@ -2554,6 +2633,9 @@ internal abstract partial class CssBoxProperties
     {
         get
         {
+            if (RubyColumn is { } column)
+                return column.MarginLeft;
+
             if (_solvedMarginLeft is { } solved && !IsInsideContentMeasurement())
                 return solved;
 
@@ -2604,6 +2686,9 @@ internal abstract partial class CssBoxProperties
     {
         get
         {
+            if (RubyColumn is { } column)
+                return column.MarginRight;
+
             if (_solvedMarginRight is { } solved && !IsInsideContentMeasurement())
                 return solved;
 
@@ -3194,6 +3279,9 @@ internal abstract partial class CssBoxProperties
     public virtual bool AvoidGeometryAntialias => false;
 
     public double ActualWordSpacing { get; private set; } = double.NaN;
+
+    /// <summary>The space that <c>letter-spacing</c> puts after each letter, once the text is measured.</summary>
+    internal double ActualLetterSpacing { get; private set; }
 
     public BColor ActualColor
     {
@@ -3802,7 +3890,8 @@ internal abstract partial class CssBoxProperties
         if (!double.IsNaN(ActualWordSpacing))
             return;
 
-        ActualWordSpacing = CssUtils.WhiteSpace(g, this);
+        ActualLetterSpacing = UsedSpacing(LetterSpacing, _letterSpacingDeclarer);
+        ActualWordSpacing = CssUtils.WhiteSpace(g, this) + ActualLetterSpacing;
     }
 
     /// <summary>
@@ -3817,15 +3906,16 @@ internal abstract partial class CssBoxProperties
     /// out of the tree and replaced by copies, and has no parent to get a font from.
     /// </para>
     /// </remarks>
-    internal double UsedWordSpacing()
+    internal double UsedWordSpacing() => UsedSpacing(WordSpacing, _wordSpacingDeclarer);
+
+    /// <summary>What a <c>word-spacing</c>, a <c>letter-spacing</c> or a length of a text decoration comes to, which <paramref name="declarer"/> has declared.</summary>
+    private double UsedSpacing(string spacing, CssBoxProperties? declarer)
     {
         // Nearly every box has the initial value.
-        if (WordSpacing == CssConstants.Normal)
+        if (spacing == CssConstants.Normal)
             return 0;
 
-        string spacing = WordSpacing;
-
-        if (_wordSpacingDeclarer is { } declarer)
+        if (declarer != null)
         {
             spacing = EmLengthRegex().Replace(spacing, length =>
             {
@@ -3843,6 +3933,8 @@ internal abstract partial class CssBoxProperties
         if (p == null)
             return;
 
+        RubyPosition = p.RubyPosition;
+        RubyAlign = p.RubyAlign;
         BorderSpacing = p.BorderSpacing;
         BorderCollapse = p.BorderCollapse;
         _color = p._color;
@@ -3853,6 +3945,9 @@ internal abstract partial class CssBoxProperties
         EmptyCells = p.EmptyCells;
         CaptionSide = p.CaptionSide;
         WhiteSpace = p.WhiteSpace;
+        TextWrapStyle = p.TextWrapStyle;
+        _textUnderlineOffset = p._textUnderlineOffset;
+        _underlineOffsetDeclarer = p._underlineOffsetDeclarer ?? p;
         TextTransform = p.TextTransform;
         Visibility = p.Visibility;
         PointerEvents = p.PointerEvents;
@@ -3868,6 +3963,8 @@ internal abstract partial class CssBoxProperties
         _textIndent = p._textIndent;
         _wordSpacing = p._wordSpacing;
         _wordSpacingDeclarer = p._wordSpacingDeclarer ?? p;
+        _letterSpacing = p._letterSpacing;
+        _letterSpacingDeclarer = p._letterSpacingDeclarer ?? p;
         TextAlign = p.TextAlign;
         TextAlignLast = p.TextAlignLast;
         FontFamily = p.FontFamily;
@@ -3980,6 +4077,7 @@ internal abstract partial class CssBoxProperties
         _right = p._right;
         TextDecoration = p.TextDecoration;
         TextDecorationStyle = p.TextDecorationStyle;
+        TextDecorationThickness = p.TextDecorationThickness;
         TextDecorationColor = p.TextDecorationColor;
         _top = p._top;
         Position = p.Position;

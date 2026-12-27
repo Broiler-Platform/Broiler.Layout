@@ -91,6 +91,13 @@ public sealed class ComputedStyle
     public string TextAlign { get; init; } = string.Empty;
     public string TextDecoration { get; init; } = string.Empty;
     public string TextDecorationStyle { get; init; } = "solid";
+
+    /// <summary>How thick the lines of the text are, in pixels. Null where that is up to the font.</summary>
+    public double? TextDecorationThickness { get; init; }
+
+    /// <summary>How far below the baseline an underline begins, in pixels. Null where that is up to the font.</summary>
+    public double? TextUnderlineOffset { get; init; }
+
     public BColor ActualTextDecorationColor { get; init; }
     public string WhiteSpace { get; init; } = "normal";
     public string WordBreak { get; init; } = "normal";

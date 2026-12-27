@@ -115,8 +115,13 @@ internal static partial class CssUtils
             "text-decoration" => cssBox.TextDecoration,
             "text-decoration-line" => cssBox.TextDecoration,
             "text-decoration-style" => cssBox.TextDecorationStyle,
+            "text-decoration-thickness" => cssBox.TextDecorationThickness,
+            "text-underline-offset" => cssBox.TextUnderlineOffset,
             "text-decoration-color" => cssBox.TextDecorationColor,
             "white-space" => cssBox.WhiteSpace,
+            "text-wrap" => $"{WrapModeOf(cssBox)} {cssBox.TextWrapStyle}",
+            "text-wrap-mode" => WrapModeOf(cssBox),
+            "text-wrap-style" => cssBox.TextWrapStyle,
             "break-before" => cssBox.BreakBefore,
             "page-break-before" => cssBox.BreakBefore,
             "break-after" => cssBox.BreakAfter,
@@ -134,6 +139,9 @@ internal static partial class CssUtils
             "pointer-events" => cssBox.PointerEvents,
             "image-animation" => cssBox.ImageAnimation,
             "word-spacing" => cssBox.WordSpacing,
+            "letter-spacing" => cssBox.LetterSpacing,
+            "ruby-position" => cssBox.RubyPosition,
+            "ruby-align" => cssBox.RubyAlign,
             "font-family" => cssBox.FontFamily,
             "font-feature-settings" => cssBox.FontFeatureSettings,
             "font-variant-alternates" => cssBox.FontVariantAlternates,
@@ -859,6 +867,12 @@ internal static partial class CssUtils
             case "text-decoration-line":
                 cssBox.TextDecoration = value;
                 break;
+            case "text-decoration-thickness":
+                cssBox.TextDecorationThickness = value.Trim().ToLowerInvariant();
+                break;
+            case "text-underline-offset":
+                cssBox.TextUnderlineOffset = value.Trim().ToLowerInvariant();
+                break;
             case "text-decoration-style":
                 cssBox.TextDecorationStyle = value;
                 break;
@@ -867,6 +881,15 @@ internal static partial class CssUtils
                 break;
             case "white-space":
                 cssBox.WhiteSpace = NormalizeWhiteSpaceValue(value);
+                break;
+            case "text-wrap":
+                SetTextWrap(cssBox, value);
+                break;
+            case "text-wrap-mode":
+                SetWrapMode(cssBox, value.Trim().ToLowerInvariant());
+                break;
+            case "text-wrap-style":
+                cssBox.TextWrapStyle = value.Trim().ToLowerInvariant();
                 break;
             case "break-before":
             case "page-break-before":
@@ -923,6 +946,15 @@ internal static partial class CssUtils
                 break;
             case "word-spacing":
                 cssBox.WordSpacing = value;
+                break;
+            case "letter-spacing":
+                cssBox.LetterSpacing = value;
+                break;
+            case "ruby-position":
+                cssBox.RubyPosition = value;
+                break;
+            case "ruby-align":
+                cssBox.RubyAlign = value;
                 break;
             case "font-family":
                 cssBox.FontFamily = value;
@@ -1317,6 +1349,42 @@ internal static partial class CssUtils
         };
     }
 
+    /// <summary>Sets both of <c>text-wrap-mode</c> and <c>text-wrap-style</c>, the one that is left out to its initial value.</summary>
+    private static void SetTextWrap(CssBox box, string value)
+    {
+        string mode = "wrap", style = "auto";
+        foreach (string part in value.ToLowerInvariant().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (part is "wrap" or "nowrap")
+                mode = part;
+            else if (part is "auto" or "balance" or "pretty" or "stable")
+                style = part;
+            else
+                return;
+        }
+
+        SetWrapMode(box, mode);
+        box.TextWrapStyle = style;
+    }
+
+    private static string WrapModeOf(CssBox box) => box.WhiteSpace is CssConstants.NoWrap or CssConstants.Pre ? "nowrap" : "wrap";
+
+    /// <summary>
+    /// <c>text-wrap-mode</c> is the other part of <c>white-space</c>, which has both here. None of its keywords keeps line breaks
+    /// alone in text that does not wrap.
+    /// </summary>
+    private static void SetWrapMode(CssBox box, string mode)
+    {
+        box.WhiteSpace = (mode, box.WhiteSpace) switch
+        {
+            ("nowrap", CssConstants.Normal) => CssConstants.NoWrap,
+            ("nowrap", CssConstants.PreWrap or "break-spaces") => CssConstants.Pre,
+            ("wrap", CssConstants.NoWrap) => CssConstants.Normal,
+            ("wrap", CssConstants.Pre) => CssConstants.PreWrap,
+            _ => box.WhiteSpace,
+        };
+    }
+
     /// <summary>
     /// Whether a <c>-webkit-box-orient</c> value selects the block axis. The
     /// legacy property spells it <c>vertical</c>; the CSS-aligned aliases
@@ -1603,6 +1671,7 @@ internal static partial class CssUtils
         // Shorthand application resets omitted longhands back to their initial values.
         cssBox.TextDecoration = "none";
         cssBox.TextDecorationStyle = "solid";
+        cssBox.TextDecorationThickness = CssConstants.Auto;
         cssBox.TextDecorationColor = "currentcolor";
 
         string? line = null;
@@ -1624,6 +1693,11 @@ internal static partial class CssUtils
             else if (lower is "solid" or "double" or "dotted" or "dashed" or "wavy")
             {
                 cssBox.TextDecorationStyle = part;
+            }
+            else if (lower is CssConstants.Auto or "from-font" || char.IsAsciiDigit(lower[0]) || lower[0] is '.' or '+' or '-'
+                || lower.StartsWith("calc(", StringComparison.Ordinal))
+            {
+                cssBox.TextDecorationThickness = lower;
             }
             else
             {

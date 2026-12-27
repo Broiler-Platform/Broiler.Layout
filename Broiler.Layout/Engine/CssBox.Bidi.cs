@@ -32,7 +32,7 @@ internal partial class CssBox
         double rest = word.Width;
         for (int i = 0; i < words.Length; i++)
         {
-            words[i].SetDrawnText(pieces[i].DrawnText);
+            words[i].SetDrawnText(pieces[i].DrawnText, pieces[i].IsRightToLeft);
             MeasureWord(environment, words[i], isVertical);
 
             // Kerning can make the word a little wider or narrower than its pieces are, and the line has room for the word.

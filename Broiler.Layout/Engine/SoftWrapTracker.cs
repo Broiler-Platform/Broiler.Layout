@@ -43,7 +43,7 @@ internal struct SoftWrapTracker
     private bool _followsEndOfWrapping;
 
     /// <summary>Whether text wraps in <paramref name="box"/>.</summary>
-    internal static bool Wraps(CssBox box) => box.WhiteSpace is not (CssConstants.NoWrap or CssConstants.Pre);
+    internal static bool Wraps(CssBox box) => box.WhiteSpace is not (CssConstants.NoWrap or CssConstants.Pre) && !box.IsUnbrokenRubyBase;
 
     /// <summary>
     /// Whether the line may break here whatever comes next, once the inline boxes that end here have: it does not break

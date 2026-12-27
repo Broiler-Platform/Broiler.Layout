@@ -12,8 +12,8 @@ namespace Broiler.Layout.Tests;
 /// the per-word-gap advance (<see cref="CssBoxProperties.ActualWordSpacing"/>), so it scales by the box's
 /// <see cref="CssBoxProperties.EffectiveZoom"/> — the whitespace-glyph part already rides the zoomed font. It is
 /// resolved like the other lengths of the box, a calculation term by term, and is byte-identical while
-/// <see cref="NativeZoom"/> is off. (<c>letter-spacing</c> is not laid out by the engine at all, so there is
-/// nothing to scale for it.)
+/// <see cref="NativeZoom"/> is off. (<c>letter-spacing</c> is resolved in the same way;
+/// see <see cref="LetterSpacingTests"/>.)
 /// </summary>
 /// <remarks>
 /// The EchoFont has the size it is asked for, and its space is 0px wide, so all there is to

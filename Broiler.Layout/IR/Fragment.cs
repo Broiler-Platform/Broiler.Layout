@@ -171,6 +171,12 @@ public sealed class InlineFragment
     /// </summary>
     public PointF GlyphOffset { get; init; }
 
+    /// <summary>
+    /// The letters of <see cref="Text"/> where it has a <c>letter-spacing</c>: each is drawn by itself, as far from
+    /// <see cref="X"/> as it says. Null if the text is drawn as a whole.
+    /// </summary>
+    public IReadOnlyList<LetterFragment>? Letters { get; init; }
+
     /// <summary>Platform-specific font handle resolved during layout (Phase 3).</summary>
     public object? FontHandle { get; init; }
 
@@ -183,3 +189,9 @@ public sealed class InlineFragment
     /// <summary>Horizontal end offset of partial selection within the inline, or -1 if fully selected (Phase 3).</summary>
     public double SelectedEndOffset { get; init; } = -1;
 }
+
+/// <summary>A letter of a text with a <c>letter-spacing</c>, with its accents, or several that are joined.</summary>
+/// <param name="Text">What is drawn.</param>
+/// <param name="Offset">How far that is from the left side of the text.</param>
+/// <param name="Width">How wide that is, without the space after it.</param>
+public readonly record struct LetterFragment(string Text, float Offset, float Width);

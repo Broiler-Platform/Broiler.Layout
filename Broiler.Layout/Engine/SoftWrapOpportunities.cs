@@ -442,11 +442,12 @@ internal static class SoftWrapOpportunities
     private static bool IsOffTheLines(CssBox box) => box.Display == CssConstants.None || IsPositioned(box);
 
     /// <summary>
-    /// Whether <paramref name="box"/> is an inline box that is absolutely or fixed positioned: out
+    /// Whether <paramref name="box"/> is an inline box that is absolutely or fixed positioned, or an annotation in a ruby: out
     /// of the flow, and no break (CSS 2.1 §9.6). The white space beside it is kept.
     /// </summary>
     private static bool IsPositioned(CssBox box) =>
-        box.Display == CssConstants.Inline
+        box.IsRubyAnnotation
+        || box.Display == CssConstants.Inline
         && box.Float == CssConstants.None
         && box.Position is CssConstants.Absolute or CssConstants.Fixed;
 

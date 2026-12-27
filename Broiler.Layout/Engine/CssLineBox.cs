@@ -162,7 +162,11 @@ internal sealed class CssLineBox
     /// The margin, border and padding of <paramref name="box"/> on the side the flow comes to first on the
     /// line: the left, and on a line that runs from right to left the right (CSS 2.1 §8.6).
     /// </summary>
-    internal double EdgesBefore(CssBox box) => SideEdges(box, right: IsRightToLeft);
+    /// <remarks>
+    /// An annotation in a ruby reaches over the text before it, but not out of the line.
+    /// </remarks>
+    internal double EdgesBefore(CssBox box) => SideEdges(box, right: IsRightToLeft)
+        + (box.RubyColumn is { } column && ContentCount == 0 ? column.OverhangBefore(IsRightToLeft) : 0);
 
     /// <summary>Those on the other side, which the flow comes to last (<see cref="EdgesBefore"/>).</summary>
     internal double EdgesAfter(CssBox box) => SideEdges(box, right: !IsRightToLeft);
@@ -431,6 +435,9 @@ internal sealed class CssLineBox
     /// text would stand (<see cref="EmptyLineBreak"/>).
     /// </summary>
     internal double? Baseline { get; set; }
+
+    /// <summary>The annotations over and under its text.</summary>
+    internal RubyLine? Ruby { get; set; }
 
     /// <summary>
     /// The bottom of the line, once what is on it is aligned and the line has moved below the one
