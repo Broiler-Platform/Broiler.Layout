@@ -173,8 +173,8 @@ partial class CssBox
             {
                 if (part.Display == CssConstants.Inline)
                 {
-                    foreach (var onLine in part.Rectangles.Values)
-                        Add(onLine);
+                    foreach (var line in part.Rectangles.Keys)
+                        Add(part.InlineBorderBoxOn(line));
                 }
                 else
                 {

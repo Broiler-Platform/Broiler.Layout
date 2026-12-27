@@ -229,9 +229,9 @@ public sealed class InlineBlockOwnLinesTests
 
     /// <summary>
     /// A relatively positioned link holding an inline-block is the containing block of an absolutely
-    /// positioned box in it: <c>top: 0; left: 0</c> puts that box at the link's top left corner,
-    /// which is the inline-block's, at x=8 and the top of the line. It was 10px lower, where the
-    /// link's rectangle on the inline-block's own line was.
+    /// positioned box in it: <c>top: 0; left: 0</c> puts that box at the link's top left corner, at
+    /// x=8. The link is as tall as its font, and so begins at the text in the inline-block, below that
+    /// one's padding, as in browsers.
     /// </summary>
     [Fact(Timeout = 600000)]
     public void A_Link_Around_An_Inline_Block_Contains_An_Absolutely_Positioned_Box()
@@ -255,7 +255,7 @@ public sealed class InlineBlockOwnLinesTests
         Layout(root);
 
         Assert.Equal(8, marker.Location.X, 1);
-        Assert.Equal(block.Location.Y, marker.Location.Y, 1);
+        Assert.Equal(block.Location.Y + 10, marker.Location.Y, 1);
     }
 
     /// <summary>

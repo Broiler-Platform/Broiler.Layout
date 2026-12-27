@@ -392,6 +392,9 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             foreach (var k in keys)
                 line.Rectangles[k] = RotateRect(line.Rectangles[k]);
+
+            foreach (var (inline, edges) in line.FontBoxes)
+                line.FontBoxes[inline] = edges.Turned(mirror);
         }
 
         // The marker of a list item is laid out beside the box, not on one of its lines.

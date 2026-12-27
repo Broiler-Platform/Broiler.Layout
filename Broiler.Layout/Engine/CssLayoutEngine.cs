@@ -893,6 +893,7 @@ internal static class CssLayoutEngine
             double lineBottom = lineBottoms[linebox] + linebox.RestackBottom;
 
             BubbleAtomicInlineRectangles(linebox);
+            FindFontBoxes(linebox, linesHoldFlexItems);
             InlineStaticPositions.Place(linebox, lineBottom);
             MeasureFloatsBeside(linebox, lineBottom);
         }
@@ -4828,17 +4829,99 @@ internal static class CssLayoutEngine
     }
 
     /// <summary>
-    /// Where the padding box of <paramref name="box"/>, an inline box, starts and ends on
-    /// <paramref name="line"/> by its own font. Null for a box aligned to the top or bottom of the line, and
-    /// before the line has its baseline.
+    /// Notes how the inline boxes on <paramref name="line"/> differ from their rectangles there, which are around what they
+    /// hold (<see cref="FontBoxEdges"/>). One with text of its own does not: that is as tall as its font.
     /// </summary>
-    internal static (double Top, double Bottom)? InlinePaddingBoxOn(CssLineBox line, CssBox box)
+    /// <param name="holdsFlexItems">Whether what is on the line are the items of a flex container, which are no inline boxes.</param>
+    private static void FindFontBoxes(CssLineBox line, bool holdsFlexItems)
     {
-        if (line.Baseline is not double lineBaseline || LineBoxAlignedRoot(box, line.OwnerBox) != null)
-            return null;
+        line.FontBoxes.Clear();
 
-        var (top, bottom) = ContentAreaOn(lineBaseline, box);
-        return (top - box.ActualPaddingTop, bottom + box.ActualPaddingBottom);
+        foreach (var (box, rectangle) in line.Rectangles)
+        {
+            if (!box.IsInlineNonReplaced || (holdsFlexItems && box.ParentBox == line.OwnerBox) || IsInAbsposSubtree(box, line.OwnerBox)
+                || line.WordsOf(box).Count > 0 || (BaselineOfNestedBoxes(line, box) ?? BaselineAround(line, box)) is not double baseline)
+            {
+                continue;
+            }
+
+            var (top, bottom) = ContentAreaOn(baseline, box);
+            var edges = new FontBoxEdges(0, (float)(top - box.ActualPaddingTop - box.ActualBorderTopWidth - rectangle.Top),
+                0, (float)(bottom + box.ActualPaddingBottom + box.ActualBorderBottomWidth - rectangle.Bottom));
+
+            if (Math.Abs(edges.Top) > 0.01 || Math.Abs(edges.Bottom) > 0.01)
+                line.FontBoxes[box] = edges;
+        }
+    }
+
+    /// <summary>
+    /// The baseline of <paramref name="line"/> by an inline-block in <paramref name="box"/> that has nothing but other boxes
+    /// placed whole on its last line, where the box has no text. Null where there is none.
+    /// </summary>
+    /// <remarks>
+    /// Such an inline-block stands on its bottom margin edge here (<see cref="CssBox.UsesBottomMarginEdgeBaseline"/>), and in
+    /// browsers with its last line, which is higher. The line's baseline is too low for the box around it by that.
+    /// </remarks>
+    private static double? BaselineOfNestedBoxes(CssLineBox line, CssBox box)
+    {
+        foreach (var word in line.Words)
+        {
+            if (!word.IsImage && IsIn(word.OwnerBox))
+                return null;
+        }
+
+        foreach (var held in line.Rectangles.Keys)
+        {
+            if (held is { Display: CssConstants.InlineBlock, UsesBottomMarginEdgeBaseline: true } && IsBaselineAligned(held)
+                && !CssBoxProperties.IsScrolled(held.OverflowY) && IsIn(held)
+                && LastLine(held) is { } last && HoldsAtomicBox(last, last.OwnerBox) && LastLineBaselineIn(held) is double baseline)
+            {
+                return baseline - ParentBaselineShift(held);
+            }
+        }
+
+        return null;
+
+        bool IsIn(CssBox inner)
+        {
+            for (var around = inner.ParentBox; around != null && around != line.OwnerBox; around = around.ParentBox)
+            {
+                if (around == box)
+                    return true;
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The baseline of <paramref name="line"/> as it is for <paramref name="box"/>, an inline box on it. What is in a box aligned
+    /// to the top or bottom of the line does not stand on the line's own baseline, but on one that goes by what else is in there.
+    /// Null where nothing tells of it.
+    /// </summary>
+    private static double? BaselineAround(CssLineBox line, CssBox box)
+    {
+        if (LineBoxAlignedRoot(box, line.OwnerBox) is not { } root)
+            return line.Baseline;
+
+        foreach (var (other, rectangle) in line.Rectangles)
+        {
+            if (LineBoxAlignedRoot(other, line.OwnerBox) != root)
+                continue;
+
+            double baseline;
+
+            if (line.WordsOf(other) is [{ IsImage: false } word, ..])
+                baseline = word.Top + other.ActualFont.Ascent;
+            else if (IsAtomicInline(other) && IsBaselineAligned(other))
+                baseline = rectangle.Top + BaselineAscentOf(other, line) - (other.Position == CssConstants.Relative ? CssBoxHelper.GetRelativeOffsetY(other) : 0);
+            else
+                continue;
+
+            return baseline - ParentBaselineShift(other) - BaselineShift(other);
+        }
+
+        return null;
     }
 
     /// <summary>
