@@ -13,9 +13,6 @@ internal partial class CssBox
     /// <summary>The space between a bullet outside of an item and the item.</summary>
     private const double BulletGap = 5;
 
-    /// <summary>How far the capitals of a usual font and what is above them reach up, in parts of the font size.</summary>
-    private const double UsualAscent = 0.9;
-
     private CssBox? _listItemBox;
     private CssBox? _insideMarker;
 
@@ -73,9 +70,9 @@ internal partial class CssBox
 
         if (HasBullet)
         {
-            // Browsers draw a bullet as a shape, and give it this much room whatever the font is.
+            // Browsers draw a bullet as a shape, whose size goes by the ascent of the font, and give it this much room.
             double em = GetEmHeight();
-            double shape = Math.Floor((Math.Floor(Math.Round(em * UsualAscent) * 2 / 3) + 1) / 2);
+            double shape = Math.Floor((Math.Floor(_insideMarker.ActualFont.Ascent * 2 / 3) + 1) / 2);
             double room = em + 1 + shape;
             double width = LayoutEnvironment.MeasureText(_insideMarker.ActualFont, text).Width
                 + LayoutEnvironment.MeasureText(_insideMarker.ActualFont, " ").Width;
@@ -121,7 +118,7 @@ internal partial class CssBox
         // so beside a heading's larger text the bullet sat by the heading's cap height. With no
         // line, half the item's leading down, where a first line's text would stand (CSS 2.1 §10.8.1).
         _listItemBox.Words[0].Top = CssLayoutEngine.FirstLineBaseline(this) is { } baseline
-            ? baseline - (_listItemBox.ActualFont.Height * CssLayoutEngine.TypicalAscentRatio)
+            ? baseline - _listItemBox.ActualFont.Ascent
             : Location.Y + ActualPaddingTop + CssLayoutEngine.HalfLeading(this);
     }
 

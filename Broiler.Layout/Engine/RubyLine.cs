@@ -116,7 +116,7 @@ internal sealed class RubyLine
         if (word.IsImage)
             return (word.Top, word.Bottom);
 
-        double baseline = word.Top + word.OwnerBox.ActualFont.Height * CssLayoutEngine.TypicalAscentRatio;
+        double baseline = word.Top + word.OwnerBox.ActualFont.Ascent;
         double em = word.OwnerBox.GetEmHeight();
         return (baseline - AscentInEm * em, baseline + (1 - AscentInEm) * em);
     }

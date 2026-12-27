@@ -248,7 +248,7 @@ public sealed class ListMarkerTests
     }
 
     /// <summary>
-    /// Chromium gives a bullet inside the font size and a bit more than a third of it, whatever the font: 22px at 16px, and 43px at 32px.
+    /// Chromium gives a bullet inside the font size and a bit more than a third of its ascent. In Arial that is 22px at 16px, and 43px at 32px.
     /// </summary>
     [Theory(Timeout = 600000)]
     [InlineData("disc", 12, 22)]
@@ -307,6 +307,7 @@ public sealed class ListMarkerTests
         {
             public double Size => points;
             public double Height => points * 4 / 3;
+            public double Ascent => Math.Round(Height * 0.905);
             public double UnderlineOffset => 0;
             public double LeftPadding => 0;
             public string? FontFeatures => null;

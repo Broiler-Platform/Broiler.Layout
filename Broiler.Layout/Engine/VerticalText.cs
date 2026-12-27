@@ -117,7 +117,7 @@ internal static class VerticalText
         double width = environment.MeasureText(font, piece.Text).Width;
 
         // How far below the top of the run the middle of the square is, in a horizontal line.
-        double middle = font.Height * CssLayoutEngine.TypicalAscentRatio - em * SquareMiddle;
+        double middle = font.Ascent - em * SquareMiddle;
 
         double length = width;
         double x = 0;

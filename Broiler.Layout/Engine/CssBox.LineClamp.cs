@@ -515,7 +515,7 @@ internal partial class CssBox
         // the container's font. It stood at the top of the line's last word, which is the same
         // place only for a word in that font on the baseline: after one aligned `text-bottom` in
         // a 10px font it stood 1px low, and made the line it ends 1px taller.
-        double top = line.Baseline.GetValueOrDefault() - ActualFont.Height * CssLayoutEngine.TypicalAscentRatio;
+        double top = line.Baseline.GetValueOrDefault() - ActualFont.Ascent;
 
         var word = new CssRectWord(this, ellipsis, hasSpaceBefore: false, hasSpaceAfter: false)
         {

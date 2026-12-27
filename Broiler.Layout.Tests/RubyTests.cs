@@ -113,6 +113,22 @@ public sealed class RubyTests
         Assert.Equal(expected, TopOf(page, "base") - page.Block.ClientTop, 0);
     }
 
+    /// <summary>It is as far from its base on the baseline, however much of the font is above that.</summary>
+    [Theory]
+    [InlineData(0.5)]
+    [InlineData(0.8)]
+    [InlineData(0.9)]
+    public void An_Annotation_Keeps_Its_Baseline_With_Another_Ascent(double ascent)
+    {
+        var page = Page("overflow:hidden");
+        page.Ascent = ascent;
+        Ruby(page.Block, "", ("base", "an"));
+        LayOut(page);
+
+        // The em box is 0.776em above the baseline and 0.224em below it: 12.4px of the base, and 1.8px of the annotation.
+        Assert.Equal(14.2, TopOf(page, "base") + 16 * ascent - (TopOf(page, "an") + 8 * ascent), 1);
+    }
+
     /// <summary>With 24px, 4px are free under the text above, and 4px over that of the line itself.</summary>
     [Theory]
     [InlineData("16px", 24)]

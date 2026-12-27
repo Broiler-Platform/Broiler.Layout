@@ -18,8 +18,7 @@ namespace Broiler.Layout.IR;
 internal static partial class SvgRenderer
 {
     /// <summary>
-    /// The fraction of a font's line height that sits above the baseline. The same approximation
-    /// <c>CssLayoutEngine</c> uses to place a line box's baseline, reused here because SVG gives
+    /// The part of the font size that is above the baseline where the font is not known. SVG gives
     /// <c>y</c> as the baseline while the backend's <c>DrawString</c> takes the top of the ascent box.
     /// </summary>
     private const double TypicalAscentRatio = 0.8;
@@ -184,7 +183,7 @@ internal static partial class SvgRenderer
     /// <summary>Distance from the top of the ascent box to the baseline, in CSS pixels.</summary>
     private static double AscentOf(ILayoutFont font, float fontSizePx)
         => font != null
-            ? font.Height * TypicalAscentRatio
+            ? font.Ascent
             : fontSizePx * TypicalAscentRatio;
 
     /// <summary>

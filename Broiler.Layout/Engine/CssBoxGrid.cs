@@ -2201,11 +2201,6 @@ internal partial class CssBox
     /// (<c>start</c>, <c>center</c>, <c>self-end</c>, <c>baseline</c>, …) is not
     /// stretch, so the item is content-sized and then positioned.
     /// </summary>
-    /// <summary>CSS Box Alignment §9.3 typical ascent fraction of the line box —
-    /// the baseline sits this far below the first line's top (matches the inline
-    /// layout's <c>TypicalAscentRatio</c>).</summary>
-    private const double BaselineAscentRatio = 0.8;
-
     /// <summary>
     /// CSS Box Alignment §9 (baseline self-alignment, block axis): within each
     /// grid row, the items whose <c>align-self</c> resolves to (first) baseline
@@ -2266,8 +2261,7 @@ internal partial class CssBox
     /// baseline, approximated as the font ascent below the content-box top.</summary>
     private static double GridItemFirstBaselineY(CssBox item)
     {
-        double ascent = item.ActualFont.Height * BaselineAscentRatio;
-        return item.Location.Y + item.ActualBorderTopWidth + item.ActualPaddingTop + ascent;
+        return item.Location.Y + item.ActualBorderTopWidth + item.ActualPaddingTop + item.ActualFont.Ascent;
     }
 
     /// <summary>True when a grid item's used <c>align-self</c>/<c>justify-self</c>
