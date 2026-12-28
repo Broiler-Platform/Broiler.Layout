@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Broiler.Dom;
 
 namespace Broiler.Layout;
 
@@ -10,9 +11,12 @@ namespace Broiler.Layout;
 /// <c>Broiler.Layout/docs/roadmap.md</c>). The attribute bag is
 /// exposed read-only; controlled mutations go through <see cref="SetAttribute"/>.
 /// </summary>
+/// <remarks>
+/// Two names are one attribute in any ASCII case and in no other, as in the DOM (<see cref="DomNameComparer"/>).
+/// </remarks>
 public sealed class HtmlTag
 {
-    private readonly Dictionary<string, string> _attributes;
+    private readonly Dictionary<string, string> _attributes = new(DomNameComparer.AsciiIgnoreCase);
 
     public HtmlTag(string name, bool isSingle, IReadOnlyDictionary<string, string>? attributes = null)
     {
@@ -20,10 +24,13 @@ public sealed class HtmlTag
 
         Name = name;
         IsSingle = isSingle;
-        _attributes = attributes != null
-            ? new Dictionary<string, string>(attributes, StringComparer.OrdinalIgnoreCase)
-            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         Attributes = _attributes;
+        if (attributes is null)
+            return;
+
+        // One by one, since a map that tells two names apart which are one here makes a copy in one go throw.
+        foreach (var (attribute, value) in attributes)
+            _attributes[attribute] = value;
     }
 
     public string Name { get; }
