@@ -982,10 +982,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         if (IsVerticalWritingMode(WritingMode))
             return ClientLeft + child.ActualMarginLeft;
 
+        double outerWidth = child.Size.Width + child.ActualMarginLeft + child.ActualMarginRight;
+        return OutOfFlowFlexChildOuterLeft(child, outerWidth) + child.ActualMarginLeft;
+    }
+
+    /// <summary>The same for its margin box, <paramref name="outerWidth"/> wide in the layout of this container, which can be on its side.</summary>
+    private double OutOfFlowFlexChildOuterLeft(CssBox child, double outerWidth)
+    {
         double contentWidth = Math.Max(0, Size.Width
             - ActualBorderLeftWidth - ActualBorderRightWidth
             - ActualPaddingLeft - ActualPaddingRight);
-        double outerWidth = child.Size.Width + child.ActualMarginLeft + child.ActualMarginRight;
 
         if (IsRowFlexContainer())
         {
@@ -999,15 +1005,15 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
             ResolveContentDistribution(
                 align, safe, 1, contentWidth - outerWidth, 0, mainAxis, out double offset, out _);
-            return mainAxis.NearEdge(offset, outerWidth) + child.ActualMarginLeft;
+            return mainAxis.NearEdge(offset, outerWidth);
         }
 
-        return ClientLeft + child.ActualMarginLeft + ResolveFlexCrossOffset(
+        return ClientLeft + ResolveFlexCrossOffset(
             child, contentWidth - outerWidth, FlexColumnCrossAxis(contentWidth), child.IsRightToLeft(),
             nearMarginAuto: false, farMarginAuto: false);
     }
 
-    private static bool IsSpecifiedInset(string value) =>
+    private static bool IsSpecifiedInset(string? value) =>
         !string.IsNullOrEmpty(value) && value != CssConstants.Auto;
 
     private static bool IsInFlowFlexItem(CssBox child) =>

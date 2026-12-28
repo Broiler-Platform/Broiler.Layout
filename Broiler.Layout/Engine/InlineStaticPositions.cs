@@ -105,10 +105,10 @@ internal static class InlineStaticPositions
     internal static void Note(CssBox box, CssBox block, CssLineBox line, double x, double lineTop)
     {
         // A flex or grid container's lines are not lines of text, but how its items are laid out. And
-        // vertical text is laid out in horizontal lines and turned afterwards, without the boxes that are
-        // out of the flow (CssBox.ApplyVerticalWritingModeFlow). In both, the box keeps this place.
+        // vertical text in a box that is itself out of the flow of vertical text is laid out in horizontal
+        // lines and not turned. In both, the box keeps this place.
         if (InlineFloats.IsFlexOrGridContainer(block)
-            || (VerticalFlowPrototype.Enabled && CssBoxProperties.IsVerticalWritingMode(block.WritingMode)))
+            || (VerticalFlowPrototype.Enabled && CssBoxProperties.IsVerticalWritingMode(block.WritingMode) && !block.HasVerticalLines()))
         {
             SetPlace(box, new InlineStaticPosition(
                 block, x + line.FloatShift - block.Location.X, lineTop - block.Location.Y, Height: 0, IsRightToLeft: false, IsAligned: true));
