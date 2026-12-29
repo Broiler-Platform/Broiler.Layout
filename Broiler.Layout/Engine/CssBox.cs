@@ -326,7 +326,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return false;
     }
 
-    public bool IsBrElement => HtmlTag != null && HtmlTag.Name.Equals("br", StringComparison.InvariantCultureIgnoreCase);
+    public bool IsBrElement => HtmlTag != null && HtmlTag.Name.Equals("br", StringComparison.OrdinalIgnoreCase);
 
     // An inline table is inline-level too (CSS 2.1 §17.2): it was left out, so a block holding one
     // took the block path, which wrapped the text around it in anonymous blocks and put the table
