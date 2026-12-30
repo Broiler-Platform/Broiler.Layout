@@ -27,10 +27,11 @@ internal partial class CssBox
     internal CssBox? ListItemMarkerBox => _listItemBox;
 
     /// <summary>
-    /// The list item this box is the <see cref="ListItemMarkerBox"/> of, or null for any other box. A marker has
-    /// no <see cref="ParentBox"/>, and this is its way to the root element.
+    /// The list item this box is the marker of, or null for any other box. The <see cref="ListItemMarkerBox"/> has no
+    /// <see cref="ParentBox"/>, and this is its way to the root element. A marker inside of the item is among the boxes of the
+    /// page, and this tells it from them: its text is not in the page, which matters to a host that writes the page down.
     /// </summary>
-    internal CssBox? MarkerOf { get; private init; }
+    public CssBox? MarkerOf { get; private init; }
 
     private bool HasMarker => Display == CssConstants.ListItem && !IsListStyle(CssConstants.None);
 
@@ -59,7 +60,7 @@ internal partial class CssBox
         var first = Boxes.Find(static box => box.Display != CssConstants.None && box.Float == CssConstants.None);
         var line = first != null && CssBoxHelper.IsAnonymousTextBlock(first) && LayoutBoxUtils.ContainsInlinesOnly(first) ? first : this;
 
-        _insideMarker = new CssBox(line, null, BaseUrl);
+        _insideMarker = new CssBox(line, null, BaseUrl) { MarkerOf = this };
         StyleMarker(_insideMarker);
         if (line.Boxes.Count > 1)
             _insideMarker.SetBeforeBox(line.Boxes[0]);

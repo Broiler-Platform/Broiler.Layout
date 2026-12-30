@@ -282,6 +282,30 @@ public sealed class ListMarkerTests
         Assert.Equal("x ", string.Concat((item.ListItemMarkerBox ?? item.Boxes[0]).Words.Select(word => word.Text)));
     }
 
+    /// <summary>
+    /// A marker says whose it is, and no other box does. One inside is among the boxes of the page, or in an anonymous block with
+    /// the text of the item, and nothing told a host that writes the page down that it is no text of the page.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("outside", false)]
+    [InlineData("inside", false)]
+    [InlineData("inside", true)]
+    public void A_Marker_Says_Whose_It_Is(string position, bool hasBlock)
+    {
+        var (root, item) = Item("decimal", position);
+        var line = hasBlock ? CssBoxHelper.CreateBlock(item, BaseUrl) : item;
+        Text(line, "Item");
+        if (hasBlock)
+            Text(new CssBox(item, new HtmlTag("div", false, null), BaseUrl) { Display = CssConstants.Block }, "Block");
+
+        root.PerformLayout(root.LayoutEnvironment);
+
+        var marker = item.ListItemMarkerBox ?? line.Boxes[0];
+        Assert.Equal("1. ", string.Concat(marker.Words.Select(word => word.Text)));
+        Assert.Same(item, marker.MarkerOf);
+        Assert.All(MarkupBoxes.InDocumentOrder(root).Where(box => box != marker), static box => Assert.Null(box.MarkerOf));
+    }
+
     /// <summary>A string in a style sheet has no character references. One was decoded inside of the item, and not outside.</summary>
     [Theory(Timeout = 600000)]
     [InlineData("outside")]
