@@ -499,6 +499,10 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         return false;
     }
 
+    /// <summary>
+    /// The text in this box, its character references resolved: the parser does that for the text and the attributes of a page,
+    /// and a string in a style sheet has none. What still looks like one is text, as on a page that shows code.
+    /// </summary>
     public ReadOnlyMemory<char> Text
     {
         get { return _text; }

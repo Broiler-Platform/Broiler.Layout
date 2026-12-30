@@ -282,6 +282,20 @@ public sealed class ListMarkerTests
         Assert.Equal("x ", string.Concat((item.ListItemMarkerBox ?? item.Boxes[0]).Words.Select(word => word.Text)));
     }
 
+    /// <summary>A string in a style sheet has no character references. One was decoded inside of the item, and not outside.</summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("outside")]
+    [InlineData("inside")]
+    public void The_Marker_Is_The_String_In_The_Style_Sheet(string position)
+    {
+        var (root, item) = Item("\"&lt; \"", position);
+        Text(item, "Item");
+
+        root.PerformLayout(root.LayoutEnvironment);
+
+        Assert.Equal("&lt; ", string.Concat((item.ListItemMarkerBox ?? item.Boxes[0]).Words.Select(word => word.Text)));
+    }
+
     private sealed class NumbersOnly() : FixedFontLayoutEnvironment(measurePerCharacter: true)
     {
         public override string FormatListMarker(int number, string style) => style + number;
