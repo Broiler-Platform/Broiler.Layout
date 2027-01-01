@@ -2332,8 +2332,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // element fills the viewport" quirks (https://quirks.spec.whatwg.org/):
         // in quirks mode an auto-height root <html> fills the viewport (minus its
         // margins) and an auto-height <body> fills the html element's content box
-        // (minus its own margins), instead of shrink-wrapping to content. Acts as
+        // (minus its margins), instead of shrink-wrapping to content. Acts as
         // a floor (content taller than the fill still overflows/scrolls).
+        //
+        // The body's margins are those that have collapsed with its content's. Its own were taken, and
+        // a page with one paragraph was 16px longer than the viewport, by the margin of that.
         if ((Height == CssConstants.Auto || string.IsNullOrEmpty(Height))
             && DocumentQuirksMode
             && LayoutEnvironment != null
@@ -2357,7 +2360,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     - html.ActualBorderTopWidth - html.ActualBorderBottomWidth
                     - html.ActualPaddingTop - html.ActualPaddingBottom;
 
-                fillBorderBoxHeight = htmlContentHeight - ActualMarginTop - ActualMarginBottom;
+                fillBorderBoxHeight = html.ClientTop + htmlContentHeight - Location.Y - CssBoxHelper.GetPropagatedMarginBottom(this);
             }
 
             if (fillBorderBoxHeight is { } fillH && fillH > ActualBottom - Location.Y)
