@@ -321,15 +321,16 @@ internal static class CssAnimationResolver
     /// <summary>The <paramref name="value"/> that a keyframe has for <paramref name="property"/>, without what the style engine resolves in a style.</summary>
     private static string ComputedValue(CssBox box, string property, string value)
     {
+        // What the element has without the animation.
+        if (value.Equals("revert-layer", StringComparison.OrdinalIgnoreCase))
+            return CssUtils.GetPropertyValue(box, property);
+
         value = box.ResolveCssVariables(value);
         string word = value.ToLowerInvariant();
 
-        // What the element has without the animation.
-        if (word == "revert-layer")
-            return CssUtils.GetPropertyValue(box, property);
-
-        // The browser's own style sheet is not known here, so what goes back to that goes back to where there is none.
-        if (word is "unset" or "revert")
+        // The browser's own style sheet is not known here, so what goes back to that goes back to where there is none. In Chromium
+        // a revert-layer does that, too, if it only comes out of a var().
+        if (word is "unset" or "revert" or "revert-layer")
             word = CssComputedDefaults.InheritedProperties.Contains(property) ? "inherit" : "initial";
 
         return word switch

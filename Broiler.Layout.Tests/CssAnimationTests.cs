@@ -114,7 +114,7 @@ public sealed class CssAnimationTests
     [InlineData("to{width:revert}", "width:50px", "width", "auto")]
     [InlineData("to{text-align:revert}", "text-align:right", "text-align", "center")]
     [InlineData("to{width:revert-layer}", "width:50px", "width", "50px")]
-    [InlineData("from{width:50px}to{width:var(--none, revert-layer)}", "width:90px", "width", "90px")]
+    [InlineData("to{width:var(--none, revert-layer)}", "width:50px", "width", "auto")]
     // An important declaration counts for nothing in one.
     [InlineData("to{width:90px !important}", "width:50px", "width", "50px")]
     public void A_Property_Is_That_Of_The_Last_Keyframe(string keyframes, string style, string property, string expected) => Assert.Equal(expected, CssUtils.GetPropertyValue(
