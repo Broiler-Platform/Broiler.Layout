@@ -2007,6 +2007,13 @@ internal abstract partial class CssBoxProperties
     }
     public string ColumnCount { get; set; } = "auto";
     public string ColumnWidth { get; set; } = "auto";
+
+    /// <summary>
+    /// CSS Multi-column 2 <c>column-height</c>, as <c>columns: 3 / 44px</c> gives it too. Layout does not go by it:
+    /// columns are as tall as they would be without it.
+    /// </summary>
+    public string ColumnHeight { get; set; } = "auto";
+
     public string ColumnFill { get; set; } = "balance";
     public string RowGap { get; set; } = "normal";
     public string ColumnGap { get; set; } = "normal";

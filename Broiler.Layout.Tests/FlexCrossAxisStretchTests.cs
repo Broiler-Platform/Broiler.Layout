@@ -196,7 +196,8 @@ public sealed class FlexCrossAxisStretchTests
     }
 
     // CSS Flexbox §7.1: the shorthand's own defaults, which are not the longhands' — `flex: 1` is
-    // `1 1 0%`, not `1 0 auto`. The spaces in a function are not between two of its values.
+    // `1 1 0%`, not `1 0 auto`. The spaces in a function are not between two of its values. A factor
+    // that is left out is 1 beside a basis, too, and the basis can come first.
     [Theory]
     [InlineData("1", "1", "1", "0%")]
     [InlineData("2 3", "2", "3", "0%")]
@@ -206,6 +207,17 @@ public sealed class FlexCrossAxisStretchTests
     [InlineData("0\n\t0  min(100px, 25% + 1em)", "0", "0", "min(100px, 25% + 1em)")]
     [InlineData("none", "0", "0", "auto")]
     [InlineData("auto", "1", "1", "auto")]
+    [InlineData("30px", "1", "1", "30px")]
+    [InlineData("content", "1", "1", "content")]
+    [InlineData("30px 2 3", "2", "3", "30px")]
+    [InlineData("30px 2", "2", "1", "30px")]
+    [InlineData("1 30px", "1", "1", "30px")]
+    [InlineData("content 2 3", "2", "3", "content")]
+    [InlineData("0px", "1", "1", "0px")]
+    [InlineData("50%", "1", "1", "50%")]
+    [InlineData("calc(50% - 10px)", "1", "1", "calc(50% - 10px)")]
+    [InlineData("min-content", "1", "1", "min-content")]
+    [InlineData("stretch", "1", "1", "stretch")]
     public void Flex_Expands_To_Grow_Shrink_And_Basis(
         string value, string grow, string shrink, string basis)
     {
@@ -215,6 +227,25 @@ public sealed class FlexCrossAxisStretchTests
         Assert.Equal(grow, box.FlexGrow);
         Assert.Equal(shrink, box.FlexShrink);
         Assert.Equal(basis, box.FlexBasis);
+    }
+
+    // What is no value of `flex` is no declaration, and the box keeps what it has.
+    [Theory]
+    [InlineData("0 0 4")]
+    [InlineData("-5px")]
+    [InlineData("30px 40px")]
+    [InlineData("1 30px 40px")]
+    [InlineData("30px 2 3 4")]
+    [InlineData("inherit")]
+    [InlineData("foo")]
+    [InlineData("")]
+    public void What_Flex_Does_Not_Take_Leaves_The_Box_As_It_Was(string value)
+    {
+        var box = Container(height: null);
+        (box.FlexGrow, box.FlexShrink, box.FlexBasis) = ("5", "6", "70px");
+        CssUtils.SetPropertyValue(box, "flex", value);
+
+        Assert.Equal(("5", "6", "70px"), (box.FlexGrow, box.FlexShrink, box.FlexBasis));
     }
 
     private static (CssBox Root, CssBox Item) RowContainer()
