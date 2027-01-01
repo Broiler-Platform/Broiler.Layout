@@ -1,5 +1,6 @@
 using System.Globalization;
 using Broiler.CSS;
+using Broiler.CSS.Dom;
 using Broiler.Layout.Engine;
 
 namespace Broiler.Layout.Tests;
@@ -18,12 +19,12 @@ public sealed class CssAnimationTests
     /// A box with the <paramref name="style"/>, after its animations. Those it can name are in <paramref name="sheet"/>. It is in a
     /// block that is 200px wide, with its text in the middle.
     /// </summary>
-    private static CssBox Animate(string sheet, string style)
+    private static CssBox Animate(string sheet, string style, string important = "")
     {
         var parent = new LayoutTestPage("200px").Block;
         parent.TextAlign = "center";
         var box = LayoutTestPage.Styled(parent, style);
-        CssAnimationResolver.ResolveAnimations(box, new CssParser().ParseStyleSheet(sheet));
+        CssAnimationResolver.ResolveAnimations(box, new CssParser().ParseStyleSheet(sheet), important.Split(' ').ToHashSet());
         return box;
     }
 
@@ -115,10 +116,55 @@ public sealed class CssAnimationTests
     [InlineData("to{text-align:revert}", "text-align:right", "text-align", "center")]
     [InlineData("to{width:revert-layer}", "width:50px", "width", "50px")]
     [InlineData("to{width:var(--none, revert-layer)}", "width:50px", "width", "auto")]
+    [InlineData("to{width:var(--none)}", "width:50px", "width", "auto")]
+    [InlineData("to{z-index:inherit}", "z-index:5", "z-index", "auto")]
+    [InlineData("to{text-transform:unset}", "text-transform:uppercase", "text-transform", "none")]
+    [InlineData("to{filter:revert-layer}", "filter:blur(1px)", "filter", "blur(1px)")]
+    [InlineData("to{-webkit-text-fill-color:inherit}", "color:red", "color", "red")]
     // An important declaration counts for nothing in one.
     [InlineData("to{width:90px !important}", "width:50px", "width", "50px")]
     public void A_Property_Is_That_Of_The_Last_Keyframe(string keyframes, string style, string property, string expected) => Assert.Equal(expected, CssUtils.GetPropertyValue(
         Animate($"@keyframes k{{{keyframes}}}", $"{style};animation-name:k;animation-duration:1s;animation-fill-mode:forwards"), property));
+
+    /// <summary>The rest of the engine relies on it that a box has a text for each property, and knows none of these words.</summary>
+    [Theory]
+    [InlineData("inherit")]
+    [InlineData("initial")]
+    [InlineData("unset")]
+    [InlineData("revert")]
+    [InlineData("revert-layer")]
+    public void No_Word_Takes_The_Place_Of_A_Value(string word)
+    {
+        var texts = typeof(CssBox).GetProperties().Where(static property => property.PropertyType == typeof(string) && property.CanRead).ToArray();
+        string[] WithoutValue(CssBox box) => [.. texts.Where(text => text.GetValue(box) is not string value || value == word).Select(static text => text.Name)];
+        string[] always = WithoutValue(Animate("", ""));
+
+        Assert.All(CssComputedDefaults.InitialValues.Keys.Append("-webkit-text-fill-color"), property => Assert.Empty(WithoutValue(
+            Animate($"@keyframes k{{to{{{property}:{word}}}}}", "animation-name:k;animation-duration:1s;animation-fill-mode:forwards")).Except(always)));
+    }
+
+    /// <summary>An important declaration is stronger than an animation, for each longhand by itself (CSS Cascade 5 §6.1).</summary>
+    [Theory]
+    [InlineData("width", "width:50px;height:5px", "width:90px;height:9px", "width height", "50px 9px")]
+    [InlineData("margin margin-top margin-right margin-bottom margin-left", "margin:1px", "margin-left:9px", "margin-left margin-right", "1px 1px")]
+    [InlineData("margin-left", "margin-left:1px", "margin:9px", "margin-left margin-right", "1px 9px")]
+    [InlineData("left", "left:1px", "inset:9px", "left top", "1px 9px")]
+    [InlineData("border-top-width", "border-style:solid;border-top-width:1px", "border-width:9px", "border-top-width border-left-width", "1px 9px")]
+    [InlineData("background-color", "background-color:red", "background:lime", "background-color", "red")]
+    // These reach a box as a whole.
+    [InlineData("row-gap", "row-gap:5px", "gap:9px", "row-gap column-gap", "5px 9px")]
+    [InlineData("overflow-x", "overflow-x:hidden", "overflow:scroll", "overflow-x overflow-y", "hidden scroll")]
+    [InlineData("border-top-left-radius", "border-top-left-radius:5px", "border-radius:9px", "border-top-left-radius border-top-right-radius", "5px 9px")]
+    [InlineData("flex-basis", "flex-basis:5px", "flex:2 2 9px", "flex-basis flex-grow", "5px 2")]
+    [InlineData("list-style-type", "list-style-type:square", "list-style:circle inside", "list-style-type list-style-position", "square inside")]
+    [InlineData("text-decoration-line", "text-decoration-line:underline", "text-decoration:overline dotted", "text-decoration-line text-decoration-style", "underline dotted")]
+    [InlineData("column-count", "column-count:2", "columns:9 90px", "column-count column-width", "2 90px")]
+    public void An_Important_Style_Stays(string important, string style, string keyframe, string properties, string expected)
+    {
+        var box = Animate($"@keyframes k{{to{{{keyframe}}}}}", $"{style};animation-name:k;animation-duration:1s;animation-fill-mode:forwards", important);
+
+        Assert.Equal(expected, string.Join(" ", properties.Split(' ').Select(property => CssUtils.GetPropertyValue(box, property))));
+    }
 
     [Fact]
     public void No_Keyframe_Animates_An_Animation() => Assert.Equal("0s",

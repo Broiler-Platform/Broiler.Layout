@@ -28,19 +28,33 @@ internal static class CssAnimationResolver
     private sealed record AnimationStop(double Offset, Dictionary<string, string> Properties);
     private sealed record AnimationRule(IReadOnlyList<AnimationStop> Stops, IReadOnlyList<string> Properties);
 
+    /// <summary>Whether <paramref name="box"/> has an animation, or names one at least.</summary>
+    public static bool IsAnimated(CssBox box) =>
+        !string.IsNullOrEmpty(box.AnimationName) && !box.AnimationName.Equals("none", StringComparison.OrdinalIgnoreCase);
+
+    /// <inheritdoc cref="ResolveAnimations(CssBox, CssStyleSheet, IReadOnlySet{string})"/>
+    public static void ResolveAnimations(CssBox box, CssStyleSheet styleSheet) => ResolveAnimations(box, styleSheet, null);
+
     /// <summary>
     /// Gives <paramref name="box"/> what the animations in its <c>animation-name</c> make of it. Where two of them animate a property,
     /// the later one counts.
     /// </summary>
-    public static void ResolveAnimations(CssBox box, CssStyleSheet styleSheet)
+    /// <param name="important">
+    /// The properties that an important declaration has won, or null if there are none. No animation changes them (CSS Cascade 5 §6.1). A
+    /// shorthand is among them with its longhands.
+    /// </param>
+    public static void ResolveAnimations(CssBox box, CssStyleSheet styleSheet, IReadOnlySet<string> important)
     {
-        if (string.IsNullOrEmpty(box.AnimationName) || box.AnimationName.Equals("none", StringComparison.OrdinalIgnoreCase))
+        if (!IsAnimated(box))
             return;
 
         var rules = RuleCache.GetValue(styleSheet, BuildAnimationRules);
         string[] names = ListOf(box.AnimationName), durations = ListOf(box.AnimationDuration), delays = ListOf(box.AnimationDelay),
             counts = ListOf(box.AnimationIterationCount), directions = ListOf(box.AnimationDirection), fillModes = ListOf(box.AnimationFillMode),
             playStates = ListOf(box.AnimationPlayState), timingFunctions = ListOf(box.AnimationTimingFunction);
+
+        (string Property, string Value)[] kept =
+            [.. (important ?? Enumerable.Empty<string>()).Select(property => (property, CssUtils.GetPropertyValue(box, property)))];
 
         for (int i = 0; i < names.Length; i++)
         {
@@ -50,10 +64,17 @@ internal static class CssAnimationResolver
             var timing = new AnimationTiming(ParseTimeValue(Of(durations)), ParseTimeValue(Of(delays)), ParseIterationCount(Of(counts)),
                 Of(directions), Of(fillModes), Of(playStates) == "paused");
             if (timing.PositionAt(AnimationTime.Current) is { } position)
-                ApplyKeyframes(box, rule, position, Of(timingFunctions));
+                ApplyKeyframes(box, rule, position, Of(timingFunctions), important);
 
             // A list that is shorter than that of the names starts over (CSS Animations 1 §animation-name).
             string Of(string[] list) => list[i % list.Length];
+        }
+
+        // A box takes some shorthands apart by itself, such as `gap`. Where one of them has changed something important, that goes back.
+        foreach (var (property, value) in kept)
+        {
+            if (value is not null && CssUtils.GetPropertyValue(box, property) != value)
+                CssUtils.SetPropertyValue(box, property, value);
         }
     }
 
@@ -291,15 +312,21 @@ internal static class CssAnimationResolver
              + 3.0 * t * t * (1.0 - p2);
     }
 
-    /// <summary>Gives <paramref name="box"/> what the keyframes of <paramref name="rule"/> have at <paramref name="position"/>.</summary>
-    private static void ApplyKeyframes(CssBox box, AnimationRule rule, double position, string timingFunction)
+    /// <summary>
+    /// Gives <paramref name="box"/> what the keyframes of <paramref name="rule"/> have at <paramref name="position"/>, but for what is
+    /// <paramref name="important"/>.
+    /// </summary>
+    private static void ApplyKeyframes(CssBox box, AnimationRule rule, double position, string timingFunction, IReadOnlySet<string> important)
     {
         foreach (string property in rule.Properties)
         {
+            if (important?.Contains(property) == true)
+                continue;
+
             var before = rule.Stops.LastOrDefault(stop => stop.Offset <= position && stop.Properties.ContainsKey(property));
             if (before?.Offset == position)
             {
-                CssUtils.SetPropertyValue(box, property, ValueIn(before));
+                Set(ValueIn(before));
                 continue;
             }
 
@@ -310,15 +337,24 @@ internal static class CssAnimationResolver
                 continue;
 
             double progress = ApplyTimingFunction((position - start) / (end - start), before?.Properties.GetValueOrDefault("animation-timing-function") ?? timingFunction);
-            if (InterpolateValue(property, ValueIn(before), ValueIn(after), progress) is { Length: > 0 } value)
-                CssUtils.SetPropertyValue(box, property, value);
+            Set(InterpolateValue(property, ValueIn(before), ValueIn(after), progress));
+
+            // Without a value that is known, the box keeps what it has.
+            void Set(string value)
+            {
+                if (value is not null)
+                    CssUtils.SetPropertyValue(box, property, value);
+            }
 
             string ValueIn(AnimationStop stop) =>
                 stop is null ? CssUtils.GetPropertyValue(box, property) : ComputedValue(box, property, stop.Properties[property]);
         }
     }
 
-    /// <summary>The <paramref name="value"/> that a keyframe has for <paramref name="property"/>, without what the style engine resolves in a style.</summary>
+    /// <summary>
+    /// The <paramref name="value"/> that a keyframe has for <paramref name="property"/>, without what the style engine resolves in a style, or
+    /// null if that is not known.
+    /// </summary>
     private static string ComputedValue(CssBox box, string property, string value)
     {
         // What the element has without the animation.
@@ -329,14 +365,14 @@ internal static class CssAnimationResolver
         string word = value.ToLowerInvariant();
 
         // The browser's own style sheet is not known here, so what goes back to that goes back to where there is none. In Chromium
-        // a revert-layer does that, too, if it only comes out of a var().
-        if (word is "unset" or "revert" or "revert-layer")
+        // a revert-layer does that, too, if it only comes out of a var(). Nothing is left of one without a value.
+        if (word is "unset" or "revert" or "revert-layer" or "")
             word = CssComputedDefaults.InheritedProperties.Contains(property) ? "inherit" : "initial";
 
         return word switch
         {
             "inherit" when box.ParentBox is { } parent => CssUtils.GetPropertyValue(parent, property),
-            "initial" => CssComputedDefaults.InitialValues.GetValueOrDefault(property, value),
+            "inherit" or "initial" => CssComputedDefaults.InitialValues.GetValueOrDefault(property),
             _ => value,
         };
     }
