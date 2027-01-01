@@ -90,9 +90,10 @@ internal static class CssAnimationResolver
 
             foreach (var styleRule in atRule.Rules.OfType<CssStyleRule>())
             {
+                // The style engine does not see these declarations, and a box has its keywords in lower case.
                 var properties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var declaration in styleRule.Declarations.Declarations)
-                    properties[declaration.Name] = declaration.Value.Text;
+                    properties[declaration.Name] = CssPropertyGrammar.LowerKeywords(declaration.Name, declaration.Value.Text);
 
                 foreach (var selector in styleRule.Selectors.Selectors)
                 {
