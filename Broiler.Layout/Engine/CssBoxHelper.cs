@@ -773,6 +773,11 @@ internal static class CssBoxHelper
     /// the last in-flow block-level child's bottom margin collapses with
     /// the box's own bottom margin.  This is applied recursively.
     /// </summary>
+    /// <remarks>
+    /// Not so where the box is not just as high as its content, by <c>min-height</c>, <c>max-height</c> or an aspect ratio. Browsers
+    /// drop the margin there. It was added below the box, and a page with <c>body { min-height: 100vh; margin: 0 }</c> that ended
+    /// with a paragraph was longer than the viewport by the margin of that.
+    /// </remarks>
     internal static double GetPropagatedMarginBottom(CssBox box)
     {
         double mb = box.ActualMarginBottom;
@@ -789,6 +794,9 @@ internal static class CssBoxHelper
         // Nor do those of a box that establishes a new block formatting context with its
         // children's: its last child's margin stays inside it (see MarginBottomCollapse).
         if (EstablishesBfc(box))
+            return mb;
+
+        if (box.HeightGoesByMoreThanItsContent)
             return mb;
 
         if (box.Height != CssConstants.Auto && !string.IsNullOrEmpty(box.Height))

@@ -182,6 +182,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         ResetCollapsedMarginState();
         HeightBeforeItsLimits = HeightBeforeItsRowsFlexed = null;
+        HeightGoesByMoreThanItsContent = false;
         WaitsForItsColumn = false;
         ForgetWaitingContent();
         LaidOutAtItsHeight = IsFlexContainer() ? !HeightPercentageResolvesToAuto() : !HeightOnThePage.Contains('%');
@@ -2319,6 +2320,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             double height = Math.Max(aspectRatioBorderBoxHeight, LeastHeightBesideItsRatio(contentHeight));
 
             ActualBottom = Location.Y + height;
+            HeightGoesByMoreThanItsContent = true;
 
             // What is in a block stands at its top however tall that is, and percentages in it have it laid out again
             // by themselves (HoldsUnresolvedPercentages).
@@ -2389,7 +2391,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if (held != height)
             ActualBottom = Location.Y + held;
+
+        HeightGoesByMoreThanItsContent |= Math.Abs(held - height) > 0.01;
     }
+
+    /// <summary>
+    /// Whether this box is not just as high as its content: <c>min-height</c> or <c>max-height</c> makes it higher or lower, or it
+    /// has an aspect ratio. Then the bottom margin of its last child does not collapse with its own (see
+    /// <see cref="CssBoxHelper.GetPropagatedMarginBottom"/>).
+    /// </summary>
+    internal bool HeightGoesByMoreThanItsContent { get; private set; }
 
     /// <summary>
     /// A float with an explicit (non-auto) height establishes a BFC and takes
