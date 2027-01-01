@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using Broiler.CSS;
+using Broiler.CSS.Dom;
 using Broiler.Graphics;
 using Broiler.Graphics.Color;
 
@@ -13,99 +14,108 @@ using Broiler.Graphics.Color;
 namespace Broiler.Layout.Engine;
 
 /// <summary>
-/// Resolves CSS animation keyframe values for static rendering.
-/// For a static renderer (single-frame snapshot), this computes the animated
-/// property values at the effective start time (t=0 + delay offset).
+/// Gives a box what its CSS animations make of it. A picture stands still, so it has an animation as that ends, or as it is at the
+/// time that a host asks for (<see cref="AnimationTime"/>).
 /// </summary>
+/// <remarks>
+/// It had the first frame, as the picture of a browser right after loading has it. But no page is drawn again for an animation, so
+/// what fades or moves into sight was never seen: 38 of the 55 animations in animate.css 4 that end with the element in sight drew nothing.
+/// </remarks>
 internal static class CssAnimationResolver
 {
-    private const double WptSnapshotFrameRateHz = 60.0;
     private static readonly ConditionalWeakTable<CssStyleSheet, IReadOnlyDictionary<string, AnimationRule>> RuleCache = [];
 
     private sealed record AnimationStop(double Offset, Dictionary<string, string> Properties);
-    private sealed record AnimationRule(IReadOnlyList<AnimationStop> Stops);
+    private sealed record AnimationRule(IReadOnlyList<AnimationStop> Stops, IReadOnlyList<string> Properties);
 
     /// <summary>
-    /// If the box has an <c>animation-name</c> that maps to a known
-    /// <c>@keyframes</c> rule in the CSS data, compute the animated property
-    /// values and apply them to the box.
+    /// Gives <paramref name="box"/> what the animations in its <c>animation-name</c> make of it. Where two of them animate a property,
+    /// the later one counts.
     /// </summary>
     public static void ResolveAnimations(CssBox box, CssStyleSheet styleSheet)
     {
-        string animName = box.AnimationName;
-
-        if (string.IsNullOrEmpty(animName) || animName.Equals("none", StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrEmpty(box.AnimationName) || box.AnimationName.Equals("none", StringComparison.OrdinalIgnoreCase))
             return;
 
         var rules = RuleCache.GetValue(styleSheet, BuildAnimationRules);
+        string[] names = ListOf(box.AnimationName), durations = ListOf(box.AnimationDuration), delays = ListOf(box.AnimationDelay),
+            counts = ListOf(box.AnimationIterationCount), directions = ListOf(box.AnimationDirection), fillModes = ListOf(box.AnimationFillMode),
+            playStates = ListOf(box.AnimationPlayState), timingFunctions = ListOf(box.AnimationTimingFunction);
 
-        if (!rules.TryGetValue(animName, out var rule) || rule.Stops.Count == 0)
-            return;
-
-        // Compute animation progress for static rendering.
-        double durationSeconds = ParseTimeValue(box.AnimationDuration);
-        double delaySeconds = ParseTimeValue(box.AnimationDelay);
-        string timingFunction = box.AnimationTimingFunction;
-
-        // Sample the animation one 60 Hz frame (~16.67 ms) after it becomes
-        // active so static renders line up more closely with the first
-        // post-load Chromium screenshot taken by the non-JS WPT runner.
-        const double snapshotLeadSeconds = 1.0 / WptSnapshotFrameRateHz;
-        double elapsedSeconds = snapshotLeadSeconds - delaySeconds;
-
-        if (elapsedSeconds < 0)
-            elapsedSeconds = 0;
-
-        // Compute the raw progress (0.0 to 1.0)
-        double progress;
-
-        if (durationSeconds <= 0)
+        for (int i = 0; i < names.Length; i++)
         {
-            // Zero or negative duration means the animation completes instantly.
-            progress = 1.0;
-        }
-        else
-        {
-            progress = elapsedSeconds / durationSeconds;
-            progress = Math.Clamp(progress, 0.0, 1.0);
-        }
+            if (!rules.TryGetValue(Unquote(names[i]), out var rule))
+                continue;
 
-        // Apply the timing function
-        double easedProgress = ApplyTimingFunction(progress, timingFunction);
+            var timing = new AnimationTiming(ParseTimeValue(Of(durations)), ParseTimeValue(Of(delays)), ParseIterationCount(Of(counts)),
+                Of(directions), Of(fillModes), Of(playStates) == "paused");
+            if (timing.PositionAt(AnimationTime.Current) is { } position)
+                ApplyKeyframes(box, rule, position, Of(timingFunctions));
 
-        // Interpolate and apply animated properties
-        ApplyInterpolatedProperties(box, rule, easedProgress);
+            // A list that is shorter than that of the names starts over (CSS Animations 1 §animation-name).
+            string Of(string[] list) => list[i % list.Length];
+        }
     }
+
+    private static string[] ListOf(string value) => [.. CssSyntax.SplitTopLevel(value ?? "", ',').Select(static part => part.Trim())];
+
+    private static double ParseIterationCount(string value) =>
+        value == "infinite" ? double.PositiveInfinity
+        : double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double count) ? Math.Max(0, count) : 1;
 
     private static IReadOnlyDictionary<string, AnimationRule> BuildAnimationRules(CssStyleSheet styleSheet)
     {
-        var result = new Dictionary<string, AnimationRule>(StringComparer.OrdinalIgnoreCase);
+        // The name of an animation is the page's own, and has the case that it is written in.
+        var result = new Dictionary<string, AnimationRule>(StringComparer.Ordinal);
 
         foreach (var atRule in styleSheet.Rules.OfType<CssAtRule>())
         {
             if (atRule.Name is not ("keyframes" or "-webkit-keyframes") || string.IsNullOrWhiteSpace(atRule.Prelude))
                 continue;
 
-            var stops = new List<AnimationStop>();
+            // Two keyframes at the same place are one.
+            var stops = new SortedDictionary<double, AnimationStop>();
 
             foreach (var styleRule in atRule.Rules.OfType<CssStyleRule>())
             {
-                // The style engine does not see these declarations, and a box has its keywords in lower case.
-                var properties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var declaration in styleRule.Declarations.Declarations)
-                    properties[declaration.Name] = CssPropertyGrammar.LowerKeywords(declaration.Name, declaration.Value.Text);
-
                 foreach (var selector in styleRule.Selectors.Selectors)
                 {
-                    if (TryParseKeyframeOffset(selector.Text, out var offset))
-                        stops.Add(new AnimationStop(offset, new Dictionary<string, string>(properties, StringComparer.OrdinalIgnoreCase)));
+                    if (!TryParseKeyframeOffset(selector.Text, out var offset))
+                        continue;
+
+                    if (!stops.TryGetValue(offset, out var stop))
+                        stops[offset] = stop = new AnimationStop(offset, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+
+                    // An important one counts for nothing in a keyframe.
+                    foreach (var declaration in styleRule.Declarations.Declarations.Where(static declaration => !declaration.Important))
+                    {
+                        foreach (var (property, value) in LonghandsOf(declaration))
+                            stop.Properties[property] = value;
+                    }
                 }
             }
 
-            result[Unquote(atRule.Prelude.Trim())] = new AnimationRule([.. stops.OrderBy(static stop => stop.Offset)]);
+            // No keyframe animates an animation. Its timing function is for the way to the next one.
+            string[] properties = [.. stops.Values.SelectMany(static stop => stop.Properties.Keys).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(static property => !property.StartsWith("animation", StringComparison.OrdinalIgnoreCase))];
+            result[Unquote(atRule.Prelude.Trim())] = new AnimationRule([.. stops.Values], properties);
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// What a <paramref name="declaration"/> in a keyframe sets. The style engine does not see it, so a shorthand has its longhands from here,
+    /// and a keyword its lower case, as a box has them.
+    /// </summary>
+    private static Dictionary<string, string> LonghandsOf(CssDeclaration declaration)
+    {
+        var longhands = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [declaration.Name] = CssPropertyGrammar.LowerKeywords(declaration.Name, declaration.Value.Text),
+        };
+        CssStyleEngine.ExpandShorthands(longhands);
+        return longhands;
     }
 
     private static bool TryParseKeyframeOffset(string value, out double offset)
@@ -281,68 +291,41 @@ internal static class CssAnimationResolver
              + 3.0 * t * t * (1.0 - p2);
     }
 
-    /// <summary>
-    /// Applies interpolated property values from keyframe stops to the box.
-    /// </summary>
-    private static void ApplyInterpolatedProperties(CssBox box, AnimationRule rule, double progress)
+    /// <summary>Gives <paramref name="box"/> what the keyframes of <paramref name="rule"/> have at <paramref name="position"/>.</summary>
+    private static void ApplyKeyframes(CssBox box, AnimationRule rule, double position, string timingFunction)
     {
-        // Collect all animatable property names across all stops
-        var propertyNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var stop in rule.Stops)
+        foreach (string property in rule.Properties)
         {
-            foreach (var key in stop.Properties.Keys)
-                propertyNames.Add(key);
-        }
-
-        foreach (var propName in propertyNames)
-        {
-            // Find the two surrounding keyframe stops for this property
-            AnimationStop before = null;
-            AnimationStop after = null;
-
-            for (int i = 0; i < rule.Stops.Count; i++)
+            var before = rule.Stops.LastOrDefault(stop => stop.Offset <= position && stop.Properties.ContainsKey(property));
+            if (before?.Offset == position)
             {
-                var stop = rule.Stops[i];
-                
-                if (!stop.Properties.ContainsKey(propName))
-                    continue;
-
-                if (stop.Offset <= progress)
-                    before = stop;
-
-                if (stop.Offset >= progress && after == null)
-                    after = stop;
+                CssUtils.SetPropertyValue(box, property, ValueIn(before));
+                continue;
             }
 
-            // If we only have one boundary, use it directly
-            if (before == null && after == null)
+            // At an end without a keyframe for it, the property is that of the element (CSS Animations 1 §keyframes).
+            var after = rule.Stops.FirstOrDefault(stop => stop.Offset > position && stop.Properties.ContainsKey(property));
+            double start = before?.Offset ?? 0, end = after?.Offset ?? 1;
+            if (position <= start || position >= end)
                 continue;
 
-            if (before == null)
-                before = after;
-            else if (after == null)
-                after = before;
+            double progress = ApplyTimingFunction((position - start) / (end - start), before?.Properties.GetValueOrDefault("animation-timing-function") ?? timingFunction);
+            if (InterpolateValue(property, ValueIn(before), ValueIn(after), progress) is { Length: > 0 } value)
+                CssUtils.SetPropertyValue(box, property, value);
 
-            string fromValue = before.Properties[propName];
-            string toValue = after.Properties[propName];
-
-            string resolved;
-            if (before == after || Math.Abs(before.Offset - after.Offset) < 1e-7)
-            {
-                resolved = fromValue;
-            }
-            else
-            {
-                // Compute the local progress between the two stops
-                double localProgress = (progress - before.Offset) / (after.Offset - before.Offset);
-                localProgress = Math.Clamp(localProgress, 0.0, 1.0);
-
-                resolved = InterpolateValue(propName, fromValue, toValue, localProgress);
-            }
-
-            CssUtils.SetPropertyValue(box, propName, resolved);
+            string ValueIn(AnimationStop stop) =>
+                stop is null ? CssUtils.GetPropertyValue(box, property) : ComputedValue(box, property, stop.Properties[property]);
         }
+    }
+
+    /// <summary>The <paramref name="value"/> that a keyframe has for <paramref name="property"/>, without what the style engine resolves in a style.</summary>
+    private static string ComputedValue(CssBox box, string property, string value)
+    {
+        value = box.ResolveCssVariables(value);
+        if (value.Equals("inherit", StringComparison.OrdinalIgnoreCase) && box.ParentBox is { } parent)
+            return CssUtils.GetPropertyValue(parent, property);
+
+        return value.Equals("initial", StringComparison.OrdinalIgnoreCase) ? CssComputedDefaults.InitialValues.GetValueOrDefault(property, value) : value;
     }
 
     /// <summary>
