@@ -189,11 +189,17 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         ApplyViewportOverflowPropagation();
 
-        if (Display != CssConstants.None)
+        // CSS Display 3 §2.5: a box that is not generated takes no room, nor does anything in it. One with a `height` or
+        // out of the flow was laid out all the same, and the document counted as if it reached down to its end.
+        if (Display == CssConstants.None)
         {
-            RectanglesReset();
-            MeasureWordsSize(g);
+            Size = SizeF.Empty;
+            PlaceBelowPreviousSibling();
+            return;
         }
+
+        RectanglesReset();
+        MeasureWordsSize(g);
 
         if (IsBrElement)
             ResolveBrLineHeight(lineOwner: null);
@@ -251,19 +257,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
         else
         {
-            // An inline-level box among blocks, as a <br> that the host took out of a <span>, goes below
-            // what is before it. It kept a place it had, from the last layout or from being moved with its
-            // parent before it was laid out, and the text after it went further down with each layout.
-            var prevSibling = LayoutBoxUtils.GetPreviousSibling(this);
-            if (prevSibling != null)
-            {
-                Location = new PointF(prevSibling.Location.X, (float)prevSibling.ActualBottom);
-                ActualBottom = prevSibling.ActualBottom;
-            }
-
-            // The text in it is not laid out, and kept its place in the same way (see CssLayoutEngine.FlowBox).
-            foreach (var child in Boxes)
-                child.Location = Location;
+            PlaceBelowPreviousSibling();
         }
 
         // CSS Overflow 4 §5: the clamp runs once the children are laid out (the
@@ -295,6 +289,26 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
     }
 
+    /// <summary>
+    /// Puts a box that is not laid out as a block below what is before it, without a height: one that is not generated, or an
+    /// inline-level box among blocks, as a &lt;br&gt; that the host took out of a &lt;span&gt;.
+    /// </summary>
+    /// <remarks>
+    /// It kept a place it had, from the last layout or from being moved with its parent before it was laid out, and
+    /// the text after it went further down with each layout. What is in it is not laid out either, and kept its place in the
+    /// same way (see <see cref="CssLayoutEngine.FlowBox"/>).
+    /// </remarks>
+    private void PlaceBelowPreviousSibling()
+    {
+        if (LayoutBoxUtils.GetPreviousSibling(this) is { } before)
+        {
+            Location = new PointF(before.Location.X, (float)before.ActualBottom);
+            ActualBottom = before.ActualBottom;
+        }
+
+        foreach (var child in Boxes)
+            child.Location = Location;
+    }
 
     /// <summary>
     /// Resolve the used inline size (width) of this block-level box: explicit /
