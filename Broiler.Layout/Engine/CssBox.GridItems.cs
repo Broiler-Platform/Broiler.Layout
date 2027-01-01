@@ -337,6 +337,10 @@ internal partial class CssBox
     /// </summary>
     private void RecordExtents(IReadOnlyList<CssBox> boxes)
     {
+        // What is in the window is not on the page, also where the grid is in a box that is fixed there.
+        if (IsFixed)
+            return;
+
         float right = 0, bottom = 0;
 
         foreach (var child in boxes)

@@ -182,6 +182,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         ResetCollapsedMarginState();
         HeightBeforeItsLimits = HeightBeforeItsRowsFlexed = null;
+        HeightGoesByMoreThanItsContent = false;
         WaitsForItsColumn = false;
         ForgetWaitingContent();
         LaidOutAtItsHeight = IsFlexContainer() ? !HeightPercentageResolvesToAuto() : !HeightOnThePage.Contains('%');
@@ -189,11 +190,17 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         ApplyViewportOverflowPropagation();
 
-        if (Display != CssConstants.None)
+        // CSS Display 3 §2.5: a box that is not generated takes no room, nor does anything in it. One with a `height` or
+        // out of the flow was laid out all the same, and the document counted as if it reached down to its end.
+        if (Display == CssConstants.None)
         {
-            RectanglesReset();
-            MeasureWordsSize(g);
+            Size = SizeF.Empty;
+            PlaceBelowPreviousSibling();
+            return;
         }
+
+        RectanglesReset();
+        MeasureWordsSize(g);
 
         if (IsBrElement)
             ResolveBrLineHeight(lineOwner: null);
@@ -251,19 +258,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
         else
         {
-            // An inline-level box among blocks, as a <br> that the host took out of a <span>, goes below
-            // what is before it. It kept a place it had, from the last layout or from being moved with its
-            // parent before it was laid out, and the text after it went further down with each layout.
-            var prevSibling = LayoutBoxUtils.GetPreviousSibling(this);
-            if (prevSibling != null)
-            {
-                Location = new PointF(prevSibling.Location.X, (float)prevSibling.ActualBottom);
-                ActualBottom = prevSibling.ActualBottom;
-            }
-
-            // The text in it is not laid out, and kept its place in the same way (see CssLayoutEngine.FlowBox).
-            foreach (var child in Boxes)
-                child.Location = Location;
+            PlaceBelowPreviousSibling();
         }
 
         // CSS Overflow 4 §5: the clamp runs once the children are laid out (the
@@ -295,6 +290,26 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         }
     }
 
+    /// <summary>
+    /// Puts a box that is not laid out as a block below what is before it, without a height: one that is not generated, or an
+    /// inline-level box among blocks, as a &lt;br&gt; that the host took out of a &lt;span&gt;.
+    /// </summary>
+    /// <remarks>
+    /// It kept a place it had, from the last layout or from being moved with its parent before it was laid out, and
+    /// the text after it went further down with each layout. What is in it is not laid out either, and kept its place in the
+    /// same way (see <see cref="CssLayoutEngine.FlowBox"/>).
+    /// </remarks>
+    private void PlaceBelowPreviousSibling()
+    {
+        if (LayoutBoxUtils.GetPreviousSibling(this) is { } before)
+        {
+            Location = new PointF(before.Location.X, (float)before.ActualBottom);
+            ActualBottom = before.ActualBottom;
+        }
+
+        foreach (var child in Boxes)
+            child.Location = Location;
+    }
 
     /// <summary>
     /// Resolve the used inline size (width) of this block-level box: explicit /
@@ -2305,6 +2320,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             double height = Math.Max(aspectRatioBorderBoxHeight, LeastHeightBesideItsRatio(contentHeight));
 
             ActualBottom = Location.Y + height;
+            HeightGoesByMoreThanItsContent = true;
 
             // What is in a block stands at its top however tall that is, and percentages in it have it laid out again
             // by themselves (HoldsUnresolvedPercentages).
@@ -2316,8 +2332,11 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         // element fills the viewport" quirks (https://quirks.spec.whatwg.org/):
         // in quirks mode an auto-height root <html> fills the viewport (minus its
         // margins) and an auto-height <body> fills the html element's content box
-        // (minus its own margins), instead of shrink-wrapping to content. Acts as
+        // (minus its margins), instead of shrink-wrapping to content. Acts as
         // a floor (content taller than the fill still overflows/scrolls).
+        //
+        // The body's margins are those that have collapsed with its content's. Its own were taken, and
+        // a page with one paragraph was 16px longer than the viewport, by the margin of that.
         if ((Height == CssConstants.Auto || string.IsNullOrEmpty(Height))
             && DocumentQuirksMode
             && LayoutEnvironment != null
@@ -2341,7 +2360,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     - html.ActualBorderTopWidth - html.ActualBorderBottomWidth
                     - html.ActualPaddingTop - html.ActualPaddingBottom;
 
-                fillBorderBoxHeight = htmlContentHeight - ActualMarginTop - ActualMarginBottom;
+                fillBorderBoxHeight = html.ClientTop + htmlContentHeight - Location.Y - CssBoxHelper.GetPropagatedMarginBottom(this);
             }
 
             if (fillBorderBoxHeight is { } fillH && fillH > ActualBottom - Location.Y)
@@ -2375,7 +2394,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
 
         if (held != height)
             ActualBottom = Location.Y + held;
+
+        HeightGoesByMoreThanItsContent |= Math.Abs(held - height) > 0.01;
     }
+
+    /// <summary>
+    /// Whether this box is not just as high as its content: <c>min-height</c> or <c>max-height</c> makes it higher or lower, or it
+    /// has an aspect ratio. Then the bottom margin of its last child does not collapse with its own (see
+    /// <see cref="CssBoxHelper.GetPropagatedMarginBottom"/>).
+    /// </summary>
+    internal bool HeightGoesByMoreThanItsContent { get; private set; }
 
     /// <summary>
     /// A float with an explicit (non-auto) height establishes a BFC and takes
