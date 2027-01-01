@@ -12,15 +12,16 @@ namespace Broiler.Layout.Tests;
 /// sheet by itself, and it had them as they are written. An element that is <c>display: BLOCK</c> in an animation was not
 /// drawn, and <c>position: ABSOLUTE</c> left it where it was.
 /// </para>
-/// <para>The expected values are those of Chromium 159 in the first frame of the animation.</para>
+/// <para>The expected values are those of Chromium 159 at the end of the animation.</para>
 /// </remarks>
 public sealed class KeyframeKeywordTests
 {
-    /// <summary>Gives <paramref name="box"/> what an animation with the <paramref name="declarations"/> has in its first frame.</summary>
+    /// <summary>Gives <paramref name="box"/> what an animation with the <paramref name="declarations"/> leaves behind.</summary>
     private static void Animate(CssBox box, string declarations)
     {
         box.AnimationName = "Fade";
         box.AnimationDuration = "9s";
+        box.AnimationFillMode = "forwards";
         CssAnimationResolver.ResolveAnimations(box, new CssParser().ParseStyleSheet(
             $"@keyframes Fade {{ from {{ {declarations} }} to {{ {declarations} }} }}"));
     }

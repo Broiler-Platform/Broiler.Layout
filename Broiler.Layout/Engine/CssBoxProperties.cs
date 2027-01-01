@@ -2860,7 +2860,8 @@ internal abstract partial class CssBoxProperties
         return false;
     }
 
-    private string ResolveCssVariables(string? value)
+    /// <summary>The <paramref name="value"/> with the custom properties of this box in the place of each <c>var()</c>.</summary>
+    internal string ResolveCssVariables(string? value)
     {
         if (string.IsNullOrEmpty(value) || value.IndexOf("var(", StringComparison.OrdinalIgnoreCase) < 0)
             return value ?? string.Empty;
