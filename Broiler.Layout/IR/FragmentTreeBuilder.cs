@@ -467,12 +467,15 @@ internal static class FragmentTreeBuilder
         if (positionedInlines != null)
             inlines.AddRange(positionedInlines);
 
-        // Compute line bounds from all rectangles in this line box
+        // Compute line bounds from all rectangles in this line box. They are where the boxes are now: those that
+        // the line has itself stay behind when its block is moved, as an item of a flex container is.
         float minX = float.MaxValue, minY = float.MaxValue;
         float maxR = float.MinValue, maxB = float.MinValue;
 
-        foreach (var rect in lineBox.Rectangles.Values)
+        foreach (var (box, laidOut) in lineBox.Rectangles)
         {
+            var rect = box.Rectangles.TryGetValue(lineBox, out var place) ? place : laidOut;
+
             if (rect.X < minX) minX = rect.X;
             if (rect.Y < minY) minY = rect.Y;
             if (rect.Right > maxR) maxR = rect.Right;
