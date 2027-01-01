@@ -11,8 +11,7 @@ namespace Broiler.Layout.Tests;
 /// <c>line-break: anywhere</c> (§5.4): both introduce a soft-wrap opportunity
 /// between every typographic character unit, so each character becomes its own
 /// word. The splitting is pure (no font metrics), so the produced word list is
-/// asserted directly. Also pins that a multi-character HTML entity is decoded as
-/// a unit — a naive per-character split of the raw text would corrupt it.
+/// asserted directly.
 /// </summary>
 public sealed class LineBreakWordSplittingTests
 {
@@ -47,13 +46,12 @@ public sealed class LineBreakWordSplittingTests
     }
 
     [Fact(Timeout = 600000)]
-    public void LineBreak_Anywhere_Decodes_Multichar_Entity_As_One_Unit()
+    public void LineBreak_Anywhere_Splits_Beside_A_Zero_Width_Character()
     {
-        // U+FEFF (WORD JOINER / ZWNBSP) written as a numeric character reference.
-        // A per-character split of the raw "XX&#xFEFF;XX" would emit "&", "#", …;
-        // the entity must decode to a single zero-width code point between the X's.
-        Assert.Equal(new[] { "X", "X", "﻿", "X", "X" },
-            SplitToWords("XX&#xFEFF;XX", lineBreak: "anywhere"));
+        // U+FEFF (WORD JOINER / ZWNBSP) has no room of its own, but is a unit like
+        // any other. The parser made it of the &#xFEFF; that a page writes for it.
+        Assert.Equal(new[] { "X", "X", "\uFEFF", "X", "X" },
+            SplitToWords("XX\uFEFFXX", lineBreak: "anywhere"));
     }
 
     [Fact(Timeout = 600000)]

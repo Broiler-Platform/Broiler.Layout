@@ -1,6 +1,5 @@
 using Broiler.CSS;
 using Broiler.Layout.Diagnostics;
-using System.Net;
 using System.Text;
 using System.Globalization;
 using System;
@@ -150,7 +149,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     }
                     else
                     {
-                        Words.Add(new CssRectWord(this, WebUtility.HtmlDecode(_text[startIdx..endIdx].ToString()), false, false));
+                        Words.Add(new CssRectWord(this, _text[startIdx..endIdx].ToString(), false, false));
                     }
                 }
             }
@@ -158,17 +157,16 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             {
                 // `word-break: break-all` / `line-break: anywhere` want a soft-wrap
                 // opportunity between every typographic character unit. Gather the
-                // whole run up to the next collapsible white space and decode its
-                // HTML entities as one unit first — a single entity reference (e.g.
-                // &#xFEFF;) must not be split mid-reference — then emit one word per
-                // decoded code point (surrogate pairs stay intact).
+                // whole run up to the next collapsible white space and transform it
+                // as one, then emit one word per code point (surrogate pairs stay
+                // intact).
                 endIdx = startIdx;
                 while (endIdx < textSpan.Length && !IsCssWhiteSpace(textSpan[endIdx]))
                     endIdx++;
 
                 if (endIdx > startIdx)
                 {
-                    var runText = WebUtility.HtmlDecode(_text[startIdx..endIdx].ToString());
+                    var runText = _text[startIdx..endIdx].ToString();
                     if (transform != null)
                         runText = transform.Transform(runText);
 
@@ -215,7 +213,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
                     var hasSpaceBefore = !preserveSpaces && startIdx > 0 && Words.Count == 0 && IsCssWhiteSpace(textSpan[startIdx - 1]);
                     var hasSpaceAfter = !preserveSpaces && endIdx < textSpan.Length && IsCssWhiteSpace(textSpan[endIdx]);
 
-                    var wordText = WebUtility.HtmlDecode(_text[startIdx..endIdx].ToString());
+                    var wordText = _text[startIdx..endIdx].ToString();
 
                     if (transform != null)
                         wordText = transform.Transform(wordText);
