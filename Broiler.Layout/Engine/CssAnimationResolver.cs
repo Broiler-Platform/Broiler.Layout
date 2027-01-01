@@ -322,10 +322,22 @@ internal static class CssAnimationResolver
     private static string ComputedValue(CssBox box, string property, string value)
     {
         value = box.ResolveCssVariables(value);
-        if (value.Equals("inherit", StringComparison.OrdinalIgnoreCase) && box.ParentBox is { } parent)
-            return CssUtils.GetPropertyValue(parent, property);
+        string word = value.ToLowerInvariant();
 
-        return value.Equals("initial", StringComparison.OrdinalIgnoreCase) ? CssComputedDefaults.InitialValues.GetValueOrDefault(property, value) : value;
+        // What the element has without the animation.
+        if (word == "revert-layer")
+            return CssUtils.GetPropertyValue(box, property);
+
+        // The browser's own style sheet is not known here, so what goes back to that goes back to where there is none.
+        if (word is "unset" or "revert")
+            word = CssComputedDefaults.InheritedProperties.Contains(property) ? "inherit" : "initial";
+
+        return word switch
+        {
+            "inherit" when box.ParentBox is { } parent => CssUtils.GetPropertyValue(parent, property),
+            "initial" => CssComputedDefaults.InitialValues.GetValueOrDefault(property, value),
+            _ => value,
+        };
     }
 
     /// <summary>

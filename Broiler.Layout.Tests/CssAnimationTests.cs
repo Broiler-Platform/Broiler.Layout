@@ -14,10 +14,15 @@ namespace Broiler.Layout.Tests;
 /// </remarks>
 public sealed class CssAnimationTests
 {
-    /// <summary>A box with the <paramref name="style"/>, after its animations. Those it can name are in <paramref name="sheet"/>.</summary>
+    /// <summary>
+    /// A box with the <paramref name="style"/>, after its animations. Those it can name are in <paramref name="sheet"/>. It is in a
+    /// block that is 200px wide, with its text in the middle.
+    /// </summary>
     private static CssBox Animate(string sheet, string style)
     {
-        var box = LayoutTestPage.Styled(new LayoutTestPage("200px").Block, style);
+        var parent = new LayoutTestPage("200px").Block;
+        parent.TextAlign = "center";
+        var box = LayoutTestPage.Styled(parent, style);
         CssAnimationResolver.ResolveAnimations(box, new CssParser().ParseStyleSheet(sheet));
         return box;
     }
@@ -104,6 +109,12 @@ public sealed class CssAnimationTests
     [InlineData("to{width:var(--none, 50px)}", "", "width", "50px")]
     [InlineData("to{max-width:initial}", "max-width:50px", "max-width", "none")]
     [InlineData("to{width:INHERIT}", "width:50px", "width", "200px")]
+    [InlineData("to{width:UNSET}", "width:50px", "width", "auto")]
+    [InlineData("to{text-align:unset}", "text-align:right", "text-align", "center")]
+    [InlineData("to{width:revert}", "width:50px", "width", "auto")]
+    [InlineData("to{text-align:revert}", "text-align:right", "text-align", "center")]
+    [InlineData("to{width:revert-layer}", "width:50px", "width", "50px")]
+    [InlineData("from{width:50px}to{width:var(--none, revert-layer)}", "width:90px", "width", "90px")]
     // An important declaration counts for nothing in one.
     [InlineData("to{width:90px !important}", "width:50px", "width", "50px")]
     public void A_Property_Is_That_Of_The_Last_Keyframe(string keyframes, string style, string property, string expected) => Assert.Equal(expected, CssUtils.GetPropertyValue(
