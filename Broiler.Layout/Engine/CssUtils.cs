@@ -184,6 +184,7 @@ internal static partial class CssUtils
             "text-orientation" => cssBox.TextOrientation,
             "column-count" => cssBox.ColumnCount,
             "column-width" => cssBox.ColumnWidth,
+            "column-height" => cssBox.ColumnHeight,
             "column-fill" => cssBox.ColumnFill,
             "row-gap" or "grid-row-gap" => cssBox.RowGap,
             "column-gap" or "grid-column-gap" => cssBox.ColumnGap,
@@ -228,9 +229,10 @@ internal static partial class CssUtils
     }
 
     /// <summary>
-    /// CSS Flexbox §7.1 <c>flex</c>: up to a grow factor, a shrink factor and a basis, in that
-    /// order, with the unstated ones taking the shorthand's own defaults rather than the
-    /// longhands' — <c>flex: 1</c> is <c>1 1 0%</c>, not <c>1 0 auto</c>.
+    /// CSS Flexbox §7.1 <c>flex</c>: a grow factor with or without a shrink factor after it, a basis
+    /// before or after them, or only one of the two, with the unstated ones taking the shorthand's own
+    /// defaults rather than the longhands' — <c>flex: 1</c> is <c>1 1 0%</c>, not <c>1 0 auto</c>, and
+    /// <c>flex: 30px</c> is <c>1 1 30px</c>.
     /// </summary>
     private static void SetFlexShorthand(CssBox cssBox, string value)
     {
@@ -266,11 +268,14 @@ internal static partial class CssUtils
                 grow = token;
             else if (isNumber && shrink is null)
                 shrink = token;
+            else if (basis is null)
+                basis = token;
             else
-                basis ??= token;
+                return; // No value has two of them.
         }
 
-        if (grow is null)
+        // A basis by itself has to be one. The style engine sees to that, but not in a keyframe.
+        if (grow is null && (basis is null || !IsFlexBasis(basis)))
             return;
 
         // CSS Flexbox §7.1: `<'flex-basis'>` is `content | <'width'>`, and a `<'width'>` is never a
@@ -285,10 +290,20 @@ internal static partial class CssUtils
         if (basis is not null && IsUnitlessNonZeroNumber(basis))
             return;
 
-        cssBox.FlexGrow = grow;
+        cssBox.FlexGrow = grow ?? "1";
         cssBox.FlexShrink = shrink ?? "1";
         cssBox.FlexBasis = basis ?? "0%";
     }
+
+    /// <summary>
+    /// Whether <paramref name="token"/> is a <c>flex-basis</c>: <c>content</c>, or what a <c>width</c> can be.
+    /// <c>auto</c> is one as well, but by itself it is a keyword of <c>flex</c>, which is read before this.
+    /// </summary>
+    private static bool IsFlexBasis(string token) =>
+        token.Equals("content", StringComparison.OrdinalIgnoreCase)
+        || CssBox.IsIntrinsicSizingHeightKeyword(token)
+        || CssBoxProperties.IsStretch(token)
+        || token[0] != '-' && CssLengthParser.IsLengthPercentage(token);
 
     /// <summary>
     /// Whether <paramref name="token"/> is a plain number with no unit and a non-zero value — the
@@ -480,6 +495,11 @@ internal static partial class CssUtils
             case "column-width":
                 cssBox.ColumnWidth = value;
                 break;
+            case "column-height":
+                cssBox.ColumnHeight = value;
+                // The box has it, but no column is laid out by it.
+                Diagnostics.LayoutDiagnostics.ReportPropertyNotModeled(propName, value);
+                break;
             case "column-fill":
                 cssBox.ColumnFill = value;
                 break;
@@ -591,6 +611,14 @@ internal static partial class CssUtils
                 // CSS Multi-column §3: 'columns' is a shorthand for
                 // 'column-width' and 'column-count'.  A bare integer
                 // value sets column-count; a length sets column-width.
+                // What is after a slash is the 'column-height' (Level 2).
+                int columnsSlash = TopLevelSlashIndex(value);
+                if (columnsSlash >= 0)
+                {
+                    cssBox.ColumnHeight = value[(columnsSlash + 1)..].Trim();
+                    value = value[..columnsSlash];
+                }
+
                 foreach (var part in SplitOutsideFunctions(value))
                 {
                     if (part == "auto")
@@ -1443,9 +1471,10 @@ internal static partial class CssUtils
 
     /// <summary>
     /// Index of the slash between the rows and columns of a <c>grid</c>/<c>grid-template</c>
-    /// value, or between the horizontal and vertical radii of a <c>border-radius</c>, ignoring
-    /// any slash nested inside <c>()</c> or <c>[]</c> (a track list itself never contains a
-    /// top-level slash, and that in <c>calc(3rem / 2)</c> divides). Returns -1 when there is none.
+    /// value, between the horizontal and vertical radii of a <c>border-radius</c>, or before the
+    /// height in <c>columns</c>, ignoring any slash nested inside <c>()</c> or <c>[]</c> (a track
+    /// list itself never contains a top-level slash, and that in <c>calc(3rem / 2)</c> divides).
+    /// Returns -1 when there is none.
     /// </summary>
     internal static int TopLevelSlashIndex(string v)
     {

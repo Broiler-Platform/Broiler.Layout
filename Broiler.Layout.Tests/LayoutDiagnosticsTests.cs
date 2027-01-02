@@ -28,6 +28,18 @@ public sealed class LayoutDiagnosticsTests
         Assert.Equal([("frobnicate-marker", "1px")], reported);
     }
 
+    /// <summary>The box has the height of its columns, but they are not laid out by it.</summary>
+    [Fact(Timeout = 600000)]
+    public void A_Column_Height_Is_Kept_And_Reported()
+    {
+        var box = new CssBox(null, null, BaseUrl);
+        var reported = Record(() => CssUtils.SetPropertyValue(box, "column-height", "44px"),
+            static handler => LayoutDiagnostics.PropertyNotModeled = handler, static () => LayoutDiagnostics.PropertyNotModeled = null);
+
+        Assert.Equal("44px", box.ColumnHeight);
+        Assert.Equal([("column-height", "44px")], reported);
+    }
+
     /// <summary>
     /// The cascade hands a box <c>margin</c> beside <c>margin-top</c> and the rest, because the style
     /// engine's expansion keeps the shorthand; the longhands are applied, so the shorthand is no gap.

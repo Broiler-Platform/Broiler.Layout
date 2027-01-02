@@ -104,6 +104,9 @@ public sealed class MixedUnitFunctionTests
     [InlineData("1 1 calc(1rem + 4px)", "1", "1", "calc(1rem + 4px)", 600)]
     [InlineData("0 0 40px", "0", "0", "40px", 40)]
     [InlineData("0 0 4", "0", "1", "auto", 0)] // Not a basis, and so no declaration.
+    [InlineData("30px", "1", "1", "30px", 600)]
+    [InlineData("content", "1", "1", "content", 600)]
+    [InlineData("30px 0 3", "0", "3", "30px", 30)]
     public void The_Basis_In_Flex(string flex, string grow, string shrink, string basis, double width)
     {
         var page = new LayoutTestPage("600px");
@@ -127,6 +130,26 @@ public sealed class MixedUnitFunctionTests
         var box = Styled(new LayoutTestPage("600px").Block, $"columns:{columns}");
 
         Assert.Equal((width, count), (box.ColumnWidth, box.ColumnCount));
+    }
+
+    /// <summary>
+    /// What is after the slash is the height of the columns (CSS Multi-column 2). It was taken for their width.
+    /// </summary>
+    [Theory]
+    [InlineData("3 80px / 44px", "3", "80px", "44px")]
+    [InlineData("3 80px/44px", "3", "80px", "44px")]
+    [InlineData("80px 3 / 44px", "3", "80px", "44px")]
+    [InlineData("auto / 40px", "auto", "auto", "40px")]
+    [InlineData("3 / 40px", "3", "auto", "40px")]
+    [InlineData("80px / auto", "auto", "80px", "auto")]
+    [InlineData("calc(160px / 2) / calc(1rem + 4px)", "auto", "calc(160px / 2)", "calc(1rem + 4px)")]
+    [InlineData("calc(160px / 2)", "auto", "calc(160px / 2)", "auto")] // This one divides.
+    public void The_Height_In_Columns(string columns, string count, string width, string height)
+    {
+        var box = Styled(new LayoutTestPage("600px").Block, $"columns:{columns}");
+
+        Assert.Equal((count, width, height), (box.ColumnCount, box.ColumnWidth, box.ColumnHeight));
+        Assert.Equal(height, CssUtils.GetPropertyValue(box, "column-height"));
     }
 
     [Theory]
