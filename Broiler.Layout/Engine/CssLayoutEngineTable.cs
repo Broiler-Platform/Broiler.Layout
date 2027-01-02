@@ -935,6 +935,10 @@ internal sealed class CssLayoutEngineTable
         // Also where that is above the page or to the left of it. The cells began at its edge then: those of a table
         // that is moved out of sight, as with `left: -9999px`, were in sight there.
         double startx = _tableBox.ClientLeft + horizontalSpacing;
+
+        // The first column is at the right of a table that runs from right to left (CSS 2.1 §17.5). It was at the left of each.
+        double edgeOfFirstColumn = !IsRightToLeft ? startx
+            : _tableBox.Location.X + captionWidth - _tableBox.ActualBorderRightWidth - _tableBox.ActualPaddingRight - horizontalSpacing;
         double starty = _tableBox.ClientTop + topCaptionHeight + verticalSpacing;
         double cury = starty;
         double maxRight = startx;
@@ -962,7 +966,7 @@ internal sealed class CssLayoutEngineTable
                 continue;
             }
 
-            double curx = startx;
+            double curx = edgeOfFirstColumn;
             double rowBottom = rowTop;
             int curCol = 0;
             bool breakPage = false;
@@ -980,7 +984,7 @@ internal sealed class CssLayoutEngineTable
                 var columnIndex = GetCellRealColumnIndex(row, cell);
                 double width = GetCellWidth(columnIndex, cell);
 
-                cell.Location = new PointF((float)curx, (float)cury);
+                cell.Location = new PointF((float)(IsRightToLeft ? curx - width : curx), (float)cury);
                 cell.Size = new SizeF((float)width, 0f);
 
                 // The room below a cell spanning rows has nothing in it to lay out. Doing it all the same
@@ -1000,10 +1004,10 @@ internal sealed class CssLayoutEngineTable
                 }
 
                 // Where layout placed the cell, as for its bottom: a relative offset moves nothing around it.
-                double right = cell.PlacedAt.X + cell.Size.Width;
+                double left = cell.PlacedAt.X, right = left + cell.Size.Width;
                 maxRight = Math.Max(maxRight, right);
                 curCol++;
-                curx = right + GetHorizontalSpacing();
+                curx = IsRightToLeft ? left - GetHorizontalSpacing() : right + GetHorizontalSpacing();
             }
 
             // CSS2.1 §17.5.3: a row's specified `height` is a minimum. The loop
@@ -1147,6 +1151,9 @@ internal sealed class CssLayoutEngineTable
             group.PlaceRows(around);
         }
     }
+
+    /// <summary>Whether the columns go from right to left, which the direction of the table says, and not that of a row.</summary>
+    private bool IsRightToLeft => _tableBox.IsRightToLeft();
 
     /// <summary>
     /// CSS2.1 §17.4.1: A caption's <c>caption-side</c> places it on the block
@@ -1514,7 +1521,7 @@ internal sealed class CssLayoutEngineTable
         if (ra != rb)
             return ra > rb ? a : b;
 
-        return a; // exact tie → the earlier (left/top) cell, per tree order.
+        return a; // exact tie → the earlier cell, per tree order.
     }
 
     private const int Top = 0, Right = 1, Bottom = 2, Left = 3;
@@ -1560,12 +1567,8 @@ internal sealed class CssLayoutEngineTable
             return;
         }
 
-        // CSS2.1 §17.6.2.1: an exact tie (same width and style) favours the cell
-        // furthest to the top-left in a left-to-right table, but the top-RIGHT
-        // cell in a right-to-left table. ResolveCollapsedEdge breaks ties toward
-        // its first operand, so for a horizontal edge in an RTL table the right
-        // cell must be passed first.
-        bool rtl = string.Equals(_tableBox.Direction, "rtl", StringComparison.OrdinalIgnoreCase);
+        // The sides where the rows begin and end.
+        int start = IsRightToLeft ? Right : Left, end = IsRightToLeft ? Left : Right;
 
         // Build a column-indexed grid of real cells (a colspan cell occupies
         // every column it spans; row-span placeholders are left null).
@@ -1609,7 +1612,10 @@ internal sealed class CssLayoutEngineTable
             sides[side] = sides[side] is { } current && current.Width >= border.Width ? current : border;
         }
 
-        // Edges between a cell and the one to its right.
+        // Edges between a cell and the next one in its row. CSS2.1 §17.6.2.1: an exact tie (same width
+        // and style) favours the cell furthest to the top-left in a left-to-right table, but the top-RIGHT
+        // cell in a right-to-left table, which is the first of the two in both. ResolveCollapsedEdge
+        // breaks ties toward its first operand.
         foreach (var cols in grid)
         {
             int maxCol = 0;
@@ -1617,15 +1623,12 @@ internal sealed class CssLayoutEngineTable
 
             for (int c = 0; c < maxCol; c++)
             {
-                if (!cols.TryGetValue(c, out var left) || !cols.TryGetValue(c + 1, out var right) || ReferenceEquals(left, right))
+                if (!cols.TryGetValue(c, out var cell) || !cols.TryGetValue(c + 1, out var next) || ReferenceEquals(cell, next))
                     continue;
 
-                var winner = rtl
-                    ? ResolveCollapsedEdge(AuthoredBorder(right, Left), AuthoredBorder(left, Right))
-                    : ResolveCollapsedEdge(AuthoredBorder(left, Right), AuthoredBorder(right, Left));
-
-                Meet(left, Right, winner);
-                Meet(right, Left, winner);
+                var winner = ResolveCollapsedEdge(AuthoredBorder(cell, end), AuthoredBorder(next, start));
+                Meet(cell, end, winner);
+                Meet(next, start, winner);
             }
         }
 
@@ -1657,8 +1660,8 @@ internal sealed class CssLayoutEngineTable
             {
                 if (r == 0) Meet(cell, Top, ResolveCollapsedEdge(AuthoredBorder(cell, Top), AuthoredBorder(_tableBox, Top)));
                 if (r == lastRow) Meet(cell, Bottom, ResolveCollapsedEdge(AuthoredBorder(cell, Bottom), AuthoredBorder(_tableBox, Bottom)));
-                if (col == 0) Meet(cell, Left, ResolveCollapsedEdge(AuthoredBorder(cell, Left), AuthoredBorder(_tableBox, Left)));
-                if (col == globalMaxCol) Meet(cell, Right, ResolveCollapsedEdge(AuthoredBorder(cell, Right), AuthoredBorder(_tableBox, Right)));
+                if (col == 0) Meet(cell, start, ResolveCollapsedEdge(AuthoredBorder(cell, start), AuthoredBorder(_tableBox, start)));
+                if (col == globalMaxCol) Meet(cell, end, ResolveCollapsedEdge(AuthoredBorder(cell, end), AuthoredBorder(_tableBox, end)));
             }
         }
 
@@ -1687,8 +1690,9 @@ internal sealed class CssLayoutEngineTable
         var last = grid[lastRow];
         var tableTop = Widest(first.Values, Top);
         var tableBottom = Widest(last.Values, Bottom);
-        var tableLeft = collapsed[first[MinKey(first)]][Left];
-        var tableRight = collapsed[first[MaxKey(first)]][Right];
+        var tableStart = collapsed[first[MinKey(first)]][start];
+        var tableEnd = collapsed[first[MaxKey(first)]][end];
+        var (tableLeft, tableRight) = IsRightToLeft ? (tableEnd, tableStart) : (tableStart, tableEnd);
 
         _tableBox.CollapsedBorders = new CollapsedBorderSides(Half(tableTop), Half(tableRight), Half(tableBottom), Half(tableLeft));
 

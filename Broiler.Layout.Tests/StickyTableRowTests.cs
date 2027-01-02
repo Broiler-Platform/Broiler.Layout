@@ -131,8 +131,8 @@ public sealed class StickyTableRowTests
         "0 155 165 200", "180 25 20 -10", Left);
 
     /// <summary>
-    /// A table that runs from right to left is no different. The layout has its cells from left to right, so these are the
-    /// left edge of the first and the right edge of the last, which are Chromium's the other way round.
+    /// A table that runs from right to left is no different. Its first cell is at the right, so these are the left edge of
+    /// the last one and the right edge of the first.
     /// </summary>
     [Theory]
     [InlineData("left:0", "0 20 150", "30/610 20/600 -110/470")]
@@ -144,7 +144,7 @@ public sealed class StickyTableRowTests
             var cells = Cells(
                 $"<table style='direction:rtl;width:600px;border-spacing:10px'><thead style='position:sticky;{style}'><tr><td id='c' style='height:40px'/><td id='c'/></tr></thead><tbody>[8]</tbody></table>",
                 to, onThePage: false, sideways: true);
-            return $"{Rounded(cells[0].Location.X)}/{Rounded(cells[1].ActualRight)}";
+            return $"{Rounded(cells[1].Location.X)}/{Rounded(cells[0].ActualRight)}";
         });
 
         Assert.Equal(expected, string.Join(" ", places));
