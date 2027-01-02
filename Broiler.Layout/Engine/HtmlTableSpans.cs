@@ -11,15 +11,14 @@ namespace Broiler.Layout.Engine;
 /// <remarks>
 /// The table layout read both with <c>int.TryParse</c>: <c>colspan="2px"</c> spanned one column, a
 /// negative <c>rowspan</c> was returned as it stood, and nothing bounded either, so one cell with
-/// <c>colspan="3000000"</c> made the layout allocate 137 MiB of column state. A <c>rowspan</c> of 0, which
-/// HTML spans to the end of its row group, is a single row here: this layout has no such span.
+/// <c>colspan="3000000"</c> made the layout allocate 137 MiB of column state.
 /// </remarks>
 internal static class HtmlTableSpans
 {
     /// <summary>The largest <c>colspan</c> HTML honours.</summary>
     internal const int MaximumColSpan = 1000;
 
-    /// <summary>The largest <c>rowspan</c> HTML honours.</summary>
+    /// <summary>The largest <c>rowspan</c> HTML honours. No cell spans more rows than are left of its row group.</summary>
     internal const int MaximumRowSpan = 65534;
 
     public static int GetColSpan(CssBox cell) => ParseColSpan(cell.GetAttribute("colspan"));
@@ -30,9 +29,12 @@ internal static class HtmlTableSpans
     internal static int ParseColSpan(string? value) =>
         ParseNonNegativeInteger(value) is { } span and > 0 ? Math.Min(span, MaximumColSpan) : 1;
 
-    /// <summary>A <c>rowspan</c> value: 1 when it is missing, invalid or 0, and at most <see cref="MaximumRowSpan"/>.</summary>
+    /// <summary>
+    /// A <c>rowspan</c> value: 1 when it is missing or invalid, and at most <see cref="MaximumRowSpan"/>, which 0 comes to as
+    /// well: a cell with that spans all the rows that are left of its row group.
+    /// </summary>
     internal static int ParseRowSpan(string? value) =>
-        ParseNonNegativeInteger(value) is { } span and > 0 ? Math.Min(span, MaximumRowSpan) : 1;
+        ParseNonNegativeInteger(value) is { } span ? Math.Min(span > 0 ? span : MaximumRowSpan, MaximumRowSpan) : 1;
 
     /// <summary>
     /// HTML §2.3.4.2, the rules for parsing non-negative integers: <see langword="null"/> for an error,
