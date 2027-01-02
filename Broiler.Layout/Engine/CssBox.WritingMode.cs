@@ -353,10 +353,17 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             return ActualMarginLeft - marginLeft;
         }
 
-        if (Float != CssConstants.None || !(IsBlock || Display == CssConstants.ListItem) || IsFlexItem())
+        if (Float != CssConstants.None || !(IsBlock || Display is CssConstants.ListItem or CssConstants.Table) || IsFlexItem())
             return 0;
 
         double containingWidth = ContainingBlock.AvailableWidth;
+
+        // It has been moved already, and its margins are the ones it is specified with (see ResolveTableSideMargins).
+        if (Display == CssConstants.Table)
+        {
+            double space = WidthBesideFloats ?? containingWidth - ActualMarginLeft - ActualMarginRight;
+            return ShiftOfSideMargins(space - width, containingWidth, out _) - ShiftOfSideMargins(space - lineLength, containingWidth, out _);
+        }
 
         if (LeftBesideFloats is double spaceLeft && WidthBesideFloats is double room)
         {

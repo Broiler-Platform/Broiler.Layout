@@ -153,6 +153,40 @@ public sealed class RightToLeftTableTests
         Assert.Equal(top, table.Location.Y - block.Location.Y, 1);
     }
 
+    /// <summary>
+    /// A table with vertical text of its own is as wide as its rows are high together, 60px here, and has its place by that. Its lines are
+    /// 20px long.
+    /// </summary>
+    /// <remarks>It was placed by those, and stuck out at the right by 40px.</remarks>
+    [Theory]
+    [InlineData("rtl", "", "", 440)]
+    [InlineData("rtl", "margin-right:20px", "", 420)]
+    [InlineData("rtl", "margin-right:auto", "", 0)]
+    [InlineData("rtl", "margin-left:auto;margin-right:auto", "", 220)]
+    [InlineData("rtl", "", "right", 390)]
+    [InlineData("rtl", "", "left", 440)]
+    [InlineData("ltr", "", "", 0)]
+    [InlineData("ltr", "margin-left:auto", "", 440)]
+    [InlineData("ltr", "margin-left:auto;margin-right:auto", "", 220)]
+    [InlineData("ltr", "margin-left:auto;margin-right:auto", "left", 245)]
+    public void With_Vertical_Text_It_Has_Its_Place_By_Its_Width(string direction, string style, string side, int left)
+    {
+        var page = new LayoutTestPage("500px");
+        Style(page.Block, $"direction:{direction}");
+        if (side.Length > 0)
+            Styled(page.Block, $"float:{side};width:50px;height:100px");
+
+        string inherited = $"writing-mode:vertical-rl;direction:{direction}";
+        string row = $"<div style='display:table-row;{inherited}'><div style='display:table-cell;{inherited}'><div style='{inherited};width:30px;height:20px'></div></div></div>";
+        var table = MarkupBoxes.Add(page.Block, $"<div style='display:table;{inherited};{style}'>{row}{row}</div>");
+
+        for (int i = 0; i < 2; i++)
+        {
+            page.Layout();
+            Assert.Equal((left, 60), ((int)Math.Round(table.Location.X), (int)Math.Round(table.Size.Width)));
+        }
+    }
+
     /// <summary>Lines that run down have the first column at the bottom.</summary>
     [Theory]
     [InlineData("vertical-rl")]
