@@ -453,6 +453,42 @@ internal sealed class BidiParagraphs
         }
     }
 
+    /// <summary>
+    /// Puts a text that stands by itself, and not on the line of a block, in the order that it is seen in. It is the one word of
+    /// <paramref name="box"/>, as the marker beside a list item is. Where it runs both ways, its pieces take its place.
+    /// </summary>
+    /// <param name="box">The box, whose word has been measured.</param>
+    /// <param name="isRightToLeft">Whether the text runs from right to left as a whole.</param>
+    internal static void PutInOrder(CssBox box, bool isRightToLeft)
+    {
+        var word = (CssRectWord)box.Words[0];
+        string text = word.Text;
+        if (!isRightToLeft && !HoldsRightToLeft(text))
+            return;
+
+        var levels = new byte[text.Length];
+        BidiAlgorithm.Resolve(text, isRightToLeft, levels);
+        var pieces = PiecesOf(text, levels);
+        if (pieces.Count == 1)
+        {
+            word.SetDrawnText(pieces[0].DrawnText, pieces[0].IsRightToLeft);
+            return;
+        }
+
+        double left = word.Left;
+        var words = box.ReplaceWordByPieces(box.LayoutEnvironment, 0, pieces);
+        var order = new List<(int Part, double Width, byte Level)>(words.Length);
+        for (int i = 0; i < words.Length; i++)
+            order.Add((i, words[i].Width, levels[pieces[i].Start]));
+
+        PutInVisualOrder(order);
+        foreach (var (part, width, _) in order)
+        {
+            words[part].Left = left;
+            left += width;
+        }
+    }
+
     private static string Reverse(string text)
     {
         var reversed = new StringBuilder(text.Length);
