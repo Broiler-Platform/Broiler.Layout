@@ -67,6 +67,49 @@ public sealed class SpanningCellPlaceTests
         Assert.Equal(height, CellsIn(table).ElementAt(spanning).Size.Height, 1);
     }
 
+    /// <summary>
+    /// A column that no cell begins in and that has no width of its own has no spacing either, which is 10px here. By the fixed
+    /// algorithm, it is as wide as the others, and has.
+    /// </summary>
+    /// <remarks>Each of them made the table wider by it.</remarks>
+    [Theory]
+    [InlineData("1|3:20", "", "", 40, "10+20|10+20")]
+    [InlineData("1 1|5:20", "", "", 70, "10+20 40+20|10+50")]
+    [InlineData("1 2:20|5:20", "", "", 70, "10+20 40+20|10+50")]
+    [InlineData("2:20 2:20|2:20 2:20", "", "", 70, "10+20 40+20|10+20 40+20")]
+    [InlineData("2:20 1", "width:300px", "", 300, "10+135 155+135")]
+    [InlineData("3:20", "", "auto 30px auto", 60, "10+40")]
+    [InlineData("3:20", "", "30px 30px 30px", 130, "10+110")]
+    // A cell begins in each.
+    [InlineData("2:20 1|1 2:20", "", "", 80, "10+30 50+20|10+20 40+30")]
+    [InlineData("2:20 1", "table-layout:fixed;width:300px", "", 300, "10+183.3 203.3+86.7")]
+    public void Only_Columns_That_Hold_Something_Have_Spacing(string cells, string style, string columns, int width, string places)
+    {
+        string elements = string.Concat(columns.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(static column => $"<div style='display:table-column;width:{column}'></div>"));
+        var table = AssertPlacesIn($"border-spacing:10px;{style}", places, elements + Group("table-row-group", cells));
+
+        Assert.Equal(width, table.Size.Width, 1);
+    }
+
+    /// <summary>
+    /// By the fixed algorithm, a cell in the first row is as wide as it says, with the spacing between its columns. A percentage has
+    /// its padding added only where it is for the content box, and the cell is in one column.
+    /// </summary>
+    /// <remarks>The spacing came on top, and so did the padding.</remarks>
+    [Theory]
+    [InlineData("2:20 1", "width:100px", "10+100 120+170")]
+    [InlineData("3:20 1", "width:100px", "10+100 120+170")]
+    [InlineData("2:20 1", "width:25%;padding:0 10px", "10+75 95+195")]
+    [InlineData("2:20 1", "width:25%;padding:0 10px;box-sizing:border-box", "10+75 95+195")]
+    [InlineData("1:20 1", "width:25%;padding:0 10px", "10+87.5 107.5+182.5")]
+    [InlineData("1:20 1", "width:25%;padding:0 10px;box-sizing:border-box", "10+67.5 87.5+202.5")]
+    public void In_A_Fixed_Table_It_Is_As_Wide_As_It_Says(string cells, string firstCell, string places)
+    {
+        string group = Group("table-row-group", cells);
+        int style = group.IndexOf("table-cell;", StringComparison.Ordinal) + "table-cell;".Length;
+        AssertPlacesIn("border-spacing:10px;table-layout:fixed;width:300px", places, group.Insert(style, firstCell));
+    }
+
     private static string Group(string display, string cells) => $"<div style='display:{display}'>{string.Concat(cells.Split('|').Select(static row =>
         $"<div style='display:table-row'>{string.Concat(row.Split(' ').Select(static cell =>
         {

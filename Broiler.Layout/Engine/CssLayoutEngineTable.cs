@@ -50,6 +50,9 @@ internal sealed class CssLayoutEngineTable
     // holds nothing of its own, and takes no part in sharing widths out, as in browsers.
     private bool[] _cellStarts = [];
 
+    // How many of the columns before each one have spacing beside them, and last, how many of all (see GetSpacingBetween).
+    private int[] _spacedColumnsBefore = [0];
+
     private CssLayoutEngineTable(CssBox tableBox) => _tableBox = tableBox;
 
     /// <summary>
@@ -110,7 +113,7 @@ internal sealed class CssLayoutEngineTable
                 : table._columnMaxWidths.Sum();
         }
 
-        double spacing = (Math.Max(table._columnCount - 1, 0) + 2) * table.GetHorizontalSpacing();
+        double spacing = (table._columnCount > 0 ? table.GetSpacingBetween(0, table._columnCount) : 0) + 2 * table.GetHorizontalSpacing();
         least += spacing;
         greatest = Math.Max(least, greatest + spacing);
     }
@@ -497,7 +500,8 @@ internal sealed class CssLayoutEngineTable
             _columnCount = Math.Max(_columnCount, GetColumnSpanCount(row));
 
         // A column element past the last cell makes a column of its own only if it gives it a width.
-        if (!IsFixedLayout)
+        bool isFixed = IsFixedLayout;
+        if (!isFixed)
         {
             for (int i = _columns.Count - 1; i >= _columnCount; i--)
             {
@@ -546,7 +550,23 @@ internal sealed class CssLayoutEngineTable
                 column += colspan;
             }
         }
+
+        _spacedColumnsBefore = new int[_columnCount + 1];
+        for (int i = 0; i < _columnCount; i++)
+            _spacedColumnsBefore[i + 1] = _spacedColumnsBefore[i] + (isFixed || Kind(i) != NoKind ? 1 : 0);
     }
+
+    /// <summary>
+    /// The spacing between the columns from <paramref name="first"/> up to the one before <paramref name="end"/>, all together.
+    /// </summary>
+    /// <remarks>
+    /// By the automatic algorithm, a column that no cell begins in and that was given no width is as good as none: it has no
+    /// spacing of its own, as in browsers. Around an x above a cell with <c>colspan="3"</c> that holds no more, the table was
+    /// wider by the spacing of two such columns. Where there are no others, this is less than nothing, and makes up for the
+    /// spacing that follows each cell.
+    /// </remarks>
+    private double GetSpacingBetween(int first, int end) =>
+        (_spacedColumnsBefore[Math.Min(end, _columnCount)] - _spacedColumnsBefore[Math.Min(first, _columnCount)] - 1) * GetHorizontalSpacing();
 
     private static int GetColumnSpanCount(CssBox row)
     {
@@ -697,7 +717,12 @@ internal sealed class CssLayoutEngineTable
         void Give(CssBox box, int first, int span)
         {
             var (length, percentage) = GetOwnWidth(box);
-            double beside = box.Display == CssConstants.TableCell ? box.ResolveSpecifiedWidthToBorderBox(1) - 1 : 0;
+            length = Math.Max(0, length - GetSpacingBetween(first, first + span));
+
+            // Browsers leave it out where the cell spans columns. One whose percentage is for its border box has it in that.
+            double beside = box.Display == CssConstants.TableCell && span == 1
+                ? box.ResolveSpecifiedWidthToBorderBox(AllTheRoom) - AllTheRoom
+                : 0;
 
             for (int i = first; i < Math.Min(_columnCount, first + span); i++)
             {
@@ -708,7 +733,7 @@ internal sealed class CssLayoutEngineTable
                 if (!HasPercentage(i) && !double.IsNaN(length))
                     _columnLengths[i] = length / span;
                 else if (!HasPercentage(i) && !double.IsNaN(percentage) || percentage / span > _columnPercentages[i])
-                    (_columnPercentages[i], _besidePercentages[i]) = (percentage / span, Math.Max(0, beside) / span);
+                    (_columnPercentages[i], _besidePercentages[i]) = (percentage / span, beside);
             }
         }
     }
@@ -1771,23 +1796,13 @@ internal sealed class CssLayoutEngineTable
 
     private double GetCellWidth(int column, CssBox b)
     {
-        double colspan = Convert.ToSingle(GetColSpan(b));
-        double sum = 0f;
+        int end = column + GetColSpan(b);
+        double sum = GetSpacingBetween(column, end);
 
-        for (int i = column; i < column + colspan; i++)
-        {
-            if (column >= _columnWidths.Length)
-                break;
-
-            if (_columnWidths.Length <= i)
-                break;
-
+        for (int i = column; i < Math.Min(end, _columnWidths.Length); i++)
             sum += _columnWidths[i];
-        }
 
-        sum += (colspan - 1) * GetHorizontalSpacing();
-
-        return sum; // -b.ActualBorderLeftWidth - b.ActualBorderRightWidth - b.ActualPaddingRight - b.ActualPaddingLeft;
+        return sum;
     }
 
     private static int GetColSpan(CssBox b) => HtmlTableSpans.GetColSpan(b);
@@ -1914,7 +1929,7 @@ internal sealed class CssLayoutEngineTable
     /// What the table has beside its columns: its border, its padding, and its border spacing, of which a table without
     /// columns has none (CSS 2.1 §17.6.1).
     /// </summary>
-    private double GetWidthAroundColumns() => (_columnCount > 0 ? GetHorizontalSpacing() * (_columnCount + 1) : 0)
+    private double GetWidthAroundColumns() => (_columnCount > 0 ? GetSpacingBetween(0, _columnCount) + 2 * GetHorizontalSpacing() : 0)
         + _tableBox.ActualBorderLeftWidth + _tableBox.ActualBorderRightWidth + _tableBox.ActualPaddingLeft + _tableBox.ActualPaddingRight;
 
     private double GetWidthSum()
@@ -2007,7 +2022,7 @@ internal sealed class CssLayoutEngineTable
         foreach (var (cell, first, last) in spanning.OrderBy(static s => s.Last - s.First).ThenBy(static s => s.First))
         {
             MeasureCell(cell, out double min, out double max);
-            double spacing = (last - first) * GetHorizontalSpacing();
+            double spacing = GetSpacingBetween(first, last + 1);
             var (length, percentage) = GetOwnWidth(cell);
             bool hasLength = !double.IsNaN(length);
 
