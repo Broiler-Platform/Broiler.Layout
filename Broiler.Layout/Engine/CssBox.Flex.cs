@@ -146,7 +146,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// Whether this box's text runs from right to left, and with it its inline axis (CSS Writing
     /// Modes 4 §2.1).
     /// </summary>
-    private bool IsRightToLeft() =>
+    internal bool IsRightToLeft() =>
         string.Equals(Direction?.Trim(), CssConstants.Rtl, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>

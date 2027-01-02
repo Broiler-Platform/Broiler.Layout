@@ -247,7 +247,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
             LayoutBlockChildren(g);
 
             RealignRightFloatAfterContentSizing(widthAtPlacement);
-            ResolveTableAutoMargins();
+            ResolveTableSideMargins();
         }
         else
         {
@@ -902,37 +902,28 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// So <c>margin: 0 auto</c>, the way a page centres a table, left it at the left edge, and so did
     /// HTML's <c>&lt;table align=center&gt;</c>, which is those margins. Both margins auto split the
     /// space; only the left one auto puts the table against the right edge less its right margin.
+    /// So does a containing block that runs from right to left (see <see cref="SolveSideMargins"/>).
     /// </remarks>
-    private void ResolveTableAutoMargins()
+    private void ResolveTableSideMargins()
     {
         if (Display != CssConstants.Table
             || Float != CssConstants.None
             || Position == CssConstants.Absolute || Position == CssConstants.Fixed
             || ContainingBlock is not { } containing
-            || !IsSpecifiedMarginLeftAuto)
+            || !AutoSideMargins().Left && !LeftMarginGivesWay())
             return;
 
-        double contentLeft = containing.Location.X + containing.ActualBorderLeftWidth + containing.ActualPaddingLeft;
-        double contentWidth = containing.Size.Width
+        double containingWidth = containing.Size.Width
             - containing.ActualBorderLeftWidth - containing.ActualBorderRightWidth
             - containing.ActualPaddingLeft - containing.ActualPaddingRight;
-        double marginRight = ActualMarginRight;
+        double left = containing.ClientLeft + ActualMarginLeft, width = containingWidth - ActualMarginLeft - ActualMarginRight;
 
         // Beside floats, the margins take what the floats leave of that space, whose edges
         // PlaceBesideFloats found with the margins that are not auto already inside them.
         if (LeftBesideFloats is double spaceLeft && WidthBesideFloats is double spaceWidth)
-        {
-            contentLeft = spaceLeft;
-            contentWidth = spaceWidth;
-            marginRight = 0;
-        }
+            (left, width) = (spaceLeft, spaceWidth);
 
-        double free = contentWidth - Size.Width;
-        if (free <= 0)
-            return;
-
-        double marginLeft = IsSpecifiedMarginRightAuto ? free / 2 : Math.Max(0, free - marginRight);
-        double shift = contentLeft + marginLeft - Location.X;
+        double shift = left + ShiftOfSideMargins(width - Size.Width, containingWidth, out _) - Location.X;
         if (Math.Abs(shift) > 0.01)
             OffsetLeft(shift);
     }
@@ -1008,7 +999,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
     /// <see cref="ApplyBlockJustifySelf"/>).
     /// </remarks>
     private bool LeftMarginGivesWay() =>
-        (IsBlock || Display == CssConstants.ListItem)
+        (IsBlock || Display is CssConstants.ListItem or CssConstants.Table)
         && ContainingBlock.Direction == CssConstants.Rtl
         && !HasConcreteJustifySelf();
 
@@ -1620,7 +1611,7 @@ internal partial class CssBox : CssBoxProperties, IDisposable
         double containerRight = ContainingBlock.ClientLeft + ContainingBlock.AvailableWidth;
         double containingWidth = containerRight - containerLeft;
 
-        // A table has no width yet; ResolveTableAutoMargins places it once it has one.
+        // A table has no width yet; ResolveTableSideMargins places it once it has one.
         bool isTable = Display == CssConstants.Table;
         double narrowest = narrows && !isTable ? NarrowestBesideFloats(containingWidth) : boxWidth;
 
