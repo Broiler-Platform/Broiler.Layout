@@ -3,6 +3,7 @@ using Broiler.Layout.Diagnostics;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 
 
 namespace Broiler.Layout.Engine;
@@ -12,10 +13,8 @@ internal static class CssBoxHelper
     public static CssBox CreateBox(HtmlTag tag, Uri baseUrl, CssBox? parent = null)
     {
         ArgumentNullException.ThrowIfNull(tag);
-        // HtmlBridge's isolated render projection carries the actual canvas bitmap.
-        // Keep the canvas tag so selectors and its natural-size rules still apply.
-        if (tag.Name.Equals("canvas", StringComparison.OrdinalIgnoreCase)
-            && tag.TryGetAttribute("data-broiler-canvas-bitmap") is { Length: > 0 })
+        // A canvas that a script draws on. It keeps its tag, so selectors and its natural-size rules still apply.
+        if (TryGetCanvasSurface(tag, out _))
             return new CssBoxImage(parent, tag, baseUrl);
         if (tag.Name == HtmlConstants.Img)
         {
@@ -39,6 +38,21 @@ internal static class CssBoxHelper
         {
             return new CssBox(parent, tag, baseUrl);
         }
+    }
+
+    /// <summary>
+    /// The attribute with which a host names what is drawn on a <c>&lt;canvas&gt;</c> (<see cref="ILayoutImageLoader.LoadSurface"/>).
+    /// Broiler.HtmlBridge writes it on its render projection.
+    /// </summary>
+    internal const string CanvasSurfaceAttribute = "data-broiler-surface";
+
+    /// <summary>The number of what is drawn on this element, if it is a canvas that has one.</summary>
+    internal static bool TryGetCanvasSurface(HtmlTag? tag, out ulong id)
+    {
+        id = 0;
+        return tag is not null
+            && tag.Name.Equals("canvas", StringComparison.OrdinalIgnoreCase)
+            && ulong.TryParse(tag.TryGetAttribute(CanvasSurfaceAttribute), NumberStyles.None, CultureInfo.InvariantCulture, out id);
     }
 
     /// <summary>

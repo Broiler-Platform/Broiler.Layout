@@ -9,9 +9,11 @@ upload was performed.
 - `overflow-wrap: break-word` and `word-wrap` split oversized words using measured
   grapheme clusters. Original words are restored before relayout, so increasing the
   width removes old splits. `nowrap` and `pre` remain unbroken.
-- A canvas with HtmlBridge's render-only `data-broiler-canvas-bitmap` attribute uses
+- A canvas with HtmlBridge's render-only `data-broiler-surface` attribute uses
   replaced-image painting while retaining its canvas tag and natural sizing rules.
-  The bridge projection leaves the live DOM unchanged.
+  The bridge projection leaves the live DOM unchanged. The attribute has a number, and
+  the host has the picture (`ILayoutImageLoader.LoadSurface`); until January 2027 it was
+  a PNG, as `data-broiler-canvas-bitmap`.
 
 Validation: all 3,021 Layout tests pass. Browser's pixel-level integration test
 checks the canvas handoff. A 400px fixture checks narrow cards/table cells and

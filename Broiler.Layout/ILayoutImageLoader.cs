@@ -23,4 +23,15 @@ public interface ILayoutImageLoader : IDisposable
 
     /// <summary>Initiates image loading from the given source.</summary>
     void LoadImage(string src, IReadOnlyDictionary<string, string>? attributes, Uri baseUrl);
+
+    /// <summary>
+    /// Makes an image of what is drawn on a <c>&lt;canvas&gt;</c>. That changes while the document stays as it is, so the document
+    /// has only its number, which the host has given it, and the host knows whose number that is.
+    /// </summary>
+    /// <param name="id">The number.</param>
+    /// <param name="size">The natural size of the canvas, and so of the image, whatever size the picture has at the moment.</param>
+    /// <remarks>It is no resource that is loaded, and no policy for those applies. A host without canvases has no image for it.</remarks>
+    void LoadSurface(ulong id, SizeF size) => LoadImage(string.Empty, null, s_noBase);
+
+    private static readonly Uri s_noBase = new("about:blank");
 }
