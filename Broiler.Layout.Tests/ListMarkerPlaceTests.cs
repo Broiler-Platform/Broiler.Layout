@@ -5,11 +5,11 @@ namespace Broiler.Layout.Tests;
 
 /// <summary>
 /// A marker outside of its item is beside it, where its lines begin (CSS Lists 3 §3.5): at the right of an item that runs from right to
-/// left, and with its characters in that order as well.
+/// left, with its characters in that order as well, and beside a float that the text is beside.
 /// </summary>
 /// <remarks>
 /// It was at the left of each item, across the whole list from a right-to-left text, and its number was written from left to right.
-/// The places are as in Chromium, but for the 5px between a bullet and its
+/// Beside a float, it was on that and not beside the text. The places are as in Chromium, but for the 5px between a bullet and its
 /// item. Each item is 200px wide, and each character 8px.
 /// </remarks>
 public sealed class ListMarkerPlaceTests
@@ -83,6 +83,40 @@ public sealed class ListMarkerPlaceTests
             page.Layout();
             Assert.Equal(top, item.ListItemMarkerBox!.Words[0].Top - item.Location.Y, 1);
         }
+    }
+
+    /// <summary>A float of 60px before the item, one in it, one above its first line, and one at its other side.</summary>
+    [Theory]
+    [InlineData("left", "ltr", "height:60px", "", "47 •")]
+    [InlineData("right", "rtl", "height:60px", "", "145 •")]
+    [InlineData("right", "ltr", "height:60px", "", "-13 •")]
+    [InlineData("left", "rtl", "height:60px", "", "205 •")]
+    [InlineData("left", "ltr", "height:60px", "padding-left:20px", "27 •")]
+    [InlineData("left", "ltr", "height:60px", "padding-left:80px", "-13 •")]
+    [InlineData("left", "ltr", "height:10px", "padding-top:10px", "-13 •")]
+    [InlineData("left", "ltr", "height:20px", "padding-top:10px", "47 •")]
+    public void Beside_A_Float_It_Is_Beside_The_Text(string side, string direction, string size, string item, string marker)
+    {
+        var page = new LayoutTestPage("200px");
+        Styled(page.Block, $"float:{side};width:60px;{size}");
+        var box = Item(page.Block, $"list-style-type:disc;direction:{direction};{item}");
+        page.Layout();
+
+        Assert.Equal(marker, MarkerOf(box));
+    }
+
+    [Theory]
+    [InlineData("left", "ltr", "-13 •")]
+    [InlineData("right", "rtl", "205 •")]
+    public void A_Float_In_The_Item_Does_Not_Move_It(string side, string direction, string marker)
+    {
+        var page = new LayoutTestPage("200px");
+        var item = Styled(page.Block, $"display:list-item;list-style-type:disc;direction:{direction}");
+        Styled(item, $"float:{side};width:60px;height:10px");
+        Words(item, "aa");
+        page.Layout();
+
+        Assert.Equal(marker, MarkerOf(item));
     }
 
     private static CssBox Item(CssBox list, string style)

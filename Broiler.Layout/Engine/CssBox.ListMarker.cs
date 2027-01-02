@@ -123,7 +123,7 @@ internal partial class CssBox
         // At the side where the lines of the item begin (CSS Lists 3 §3.5), which goes by the direction of the item and not by
         // that of its list. What a counter style has after the number, or a string at its end, is the space before the item.
         _listItemBox.RestoreUnturnedWords();
-        double gap = HasBullet ? BulletGap : 0;
+        double gap = (HasBullet ? BulletGap : 0) - FloatsAtStart(top - CssLayoutEngine.HalfLeading(this));
         double left = Direction == CssConstants.Rtl ? Location.X + Size.Width + gap : Location.X - _listItemBox.Size.Width - gap;
 
         double across = left - _listItemBox.Words.Min(static word => word.Left);
@@ -132,6 +132,18 @@ internal partial class CssBox
             word.Left += across;
             word.Top = top;
         }
+    }
+
+    /// <summary>
+    /// How far the floats before this item reach into it at <paramref name="y"/>, from the side where its lines begin. Its text
+    /// starts beside them, and browsers put the marker beside that. Floats in the item do not move it.
+    /// </summary>
+    private double FloatsAtStart(double y)
+    {
+        var floats = LineFloatBands.For(this);
+        return floats.IsEmpty ? 0
+            : Direction == CssConstants.Rtl ? ClientRight - floats.RightAt(y, height: 0, ClientRight)
+            : floats.LeftAt(y, height: 0, ClientLeft) - ClientLeft;
     }
 
     /// <summary>Gives a marker the style of this item's text, but for what browsers set on <c>::marker</c> themselves.</summary>
