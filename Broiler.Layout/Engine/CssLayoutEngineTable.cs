@@ -19,9 +19,6 @@ internal sealed class CssLayoutEngineTable
     private readonly List<CssBox> _columns = [];
     private readonly List<CssBox> _allRows = [];
 
-    // The header group's rows, which come before all others.
-    private int _headerRowCount;
-
     // How many rows a cell spans that says more than one (see CountSpannedRows).
     private readonly Dictionary<CssBox, int> _rowSpans = [];
 
@@ -382,7 +379,6 @@ internal sealed class CssLayoutEngineTable
         if (_headerBox != null)
             _allRows.AddRange(RowsIn(_headerBox));
 
-        _headerRowCount = _allRows.Count;
         _allRows.AddRange(_bodyrows);
 
         if (_footerBox != null)
@@ -422,46 +418,65 @@ internal sealed class CssLayoutEngineTable
         }
     }
 
+    /// <summary>
+    /// Puts a box into each row that a cell reaches down into, for the columns it takes there. So the cells of that row begin
+    /// beside it: each in the first column that none from above takes (HTML §4.9.12).
+    /// </summary>
+    /// <remarks>
+    /// The box took one column, whatever the cell spans: below a cell with <c>colspan="2" rowspan="2"</c>, the next row began
+    /// in the second of its columns, over what is in it. And only the rows of the body had any, so that the second row of a
+    /// header began below the first column, over the cell there that spans both.
+    /// </remarks>
     private void InsertEmptyBoxes(Uri baseUrl)
     {
         if (_tableBox._tableFixed)
             return;
 
-        int currow = 0;
-        List<CssBox> rows = _bodyrows;
+        // The cell that takes each column, and the first row that it does not reach.
+        var taken = new List<(CssBox Cell, int RowBelow)>();
 
-        foreach (CssBox row in rows)
+        for (int i = 0; i < _allRows.Count; i++)
         {
-            for (int k = 0; k < row.Boxes.Count; k++)
+            List<CssBox> boxes = _allRows[i].Boxes;
+            int column = 0;
+
+            for (int k = 0; k < boxes.Count; k++)
             {
-                CssBox cell = row.Boxes[k];
-                int rowspan = GetRowSpan(cell);
-                int realcol = GetCellRealColumnIndex(row, cell); //Real column of the cell
+                if (!TakesColumns(boxes[k]))
+                    continue;
 
-                for (int i = currow + 1; i < currow + rowspan; i++)
+                k = InsertEmptyBoxesAt(k);
+
+                CssBox cell = boxes[k];
+                int rowBelow = i + GetRowSpan(cell);
+
+                for (int end = column + GetColSpan(cell); column < end; column++)
                 {
-                    int colcount = 0;
-                    int j = 0;
-                    for (; j < rows[i].Boxes.Count; j++)
-                    {
-                        if (!TakesColumns(rows[i].Boxes[j]))
-                            continue;
-
-                        if (colcount == realcol)
-                            break;
-
-                        colcount++;
-                        realcol -= GetColSpan(rows[i].Boxes[j]) - 1;
-                    }
-
-                    // At the end, if the row has no cell in that column: the last row it spans grows
-                    // to the height of the cell where it finds this box.
-                    if (colcount <= realcol)
-                        rows[i].Boxes.Insert(j, new CssSpacingBox(_tableBox, cell, _headerRowCount + currow + rowspan - 1, baseUrl));
+                    if (column == taken.Count)
+                        taken.Add((cell, rowBelow));
+                    else if (taken[column].RowBelow < rowBelow)
+                        taken[column] = (cell, rowBelow);
                 }
             }
 
-            currow++;
+            // Also past the last cell of the row: the last one that a cell reaches finds its height by this box.
+            for (; column < taken.Count; column++)
+                InsertEmptyBoxesAt(boxes.Count);
+
+            // Up to the next column that is free. Returns where the box before which they are is then.
+            int InsertEmptyBoxesAt(int index)
+            {
+                while (column < taken.Count && taken[column] is var above && above.RowBelow > i)
+                {
+                    int first = column;
+                    while (column < taken.Count && taken[column] == above)
+                        column++;
+
+                    boxes.Insert(index++, new CssSpacingBox(_tableBox, above.Cell, column - first, above.RowBelow - 1, baseUrl));
+                }
+
+                return index;
+            }
         }
 
         _tableBox._tableFixed = true;
