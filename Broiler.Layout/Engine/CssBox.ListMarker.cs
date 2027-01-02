@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Globalization;
+using System.Linq;
 using Broiler.CSS;
 using Broiler.Dom;
 
@@ -108,19 +109,41 @@ internal partial class CssBox
 
             _listItemBox.PerformLayoutImp(g);
             _listItemBox.Size = new SizeF((float)_listItemBox.Words[0].Width, (float)_listItemBox.Words[0].Height);
+            BidiParagraphs.PutInOrder(_listItemBox, Direction == CssConstants.Rtl);
         }
-
-        // What a counter style has after the number, or a string at its end, is the space before the item.
-        _listItemBox.RestoreUnturnedWords();
-        _listItemBox.Words[0].Left = Location.X - _listItemBox.Size.Width - (HasBullet ? BulletGap : 0);
 
         // On the item's first line box, its baseline on that line's, wherever the line is: in a
         // heading the item starts with, too, as browsers draw it. It stood at the top of the item,
         // so beside a heading's larger text the bullet sat by the heading's cap height. With no
         // line, half the item's leading down, where a first line's text would stand (CSS 2.1 §10.8.1).
-        _listItemBox.Words[0].Top = CssLayoutEngine.FirstLineBaseline(this) is { } baseline
+        double top = CssLayoutEngine.FirstLineBaseline(this) is { } baseline
             ? baseline - _listItemBox.ActualFont.Ascent
             : Location.Y + ActualPaddingTop + CssLayoutEngine.HalfLeading(this);
+
+        // At the side where the lines of the item begin (CSS Lists 3 §3.5), which goes by the direction of the item and not by
+        // that of its list. What a counter style has after the number, or a string at its end, is the space before the item.
+        _listItemBox.RestoreUnturnedWords();
+        double gap = (HasBullet ? BulletGap : 0) - FloatsAtStart(top - CssLayoutEngine.HalfLeading(this));
+        double left = Direction == CssConstants.Rtl ? Location.X + Size.Width + gap : Location.X - _listItemBox.Size.Width - gap;
+
+        double across = left - _listItemBox.Words.Min(static word => word.Left);
+        foreach (var word in _listItemBox.Words)
+        {
+            word.Left += across;
+            word.Top = top;
+        }
+    }
+
+    /// <summary>
+    /// How far the floats before this item reach into it at <paramref name="y"/>, from the side where its lines begin. Its text
+    /// starts beside them, and browsers put the marker beside that. Floats in the item do not move it.
+    /// </summary>
+    private double FloatsAtStart(double y)
+    {
+        var floats = LineFloatBands.For(this);
+        return floats.IsEmpty ? 0
+            : Direction == CssConstants.Rtl ? ClientRight - floats.RightAt(y, height: 0, ClientRight)
+            : floats.LeftAt(y, height: 0, ClientLeft) - ClientLeft;
     }
 
     /// <summary>Gives a marker the style of this item's text, but for what browsers set on <c>::marker</c> themselves.</summary>
