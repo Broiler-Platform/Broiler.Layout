@@ -9,7 +9,7 @@ namespace Broiler.Layout.Tests;
 /// <summary>
 /// A cell's <c>colspan</c> and <c>rowspan</c> are read as HTML reads them (§4.9.11): as non-negative
 /// integers (§2.3.4.2), then clamped to 1..1000 and 1..65534 as the <c>colSpan</c> and <c>rowSpan</c> IDL
-/// attributes clamp them.
+/// attributes clamp them. A <c>rowspan</c> of 0 stands for all the rows that are left of the row group.
 /// </summary>
 /// <remarks>
 /// The table layout used <c>int.TryParse</c>, so <c>colspan="2px"</c> spanned one column, a negative
@@ -58,7 +58,7 @@ public sealed class HtmlTableSpansTests
 
     [Theory]
     [InlineData(null, 1)]
-    [InlineData("0", 1)]
+    [InlineData("0", 65534)]
     [InlineData("-2", 1)]
     [InlineData("2px", 2)]
     [InlineData("65534", 65534)]

@@ -50,8 +50,22 @@ public sealed class SpanningCellPlaceTests
     /// <summary>A cell ends with its group, whatever it says, and the next group begins in the first column.</summary>
     [Theory]
     [InlineData("1/3 1|1", "1 1")]
+    [InlineData("1/0 1|1", "1 1")]
     public void It_Does_Not_Reach_Into_The_Next_Group(string header, string body) =>
         AssertPlaces("0+20 20+20|20+20|0+20 20+20", Group("table-header-group", header), Group("table-row-group", body));
+
+    /// <summary>A <c>rowspan</c> of 0 stands for all the rows that are left of the group. Each is 10px high.</summary>
+    [Theory]
+    [InlineData("1/0 1|1|1", "0+20 20+20|20+20|20+20", 0, 30)]
+    [InlineData("1 1|1/0 1|1", "0+20 20+20|0+20 20+20|20+20", 2, 20)]
+    [InlineData("2/0 1|1", "0+40 40+20|40+20", 0, 20)]
+    [InlineData("1/0 1", "0+20 20+20", 0, 10)]
+    public void A_Rowspan_Of_0_Reaches_To_The_End_Of_The_Group(string cells, string places, int spanning, int height)
+    {
+        var table = AssertPlaces(places, Group("table-row-group", cells));
+
+        Assert.Equal(height, CellsIn(table).ElementAt(spanning).Size.Height, 1);
+    }
 
     private static string Group(string display, string cells) => $"<div style='display:{display}'>{string.Concat(cells.Split('|').Select(static row =>
         $"<div style='display:table-row'>{string.Concat(row.Split(' ').Select(static cell =>
