@@ -5,9 +5,10 @@ using static Broiler.Layout.Tests.LayoutTestPage;
 namespace Broiler.Layout.Tests;
 
 /// <summary>
-/// The first column of a table that runs from right to left is at its right (CSS 2.1 §17.5). All places are Chromium's.
+/// The first column of a table that runs from right to left is at its right (CSS 2.1 §17.5), and a table in a block that does is at the
+/// right of that, as any other block is (§10.3.3). All places are Chromium's.
 /// </summary>
-/// <remarks>The columns went from left to right in each table.</remarks>
+/// <remarks>The columns went from left to right in each table, and each stood at the left. So a whole table was the wrong way round.</remarks>
 public sealed class RightToLeftTableTests
 {
     /// <summary>
@@ -65,6 +66,91 @@ public sealed class RightToLeftTableTests
         page.Layout();
 
         Assert.Equal(places, PlacesOfCells(page.Block));
+    }
+
+    /// <summary>A table of 100px in a block of 500px that runs from right to left: how far it is from the left of that.</summary>
+    [Theory]
+    [InlineData("", 400)]
+    [InlineData("direction:ltr", 400)]
+    [InlineData("margin-right:20px", 380)]
+    [InlineData("margin-left:20px", 400)]
+    [InlineData("margin-left:auto;margin-right:20px", 380)]
+    [InlineData("margin-left:20px;margin-right:auto", 20)]
+    [InlineData("margin-left:auto;margin-right:auto", 200)]
+    [InlineData("width:600px", -100)]
+    [InlineData("position:relative;left:10px", 410)]
+    public void In_A_Right_To_Left_Block_It_Is_At_The_Right(string style, int left)
+    {
+        var page = new LayoutTestPage("500px");
+        Style(page.Block, "direction:rtl");
+        var table = MarkupBoxes.Add(page.Block, Markup("60 40", $"direction:rtl;{style}"));
+
+        for (int i = 0; i < 2; i++)
+        {
+            page.Layout();
+            Assert.Equal(left, table.Location.X, 1);
+        }
+    }
+
+    /// <summary>Floats take their room first. One that leaves too little has the table below it.</summary>
+    [Theory]
+    [InlineData("right", 60, 340, 0)]
+    [InlineData("left", 60, 400, 0)]
+    [InlineData("right", 450, 400, 30)]
+    public void Beside_A_Float_It_Is_In_The_Room_That_Is_Left(string side, int width, int left, int top)
+    {
+        var page = new LayoutTestPage("500px");
+        Style(page.Block, "direction:rtl");
+        Styled(page.Block, $"float:{side};width:{width}px;height:30px");
+        var table = MarkupBoxes.Add(page.Block, Markup("60 40", "direction:rtl"));
+        page.Layout();
+
+        Assert.Equal((left, top), ((int)table.Location.X, (int)table.Location.Y));
+    }
+
+    /// <summary>
+    /// A page without a width is laid out in boundless space first, to find out how wide it is. No margin takes any of that.
+    /// </summary>
+    /// <remarks>A table in the middle of it made the page 50,060px wide.</remarks>
+    [Theory]
+    [InlineData("rtl", "")]
+    [InlineData("rtl", "margin-left:auto;margin-right:auto")]
+    [InlineData("ltr", "margin-left:auto;margin-right:auto")]
+    [InlineData("ltr", "margin-left:auto")]
+    public void In_Boundless_Space_It_Is_At_The_Left(string direction, string style)
+    {
+        var page = new LayoutTestPage("99999px");
+        Style(page.Block, $"direction:{direction}");
+        var table = MarkupBoxes.Add(page.Block, Markup("60 40", $"direction:{direction};{style}"));
+        page.Layout();
+
+        Assert.Equal(0, table.Location.X, 1);
+    }
+
+    /// <summary>
+    /// In a block of vertical text, 200px high, a table of 80px stands where its lines begin, or where its margins along them have it. Those
+    /// are its top and bottom ones.
+    /// </summary>
+    [Theory]
+    [InlineData("vertical-rl", "ltr", "", 0)]
+    [InlineData("vertical-rl", "ltr", "margin-top:auto", 120)]
+    [InlineData("vertical-rl", "ltr", "margin-top:auto;margin-bottom:auto", 60)]
+    [InlineData("vertical-rl", "ltr", "margin-left:auto;margin-right:auto", 0)]
+    [InlineData("vertical-rl", "rtl", "", 120)]
+    [InlineData("vertical-rl", "rtl", "margin-bottom:auto", 0)]
+    [InlineData("vertical-rl", "rtl", "margin-top:auto;margin-bottom:auto", 60)]
+    [InlineData("vertical-rl", "rtl", "margin-left:auto;margin-right:auto", 120)]
+    [InlineData("vertical-lr", "ltr", "margin-top:auto;margin-bottom:auto", 60)]
+    [InlineData("vertical-lr", "rtl", "", 120)]
+    public void In_Vertical_Text_Its_Place_Is_Along_The_Lines(string writingMode, string direction, string style, int top)
+    {
+        var page = new LayoutTestPage("500px");
+        string inherited = $"writing-mode:{writingMode};direction:{direction}";
+        var block = MarkupBoxes.Add(page.Block, $"<div style='{inherited};width:300px;height:200px'><div style='display:table;{inherited};{style}'><div style='display:table-row;{inherited}'><div style='display:table-cell;{inherited}'><div style='{inherited};width:20px;height:80px'></div></div></div></div></div>");
+        page.Layout();
+
+        var table = MarkupBoxes.InDocumentOrder(block).First(static box => box.Display == "table");
+        Assert.Equal(top, table.Location.Y - block.Location.Y, 1);
     }
 
     /// <summary>Lines that run down have the first column at the bottom.</summary>
